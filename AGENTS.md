@@ -650,8 +650,38 @@ infrastructure ----------|
   computed once per element in the page (`elementHoverStats`, closed meshes
   only). A missing value leaves its field out. Otherwise it shows the navigation hint. `pointermove` only
   stores the position; `animate()` raycasts at most once per frame, skipping
-  hidden objects and the cut-away side, and naming caps and cranes; on touch a
-  tap picks and a tap on empty space restores the hint.
+  hidden objects and the cut-away side, and naming caps and cranes.
+- Selection and animation in the HTML export: all their state is in one
+  `createViewerStore` (selected element, hover info, play status, position,
+  speed, played group). `createSelectionController`, `createPressTracker`,
+  `viewerKeyAction`, `buildPlaybackGroups`, `createPlaybackTimeline` and
+  `createPlaybackController` are logic without DOM or three.js;
+  `renderViewerState` and the `render...` functions only draw the state. Keep
+  that split: `tests/integration/rendering/test_export_viewer_controls.py` runs
+  the logic under Node. An element (`sceneElements`, id in
+  `userData.elementId`) is one takeoff mesh or one crane; its edges, caps and
+  parts share its id. `isObjectShown` = the filters (`isObjectVisible`) and the
+  animation (`playback.isRevealed`); a selected element that is no longer shown
+  is deselected. While something is selected the tip keeps its quantities and
+  the pointer is not picked. A press is a click within 4 px (touch: 8 px and
+  500 ms) with one pointer and the main button. The highlight swaps in tinted
+  materials (never edits the shared ones) and draws the element's edges on
+  `SELECTION_LAYER`, in the theme's `--accent` or `--focus`, whichever is farther
+  from the element's color. The player plays the group chosen with Select in the
+  Visibility panel, or every group in list order. A step is one whole group and
+  lasts `PLAY_STEP_SECONDS` at 1x; groups without a visible element have no step,
+  and elements without a group form a last "Unassigned" step. `playBuildUp` in
+  `INITIAL_VIEWER_STATE` keeps the earlier groups visible (the default); set it to
+  false for one group at a time. Later groups and those outside the played scope
+  are hidden. The end pauses with every played group shown, and Play then starts
+  over. Choosing a group or another Show by starts from the beginning in the same
+  play status; a filter, page or crane change keeps the place in the current
+  group, or in the nearest earlier one still there; Stop shows the whole model;
+  Plan pauses.
+  `animate()` is the only clock and passes the frame time to
+  `playback.advance`, which counts a gap over 250 ms as 250 ms, so add no timer.
+  The export still loads its fonts, three.js and pdf.js from the network; the
+  export test pins those addresses, so a new one is a deliberate change.
 - Section cuts: "Cut north-south" and "Cut east-west" sliders
   (`components/section_cut_controls.py`, above the embedded 3D view and below the
   detached 3D window's toolbar, not persisted) set a fraction of the model extent

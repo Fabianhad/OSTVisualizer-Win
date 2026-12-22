@@ -318,12 +318,25 @@
       white-space: nowrap;
     }
 
-    #tip {
+    #view-dock {
       position: absolute;
       left: 12px;
+      right: 12px;
       bottom: 12px;
       z-index: 4;
-      max-width: calc(100% - 24px);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    #view-dock>* {
+      pointer-events: auto;
+    }
+
+    #tip {
+      max-width: 100%;
       background: var(--panel);
       border: 1px solid var(--line);
       border-left: 3px solid var(--accent);
@@ -342,6 +355,54 @@
       font-size: 12px;
       color: var(--muted);
       white-space: pre-wrap;
+    }
+
+    #player {
+      width: 100%;
+      max-width: 720px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      padding: 6px 8px;
+      border-radius: 3px;
+    }
+
+    body.plan-mode #player {
+      display: none;
+    }
+
+    #player-play {
+      min-width: 56px;
+    }
+
+    #player output {
+      font-family: var(--f-mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    #player-speed {
+      min-width: 3.4em;
+      text-align: center;
+    }
+
+    #player-status {
+      flex: 1 1 90px;
+      min-width: 0;
+      text-align: right;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    #player-position {
+      flex: 1 1 100%;
+      min-width: 0;
+      margin: 2px 0;
+      accent-color: var(--accent);
     }
 
     #plan-view {
@@ -495,6 +556,13 @@
       overflow-wrap: anywhere;
     }
 
+    .visibility-select {
+      flex: none;
+      margin-left: auto;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+
     .visibility-row.disabled .visibility-name {
       color: var(--muted);
     }
@@ -590,10 +658,10 @@
         top: 8px;
       }
 
-      #tip {
+      #view-dock {
         left: 8px;
+        right: 8px;
         bottom: 8px;
-        max-width: calc(100% - 16px);
       }
 
       .visibility-row {
@@ -637,9 +705,22 @@
           <span data-theme-label>Dark</span>
         </button>
       </div>
-      <div id="tip">
-        Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to
-        pan.
+      <div id="view-dock">
+        <div id="tip">
+          Drag to orbit, scroll or pinch to zoom, right-drag or two fingers to
+          pan.
+        </div>
+        <div id="player" role="group" aria-label="Animation" hidden>
+          <button type="button" id="player-play">Play</button>
+          <button type="button" id="player-restart">Restart</button>
+          <button type="button" id="player-stop">Stop</button>
+          <button type="button" id="player-slower">Slower</button>
+          <output id="player-speed" aria-label="Speed">1x</output>
+          <button type="button" id="player-faster">Faster</button>
+          <output id="player-status" aria-live="off"></output>
+          <input id="player-position" type="range" min="1" max="1" step="1" value="1"
+            aria-label="Animation position" />
+        </div>
       </div>
     </div>
     <aside>
@@ -661,6 +742,7 @@
         <div id="layer-list"></div>
         <p class="note">
           An object shows only when its layer, condition and area are all on.
+          Select a group to play the animation of that group only.
         </p>
       </section>
       <section id="view-controls" aria-labelledby="view-controls-heading">
@@ -793,6 +875,15 @@
     const cutEastWestValue = document.getElementById("cut-east-west-value");
     const viewResetButton = document.getElementById("view-reset");
     const viewTip = document.getElementById("tip");
+    const player = document.getElementById("player");
+    const playButton = document.getElementById("player-play");
+    const restartButton = document.getElementById("player-restart");
+    const stopButton = document.getElementById("player-stop");
+    const slowerButton = document.getElementById("player-slower");
+    const fasterButton = document.getElementById("player-faster");
+    const playerSpeed = document.getElementById("player-speed");
+    const playerStatus = document.getElementById("player-status");
+    const playerPosition = document.getElementById("player-position");
     const planView = document.getElementById("plan-view");
     const planContent = document.getElementById("plan-content");
     const planPdfCanvas = document.getElementById("plan-pdf-canvas");
@@ -853,6 +944,7 @@
       const nextTheme = isViewerTheme(theme) ? theme : getSystemViewerTheme();
       document.documentElement.dataset.theme = nextTheme;
       renderer.setClearColor(getViewerBackgroundColor());
+      if (viewerStore.get().selectedId) refreshSelectionHighlight();
       if (persist) {
         try {
           localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
@@ -1092,6 +1184,14 @@
       );
     }
 
+    // What is drawn: the filters, then the animation (which only knows elements).
+    function isObjectShown(object) {
+      return (
+        isObjectVisible(object) &&
+        playback.isRevealed(object.userData.elementId)
+      );
+    }
+
     function setRenderedObjectVisible(object, visible) {
       if (object && object.isObject3D) {
         object.visible = visible;
@@ -1147,8 +1247,22 @@
       object.userData.areaUid = areaUid;
       object.userData.usesPage3dVisibility = usesPage3dVisibility;
       object.userData.baseVisible = baseVisible !== false;
+      object.userData.elementId = keys.elementId || "";
       visibilityObjects.push(object);
-      setRenderedObjectVisible(object, isObjectVisible(object));
+      setRenderedObjectVisible(object, isObjectShown(object));
+    }
+
+    // A scene element is what a person clicks and what the animation reveals:
+    // one takeoff mesh or one crane. Its edges, caps and parts share its id.
+    function registerSceneElement(keys, object) {
+      if (sceneElements.has(keys.elementId)) return;
+      sceneElements.set(keys.elementId, {
+        id: keys.elementId,
+        layerUid: object.userData.layerUid,
+        conditionUid: object.userData.conditionUid,
+        areaUid: object.userData.areaUid,
+        object: object,
+      });
     }
 
     function updateVisibilityRows(registry, rows) {
@@ -1161,10 +1275,16 @@
       }
     }
 
-    function applyObjectVisibility() {
+    function renderObjectVisibility() {
       visibilityObjects.forEach((object) => {
-        setRenderedObjectVisible(object, isObjectVisible(object));
+        setRenderedObjectVisible(object, isObjectShown(object));
       });
+      selection.prune();
+    }
+
+    function applyObjectVisibility() {
+      playback.rescope();
+      renderObjectVisibility();
       updateVisibilityRows(layerVisibility, layerRows);
       updateVisibilityRows(conditionVisibility, conditionRows);
       updateVisibilityRows(areaVisibility, areaRows);
@@ -1200,6 +1320,7 @@
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = entry.visible;
+      checkbox.setAttribute("aria-label", entry.name);
       checkbox.addEventListener("change", () => {
         setGroupVisible(registry, entry.uid, checkbox.checked);
       });
@@ -1217,8 +1338,33 @@
         row.append(checkbox, name);
       }
 
+      row.append(createGroupSelectButton(entry));
       rows.set(entry.uid, row);
       return row;
+    }
+
+    function createGroupSelectButton(entry) {
+      const selectButton = document.createElement("button");
+      selectButton.type = "button";
+      selectButton.className = "visibility-select";
+      selectButton.dataset.groupUid = entry.uid;
+      selectButton.textContent = "Select";
+      selectButton.title = `Play only ${entry.name}`;
+      selectButton.setAttribute("aria-label", `Select ${entry.name}`);
+      selectButton.addEventListener("click", () => {
+        const selected = viewerStore.get().playGroupUid === entry.uid;
+        playback.setGroup(selected ? "" : entry.uid);
+      });
+      return selectButton;
+    }
+
+    function renderGroupSelection(state) {
+      layerList.querySelectorAll(".visibility-select").forEach((button) => {
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.groupUid === state.playGroupUid),
+        );
+      });
     }
 
     function setRegistryVisible(registry, visible) {
@@ -1247,15 +1393,9 @@
       return entries.length;
     }
 
-    function renderConditionSection() {
-      const entries = Array.from(conditionVisibility.values());
-      if (!entries.length) return 0;
-      const section = document.createElement("div");
-      section.className = "visibility-section";
-      section.setAttribute("aria-label", "Conditions");
-
+    function groupConditionEntries() {
       const groups = new Map();
-      entries.forEach((entry) => {
+      conditionVisibility.forEach((entry) => {
         const groupUid = entry.cdnTypeUid || UNASSIGNED_CDN_TYPE_UID;
         if (!groups.has(groupUid)) {
           groups.set(groupUid, {
@@ -1266,15 +1406,22 @@
         }
         groups.get(groupUid).entries.push(entry);
       });
+      groups.forEach((group) => group.entries.sort(compareConditionEntries));
+      return Array.from(groups.values()).sort(compareByName);
+    }
 
-      const sortedGroups = Array.from(groups.values()).sort(compareByName);
-      sortedGroups.forEach((group) => {
+    function renderConditionSection() {
+      if (!conditionVisibility.size) return 0;
+      const section = document.createElement("div");
+      section.className = "visibility-section";
+      section.setAttribute("aria-label", "Conditions");
+      groupConditionEntries().forEach((group) => {
         const groupHeader = document.createElement("div");
         groupHeader.className = "condition-type-title";
         groupHeader.textContent = group.name;
         section.appendChild(groupHeader);
 
-        group.entries.sort(compareConditionEntries).forEach((entry) => {
+        group.entries.forEach((entry) => {
           section.appendChild(
             createVisibilityRow(entry, conditionVisibility, conditionRows, {
               rowClass: "condition-row",
@@ -1285,7 +1432,15 @@
       });
 
       layerList.appendChild(section);
-      return entries.length;
+      return conditionVisibility.size;
+    }
+
+    // The groups of the list, in the order the list shows them.
+    function getListedGroupEntries() {
+      if (visibilityGroup === "condition") {
+        return groupConditionEntries().flatMap((group) => group.entries);
+      }
+      return Array.from(getVisibilityGroupRegistry(visibilityGroup).values());
     }
 
     function updateVisibilityGroupOptions() {
@@ -1331,11 +1486,13 @@
       }
       layerShowAll.disabled = !entryCount;
       layerHideAll.disabled = !entryCount;
+      renderGroupSelection(viewerStore.get());
       applyObjectVisibility();
     }
 
     function setVisibilityGroup(group) {
       visibilityGroup = VISIBILITY_GROUPS.includes(group) ? group : "layer";
+      playback.setGroup("");
       buildLayerPanel();
     }
 
@@ -1350,6 +1507,338 @@
       setRegistryVisible(getVisibilityGroupRegistry(visibilityGroup), false),
     );
     window.toggleAll = setAllGroupsVisible;
+
+    // Selection and animation. The state lives in viewerStore only; the functions
+    // up to createPlaybackController are plain logic (no DOM, no three.js, so
+    // tests run them in Node), and the render... functions below only draw it.
+    const INITIAL_VIEWER_STATE = {
+      selectedId: "",
+      hovered: null,
+      playStatus: "stopped",
+      playPosition: 0,
+      playFirst: 0,
+      playStep: 0,
+      playCount: 0,
+      playSpeed: 1,
+      playBuildUp: true,
+      playGroupUid: "",
+      playGroupName: "",
+    };
+    const CLICK_MOVE_LIMIT = 4;
+    const TAP_MOVE_LIMIT = 8;
+    const TAP_TIME_LIMIT_MS = 500;
+    const PLAY_SPEEDS = [0.25, 0.5, 1, 2, 4];
+    const PLAY_STEP_SECONDS = 2;
+    const PLAY_MAX_FRAME_MS = 250;
+    const HIGHLIGHT_BLEND = 0.75;
+    const HIGHLIGHT_MIN_ALPHA = 0.7;
+
+    function createViewerStore(initial) {
+      let state = initial;
+      const listeners = [];
+      return {
+        get: () => state,
+        set(patch) {
+          const changed = Object.keys(patch).some(
+            (key) => !Object.is(patch[key], state[key]),
+          );
+          if (!changed) return;
+          const before = state;
+          state = Object.assign({}, state, patch);
+          listeners.forEach((listener) => listener(state, before));
+        },
+        subscribe(listener) {
+          listeners.push(listener);
+        },
+      };
+    }
+
+    // One element at a time, and only while it is drawn. Its quantities replace
+    // the hover info, so hovering is ignored until the selection is cleared.
+    function createSelectionController(store, isShown) {
+      const select = (id) => store.set({ selectedId: id, hovered: null });
+      return {
+        click: (id) => select(id === store.get().selectedId ? "" : id),
+        clear: () => select(""),
+        hover(info) {
+          if (!store.get().selectedId) store.set({ hovered: info });
+        },
+        prune() {
+          const id = store.get().selectedId;
+          if (id && !isShown(id)) select("");
+        },
+      };
+    }
+
+    // Tells a click or tap from a camera drag: any point of the path beyond the
+    // limit ends it, even when the pointer comes back.
+    function createPressTracker() {
+      let press = null;
+      const moved = (event) =>
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) >
+        press.limit;
+      return {
+        down(event) {
+          const touch = event.pointerType === "touch";
+          press =
+            event.isPrimary && event.button === 0
+              ? {
+                pointerId: event.pointerId,
+                x: event.clientX,
+                y: event.clientY,
+                limit: touch ? TAP_MOVE_LIMIT : CLICK_MOVE_LIMIT,
+                until: touch ? event.timeStamp + TAP_TIME_LIMIT_MS : Infinity,
+              }
+              : null;
+        },
+        move(event) {
+          if (press && moved(event)) press = null;
+        },
+        up(event) {
+          const clicked =
+            press !== null &&
+            press.pointerId === event.pointerId &&
+            event.timeStamp < press.until &&
+            !moved(event);
+          press = null;
+          return clicked ? { x: event.clientX, y: event.clientY } : null;
+        },
+        cancel() {
+          press = null;
+        },
+      };
+    }
+
+    // Escape and Space work anywhere on the page, except that a focused button,
+    // list or checkbox keeps its own Space.
+    function viewerKeyAction(event) {
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
+        return "";
+      }
+      if (event.key === "Escape") return "clear";
+      if (event.key !== " " || event.repeat) return "";
+      const usesSpace =
+        event.target.closest &&
+        event.target.closest(
+          'button, a, select, textarea, input:not([type="range"])',
+        );
+      return usesSpace ? "" : "play";
+    }
+
+    // The groups in the order of the list, elements without a listed group last.
+    function buildPlaybackGroups(
+      elements,
+      entries,
+      groupUidOf,
+      selectedUid,
+      restName,
+    ) {
+      const groups = new Map(
+        entries.map((entry) => [
+          entry.uid,
+          { uid: entry.uid, name: entry.name, ids: [] },
+        ]),
+      );
+      const rest = { uid: "", name: restName, ids: [] };
+      elements.forEach((element) => {
+        (groups.get(groupUidOf(element)) || rest).ids.push(element.id);
+      });
+      return [...groups.values(), rest].filter(
+        (group) =>
+          group.ids.length > 0 && (!selectedUid || group.uid === selectedUid),
+      );
+    }
+
+    // One step per group; steps count from 1, and 0 means none.
+    function createPlaybackTimeline(groups) {
+      const steps = new Map(
+        groups.flatMap((group, index) => group.ids.map((id) => [id, index + 1])),
+      );
+      return {
+        count: groups.length,
+        stepOf: (id) => steps.get(id) || 0,
+        stepOfGroup: (uid) => groups.findIndex((group) => group.uid === uid) + 1,
+        groupAt: (step) => groups[step - 1],
+      };
+    }
+
+    // The position counts finished steps, so the group at position 1.5 is the second.
+    // The groups playFirst to playStep are shown: with playBuildUp the earlier ones
+    // stay, without it each replaces the one before, and at the end all are shown.
+    // animate() calls advance() with the frame time, so nothing runs on its own. A
+    // long gap (hidden page, sleeping computer) counts as one short frame.
+    function createPlaybackController(store, buildTimeline) {
+      let timeline = createPlaybackTimeline([]);
+      let lastTime = null;
+      let scrubbing = false;
+
+      function show(status, position, patch = {}) {
+        const playing = timeline.count > 0 && status !== "stopped";
+        const place = playing ? clamp(position, 0, timeline.count) : 0;
+        const step = Math.min(Math.floor(place) + 1, timeline.count);
+        const allShown = store.get().playBuildUp || place >= timeline.count;
+        store.set(
+          Object.assign(
+            {
+              playStatus: playing ? status : "stopped",
+              playPosition: place,
+              playFirst: allShown ? 1 : step,
+              playStep: step,
+              playCount: timeline.count,
+              playGroupName: step ? timeline.groupAt(step).name : "",
+            },
+            patch,
+          ),
+        );
+      }
+
+      // The same place in the current group, or in the nearest earlier one that is
+      // still there.
+      function placeAfterRescope(old, state) {
+        if (state.playPosition >= old.count) return timeline.count;
+        for (let step = state.playStep; step > 0; step--) {
+          const kept = timeline.stepOfGroup(old.groupAt(step).uid);
+          if (kept) return kept + state.playPosition - state.playStep;
+        }
+        return 0;
+      }
+
+      const controller = {
+        play() {
+          const { playPosition, playFirst, playStep } = store.get();
+          const allShown = playFirst === 1 && playStep === timeline.count;
+          show("playing", allShown ? 0 : playPosition);
+        },
+        pause() {
+          const { playStatus, playPosition } = store.get();
+          if (playStatus === "playing") show("paused", playPosition);
+        },
+        toggle() {
+          if (store.get().playStatus === "playing") controller.pause();
+          else controller.play();
+        },
+        restart() {
+          show("playing", 0);
+        },
+        stop() {
+          scrubbing = false;
+          show("stopped", 0);
+        },
+        seek(step) {
+          const playing = store.get().playStatus === "playing";
+          const place = Math.min(step, timeline.count) - 1;
+          show(playing ? "playing" : "paused", place);
+        },
+        setScrubbing(active) {
+          scrubbing = active;
+        },
+        changeSpeed(step) {
+          const index = PLAY_SPEEDS.indexOf(store.get().playSpeed) + step;
+          store.set({
+            playSpeed: PLAY_SPEEDS[clamp(index, 0, PLAY_SPEEDS.length - 1)],
+          });
+        },
+        setGroup(uid) {
+          timeline = buildTimeline(uid);
+          show(store.get().playStatus, 0, { playGroupUid: uid });
+        },
+        rescope() {
+          const state = store.get();
+          const old = timeline;
+          timeline = buildTimeline(state.playGroupUid);
+          show(state.playStatus, placeAfterRescope(old, state));
+        },
+        advance(now) {
+          const { playStatus, playPosition, playSpeed } = store.get();
+          if (playStatus !== "playing" || scrubbing) {
+            lastTime = null;
+            return;
+          }
+          const elapsed =
+            lastTime === null ? 0 : clamp(now - lastTime, 0, PLAY_MAX_FRAME_MS);
+          lastTime = now;
+          const place =
+            playPosition + (elapsed / 1000 / PLAY_STEP_SECONDS) * playSpeed;
+          show(place >= timeline.count ? "paused" : "playing", place);
+        },
+        isRevealed(id) {
+          const { playStatus, playFirst, playStep } = store.get();
+          if (!id || playStatus === "stopped") return true;
+          const step = timeline.stepOf(id);
+          return step >= playFirst && step <= playStep;
+        },
+      };
+      return controller;
+    }
+
+    function playbackStatusText(state) {
+      if (!state.playCount) return "Nothing to play";
+      if (state.playStatus === "stopped") {
+        return state.playCount === 1 ? "1 group" : `${state.playCount} groups`;
+      }
+      return `${state.playGroupName}: ${state.playStep} of ${state.playCount}`;
+    }
+
+    // The theme color farthest from the element's own, so it always stands out.
+    function pickHighlightColor(color, candidates) {
+      const distance = (other) =>
+        other.reduce((sum, value, i) => sum + (value - color[i]) ** 2, 0);
+      return candidates.reduce((best, other) =>
+        distance(other) > distance(best) ? other : best,
+      );
+    }
+
+    const viewerStore = createViewerStore(INITIAL_VIEWER_STATE);
+    const sceneElements = new Map();
+    const selection = createSelectionController(viewerStore, (id) =>
+      isShownInScene(sceneElements.get(id).object),
+    );
+    const playback = createPlaybackController(viewerStore, (groupUid) =>
+      createPlaybackTimeline(
+        buildPlaybackGroups(
+          Array.from(sceneElements.values()).filter((element) =>
+            isObjectVisible(element.object),
+          ),
+          getListedGroupEntries(),
+          (element) => element[`${visibilityGroup}Uid`],
+          groupUid,
+          FALLBACK_VISIBILITY_NAME,
+        ),
+      ),
+    );
+
+    function renderTip(state) {
+      if (document.body.classList.contains("plan-mode")) {
+        viewTip.textContent = TIP_PLAN;
+        return;
+      }
+      const selected = sceneElements.get(state.selectedId);
+      const html = hoverTipHtml(
+        selected ? hoverInfo({ object: selected.object }) : state.hovered,
+      );
+      if (html === null) viewTip.textContent = TIP_3D;
+      else viewTip.innerHTML = html;
+    }
+
+    function renderPlayer(state) {
+      const playing = state.playStatus === "playing";
+      player.hidden = sceneElements.size === 0;
+      [playButton, restartButton].forEach((control) => {
+        control.disabled = state.playCount === 0;
+      });
+      playerPosition.disabled = state.playCount < 2;
+      stopButton.disabled = state.playStatus === "stopped";
+      slowerButton.disabled = state.playSpeed === PLAY_SPEEDS[0];
+      fasterButton.disabled =
+        state.playSpeed === PLAY_SPEEDS[PLAY_SPEEDS.length - 1];
+      playButton.textContent = playing ? "Pause" : "Play";
+      playerSpeed.textContent = `${state.playSpeed}x`;
+      playerStatus.textContent = playbackStatusText(state);
+      playerStatus.title = playerStatus.textContent;
+      playerPosition.max = String(Math.max(state.playCount, 1));
+      playerPosition.value = String(state.playStep);
+      playerPosition.setAttribute("aria-valuetext", playerStatus.textContent);
+    }
 
     const takeoffs2D = Array.isArray(sceneData.takeoffs_2d)
       ? sceneData.takeoffs_2d
@@ -1984,8 +2473,12 @@
       planModeButton.setAttribute("aria-pressed", String(usePlan));
       threeModeButton.setAttribute("aria-pressed", String(!usePlan));
       viewResetButton.textContent = usePlan ? "Fit Page" : "Reset View";
-      viewTip.textContent = usePlan ? TIP_PLAN : TIP_3D;
-      if (usePlan) fitPlanToViewport(false);
+      viewerStore.set({ hovered: null });
+      renderTip(viewerStore.get());
+      if (usePlan) {
+        playback.pause();
+        fitPlanToViewport(false);
+      }
     }
 
     if (!hasPlanData) planModeButton.disabled = true;
@@ -2152,10 +2645,12 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
       }
     });
 
-    // Layers: 0 = opaque meshes and the page plane, 1 = transparent meshes, 2 = edge lines.
+    // Layers: 0 = opaque meshes and the page plane, 1 = transparent meshes, 2 = edge lines,
+    // 3 = the outline of the selected element (drawn with Edges off too).
     const OPAQUE_LAYER = 0;
     const TRANSPARENT_LAYER = 1;
     const EDGE_LAYER = 2;
+    const SELECTION_LAYER = 3;
     const transparentMeshes = [];
     const edgesRoot = new THREE.Group();
     edgesRoot.visible = edgesEnabled;
@@ -2487,8 +2982,10 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         conditionUid: geomData.condition_uid,
         conditionName: geomData.name,
         areaUid: geomData.area_uid,
+        elementId: `mesh-${sceneElements.size}`,
       };
       registerVisibilityObject(keys, mesh, geomData.visible !== false);
+      registerSceneElement(keys, mesh);
       createEdgeLines(geometry, color, keys, geomData.visible !== false);
       mesh.userData.hoverName = String(geomData.hover || geomData.name || "");
       mesh.userData.hoverBottom = String(geomData.hover_bottom || "");
@@ -2509,6 +3006,98 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         baseVisible: geomData.visible !== false,
       });
     });
+
+    // Highlight: the selected element's meshes get their own tinted materials (cranes
+    // share theirs) and its edge lines are drawn again in the highlight color.
+    const selectionHighlight = { meshes: [], outlines: [] };
+    const MATERIAL_SLOTS = ["accum", "revealage", "fallback"];
+
+    function readThemeColor(name) {
+      const value = getComputedStyle(document.documentElement)
+        .getPropertyValue(name)
+        .trim();
+      return new THREE.Color(value).toArray();
+    }
+
+    function highlightMesh(mesh, color) {
+      const tint = (kind, material) => {
+        const own = material.uniforms.uColor.value.toArray();
+        const alpha = material.uniforms.uAlpha.value;
+        return createNativeMaterial(
+          kind,
+          own.map((v, i) => v + (color[i] - v) * HIGHLIGHT_BLEND),
+          Math.max(alpha, HIGHLIGHT_MIN_ALPHA),
+        );
+      };
+      const data = mesh.userData;
+      const original = { mesh: mesh, material: mesh.material, slots: {} };
+      if (data.accumMaterial) {
+        MATERIAL_SLOTS.forEach((kind) => {
+          const slot = `${kind}Material`;
+          original.slots[slot] = data[slot];
+          data[slot] = tint(kind, data[slot]);
+        });
+        mesh.material = data.accumMaterial;
+      } else {
+        mesh.material = tint("opaque", mesh.material);
+      }
+      selectionHighlight.meshes.push(original);
+    }
+
+    function highlightEdges(edges, color) {
+      const outline = new THREE.LineSegments(
+        edges.geometry,
+        withEdgeDepthPull(new THREE.LineBasicMaterial({
+          color: new THREE.Color(...color),
+          depthWrite: false,
+          toneMapped: false,
+          clippingPlanes: sectionPlanes,
+        })),
+      );
+      edges.updateWorldMatrix(true, false);
+      outline.matrixAutoUpdate = false;
+      outline.matrix.copy(edges.matrixWorld);
+      outline.layers.set(SELECTION_LAYER);
+      scene.add(outline);
+      selectionHighlight.outlines.push(outline);
+    }
+
+    function clearSelectionHighlight() {
+      selectionHighlight.meshes.forEach(({ mesh, material, slots }) => {
+        new Set([
+          mesh.material,
+          ...Object.keys(slots).map((slot) => mesh.userData[slot]),
+        ]).forEach((tinted) => tinted.dispose());
+        Object.assign(mesh.userData, slots);
+        mesh.material = material;
+      });
+      selectionHighlight.outlines.forEach((outline) => {
+        scene.remove(outline);
+        outline.material.dispose();
+      });
+      selectionHighlight.meshes.length = 0;
+      selectionHighlight.outlines.length = 0;
+    }
+
+    function applySelectionHighlight() {
+      const selected = sceneElements.get(viewerStore.get().selectedId);
+      if (!selected) return;
+      const color = pickHighlightColor(
+        selected.object.material.uniforms.uColor.value.toArray(),
+        [readThemeColor("--accent"), readThemeColor("--focus")],
+      );
+      visibilityObjects
+        .filter((object) => object.userData.elementId === selected.id)
+        .forEach((object) => {
+          if (object.isMesh) highlightMesh(object, color);
+          else if (object.isLineSegments) highlightEdges(object, color);
+        });
+    }
+
+    function refreshSelectionHighlight() {
+      clearSelectionHighlight();
+      applySelectionHighlight();
+    }
 
     function setEdgesEnabled(enabled) {
       edgesEnabled = Boolean(enabled);
@@ -2825,12 +3414,14 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
         layerUid: normalizeLayerUid(placement.layer_uid),
         conditionUid: placement.condition_uid,
         areaUid: placement.area_uid,
+        elementId: `crane-${placement.takeoff_uid}`,
       };
     }
 
     function addTowerCraneObject(object, keys) {
       object.userData.towerCrane = true;
       registerVisibilityObject(keys, object, true);
+      if (object.isMesh) registerSceneElement(keys, object);
     }
 
     function placeTowerCranes(layouts, placements) {
@@ -3003,6 +3594,7 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
           });
           // The toggle and credit appear only once a crane is on screen.
           showTowerCraneControls(placeTowerCranes(layouts, placements) > 0);
+          applyObjectVisibility();
         })
         .catch((error) => {
           console.warn("Tower crane model could not be loaded", error);
@@ -3420,6 +4012,7 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
     function renderOpaqueLayers(target) {
       camera.layers.set(OPAQUE_LAYER);
       if (edgesEnabled) camera.layers.enable(EDGE_LAYER);
+      camera.layers.enable(SELECTION_LAYER);
       renderer.setRenderTarget(target);
       renderer.clear(true, true, true);
       renderer.render(scene, camera);
@@ -4299,10 +4892,12 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
     // pointer move only stores its position; animate() picks at most once per
     // frame, and nothing runs while the pointer is still. Picking follows the
     // native rules: hidden objects and the cut-away side are skipped, caps and
-    // cranes can be named.
+    // cranes can be named. While an element is selected its info stays in the tip
+    // and the pointer is not picked.
     const hoverRaycaster = new THREE.Raycaster();
     hoverRaycaster.layers.enableAll();
-    const hoverState = { pending: null, tap: null };
+    const hoverState = { pending: null, pointer: null };
+    const canvasPress = createPressTracker();
 
     function isShownInScene(object) {
       for (let node = object; node; node = node.parent) {
@@ -4427,16 +5022,9 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
       );
     }
 
-    function showHoverTip(hit) {
-      const html = hoverTipHtml(hoverInfo(hit));
-      if (html === null) viewTip.textContent = TIP_3D;
-      else viewTip.innerHTML = html;
-    }
-
-    function updateHoverTip(pointer) {
-      if (document.body.classList.contains("plan-mode")) return;
+    function pickElement(pointer) {
       const rect = canvas.getBoundingClientRect();
-      if (!(rect.width > 0) || !(rect.height > 0)) return;
+      if (!(rect.width > 0) || !(rect.height > 0)) return null;
       const ndc = new THREE.Vector2(
         ((pointer.x - rect.left) / rect.width) * 2 - 1,
         -((pointer.y - rect.top) / rect.height) * 2 + 1,
@@ -4445,47 +5033,102 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
       const targets = hoverMeshes.concat(
         sectionCapObjects.filter((object) => object.isMesh),
       );
-      showHoverTip(
-        firstHoverHit(hoverRaycaster.intersectObjects(targets, false)),
-      );
+      return firstHoverHit(hoverRaycaster.intersectObjects(targets, false));
+    }
+
+    function updateHoverTip(pointer) {
+      if (document.body.classList.contains("plan-mode")) return;
+      if (viewerStore.get().selectedId) return;
+      selection.hover(hoverInfo(pickElement(pointer)));
+    }
+
+    // A click or tap selects the element under it; the same element again, or
+    // empty space, clears the selection.
+    function handleViewerClick(point) {
+      const hit = pickElement(point);
+      selection.click(hit ? hit.object.userData.elementId : "");
     }
 
     canvas.addEventListener("pointermove", (event) => {
+      canvasPress.move(event);
       if (event.pointerType === "touch" || event.buttons) return;
       hoverState.pending = { x: event.clientX, y: event.clientY };
+      hoverState.pointer = hoverState.pending;
     });
     canvas.addEventListener("pointerleave", (event) => {
       if (event.pointerType === "touch") return;
       hoverState.pending = null;
-      if (!document.body.classList.contains("plan-mode")) {
-        viewTip.textContent = TIP_3D;
-      }
+      hoverState.pointer = null;
+      selection.hover(null);
     });
-    // Touch: a tap names the element under it; a tap on empty space shows the
-    // hint again. Drags and pinches are not taps.
-    canvas.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch") return;
-      hoverState.tap = event.isPrimary
-        ? { x: event.clientX, y: event.clientY, time: performance.now() }
-        : null;
-    });
+    canvas.addEventListener("pointerdown", (event) => canvasPress.down(event));
+    canvas.addEventListener("pointercancel", () => canvasPress.cancel());
     canvas.addEventListener("pointerup", (event) => {
-      const tap = hoverState.tap;
-      if (event.pointerType !== "touch" || !tap || !event.isPrimary) return;
-      hoverState.tap = null;
-      const moved = Math.hypot(event.clientX - tap.x, event.clientY - tap.y);
-      if (moved <= 8 && performance.now() - tap.time < 500) {
-        hoverState.pending = { x: event.clientX, y: event.clientY };
+      const point = canvasPress.up(event);
+      if (point) handleViewerClick(point);
+    });
+
+    playButton.addEventListener("click", () => playback.toggle());
+    restartButton.addEventListener("click", () => playback.restart());
+    stopButton.addEventListener("click", () => playback.stop());
+    slowerButton.addEventListener("click", () => playback.changeSpeed(-1));
+    fasterButton.addEventListener("click", () => playback.changeSpeed(1));
+    playerPosition.addEventListener("input", () =>
+      playback.seek(Number(playerPosition.value)),
+    );
+    playerPosition.addEventListener("pointerdown", () =>
+      playback.setScrubbing(true),
+    );
+    ["pointerup", "pointercancel", "blur"].forEach((type) =>
+      window.addEventListener(type, () => playback.setScrubbing(false)),
+    );
+    document.addEventListener("keydown", (event) => {
+      if (document.body.classList.contains("plan-mode")) return;
+      const action = viewerKeyAction(event);
+      if (action === "clear") selection.clear();
+      if (action === "play") {
+        event.preventDefault();
+        playback.toggle();
       }
     });
 
-    function animate() {
+    function renderViewerState(state, before) {
+      const changed = (...keys) => keys.some((key) => state[key] !== before[key]);
+      if (changed("playStatus", "playFirst", "playStep", "playGroupUid")) {
+        renderObjectVisibility();
+      }
+      if (changed("playGroupUid")) renderGroupSelection(state);
+      if (
+        changed(
+          "playStatus",
+          "playStep",
+          "playCount",
+          "playSpeed",
+          "playGroupName",
+        )
+      ) {
+        renderPlayer(state);
+      }
+      if (changed("selectedId")) {
+        refreshSelectionHighlight();
+        if (!state.selectedId) hoverState.pending = hoverState.pointer;
+      }
+      if (changed("selectedId", "hovered")) renderTip(state);
+    }
+
+    viewerStore.subscribe(renderViewerState);
+    renderPlayer(viewerStore.get());
+
+    function animate(now) {
       requestAnimationFrame(animate);
+      playback.advance(now);
       controls.update();
       updateCameraClipping();
       if (sectionCapsDirty) {
         sectionCapsDirty = false;
+        clearSelectionHighlight();
         rebuildSectionCaps();
+        applySelectionHighlight();
       }
       if (hoverState.pending) {
         const pointer = hoverState.pending;
@@ -4510,7 +5153,7 @@ float edgeDepthPullScale(float eyeDepth, float pixelSpan) {
     }
     window.addEventListener("resize", resizeViewport);
 
-    animate();
+    animate(performance.now());
   </script>
 </body>
 

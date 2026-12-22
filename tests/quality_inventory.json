@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
-  "module_count": 744,
-  "method_count": 21901,
+  "module_count": 745,
+  "method_count": 21947,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -230741,7 +230741,7 @@
       "duplicate_method_names": []
     },
     "tests/integration/rendering/test_export_plan_tiles.py": {
-      "sha256": "fa6e7064bedc2f2ebb9050df724e3ca690f20209d59d75baf824cb0b1434b484",
+      "sha256": "3a0adafae389adbb313785510ac1741cd777416cd828a2a783f346d16b582e8f",
       "methods": [
         {
           "name": "PlanTileMathReferenceTests.test_the_viewer_selection_and_geometry_match_the_python_reference",
@@ -231134,6 +231134,769 @@
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
           "review_note": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the export embeds the pdf once and bakes no tiles. Errored first on the template without the functions (11 of 12; the size check passed on HEAD as intended); 21 template mutants killed in memory.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        }
+      ],
+      "duplicate_method_names": []
+    },
+    "tests/integration/rendering/test_export_viewer_controls.py": {
+      "sha256": "efe884d756bd45b090567b3b92d8218fcfcfb9c295d0ebe9db9c52113aa6f0b7",
+      "methods": [
+        {
+          "name": "ViewerStoreTests.test_subscribers_hear_real_changes_once_with_both_states",
+          "line": 110,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: subscribers hear real changes once with both states. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerStoreTests.test_the_initial_state_is_not_shared_between_stores",
+          "line": 122,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the initial state is not shared between stores. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SelectionTests.test_a_click_selects_switches_and_clears",
+          "line": 148,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a click selects switches and clears. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SelectionTests.test_selecting_or_clearing_drops_the_hover_info",
+          "line": 164,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: selecting or clearing drops the hover info. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SelectionTests.test_hover_info_is_ignored_while_something_is_selected",
+          "line": 176,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: hover info is ignored while something is selected. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SelectionTests.test_a_selection_that_is_no_longer_shown_is_cleared",
+          "line": 195,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a selection that is no longer shown is cleared. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "SelectionTests.test_the_highlight_is_the_theme_color_that_differs_most",
+          "line": 212,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the highlight is the theme color that differs most. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTrackerTests.test_a_still_click_gives_its_position",
+          "line": 237,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a still click gives its position. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTrackerTests.test_a_drag_is_not_a_click_even_when_it_returns",
+          "line": 245,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a drag is not a click even when it returns. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTrackerTests.test_other_buttons_a_second_finger_and_a_cancel_are_not_clicks",
+          "line": 260,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: other buttons a second finger and a cancel are not clicks. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTrackerTests.test_one_press_is_one_click",
+          "line": 288,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: one press is one click. Failed first on the template without the feature, except test_one_press_is_one_click, added for a surviving mutant.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PressTrackerTests.test_a_tap_allows_more_movement_but_a_long_press_is_not_a_tap",
+          "line": 294,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._press",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a tap allows more movement but a long press is not a tap. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerKeyTests.test_escape_clears_and_space_plays_unless_a_control_uses_the_key",
+          "line": 314,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: escape clears and space plays unless a control uses the key. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerKeyTests.test_only_controls_with_their_own_space_key_keep_it",
+          "line": 331,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: only controls with their own space key keep it. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackGroupTests.test_groups_follow_the_list_without_empty_ones_and_unassigned_is_last",
+          "line": 354,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: groups follow the list without empty ones and unassigned is last. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackGroupTests.test_there_is_no_unassigned_group_when_every_item_has_one",
+          "line": 365,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: there is no unassigned group when every item has one. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackGroupTests.test_a_selected_group_plays_alone",
+          "line": 372,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a selected group plays alone. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackGroupTests.test_the_timeline_has_one_step_per_group",
+          "line": 376,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the timeline has one step per group. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_each_step_adds_a_whole_group_and_the_end_pauses",
+          "line": 395,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: each step adds a whole group and the end pauses. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_one_group_at_a_time_hides_the_previous_group_until_the_end",
+          "line": 424,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: one group at a time hides the previous group until the end. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_time_counts_not_frames",
+          "line": 450,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: time counts not frames. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_a_long_gap_between_frames_moves_a_quarter_second_at_most",
+          "line": 461,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a long gap between frames moves a quarter second at most. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_pause_keeps_the_place_and_the_paused_time_does_not_count",
+          "line": 471,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: pause keeps the place and the paused time does not count. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_pause_does_nothing_unless_playing",
+          "line": 493,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: pause does nothing unless playing. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_stop_shows_the_whole_model_and_nothing_runs_afterwards",
+          "line": 497,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: stop shows the whole model and nothing runs afterwards. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_restart_plays_from_the_first_group_in_every_state",
+          "line": 517,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: restart plays from the first group in every state. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_play_starts_over_once_everything_is_shown",
+          "line": 528,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: play starts over once everything is shown. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_toggle_plays_and_pauses",
+          "line": 551,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: toggle plays and pauses. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_scrubbing_forward_adds_groups_and_back_removes_them",
+          "line": 559,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: scrubbing forward adds groups and back removes them. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_the_clock_waits_while_the_slider_is_held",
+          "line": 582,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the clock waits while the slider is held. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_speed_steps_between_a_quarter_and_four_times",
+          "line": 601,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: speed steps between a quarter and four times. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_a_chosen_group_is_one_step_that_ends_paused",
+          "line": 614,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a chosen group is one step that ends paused. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_choosing_a_group_starts_from_the_beginning_in_the_same_state",
+          "line": 632,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: choosing a group starts from the beginning in the same state. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_a_filter_change_keeps_the_place_in_the_current_group",
+          "line": 654,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a filter change keeps the place in the current group. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_a_filter_change_inside_a_group_and_after_the_end_moves_nothing",
+          "line": 677,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a filter change inside a group and after the end moves nothing. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_nothing_to_play_stops_and_refuses_every_command",
+          "line": 700,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: nothing to play stops and refuses every command. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_objects_that_are_no_element_stay_during_playback",
+          "line": 710,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.play_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: objects that are no element stay during playback. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "PlaybackControllerTests.test_the_status_text_names_the_group_and_its_step",
+          "line": 719,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.run_js"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the status text names the group and its step. Its class failed first on the template with per-element playback.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_the_drawing_loop_is_the_only_clock",
+          "line": 742,
+          "assertions": [
+            "self.assertInFunction",
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assertInFunction",
+            "self.assertNotIn",
+            "self.html.count"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the drawing loop is the only clock. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_filters_playback_and_selection_share_one_visibility_path",
+          "line": 749,
+          "assertions": [
+            "self.assertInFunction",
+            "self.assertInFunction",
+            "self.assertInFunction"
+          ],
+          "calls": [
+            "self.assertInFunction"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: filters playback and selection share one visibility path. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_every_change_of_the_shown_groups_is_drawn",
+          "line": 761,
+          "assertions": [
+            "self.assertInFunction"
+          ],
+          "calls": [
+            "self.assertInFunction"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: every change of the shown groups is drawn. Added for a surviving mutant.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_the_slider_moves_only_between_two_or_more_groups",
+          "line": 768,
+          "assertions": [
+            "self.assertInFunction"
+          ],
+          "calls": [
+            "self.assertInFunction"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the slider moves only between two or more groups. Added for a surviving mutant.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_selection_and_hover_share_picking_and_the_quantities_text",
+          "line": 776,
+          "assertions": [
+            "self.assertInFunction",
+            "self.assertInFunction",
+            "self.assertInFunction",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assertInFunction",
+            "self.html.count"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: selection and hover share picking and the quantities text. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ViewerWiringTests.test_the_player_is_a_labelled_group_of_native_controls",
+          "line": 786,
+          "assertions": [
+            "self.assertRegex",
+            "self.assertIn"
+          ],
+          "calls": [
+            "self.assertIn",
+            "self.assertRegex",
+            "self.html.split",
+            "self.html.split('id=\"player\"', 1)[1].split"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the player is a labelled group of native controls. Failed first on the template without the feature.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExportedFileTests.test_the_same_model_gives_the_same_file",
+          "line": 811,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "_embedded_scene",
+            "first.decode",
+            "self._export",
+            "self.assertEqual",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the same model gives the same file. Guard on the generated file; it holds on HEAD too.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ExportedFileTests.test_the_file_names_no_address_beyond_the_libraries_it_already_loads",
+          "line": 822,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "re.findall",
+            "self._export",
+            "self._export(folder, 'export.html').decode",
+            "self.assertEqual",
+            "self.assertNotIn",
+            "set",
+            "tempfile.TemporaryDirectory"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the file names no address beyond the libraries it already loads. Guard on the generated file; it holds on HEAD too.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         }
@@ -513294,7 +514057,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/visualization/renderers/threejs/test_threejs_renderer.py": {
-      "sha256": "5d1e661cd1e840d23dbc357078e8b13c91d8acb0577b51083d010678363059b2",
+      "sha256": "ca3f0369412152711d01ff5c9662f15a008df747f5cd991df548d49c8f009d60",
       "methods": [
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_offers_section_cut_sliders_next_to_edges",
@@ -513337,7 +514100,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_html_generation_escapes_title_and_script_terminators",
-          "line": 129,
+          "line": 130,
           "assertions": [
             "self.assertIn",
             "self.assertNotIn",
@@ -513361,7 +514124,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_html_generation_does_not_expand_template_placeholders_in_user_text",
-          "line": 156,
+          "line": 157,
           "assertions": [
             "self.assertIn",
             "self.assertEqual",
@@ -513385,7 +514148,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_renders_elevation_callouts_in_plan_svg_only",
-          "line": 177,
+          "line": 178,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -513436,7 +514199,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_uses_bounds_aware_dynamic_camera_clipping",
-          "line": 256,
+          "line": 257,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -513472,7 +514235,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_uses_layer_panel_visibility_wiring",
-          "line": 507,
+          "line": 508,
           "assertions": [],
           "calls": [
             "_generate_html",
@@ -513489,7 +514252,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_combines_layer_condition_and_area_visibility",
-          "line": 514,
+          "line": 515,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -513511,7 +514274,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_transparent_mesh_render_respects_visibility_filters",
-          "line": 541,
+          "line": 542,
           "assertions": [
             "self.assertCodeNotIn",
             "self.assertCodeIn",
@@ -513536,7 +514299,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_scene_json_includes_split_display_modes",
-          "line": 587,
+          "line": 588,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
@@ -513557,7 +514320,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_transparency_split_uses_3d_geometry_opacity_only",
-          "line": 620,
+          "line": 621,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -513579,7 +514342,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_shading_matches_the_native_renderer",
-          "line": 682,
+          "line": 683,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -513612,7 +514375,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_header_shows_escaped_title_and_subtitle",
-          "line": 717,
+          "line": 718,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
@@ -513632,7 +514395,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_viewer_offers_edges_toggle_initialized_from_view_options",
-          "line": 737,
+          "line": 738,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -513653,7 +514416,7 @@
         },
         {
           "name": "ThreejsHtmlViewerTests.test_visibility_panel_shows_one_group_chosen_by_show_by",
-          "line": 748,
+          "line": 749,
           "assertions": [
             "self.assertCodeIn",
             "self.assertCodeIn",
@@ -513677,7 +514440,7 @@
         },
         {
           "name": "ThreejsExportLayerTests.test_html_scene_adds_callouts_without_changing_3d_geometry_data",
-          "line": 775,
+          "line": 776,
           "assertions": [
             "self.assertEqual",
             "browser_open.assert_called_once_with",
@@ -513729,7 +514492,7 @@
         },
         {
           "name": "ThreejsExportLayerTests.test_html_scene_omits_callout_data_and_resolution_when_disabled",
-          "line": 908,
+          "line": 909,
           "assertions": [
             "self.assertFalse",
             "self.assertEqual",
@@ -513766,7 +514529,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_nothing_to_visualize_returns_none_without_running_any_stage",
-          "line": 1124,
+          "line": 1125,
           "assertions": [
             "self.assertIsNone",
             "run.process_meshes.assert_not_called",
@@ -513788,7 +514551,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_empty_mesh_result_returns_none_without_writing_html",
-          "line": 1136,
+          "line": 1137,
           "assertions": [
             "self.assertIsNone",
             "run.process_meshes.assert_called_once",
@@ -513814,7 +514577,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_display_modes_flags_and_mesh_options_are_forwarded",
-          "line": 1144,
+          "line": 1145,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -513838,7 +514601,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_page_floor_elevations_are_the_lowest_mesh_vertex_of_each_page",
-          "line": 1171,
+          "line": 1172,
           "assertions": [
             "self.assertEqual"
           ],
@@ -513855,7 +514618,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_exported_pages_set_selection_and_resolve_the_active_page",
-          "line": 1191,
+          "line": 1192,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -513880,7 +514643,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_scene_without_exported_pages_has_no_page_keys",
-          "line": 1211,
+          "line": 1212,
           "assertions": [
             "self.assertNotIn"
           ],
@@ -513896,7 +514659,7 @@
         },
         {
           "name": "VisualizeWithThreejsPipelineTests.test_html_is_written_to_a_temp_file_and_opened_only_when_requested",
-          "line": 1223,
+          "line": 1224,
           "assertions": [
             "self.assertTrue",
             "self.assertEqual",
@@ -513922,7 +514685,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_every_inline_script_parses",
-          "line": 1273,
+          "line": 1274,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -513954,7 +514717,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_object_visibility_combines_base_page_layer_condition_and_area",
-          "line": 1306,
+          "line": 1307,
           "assertions": [
             "self.assertEqual"
           ],
@@ -513978,7 +514741,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_only_visible_transparent_meshes_enter_the_weighted_pass",
-          "line": 1365,
+          "line": 1366,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -513999,7 +514762,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_transparency_weight_uses_native_clip_planes",
-          "line": 1382,
+          "line": 1383,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514021,7 +514784,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_camera_near_plane_follows_the_nearest_drawn_object",
-          "line": 1402,
+          "line": 1403,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514056,7 +514819,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_edge_lines_move_toward_the_eye_by_at_most_half_an_inch",
-          "line": 1468,
+          "line": 1469,
           "assertions": [
             "self.assertAlmostEqual",
             "self.assertTrue",
@@ -514091,7 +514854,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_show_all_and_hide_all_change_only_the_shown_group",
-          "line": 1534,
+          "line": 1535,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514113,7 +514876,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_section_slice_of_a_closed_box_is_one_filled_loop",
-          "line": 1641,
+          "line": 1642,
           "assertions": [
             "self.assertEqual",
             "self.assertAlmostEqual",
@@ -514141,7 +514904,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_section_loops_inside_others_become_holes_and_open_meshes_are_skipped",
-          "line": 1668,
+          "line": 1669,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514167,7 +514930,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_section_cut_positions_use_native_axes_and_feet",
-          "line": 1693,
+          "line": 1694,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -514195,7 +514958,7 @@
         },
         {
           "name": "ThreejsViewerScriptTests.test_clearing_caps_disposes_every_material_once_even_after_fallback_rendering",
-          "line": 1731,
+          "line": 1732,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -514215,7 +514978,7 @@
         },
         {
           "name": "EdgeDepthRuleTests.test_edge_depth_pull_glsl_matches_the_native_renderer",
-          "line": 1776,
+          "line": 1777,
           "assertions": [
             "self.assertEqual"
           ],
@@ -514236,7 +514999,7 @@
         },
         {
           "name": "EdgeDepthRuleTests.test_fills_carry_no_depth_offset_and_every_edge_line_is_pulled",
-          "line": 1784,
+          "line": 1785,
           "assertions": [
             "self.assertNotIn",
             "self.assertNotIn",
@@ -514259,7 +515022,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_negative_of_another_condition_type_does_not_cut_the_positive",
-          "line": 1798,
+          "line": 1799,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -514281,7 +515044,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_negative_cuts_the_positive_of_the_same_condition_type",
-          "line": 1806,
+          "line": 1807,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -514303,7 +515066,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_fully_consumed_positive_is_dropped",
-          "line": 1814,
+          "line": 1815,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -514325,7 +515088,7 @@
         },
         {
           "name": "HtmlExportBooleanRuleTests.test_negative_only_export_fails_without_writing",
-          "line": 1820,
+          "line": 1821,
           "assertions": [
             "self.assertIsNone",
             "self.assertEqual"
@@ -514350,7 +515113,7 @@
       "duplicate_method_names": []
     },
     "tests/presentation/visualization/renderers/threejs/test_tower_crane_scene.py": {
-      "sha256": "01850c10479da140e857e5eac05e973d44cb6d26f22eff4a8e1ab4d32ea73e65",
+      "sha256": "7e82de4890f0eef13e64bce0c4c31bb87613175b7f68d4462fb046af7b2b357b",
       "methods": [
         {
           "name": "TowerCraneSceneDataTests.test_bids_without_crane_footings_get_no_crane_data",
@@ -514842,8 +515605,9 @@
         },
         {
           "name": "TowerCraneScriptTests.test_a_kit_that_fails_to_load_drops_only_its_own_cranes",
-          "line": 835,
+          "line": 836,
           "assertions": [
+            "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual",
             "self.assertEqual",
@@ -514864,7 +515628,7 @@
         },
         {
           "name": "TowerCraneScriptTests.test_crane_controls_show_only_when_a_crane_was_placed",
-          "line": 859,
+          "line": 862,
           "assertions": [
             "self.assertNotIn",
             "self.assertIn"
@@ -514883,7 +515647,7 @@
         },
         {
           "name": "TowerCraneScriptTests.test_clip_bounds_union_ignores_missing_or_bad_crane_bounds",
-          "line": 869,
+          "line": 872,
           "assertions": [
             "self.assertEqual"
           ],
@@ -551875,7 +552639,7 @@
     }
   },
   "discovery": {
-    "count": 21942,
+    "count": 21988,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

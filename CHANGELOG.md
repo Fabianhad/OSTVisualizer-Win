@@ -26,6 +26,15 @@
   longer shimmers. Options has a new 3D plan quality setting (Low, Balanced or
   High) for the memory the 3D view may use for it. The export embeds no extra
   images; the browser renders the detail from the plan it already carries.
+- **Select an element in the 3D HTML export.** Click or tap an element to
+  highlight it and keep its quantities on screen while the mouse moves over
+  other elements. Click it again, click empty space or press Escape to clear it.
+- **Play the 3D HTML export as an animation.** A player under the 3D view shows
+  the model build up group by group, in the order of the Visibility list: all
+  the elements of the first layer, condition or area appear together, then those
+  of the next one join them. Press Select next to a group to play only that one.
+  It has Play, Pause, Restart, Stop, a slider and speeds from 0.25x to 4x, and
+  Space plays and pauses.
 - **Align an overlay by picking points.** Align Overlay Image, next to
   Move Overlay Image, lines the overlay up with the drawing: click a point on the
   overlay, then the same point on the drawing, up to three times. Numbered

@@ -117,8 +117,9 @@ class ThreejsHtmlViewerTests(unittest.TestCase):
         self.assertCodeIn(
             "new THREE.Plane(new THREE.Vector3(-1, 0, 0), SECTION_PLANE_OFF),", html
         )
-        # Takeoff edges, cap outlines, depth pre-pass and tower crane edges.
-        self.assertEqual(_compact_code(html).count("clippingPlanes:sectionPlanes"), 4)
+        # Takeoff edges, cap outlines, depth pre-pass, tower crane edges and the
+        # outline of the selected element.
+        self.assertEqual(_compact_code(html).count("clippingPlanes:sectionPlanes"), 5)
         self.assertCodeIn("const SECTION_CAP_SHADE = 0.86;", html)
         self.assertCodeIn("const MODEL_UNITS_PER_FOOT = 12.0;", html)
         self.assertCodeIn("plane: -northSouth + SECTION_CAP_INSET,", html)

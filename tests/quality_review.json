@@ -40897,6 +40897,9 @@
       "changes_2026-12-17": [
         "2026-12-17 hidden edges and faces through slabs when zoomed out: imports math and tests.paths.REPO_ROOT for the renderer.cpp text check; no existing test changed.",
         "2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): no test changed; test_every_inline_script_parses failed on HEAD a2c32217 because {{APP_THEME}} was split by a formatter in the committed template, and passes after the placeholder fix."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 HTML export selection and animation player: the section-cut test expects a fifth clipped material, the outline of the selected element."
       ]
     },
     "tests/presentation/visualization/renderers/threejs/test_two_d_takeoff_processor.py": {
@@ -50292,6 +50295,9 @@
       ],
       "changes_2026-12-17": [
         "2026-12-17 hidden edges and faces through slabs when zoomed out: test_placing_reports_the_count_and_shares_edge_materials now loads the viewer's withEdgeDepthPull next to placeTowerCranes (placing failed with a ReferenceError otherwise) and asserts both shared crane edge materials are pulled."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 HTML export selection and animation player: _load_with has a stand-in applyObjectVisibility and the kit-failure test asserts one refresh after the cranes are placed."
       ]
     },
     "tests/tools/test_check_stray_folders.py": {
@@ -51095,7 +51101,10 @@
         "PlanTileLoaderScriptTests.test_the_memory_budget_holds_on_a_random_camera_path": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the memory budget holds on a random camera path. Errored first on the template without the functions (11 of 12; the size check passed on HEAD as intended); 21 template mutants killed in memory.",
         "PlanTileLoaderScriptTests.test_tiles_the_base_already_covers_are_never_requested_or_drawn": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): tiles the base already covers are never requested or drawn. Errored first on the template without the functions (11 of 12; the size check passed on HEAD as intended); 21 template mutants killed in memory.",
         "PlanTileMathReferenceTests.test_the_viewer_selection_and_geometry_match_the_python_reference": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 plan tile pyramid (3D plan detail in the native view and the export): the viewer selection and geometry match the python reference. Errored first on the template without the functions (11 of 12; the size check passed on HEAD as intended); 21 template mutants killed in memory."
-      }
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 HTML export selection and animation player: TEMPLATE_BYTES_BUDGET raised from 155,000 to 175,000: the player and selection added about 24 KB of template text; the test still refuses images and a second PDF."
+      ]
     },
     "tests/presentation/visualization/native_plan_tiles_support.py": {
       "status": "added 2026-12-17 (2026-12-17 plan tile pyramid (3D plan detail in the native view and the export)); helper module, no tests",
@@ -51902,6 +51911,61 @@
         "TextConstantNameTests.test_a_name_that_does_not_match_its_text_is_reported": "ADDED 2026-12-22 (author note; not independently reviewed): One wrong name per rule: stale word, dropped negation, untrue ending, cut word, word order, counter, no word of the text, foreign owner, no kind, case, length.",
         "TextConstantNameTests.test_a_matching_name_is_accepted": "ADDED 2026-12-22 (author note; not independently reviewed): Names that follow the rule, including a number that is in the text and the older OWNER_WORDS_KIND shape."
       }
+    },
+    "tests/integration/rendering/test_export_viewer_controls.py": {
+      "status": "added 2026-12-22 (2026-12-22 HTML export selection and animation player); author notes, not independently reviewed",
+      "fixture_review": "Node runs the viewer's own store, selection, press, key, order, timeline and playback functions, extracted from the generated page; no DOM or WebGL. Wiring is pinned on the source text. ExportedFileTests runs the real mesh pipeline on generated boxes.",
+      "reviewed_tests": {
+        "ViewerStoreTests.test_subscribers_hear_real_changes_once_with_both_states": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: subscribers hear real changes once with both states. Failed first on the template without the feature.",
+        "ViewerStoreTests.test_the_initial_state_is_not_shared_between_stores": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the initial state is not shared between stores. Failed first on the template without the feature.",
+        "SelectionTests.test_a_click_selects_switches_and_clears": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a click selects switches and clears. Failed first on the template without the feature.",
+        "SelectionTests.test_selecting_or_clearing_drops_the_hover_info": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: selecting or clearing drops the hover info. Failed first on the template without the feature.",
+        "SelectionTests.test_hover_info_is_ignored_while_something_is_selected": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: hover info is ignored while something is selected. Failed first on the template without the feature.",
+        "SelectionTests.test_a_selection_that_is_no_longer_shown_is_cleared": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a selection that is no longer shown is cleared. Failed first on the template without the feature.",
+        "SelectionTests.test_the_highlight_is_the_theme_color_that_differs_most": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the highlight is the theme color that differs most. Failed first on the template without the feature.",
+        "PressTrackerTests.test_a_still_click_gives_its_position": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a still click gives its position. Failed first on the template without the feature.",
+        "PressTrackerTests.test_a_drag_is_not_a_click_even_when_it_returns": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a drag is not a click even when it returns. Failed first on the template without the feature.",
+        "PressTrackerTests.test_other_buttons_a_second_finger_and_a_cancel_are_not_clicks": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: other buttons a second finger and a cancel are not clicks. Failed first on the template without the feature.",
+        "PressTrackerTests.test_one_press_is_one_click": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: one press is one click. Failed first on the template without the feature, except test_one_press_is_one_click, added for a surviving mutant.",
+        "PressTrackerTests.test_a_tap_allows_more_movement_but_a_long_press_is_not_a_tap": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: a tap allows more movement but a long press is not a tap. Failed first on the template without the feature.",
+        "ViewerKeyTests.test_escape_clears_and_space_plays_unless_a_control_uses_the_key": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: escape clears and space plays unless a control uses the key. Failed first on the template without the feature.",
+        "ViewerKeyTests.test_only_controls_with_their_own_space_key_keep_it": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: only controls with their own space key keep it. Failed first on the template without the feature.",
+        "PlaybackGroupTests.test_groups_follow_the_list_without_empty_ones_and_unassigned_is_last": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: groups follow the list without empty ones and unassigned is last. Its class failed first on the template with per-element playback.",
+        "PlaybackGroupTests.test_there_is_no_unassigned_group_when_every_item_has_one": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: there is no unassigned group when every item has one. Its class failed first on the template with per-element playback.",
+        "PlaybackGroupTests.test_a_selected_group_plays_alone": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a selected group plays alone. Its class failed first on the template with per-element playback.",
+        "PlaybackGroupTests.test_the_timeline_has_one_step_per_group": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the timeline has one step per group. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_each_step_adds_a_whole_group_and_the_end_pauses": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: each step adds a whole group and the end pauses. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_one_group_at_a_time_hides_the_previous_group_until_the_end": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: one group at a time hides the previous group until the end. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_time_counts_not_frames": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: time counts not frames. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_a_long_gap_between_frames_moves_a_quarter_second_at_most": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a long gap between frames moves a quarter second at most. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_pause_keeps_the_place_and_the_paused_time_does_not_count": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: pause keeps the place and the paused time does not count. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_pause_does_nothing_unless_playing": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: pause does nothing unless playing. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_stop_shows_the_whole_model_and_nothing_runs_afterwards": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: stop shows the whole model and nothing runs afterwards. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_restart_plays_from_the_first_group_in_every_state": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: restart plays from the first group in every state. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_play_starts_over_once_everything_is_shown": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: play starts over once everything is shown. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_toggle_plays_and_pauses": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: toggle plays and pauses. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_scrubbing_forward_adds_groups_and_back_removes_them": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: scrubbing forward adds groups and back removes them. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_the_clock_waits_while_the_slider_is_held": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the clock waits while the slider is held. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_speed_steps_between_a_quarter_and_four_times": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: speed steps between a quarter and four times. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_a_chosen_group_is_one_step_that_ends_paused": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a chosen group is one step that ends paused. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_choosing_a_group_starts_from_the_beginning_in_the_same_state": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: choosing a group starts from the beginning in the same state. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_a_filter_change_keeps_the_place_in_the_current_group": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a filter change keeps the place in the current group. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_a_filter_change_inside_a_group_and_after_the_end_moves_nothing": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: a filter change inside a group and after the end moves nothing. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_nothing_to_play_stops_and_refuses_every_command": "REWRITTEN 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: nothing to play stops and refuses every command. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_objects_that_are_no_element_stay_during_playback": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: objects that are no element stay during playback. Its class failed first on the template with per-element playback.",
+        "PlaybackControllerTests.test_the_status_text_names_the_group_and_its_step": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the status text names the group and its step. Its class failed first on the template with per-element playback.",
+        "ViewerWiringTests.test_the_drawing_loop_is_the_only_clock": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the drawing loop is the only clock. Failed first on the template without the feature.",
+        "ViewerWiringTests.test_filters_playback_and_selection_share_one_visibility_path": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: filters playback and selection share one visibility path. Failed first on the template without the feature.",
+        "ViewerWiringTests.test_every_change_of_the_shown_groups_is_drawn": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: every change of the shown groups is drawn. Added for a surviving mutant.",
+        "ViewerWiringTests.test_the_slider_moves_only_between_two_or_more_groups": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export animation plays whole groups: the slider moves only between two or more groups. Added for a surviving mutant.",
+        "ViewerWiringTests.test_selection_and_hover_share_picking_and_the_quantities_text": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: selection and hover share picking and the quantities text. Failed first on the template without the feature.",
+        "ViewerWiringTests.test_the_player_is_a_labelled_group_of_native_controls": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the player is a labelled group of native controls. Failed first on the template without the feature.",
+        "ExportedFileTests.test_the_same_model_gives_the_same_file": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the same model gives the same file. Guard on the generated file; it holds on HEAD too.",
+        "ExportedFileTests.test_the_file_names_no_address_beyond_the_libraries_it_already_loads": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 HTML export selection and animation player: the file names no address beyond the libraries it already loads. Guard on the generated file; it holds on HEAD too."
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 HTML export animation plays whole groups: the per-element timeline tests were replaced; removed: PlaybackOrderTests.test_groups_follow_the_list_and_items_go_from_the_lowest_up, PlaybackOrderTests.test_the_order_does_not_depend_on_the_input_order, PlaybackOrderTests.test_a_selected_group_plays_alone, PlaybackOrderTests.test_a_big_model_plays_within_a_minute_at_normal_speed, PlaybackOrderTests.test_the_group_name_is_that_of_the_last_shown_item, PlaybackControllerTests.test_play_reveals_one_item_at_a_time_through_the_groups, PlaybackControllerTests.test_restart_plays_from_the_beginning_in_every_state, PlaybackControllerTests.test_play_at_the_end_starts_over, PlaybackControllerTests.test_scrubbing_shows_exactly_that_many_items, PlaybackControllerTests.test_choosing_a_group_starts_it_from_the_beginning_in_the_same_state, PlaybackControllerTests.test_a_filter_change_continues_after_the_last_shown_item, PlaybackControllerTests.test_a_filter_change_keeps_a_part_step_and_a_finished_playback, PlaybackControllerTests.test_items_outside_the_played_group_are_hidden_and_plain_objects_stay, PlaybackControllerTests.test_the_status_text_names_the_group_and_the_count."
+      ]
     }
   },
   "subsystems": {
@@ -53638,6 +53702,22 @@
       },
       "real_files": "database and settings hashes unchanged except config.json, changed by the owner at 13:50 during the round",
       "stray_folders": "no stray folders since the snapshot taken at 2026-12-22T08:18:07-05:00"
+    },
+    "round_2026-12-22_export_selection_and_player": {
+      "round": "2026-12-22 HTML export selection and animation player",
+      "base_commit": "aaf2da60",
+      "full_suite": "not run, by rule",
+      "suites": "the five viewer test modules and the other tests of the threejs, exporter and rendering folders; cheap guards",
+      "mutation": "template mutants in memory over the new functions and wiring: 60 tried; 55 killed at first, 5 survived; 2 needed new test cases, 3 were redundant code that was removed; all 56 that still apply are killed",
+      "browser": "headless Edge with generated scenes: selection, hover, touch, keys, slider, scopes, filters, section cut, cranes, plan mode, both themes, narrow windows, 6,000 elements"
+    },
+    "round_2026-12-22_export_group_playback": {
+      "round": "2026-12-22 HTML export animation plays whole groups",
+      "base_commit": "aaf2da60",
+      "full_suite": "not run, by rule",
+      "suites": "the visualization, rendering and theme test folders, tests/architecture and the wording guard test; cheap guards",
+      "mutation": "template mutants in memory over the changed playback logic and its wiring: 49 tried at first, 42 killed, 7 survived; 4 needed new test cases, 3 were redundant code that was removed; the final 47 are all killed",
+      "browser": "headless Edge with generated scenes: build-up, one at a time, scope, slider, keys, filters, pages, plan mode, both themes, narrow window, 6,000 elements"
     }
   },
   "skip_observations": [

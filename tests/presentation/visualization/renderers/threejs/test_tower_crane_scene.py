@@ -813,11 +813,12 @@ class TowerCraneScriptTests(unittest.TestCase):
           }}
         }}
         const towerCraneData = {json.dumps(data)};
-        const log = {{ credits: null, controls: [], placed: null }};
+        const log = {{ credits: null, controls: [], placed: null, refreshed: 0 }};
         const renderTowerCraneCredit = (credits) => {{
           log.credits = credits.map((c) => c.title);
         }};
         const showTowerCraneControls = (visible) => log.controls.push(visible);
+        const applyObjectVisibility = () => {{ log.refreshed += 1; }};
         const towerCraneKitParts = (gltf) => gltf.name;
         const towerCraneLayoutParts = (kit, layout) => [kit + ":" + layout.parts[0]];
         const towerCraneGeometries = (part) => part;
@@ -847,6 +848,8 @@ class TowerCraneScriptTests(unittest.TestCase):
                 log = self._load_with([good, broken], layouts, placements)
                 self.assertEqual(log["placed"], [["good:x"], []])
                 self.assertEqual(log["controls"], [True])
+                # The animation takes in the cranes that were just placed.
+                self.assertEqual(log["refreshed"], 1)
                 # Only the models on screen are credited.
                 self.assertEqual(log["credits"], ["A"])
         # When every kit fails there is nothing to show.
