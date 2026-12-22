@@ -182,6 +182,7 @@ class _FakeConnection:
         self.rollback_error = None
         # One transient cursor failure: the next health probe fails, a later
         # one passes again (the handle is flaky, not dead).
+        # HY000 errors can arrive as plain pyodbc.Error, so the fakes raise that.
         self.fail_cursor_open_once = False
         self.pending_rows = []
         self.fail_next_cursor_close = False
@@ -198,7 +199,7 @@ class _FakeConnection:
         if self.fail_cursor_open_once:
             self.fail_cursor_open_once = False
             msg = "HY000"
-            raise pyodbc.OperationalError(msg, "cursor could not be opened")
+            raise pyodbc.Error(msg, "cursor could not be opened")
         if (
             self.max_active_cursors is not None
             and self.counts.active_cursors >= self.max_active_cursors
@@ -970,7 +971,17 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             pass
         reader = manager._read_conns[os.path.normcase(os.path.abspath("blocked.mdb"))]
         writer = manager._write_conns[os.path.normcase(os.path.abspath("blocked.mdb"))]
+        blocked_at_close = []
+        close_writer = writer.close
+
+        def close():
+            blocked_at_close.append(manager._write_blocked)
+            close_writer()
+
+        writer.close = close
         manager.set_write_blocked(True)
+        # Blocked first, closed second: no new writer can slip in between.
+        self.assertEqual(blocked_at_close, [True])
         self.assertTrue(manager.is_write_blocked())
         self.assertTrue(writer.closed)
         self.assertFalse(reader.closed)
@@ -1005,7 +1016,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             def failing_close(connection=connections[key], close=original_close):
                 if connection.fail_close:
                     msg = "HY000"
-                    raise pyodbc.OperationalError(msg, "close failed")
+                    raise pyodbc.Error(msg, "close failed")
                 close()
 
             connections[key].close = failing_close
@@ -1130,10 +1141,10 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         writer = MdbWriter(conn_manager=manager)
         with writer._connection("rollback-hy000.mdb") as connection:
             first_connection = connection._conn
-        failure = pyodbc.OperationalError("HY000", "rollback refused")
+        failure = pyodbc.Error("HY000", "rollback refused")
         first_connection.rollback_error = failure
         with (
-            self.assertRaises(pyodbc.OperationalError) as raised,
+            self.assertRaises(pyodbc.Error) as raised,
             writer._connection("rollback-hy000.mdb") as connection,
         ):
             connection.cursor().execute("INSERT_PENDING")
@@ -1163,9 +1174,9 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         with writer._connection(path):
             pass
         writer_connection = manager._write_conns[path_key]
-        failure = pyodbc.OperationalError("HY000", "rollback refused")
+        failure = pyodbc.Error("HY000", "rollback refused")
         with (
-            self.assertRaises(pyodbc.OperationalError) as raised,
+            self.assertRaises(pyodbc.Error) as raised,
             manager.connection(path) as connection,
         ):
             self.assertIs(connection._conn, writer_connection)
@@ -1791,7 +1802,7 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
             attempts.append(True)
             if len(attempts) == 1:
                 msg = "HY000"
-                raise pyodbc.OperationalError(msg, "connection close failed")
+                raise pyodbc.Error(msg, "connection close failed")
             original_close()
 
         connection.close = close
@@ -1821,7 +1832,7 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         self._fail_close_once(first_connection, attempts)
         first_connection.fail_cursor_open_once = True
         with (
-            self.assertRaisesRegex(pyodbc.OperationalError, "close failed"),
+            self.assertRaisesRegex(pyodbc.Error, "close failed"),
             manager.connection("flaky.mdb"),
         ):
             self.fail("lease granted on a handle that failed its probe")
@@ -2009,7 +2020,7 @@ class MdbConnectionManagerHandleReplacementTests(unittest.TestCase):
         # A single failure is raised as itself, then the retry succeeds.
         attempts = []
         self._fail_close_once(writers[0], attempts)
-        with self.assertRaisesRegex(pyodbc.OperationalError, "close failed"):
+        with self.assertRaisesRegex(pyodbc.Error, "close failed"):
             manager.close_write_connections()
         self.assertEqual(list(manager._write_conns), [keys[0]])
         manager.close_write_connections()
@@ -2597,7 +2608,7 @@ class MdbConnectionManagerNestedLeaseFailureTests(unittest.TestCase):
                 open_lease(),
             ):
                 self.fail("nested lease granted on a handle that failed its probe")
-            self.assertIsInstance(raised.exception.__cause__, pyodbc.OperationalError)
+            self.assertIsInstance(raised.exception.__cause__, pyodbc.Error)
 
     def _matrix(self, test):
         for kind in self.KINDS:
@@ -2896,7 +2907,7 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
         ):
             self.fail("lease granted")
         self.assertEqual(str(raised.exception), self.EXHAUSTED_MESSAGE)
-        self.assertIsInstance(raised.exception.__cause__, pyodbc.OperationalError)
+        self.assertIsInstance(raised.exception.__cause__, pyodbc.Error)
 
     def test_maintenance_is_refused_while_writes_are_blocked_and_changes_nothing(self):
         manager = MdbConnectionManager()
@@ -2996,7 +3007,7 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
             ):
                 self.fail("nested lease granted on a handle that failed its probe")
             self.assertEqual(str(probe.exception), self.PROBE_MESSAGE)
-            self.assertIsInstance(probe.exception.__cause__, pyodbc.OperationalError)
+            self.assertIsInstance(probe.exception.__cause__, pyodbc.Error)
             self.assertEqual(
                 probe.exception.__cause__.args, ("HY000", "cursor could not be opened")
             )
@@ -3072,6 +3083,39 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
         manager.close()
         self.assert_all_resources_released()
 
+    def test_a_failed_close_is_noted_once_on_the_first_of_several_cursor_errors(self):
+        cursor_errors = [
+            pyodbc.OperationalError("HY000", f"cursor {number} close failed")
+            for number in (1, 2)
+        ]
+        manager = MdbConnectionManager()
+        with (
+            self.assertLogs(_MANAGER_MODULE, level="WARNING"),
+            patch.object(
+                ConnectionWrapper, "close_cursors", lambda _wrapper: cursor_errors
+            ),
+            manager.connection("annotated.mdb") as lease,
+        ):
+            handle = lease._conn
+            self._failing_close(
+                handle, pyodbc.OperationalError("HY000", "connection close failed")
+            )
+        self.assertEqual(
+            [getattr(error, "__notes__", []) for error in cursor_errors],
+            [
+                [
+                    (
+                        "The MDB connection with an unclosed cursor could not be "
+                        "closed: ('HY000', 'connection close failed')"
+                    )
+                ],
+                [],
+            ],
+        )
+        del handle.close
+        manager.close()
+        self.assert_all_resources_released()
+
     def test_shutdown_discards_health_flags_of_handles_no_longer_owned(self):
         manager = MdbConnectionManager()
         with manager.connection("flag-reset.mdb"):
@@ -3138,13 +3182,55 @@ class MdbConnectionManagerMessageAndNoteContractTests(unittest.TestCase):
     def test_replacement_check_returns_a_strict_boolean_for_each_signal(self):
         healthy = Mock()
         dead = Mock()
-        dead.cursor.side_effect = pyodbc.OperationalError("HY000", "gone")
+        dead.cursor.side_effect = pyodbc.Error("HY000", "gone")
         check = MdbConnectionManager._connection_requires_replacement
         self.assertIs(check(healthy, pyodbc.OperationalError("HY000", "x")), False)
         healthy.cursor.return_value.close.assert_called_once_with()
         self.assertIs(check(healthy, pyodbc.OperationalError(" 08s01 ", "x")), True)
         self.assertIs(check(dead, pyodbc.OperationalError("HY000", "x")), True)
         self.assertIs(check(healthy, pyodbc.OperationalError("HY000")), False)
+
+    def test_an_interrupt_during_a_health_check_or_close_is_never_replaced(self):
+        def lease_whose_health_check_is_interrupted(manager):
+            with manager.connection("first.mdb") as connection:
+                connection._conn.cursor = Mock(side_effect=KeyboardInterrupt)
+                msg = "HY000"
+                raise pyodbc.Error(msg, "statement failed")
+
+        # Each entry lists its leases as (path, autocommit); False pools a writer.
+        for name, leases, call in (
+            ("health check", (), lease_whose_health_check_is_interrupted),
+            (
+                "close write connections",
+                (("first.mdb", False), ("second.mdb", False)),
+                MdbConnectionManager.close_write_connections,
+            ),
+            (
+                "close database",
+                (("first.mdb", True), ("first.mdb", False)),
+                lambda manager: manager.close_database("first.mdb"),
+            ),
+            (
+                "close",
+                (("first.mdb", True), ("second.mdb", True)),
+                MdbConnectionManager.close,
+            ),
+        ):
+            with self.subTest(name):
+                manager = MdbConnectionManager()
+                for path, autocommit in leases:
+                    with manager.connection(path, autocommit):
+                        pass
+                handles = [
+                    *manager._read_conns.values(),
+                    *manager._write_conns.values(),
+                ]
+                self.assertEqual(len(handles), len(leases))
+                failures = (KeyboardInterrupt, pyodbc.Error("HY000", "close failed"))
+                for handle, failure in zip(handles, failures, strict=False):
+                    handle.close = Mock(side_effect=failure)
+                with self.assertRaises(KeyboardInterrupt):
+                    call(manager)
 
 
 class MdbConnectionManagerConnectContractTests(unittest.TestCase):
@@ -3172,7 +3258,7 @@ class MdbConnectionManagerConnectContractTests(unittest.TestCase):
             state["attempts"] += 1
             if state["fail"]:
                 msg = "HY000"
-                raise pyodbc.OperationalError(msg, "close failed")
+                raise pyodbc.Error(msg, "close failed")
             original()
 
         connection.close = close
@@ -3280,7 +3366,7 @@ class MdbConnectionManagerConnectContractTests(unittest.TestCase):
         (reader,) = manager._read_conns.values()
         (writer,) = manager._write_conns.values()
         read_state = self._failing_close(reader)
-        with self.assertRaises(pyodbc.OperationalError):
+        with self.assertRaises(pyodbc.Error):
             manager.close_database("one.mdb")
         self.assertTrue(writer.closed)
         self.assertEqual(manager._write_conns, {})

@@ -44,6 +44,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ReconciliationResult,
     ResourceRef,
     SynchronizationConflict,
+    canonical_mutation_payload,
     canonical_mutation_request_hash,
     is_queued_takeoff_preview_uid,
     lock_holder_message,
@@ -1397,8 +1398,13 @@ class DtoShapeContractTests(unittest.TestCase):
             "database", collaboration_dtos.SynchronizationState.HEALTHY
         )
         self.assertEqual(
-            (status.message, status.locked_resources, status.conflicted_resources),
-            ("", frozenset(), frozenset()),
+            (
+                status.message,
+                status.locked_resources,
+                status.conflicted_resources,
+                status.lock_holders,
+            ),
+            ("", frozenset(), frozenset(), {}),
         )
 
     def test_record_defaults(self):
@@ -1423,6 +1429,34 @@ class DtoShapeContractTests(unittest.TestCase):
             ).result_format_version,
             1,
         )
+
+    def test_lock_and_connection_details_are_off_unless_a_write_sets_them(self):
+        self.assertIs(EditLeaseResult(granted=False).values_may_be_stale, False)
+        queued = QueuedMutationResult(
+            database_id="database",
+            runtime_generation=1,
+            operation_id=OPERATION_ID,
+            outcome_status=MutationOutcomeStatus.REJECTED,
+        )
+        self.assertIs(queued.connection_lost, False)
+        self.assertIsNone(queued.lock_holder)
+        request = DatabaseMutationRequest(
+            database_id="database",
+            session_id="session",
+            operation_id=OPERATION_ID,
+            mutation_type="plan_geometry",
+            request_hash="d" * 64,
+        )
+        self.assertIs(request.lock_created_items, False)
+        self.assertEqual(
+            (request.retained_lock_tokens, request.required_existing), ((), ())
+        )
+        execution = MutationExecutionResult(
+            outcome_status=MutationOutcomeStatus.COMMITTED
+        )
+        self.assertEqual(execution.created_locks, ())
+        result = DatabaseMutationResult(OPERATION_ID, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.created_locks, ())
 
     def test_optional_texts_default_to_empty_and_the_user_message_stays_out_of_repr(
         self,
@@ -1802,6 +1836,7 @@ class CanonicalMutationHashTests(unittest.TestCase):
         self.assertEqual(
             canonical_mutation_request_hash(payload), self.digest(expected)
         )
+        self.assertEqual(canonical_mutation_payload(payload), json.loads(expected))
         self.assertEqual(canonical_mutation_request_hash([]), self.digest("[]"))
         self.assertEqual(canonical_mutation_request_hash({}), self.digest("{}"))
         self.assertEqual(canonical_mutation_request_hash(None), self.digest("null"))
@@ -2268,6 +2303,15 @@ class LockHolderMessageTests(unittest.TestCase):
         for holder, message in cases:
             with self.subTest(holder=holder):
                 self.assertEqual(lock_holder_message(holder), message)
+        self.assertEqual(LockHolder("Ana", "PC-7").item_count, 1)
+
+    def test_a_holder_without_a_user_name_is_another_user(self):
+        for holder in (None, LockHolder("", ""), LockHolder("", "PC-7", 3)):
+            with self.subTest(holder=holder):
+                self.assertEqual(
+                    lock_holder_message(holder),
+                    "This item is being edited by another user.",
+                )
 
     def test_a_conflict_and_a_held_lock_carry_an_optional_holder(self):
         resource = ResourceRef("takeoff", "10", 8)
@@ -2348,6 +2392,9 @@ class AppendOnlyCollectionTests(unittest.TestCase):
             collaboration_dtos.PLACER_LOCKED_RESOURCE_TYPES,
             frozenset({"takeoff", "annotation"}),
         )
+
+    def test_kept_writes_are_given_up_after_ten_minutes(self):
+        self.assertEqual(collaboration_dtos.KEPT_WRITES_MAX_SECONDS, 10 * 60)
 
     def test_a_held_list_is_waited_for_a_few_seconds(self):
 

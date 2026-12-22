@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import FrozenInstanceError
 from typing import ClassVar
 
 from ost_visualizer.domain.entities import workspace_state as ws
@@ -306,6 +307,9 @@ class SavedSidebarTests(unittest.TestCase):
     def test_a_save_before_the_panels_took_them_keeps_them_and_their_version(self):
         payload = self.load(self.TAKEOFF, schema_version=3).to_dict()
         self.assertEqual(payload["schema_version"], 4)
+        takeoff = payload["takeoff_workspace"]
+        self.assertEqual(takeoff["takeoff_splitter_sizes"], [410, 0])
+        self.assertEqual(takeoff["left_column_pan_first_sizes"], [260, 0])
         again = WorkspaceState.from_dict(payload)
         self.assertEqual(again.saved_sidebars, self.SAVED)
         self.assertEqual(again.to_dict(), payload)
@@ -328,6 +332,11 @@ class SavedSidebarTests(unittest.TestCase):
         nothing_usable = {"pan_sidebar_visible": 1, "left_splitter_sizes": [0, 0]}
         for damaged in (None, [], "x", 5, {}, nothing_usable):
             self.assertIsNone(ws.SavedSidebars.from_dict(damaged))
+
+    def test_the_values_read_from_a_file_cannot_be_changed(self):
+        saved = self.load(self.TAKEOFF, schema_version=3).saved_sidebars
+        with self.assertRaises(FrozenInstanceError):
+            saved.column_width = 1
 
 
 class WorkspaceFontColorCompatibilityTests(unittest.TestCase):
@@ -736,6 +745,7 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
         old = '{"items": {"plan_tools_toolbar": 1}, "lines": [["plan_tools_toolbar"]]}'
         new = old.replace("plan_tools_toolbar", "takeoff_tools_toolbar")
         both = '{"items": {"plan_tools_toolbar": 1, "takeoff_tools_toolbar": 2}}'
+        nested = '{"items": {"plan_tools_toolbar": ' + "[" * 700 + "]" * 700 + "}}"
         hidden_old = {"plan_tools_toolbar_visible": False}
         hidden_new = {"takeoff_tools_toolbar_visible": False}
         for case, version, visibility, layout, wanted in (
@@ -753,11 +763,73 @@ class WorkspaceStateFullRoundTripTests(unittest.TestCase):
             ("current version", 4, hidden_old, old, (True, old)),
             ("not json", 3, [1], old[:-2], (True, old[:-2])),
             ("no table", 3, {}, "[1]", (True, "[1]")),
+            ("no old name", 3, {}, '{"items":{"x":1}}', (True, '{"items":{"x":1}}')),
+            (
+                "old name only outside the items",
+                3,
+                {},
+                '{"items": {}, "lines": [["plan_tools_toolbar"]]}',
+                (True, '{"items": {}, "lines": [["plan_tools_toolbar"]]}'),
+            ),
             ("items not a table", 3, {}, '{"items": 3}', (True, '{"items": 3}')),
             ("too deep", 3, {}, "[" * 99_999, (True, "[" * 99_999)),
+            ("too deep to rename", 3, {}, nested, (True, nested)),
         ):
             with self.subTest(case=case):
                 self.assertEqual(load(version, visibility, layout), wanted)
+
+    def test_loading_and_saving_leave_the_given_tables_alone(self):
+        data = {
+            "schema_version": 3,
+            "toolbar_visibility": {"plan_tools_toolbar_visible": False},
+            "dock_layouts": {"takeoff": '{"items": {"plan_tools_toolbar": 1}}'},
+        }
+        given = json.loads(json.dumps(data))
+        state = WorkspaceState.from_dict(data)
+        self.assertEqual(data, given)
+        saved = state.to_dict()["dock_layouts"]
+        self.assertEqual(saved, state.dock_layouts)
+        self.assertIsNot(saved, state.dock_layouts)
+
+    def test_every_toolbar_of_an_old_layout_gets_its_new_name(self):
+        renamed = {
+            "page_navigation_toolbar": "navigation_toolbar",
+            "cursor_tools_toolbar": "tools_toolbar",
+            "annotation_tools_toolbar": "annotation_toolbar",
+            "view_controls_toolbar": "zoom_toolbar",
+            "page_settings_toolbar": "settings_toolbar",
+            "overlay_tools_toolbar": "overlay_toolbar",
+            "plan_tools_toolbar": "takeoff_tools_toolbar",
+        }
+
+        def layout(names):
+            return {"items": dict.fromkeys(names, 1), "lines": [["conditions", *names]]}
+
+        state = WorkspaceState.from_dict(
+            {"schema_version": 3, "dock_layouts": {"takeoff": layout(renamed)}}
+        )
+        self.assertEqual(
+            json.loads(state.dock_layouts["takeoff"]), layout(renamed.values())
+        )
+
+    def test_a_damaged_layout_table_is_kept_as_text(self):
+        for version in (3, 5):
+            for value, wanted in (
+                (None, {}),
+                ({}, {}),
+                ([1], {"": "[1]"}),
+                ("x", {"": '"x"'}),
+                (
+                    {"takeoff": {"a": 1}, "summary": 5},
+                    {"takeoff": '{"a": 1}', "summary": "5"},
+                ),
+            ):
+                with self.subTest(version=version, value=value):
+                    state = WorkspaceState.from_dict(
+                        {"schema_version": version, "dock_layouts": value}
+                    )
+                    self.assertEqual(state.dock_layouts, wanted)
+                    self.assertEqual(state.to_dict()["dock_layouts"], wanted)
 
 
 class WorkspaceStateCoercionTests(unittest.TestCase):

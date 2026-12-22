@@ -2655,6 +2655,16 @@ class InputHandlerMixin:
             return
         super().keyPressEvent(event)
 
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        item = self._active_inline_text_item()
+        if (
+            self._editing_text_annotation_uid is not None
+            and item is not None
+            and item.hasFocus()
+        ):
+            self._finish_active_inline_text_edit(commit=True)
+        return super().focusNextPrevChild(forward)
+
     def _handle_control_key_press(self, event) -> bool:
         if event.key() == KEY_UNDO and self._editing_enabled:
             self.undo_requested.emit()

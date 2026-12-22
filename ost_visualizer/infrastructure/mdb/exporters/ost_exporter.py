@@ -916,7 +916,7 @@ class OstExporter:
         ):
             rows_copy.sort(key=lambda x: int(x.get("UID", 0)), reverse=True)
         elif table_name == "BidPages":
-            rows_copy.sort(key=lambda x: int(x.get("Sequence", 0)))
+            rows_copy.sort(key=lambda x: float(x.get("Sequence") or 0))
         elif table_name == "BidPageSettings":
             rows_copy.sort(
                 key=lambda x: (

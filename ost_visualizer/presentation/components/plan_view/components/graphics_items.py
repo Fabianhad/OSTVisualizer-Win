@@ -2,12 +2,22 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsTextItem
+from PySide6.QtWidgets import (
+    QGraphicsItem,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
+    QGraphicsTextItem,
+)
 
 _SMOOTHING_SCALE_TOLERANCE = 0.01
 NAMED_VIEW_LABEL_ITEM_KIND = "namedview_label"
 NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND = "namedview_label_bg"
 DIMENSION_LABEL_ITEM_KIND = "dimension_label"
+
+
+class PlanGraphicsScene(QGraphicsScene):
+    def focusNextPrevChild(self, forward: bool) -> bool:
+        return super().focusNextPrevChild(forward) and self.focusItem() is not None
 
 
 class _ImageGraphicsItem(QGraphicsItem):

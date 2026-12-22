@@ -8,6 +8,7 @@ import time
 import unittest
 from collections import defaultdict
 from dataclasses import FrozenInstanceError
+from fractions import Fraction
 from typing import ClassVar
 from unittest import mock
 
@@ -380,6 +381,11 @@ class PlanarRegionBoundaryTests(unittest.TestCase):
         )
 
 
+def _exact_shoelace(corners):
+    pairs = zip(corners, corners[1:] + corners[:1], strict=True)
+    return sum(Fraction(a[0]) * b[1] - Fraction(b[0]) * a[1] for a, b in pairs) / 2
+
+
 class PlanarGapClosingTests(unittest.TestCase):
     def test_a_short_line_crossing_a_wall_is_never_closed_onto_itself(self):
         segments = [*_rect(0, 0, 100, 100), (50, 97, 50, 103)]
@@ -455,6 +461,20 @@ class PlanarGapClosingTests(unittest.TestCase):
             sorted(region.area for region in regions), [436.5, 19563.5, 20000.0]
         )
         self.assertEqual(_gap_edges(regions), {frozenset({(3.0, 3.0), (7.5, 3.0)})})
+
+    def test_a_loose_end_is_not_closed_along_a_gap_that_is_already_closed(self):
+        # (0,0) and (5,0) close the 5 x 50 room first. The stub end (2,0) lies on that
+        # closing edge, so reaching back to (0,0) would only draw part of it again.
+        segments = [
+            (-100, 50, 100, 50),
+            (5, 0, 5, 70),
+            (0, 0, 0, 50),
+            (2, 0, 3, 0),
+            (3, 0, 3, 50),
+        ]
+        (region,) = find_planar_regions(segments, snap_tol=0.5, gap_close=5.5)
+        self.assertEqual(region.area, 250.0)
+        self.assertEqual(region.gaps, (RegionGap((0.0, 0.0), (5.0, 0.0), 5.0),))
 
     def test_a_third_loose_end_closes_onto_the_nearest_closed_end(self):
         frame = [*_rect(0, 0, 200, 200), (0, 100, 100, 100), (200, 100, 101, 100)]
@@ -1968,6 +1988,21 @@ class RunsAlongAnEdgeTests(unittest.TestCase):
         points = [(0.0, 0.0), (10.0, 0.0), (-5.0, 0.0)]
         self.assertIs(self.along(points, {0: {2}, 1: set(), 2: {0}}, 0, 1), False)
 
+    def test_slanted_edges_follow_the_same_rule_at_any_length(self):
+        # The last two neighbours are the edge (2,1) mirrored in the x axis and a line
+        # exactly at the 1e-9 limit.
+        for name, end, near, expected in (
+            ("same direction", (6.0, 8.0), (3.0, 4.0), True),
+            ("same direction, both short", (0.3, 0.4), (0.15, 0.2), True),
+            ("mirrored", (2.0, 1.0), (2.0, -1.0), False),
+            ("at the limit", (1.0, 0.0), (1.0, 1e-9), True),
+        ):
+            with self.subTest(name):
+                points = [(0.0, 0.0), end, near]
+                self.assertIs(
+                    self.along(points, {0: {2}, 1: set(), 2: {0}}, 0, 1), expected
+                )
+
     def test_either_endpoint_may_carry_the_overlapping_neighbour(self):
         points = [(0.0, 0.0), (10.0, 0.0), (9.0, 0.0)]
         self.assertIs(self.along(points, {0: set(), 1: {2}, 2: {1}}, 0, 1), True)
@@ -3263,9 +3298,8 @@ class PairingZeroLengthAndAlongTests(unittest.TestCase):
 
 class OwnOuterRingIsNeverAHoleTests(unittest.TestCase):
     def test_a_rectangle_with_a_doubled_bottom_wall_stays_one_300_region(self):
-        # Two near-collinear lines double the bottom wall (tol 0.2). The component's own
-        # outer ring must never count as a hole of its own face, otherwise the 10 x 30
-        # room has its whole area subtracted and disappears.
+        # Two near-collinear lines double the bottom wall (tol 0.2). They must not cost
+        # the 10 x 30 room any of its area.
         segments = [
             (20, 20, 30, 20),
             (21.0, 20.14, 22.0, 19.831),
@@ -3277,6 +3311,17 @@ class OwnOuterRingIsNeverAHoleTests(unittest.TestCase):
         regions = find_planar_regions(segments, 0.2, 5.0)
         self.assertEqual([round(region.area, 4) for region in regions], [300.0])
         self.assertEqual(regions[0].holes, ())
+
+    def test_an_outline_never_becomes_a_hole_of_its_own_drawing(self):
+        # Lines (8,3)-(2,2) and (6,0)-(1,6) cross at (166/41, 96/41). The closed gaps
+        # give a loop on each side of that point; the lower one, walked clockwise, is
+        # the outline of this drawing and must not be cut out of the upper loop.
+        segments = [(8, 3, 2, 2), (4, 6, 2, 7), (6, 0, 1, 6), (3, 4, 7, 3)]
+        crossing = (Fraction(166, 41), Fraction(96, 41))
+        corners = [crossing, (8, 3), (4, 6), (2, 7), (1, 6)]
+        (region,) = find_planar_regions(segments, 0.1, 6.0)
+        self.assertEqual(region.holes, ())
+        self.assertAlmostEqual(region.area, float(_exact_shoelace(corners)), places=9)
 
 
 def _walled_box_with_doubles():
@@ -3654,17 +3699,29 @@ class PlanarCallSiteTests(unittest.TestCase):
         # one call per search: the snap tolerance (at least 1e-6) and the deadline
         self.assertEqual(calls, [(0.5, 1e18), (1e-6, 1e18), (0.25, 1e18)])
 
-    def test_the_near_split_pass_checks_the_deadline_the_search_was_given(self):
-        seen = []
+    def test_every_stage_of_the_search_checks_the_deadline_it_was_given(self):
+        seen = set()
 
         def spy(deadline):
-            if sys._getframe(1).f_code.co_name == "_split_at_near_split_points":
-                seen.append(deadline)
+            seen.add((sys._getframe(1).f_code.co_name, deadline))
 
+        # The lines' loose ends are 1 apart, too far to close; the square is a room.
         star = [(-100.0, float(y), 100.0, float(y) + 1.0) for y in range(40)]
         with mock.patch.object(planar, "check_deadline", spy):
-            find_planar_regions_report(star, 0.5, 0.0, deadline=123.0)
-        self.assertEqual(seen, [123.0])
+            find_planar_regions_report(
+                [*star, *_rect(0, 0, 10, 10)], 0.25, 0.5, deadline=123.0
+            )
+        self.assertEqual(
+            seen,
+            {
+                ("_candidate_pairs_with_work", 123.0),
+                ("_split_segments", 123.0),
+                ("_split_at_near_split_points", 123.0),
+                ("_close_gaps", 123.0),
+                ("_trace_cycles", 123.0),
+                ("find_planar_regions_report", 123.0),
+            },
+        )
 
     def _crossing_above_a_wall(self, height):
         # Wall A (0,0)-(10,0) and two long shallow lines B and C that cross at
@@ -3966,9 +4023,14 @@ class CanonicalOrderTieTests(unittest.TestCase):
             self.assertEqual(planar._canonical_segments(lines), [longer, shorter])
 
     def test_a_split_point_is_a_near_split_point_of_a_line_it_misses_by_a_hair(self):
-        # A point 1e-5 above a line is not "on" it (it is split), one 1e-7 above is.
+        # A point 1e-5 above a line is not "on" it (it is split), one 1e-7 above is, and
+        # so is one exactly at the limit, a millionth of the 0.5 tolerance.
         segments = [((0.0, 0.0), (10.0, 0.0)), ((0.0, 5.0), (10.0, 5.0))]
-        for height, expected in ((1e-5, [(0.5, (5.0, 0.0))]), (1e-7, [])):
+        for height, expected in (
+            (1e-5, [(0.5, (5.0, 0.0))]),
+            (0.5 * 1e-6, []),
+            (1e-7, []),
+        ):
             with self.subTest(height=height):
                 splits = defaultdict(list, {1: [(0.5, (5.0, height))]})
                 planar._split_at_near_split_points(segments, [(0, 1)], splits, 0.5)
@@ -4009,13 +4071,171 @@ class VertexIndexTieTests(unittest.TestCase):
         self,
     ):
         # Characterisation of an arbitrary but deterministic tie rule. The cells are
-        # visited in (dx, dy) order, so the vertex in the lower cell (0,-0.6) is visited
-        # before the one in the cell of (0,0), (0,0.6), and the later one wins a tie.
-        index = _VertexIndex(1.0)
-        self.assertEqual(index.add((0.0, 0.6)), 0)
-        self.assertEqual(index.add((0.0, -0.6)), 1)
-        self.assertEqual(index.add((0.0, 0.0)), 0)
-        self.assertEqual(index.points, [(0.0, 0.6), (0.0, -0.6)])
+        # visited in (dx, dy) order, so the vertex in the lower cell is visited before
+        # the one in the cell of (0,0): add keeps the later one, find the first one.
+        for axis, high, low in (
+            ("y", (0.0, 0.6), (0.0, -0.6)),
+            ("x", (0.6, 0.0), (-0.6, 0.0)),
+        ):
+            with self.subTest(axis=axis):
+                index = _VertexIndex(1.0)
+                self.assertEqual(index.add(high), 0)
+                self.assertEqual(index.add(low), 1)
+                self.assertEqual(index.add((0.0, 0.0)), 0)
+                self.assertEqual(index.points, [high, low])
+                self.assertEqual(index.find((0.0, 0.0)), 1)
+
+
+class NearVerticesContractTests(unittest.TestCase):
+    def test_a_vertex_exactly_one_reach_away_is_never_missed(self):
+        # The closing search looks only at a point's own cell and its neighbours, so a
+        # vertex exactly "reach" away must be there wherever the point is in its cell,
+        # including a hair below a multiple of the reach.
+        for reach in (5.0, 2.0**-12):
+            for below in (0.0, 3.5e-9, 1e-8, 0.25, 0.5):
+                here = (3 - below) * reach
+                for name, near, far in (
+                    ("x", (here, 0.0), (here + reach, 0.0)),
+                    ("y", (0.0, here), (0.0, here + reach)),
+                ):
+                    with self.subTest(axis=name, reach=reach, below=below):
+                        for point, vertex in ((near, far), (far, near)):
+                            cells = planar._NearVertices([vertex], [0], reach)
+                            self.assertEqual(cells.near(point), [0])
+
+
+class TouchingOutlineTests(unittest.TestCase):
+    """Areas of drawings where a single connected drawing has several outlines."""
+
+    def test_the_combined_region_is_the_largest_outline_of_a_connected_drawing(self):
+        # Closing edges are not split where they cross, so walking around a connected
+        # drawing can give more than one outline: the biggest one stands for all of it.
+        # Each expected region is listed by its corners: line ends and the points below
+        # where two drawn lines cross.
+        # y = 45 - 4x meets y = 12.5 + 1.5x
+        steep_and_rising = (Fraction(65, 11), Fraction(235, 11))
+        # A: y = 24 + 0.6x, B: y = 220 - 3x, C: y = (260 - 2x) / 3
+        a_and_b = (Fraction(490, 9), Fraction(170, 3))
+        b_and_c = (Fraction(400, 7), Fraction(340, 7))
+        a_and_c = (Fraction(940, 19), Fraction(1020, 19))
+        for name, segments, snap, gap, expected in (
+            (
+                "biggest outline later",
+                [
+                    (10, 5, 5, 25),
+                    (35, 35, 20, 30),
+                    (15, 20, 20, 10),
+                    (0, 25, 5, 35),
+                    (5, 20, 15, 35),
+                ],
+                1.0,
+                20.0,
+                [
+                    [(10, 5), (20, 10), (15, 20), (5, 20), steep_and_rising],
+                    [steep_and_rising, (15, 35), (5, 35), (0, 25), (5, 25)],
+                    [(20, 30), (35, 35), (15, 35)],
+                ],
+            ),
+            (
+                "biggest outline first",
+                [
+                    (70, 20, 70, 30),
+                    (60, 60, 10, 30),
+                    (30, 50, 30, 40),
+                    (70, 40, 40, 60),
+                    (60, 40, 50, 70),
+                ],
+                2.0,
+                40.0,
+                [
+                    [
+                        *[(70, 20), (70, 30), (70, 40), b_and_c, a_and_b, (60, 60)],
+                        *[(50, 70), a_and_b, a_and_c, (40, 60), (60, 40)],
+                    ],
+                    [(70, 20), (70, 30), (70, 40), b_and_c, (60, 40)],
+                    [(10, 30), (30, 42), (30, 50)],
+                    [a_and_b, (60, 60), (50, 70)],
+                    [b_and_c, a_and_b, a_and_c],
+                ],
+            ),
+        ):
+            with self.subTest(name):
+                regions = find_planar_regions(segments, snap, gap)
+                self.assertEqual(
+                    [[(round(x, 6), round(y, 6)) for x, y in r.outer] for r in regions],
+                    [
+                        [(round(float(x), 6), round(float(y), 6)) for x, y in corners]
+                        for corners in expected
+                    ],
+                )
+                for region, corners in zip(regions, expected, strict=True):
+                    self.assertAlmostEqual(
+                        region.area, float(_exact_shoelace(corners)), places=9
+                    )
+
+    def test_a_bow_tie_of_no_area_is_not_a_region_of_its_drawing(self):
+        # The closings leave the triangle (10,10) (15,10) (10,20) and a bow tie whose
+        # two halves, 12.5 each, cancel out. Counted as a room, the bow tie would make
+        # this a drawing of several rooms and add their combined outline as a region.
+        segments = [(10, 20, 15, 10), (10, 10, 20, 0), (15, 0, 20, 0)]
+        (region,) = find_planar_regions(segments, 1.0, 10.0)
+        self.assertEqual(region.outer, ((10.0, 10.0), (15.0, 10.0), (10.0, 20.0)))
+        self.assertEqual(region.area, 25.0)
+
+    def test_a_drawing_whose_only_loop_has_no_area_gives_no_region(self):
+        # Two lines whose closing edges cross in a bow tie with equal halves: the area is
+        # 0, but rounding leaves both walks around it at +1.4e-14, so the drawing has two
+        # faces and no outline at all.
+        segments = [
+            (
+                *(14.938710083998853, 10.032546929069166),
+                *(11.383675669713265, 12.19252066984279),
+            ),
+            (
+                *(1.2732540947391104, 19.74998644291315),
+                *(5.614208749409635, 16.29516063072208),
+            ),
+        ]
+        traced = []
+        real = planar._trace_cycles
+
+        def spy(edges, points, deadline=None):
+            cycles = real(edges, points, deadline)
+            traced.extend(ring_area([points[v] for v in cycle]) for cycle in cycles)
+            return cycles
+
+        with mock.patch.object(planar, "_trace_cycles", spy):
+            self.assertEqual(find_planar_regions(segments, 0.01, 30.0), [])
+        self.assertEqual([round(area, 12) for area in traced], [0.0, 0.0])
+        self.assertGreater(min(traced), 0.0)
+
+
+class HoleAndSliverSelectionTests(unittest.TestCase):
+    def test_a_shape_in_the_notch_of_another_hole_is_a_hole_of_its_own(self):
+        # The small square lies in the bounding box of the L but not inside the L.
+        notched = [(20, 20), (80, 20), (80, 30), (30, 30), (30, 80), (20, 80), (20, 20)]
+        room = [*_rect(0, 0, 100, 100), *_polyline(notched), *_rect(50, 50, 60, 60)]
+        region = find_planar_regions(room, 0.5, 0.0)[0]
+        self.assertEqual(region.area, 10000.0 - 1100.0 - 100.0)
+        self.assertEqual(sorted(abs(ring_area(h)) for h in region.holes), [100, 1100])
+
+    def test_a_hole_after_a_nested_shape_is_still_found(self):
+        # The 20 square sits inside the 40 one, so it is not a hole of the room; the 10
+        # square, whose lines are shorter and so come later, still is.
+        room = [
+            *_rect(0, 0, 100, 100),
+            *_rect(10, 10, 50, 50),
+            *_rect(20, 20, 40, 40),
+            *_rect(70, 70, 80, 80),
+        ]
+        region = find_planar_regions(room, 0.5, 0.0)[0]
+        self.assertEqual(sorted(abs(ring_area(h)) for h in region.holes), [100, 1600])
+        self.assertEqual(region.area, 8300.0)
+
+    def test_a_sliver_below_the_minimum_area_does_not_hide_the_regions_after_it(self):
+        drawing = [*_rect(0, 0, 200, 0.1), *_rect(0, 50, 50, 100)]
+        areas = [r.area for r in find_planar_regions(drawing, 0.01, 0.0, 100.0)]
+        self.assertEqual(areas, [2500.0])
 
 
 if __name__ == "__main__":

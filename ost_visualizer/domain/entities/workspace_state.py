@@ -129,9 +129,13 @@ def _rename_in(value, names: dict[str, str]):
 
 def _rename_toolbars_in_layout(layout: str) -> str:
     try:
-        saved = json.loads(layout)
+        return _layout_with_renamed_toolbars(layout)
     except (ValueError, RecursionError):
         return layout
+
+
+def _layout_with_renamed_toolbars(layout: str) -> str:
+    saved = json.loads(layout)
     items = saved.get("items") if isinstance(saved, dict) else None
     if not isinstance(items, dict):
         return layout

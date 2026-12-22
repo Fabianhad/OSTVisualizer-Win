@@ -9,7 +9,10 @@ from pathlib import Path
 from PySide6 import QtCore, QtWidgets
 
 import tests.integration.docking.test_layout_persistence as persistence
-from ost_visualizer.presentation.texts import MENU_BUILDER_MENU_TOOLBARS
+from ost_visualizer.presentation.texts import (
+    MENU_BUILDER_ACTION_RESET_LAYOUT,
+    MENU_BUILDER_MENU_TOOLBARS,
+)
 from ost_visualizer.presentation.utils.dock_items import (
     DOCK_TAB_TAKEOFF,
     DOCK_TOOLBARS,
@@ -58,8 +61,10 @@ class ToolbarNameTests(persistence.DockLayoutPersistenceTests):
             ]
             self.assertEqual(len(menus), 1)
             self.assertEqual(
-                [a.text().replace("&", "") for a in menus[0].actions()], wanted
+                [a.text().replace("&", "") for a in menus[0].actions()],
+                [*wanted, "", MENU_BUILDER_ACTION_RESET_LAYOUT],
             )
+            self.assertTrue(menus[0].actions()[-2].isSeparator())
             host.item_menu_requested.emit(QtCore.QPoint(50, 50))
             popup = QtWidgets.QApplication.activePopupWidget()
             self.assertEqual(

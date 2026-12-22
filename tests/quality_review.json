@@ -3366,6 +3366,41 @@
       "proof": "SceneShowTests.test_a_scene_that_arrives_during_a_database_refresh_is_requested_again fails without the fix",
       "fix": "the drop marks the scene dirty",
       "round": "2026-12-22 blank 3D view"
+    },
+    {
+      "file": "presentation/coordinators/ui_event_coordinator.py",
+      "defect": "Adjust Images ignored a value set back after an Apply: changes were still compared with the values shown when the dialog opened",
+      "proof": "Sp3a5gPageDialogOpenTests.test_adjust_images_compares_with_the_values_of_the_last_apply fails without the fix on the Access and the SQL path",
+      "fix": "a successful save updates the shown values; a failed one does not",
+      "round": "2026-12-22 test quality review, phase 1"
+    },
+    {
+      "file": "domain/entities/workspace_state.py",
+      "defect": "a dock layout from before version 4 nested several hundred levels deep raised RecursionError while the toolbars were renamed",
+      "proof": "WorkspaceStateFullRoundTripTests.test_toolbar_names_before_version_four_are_renamed_once (case 'too deep to rename') fails without the fix",
+      "fix": "the whole rename is inside the try; the layout is kept as it was",
+      "round": "2026-12-22 test quality review, phase 1"
+    },
+    {
+      "file": "infrastructure/mdb/exporters/ost_exporter.py",
+      "defect": "one page with a NULL or fractional Sequence stopped the whole OST export with an unexpected error",
+      "proof": "OstExporterSortRowsDefaultsTests.test_pages_with_an_empty_or_fractional_sequence_are_exported_in_order fails without the fix",
+      "fix": "the page order compares the exact number and reads an empty one as 0, like the database readers",
+      "round": "2026-12-22 test quality review, phase 1"
+    },
+    {
+      "file": "presentation/components/plan_view/view.py, presentation/components/plan_view/components/input_handler.py",
+      "defect": "Tab typed a tab character into a text annotation or a named view name instead of leaving the editor",
+      "proof": "TabLeavesTheInlineEditorTests.test_tab_moves_on_and_ends_the_edit_like_a_click_elsewhere fails without the fix for all four editors",
+      "fix": "the inline item changes focus on Tab, and the plan view commits a text edit before the focus moves",
+      "round": "2026-12-22 Tab leaves the inline text editor"
+    },
+    {
+      "file": "presentation/components/plan_view/components/graphics_items.py, presentation/components/plan_view/view.py",
+      "defect": "after an inline text edit ended, Tab on the plan did nothing: the scene kept restoring the focus to the finished text, which cannot take it",
+      "proof": "TabLeavesTheInlineEditorTests.test_tab_on_the_plan_after_an_edit_moves_the_focus fails without the fix",
+      "fix": "the plan scene reports Tab as handled only when an item took the focus",
+      "round": "2026-12-22 Tab on the plan after an edit"
     }
   ],
   "removed_tests": [
@@ -4088,6 +4123,18 @@
     {
       "test": "tests.presentation.dialogs.options.test_takeoff_toolbar_tab.TakeoffToolbarPreferencesTests.test_takeoff_toolbar_tab_uses_options_tab_layout_design",
       "reason": "2026-12-21 removal of the per-item toolbar visibility settings: Covered only the removed per-item toolbar visibility setting (Options tab, controller, Config field or dock availability)."
+    },
+    {
+      "test": "tests.application.services.test_project_write_service.ProjectWriteWaitingChangeReplayTests.test_a_replay_the_database_refuses_says_so_once",
+      "reason": "2026-12-22 test quality review, phase 1: replaced by test_only_a_replay_that_was_not_saved_says_so_once, which also covers the outcomes that must stay silent"
+    },
+    {
+      "test": "tests.domain.services.test_ai_planar_regions.PlanarCallSiteTests.test_the_near_split_pass_checks_the_deadline_the_search_was_given",
+      "reason": "2026-12-22 test quality review, phase 1: renamed to test_every_stage_of_the_search_checks_the_deadline_it_was_given, which covers all six stages"
+    },
+    {
+      "test": "tests.presentation.coordinators.test_ui_event_coordinator.UIEventCoordinatorTakeoffsChangedTests.test_access_layer_delete_failure_restores_sidebar_and_reports_error",
+      "reason": "2026-12-22 test quality review, phase 1: passed for the wrong reason; Sp3a5iLayerDeleteTests.test_direct_delete_failure_reloads_then_reports_with_lock_hint covers the behavior with stronger assertions"
     }
   ],
   "evidence": [
@@ -19448,7 +19495,11 @@
         "SavedSidebarTests.test_only_files_before_version_five_carry_them": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
         "SavedSidebarTests.test_a_save_before_the_panels_took_them_keeps_them_and_their_version": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
         "SavedSidebarTests.test_unusable_values_mean_the_default": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
-        "WorkspaceStateFullRoundTripTests.test_toolbar_names_before_version_four_are_renamed_once": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour"
+        "WorkspaceStateFullRoundTripTests.test_toolbar_names_before_version_four_are_renamed_once": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 toolbar names, Main toolbar size and sidebar panels: replaces the old splitter or toolbar-name behaviour",
+        "SavedSidebarTests.test_the_values_read_from_a_file_cannot_be_changed": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "WorkspaceStateFullRoundTripTests.test_loading_and_saving_leave_the_given_tables_alone": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "WorkspaceStateFullRoundTripTests.test_every_toolbar_of_an_old_layout_gets_its_new_name": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "WorkspaceStateFullRoundTripTests.test_a_damaged_layout_table_is_kept_as_text": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
@@ -19459,6 +19510,9 @@
       "changes_2026-12-21": [
         "2026-12-21 custom docking system: added none; removed none; adapted to one dock toolbar per group",
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added SavedSidebarTests.test_only_files_before_version_five_carry_them, SavedSidebarTests.test_a_save_before_the_panels_took_them_keeps_them_and_their_version, SavedSidebarTests.test_unusable_values_mean_the_default, WorkspaceStateFullRoundTripTests.test_toolbar_names_before_version_four_are_renamed_once; removed PanSidebarWorkspaceStateTests.test_pan_sidebar_defaults_to_hidden_with_no_saved_sizes, PanSidebarWorkspaceStateTests.test_visibility_and_vertical_sizes_round_trip, PanSidebarWorkspaceStateTests.test_old_files_without_the_keys_load_with_the_defaults, PanSidebarWorkspaceStateTests.test_invalid_values_fall_back_without_touching_the_siblings, PanSidebarWorkspaceStateTests.test_the_sibling_sidebar_keys_still_round_trip; the removed tests covered the three splitters that no longer exist"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added SavedSidebarTests.test_the_values_read_from_a_file_cannot_be_changed, WorkspaceStateFullRoundTripTests.test_loading_and_saving_leave_the_given_tables_alone, WorkspaceStateFullRoundTripTests.test_every_toolbar_of_an_old_layout_gets_its_new_name, WorkspaceStateFullRoundTripTests.test_a_damaged_layout_table_is_kept_as_text; strengthened or adapted SavedSidebarTests.test_a_save_before_the_panels_took_them_keeps_them_and_their_version, WorkspaceStateFullRoundTripTests.test_toolbar_names_before_version_four_are_renamed_once"
       ]
     },
     "tests/domain/services/test_condition_quantity_service.py": {
@@ -19700,10 +19754,16 @@
         "RenderQualityContractTests.test_constrained_floor_is_not_the_interactive_pdf_baseline": "Retained: explicit 0.1 safety floor plus both quantized/truncated fallback paths.",
         "RenderQualityContractTests.test_zoom_pdf_lower_bound_is_separate_from_baseline_and_floor": "Retained: independent 1x zoom floor, strict relation to safety/PDF baselines and three-place quantization.",
         "RenderQualityContractTests.test_cache_safe_truncation_does_not_round_a_constraint_up": "Retained: same input proves rounding up versus safe truncation down with exact output.",
-        "RenderQualityContractTests.test_frame_origin_alignment_uses_rendered_pixel_boundaries": "Strengthened: negative as well as positive coordinates, zero/negative-scale identity and explicit frame precision."
+        "RenderQualityContractTests.test_frame_origin_alignment_uses_rendered_pixel_boundaries": "Strengthened: negative as well as positive coordinates, zero/negative-scale identity and explicit frame precision.",
+        "PlanTextureQualityTests.test_each_choice_doubles_the_sheet_pixels_tile_memory_and_tile_scale": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PlanTextureQualityTests.test_an_unknown_choice_uses_balanced": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PlanTextureQualityTests.test_the_shared_quality_values_cannot_be_changed": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added PlanTextureQualityTests.test_each_choice_doubles_the_sheet_pixels_tile_memory_and_tile_scale, PlanTextureQualityTests.test_an_unknown_choice_uses_balanced, PlanTextureQualityTests.test_the_shared_quality_values_cannot_be_changed"
       ]
     },
     "tests/application/dtos/test_annotation_caption_dto.py": {
@@ -19859,7 +19919,10 @@
         "AppendOnlyCollectionTests.test_a_placement_or_paste_only_appends_to_the_plan_item_lists": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Rule table: placement appends to takeoffs_collection only; paste to takeoffs_collection and annotations_collection; never conditions_collection, an item or a page; the enum value works as well as the member. Kills rule_never, rule_paste_no_annotations, rule_placement_annotations_too and rule_conditions_too.",
         "AppendOnlyCollectionTests.test_every_other_write_keeps_the_list_check": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). Every other CollaborationMutationType keeps the check on all three lists; kills rule_always.",
         "AppendOnlyCollectionTests.test_a_held_list_is_waited_for_a_few_seconds": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 placements stop colliding: Failed first with production unchanged (HEAD 4d549c71). The wait is 1 to 5 seconds and the retry interval is shorter; kills rule_wait_long.",
-        "AppendOnlyCollectionTests.test_only_placements_and_pastes_ask_for_their_placers_locks": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14."
+        "AppendOnlyCollectionTests.test_only_placements_and_pastes_ask_for_their_placers_locks": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14.",
+        "DtoShapeContractTests.test_lock_and_connection_details_are_off_unless_a_write_sets_them": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "LockHolderMessageTests.test_a_holder_without_a_user_name_is_another_user": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "AppendOnlyCollectionTests.test_kept_writes_are_given_up_after_ten_minutes": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed 2026-12-15 (wave 12: auditor A12b, independent verifier V12b)",
@@ -19973,6 +20036,9 @@
       ],
       "changes_2026-12-21": [
         "2026-12-21 phase E placer lock in the insert transaction: added AppendOnlyCollectionTests.test_only_placements_and_pastes_ask_for_their_placers_locks"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added DtoShapeContractTests.test_lock_and_connection_details_are_off_unless_a_write_sets_them, LockHolderMessageTests.test_a_holder_without_a_user_name_is_another_user, AppendOnlyCollectionTests.test_kept_writes_are_given_up_after_ten_minutes; strengthened or adapted DtoShapeContractTests.test_polling_policy_and_metrics_defaults, CanonicalMutationHashTests.test_hash_is_the_sha256_of_compact_sorted_ascii_json, LockHolderMessageTests.test_the_refusal_names_the_holders_user_and_computer_when_known"
       ]
     },
     "tests/application/dtos/test_collaboration_resource_catalog.py": {
@@ -20087,7 +20153,9 @@
         "RemoteProjectionBarrierContractTests.test_completion_callback_is_released_once_it_has_run": "Added (second pass): weakref/gc proof that the barrier drops its completion callback after delivery (kills the 'self._on_complete = no-op' survivor; the replacement is not observable through calls).",
         "RemoteProjectionBarrierContractTests.test_completion_callback_may_reenter_the_barrier_without_deadlock": "Added (second pass): the callback runs outside the barrier Lock: it can call seal/fail/register on the barrier (register refused as sealed) from the worker thread; watchdog join.",
         "RemoteProjectionBarrierContractTests.test_every_state_access_happens_under_the_barrier_lock": "Added (second pass): _pending guarded by the barrier Lock across register (ok/duplicate), fail, seal x2, complete x3; unlocked-access positive control.",
-        "RemoteProjectionBarrierContractTests.test_racing_completions_deliver_exactly_one_result": "Added (second pass): 8 surfaces complete concurrently (each completes twice, the second with the opposite result); exactly one callback with the right aggregate for both an all-success and a one-failure run."
+        "RemoteProjectionBarrierContractTests.test_racing_completions_deliver_exactly_one_result": "Added (second pass): 8 surfaces complete concurrently (each completes twice, the second with the opposite result); exactly one callback with the right aggregate for both an all-success and a one-failure run.",
+        "RemoteProjectionLateFailureTests.test_the_first_noted_cause_is_kept_and_does_not_fail_the_batch": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "RemoteProjectionLateFailureTests.test_each_cause_is_written_in_the_log_as_its_own_name": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -20116,6 +20184,9 @@
       ],
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added RemoteProjectionLateFailureTests.test_the_first_noted_cause_is_kept_and_does_not_fail_the_batch, RemoteProjectionLateFailureTests.test_each_cause_is_written_in_the_log_as_its_own_name"
       ]
     },
     "tests/application/dtos/test_scene_data_dto.py": {
@@ -21796,7 +21867,18 @@
         "ProjectWriteWaitingChangeReplayTests.test_an_annotation_change_is_sent_again_with_its_versions": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase F waiting changes kept across a restart or crash: failed first with production unchanged (inert declarations: the coordinator accepted the keeper but journaled and replayed nothing; the write service had no replayer) and fails against in-memory mutants (F1-F5, F7-F9, K1-K6, J1-J2, W1-W4 killed beyond clean baselines (coordinator, keeper, journal, project_write_service, base_write_service); F6 and F10 were equivalent and their code was removed (a dropped change's later changes carry the same base and are dropped by the version check; new writes need not be journaled outside a drop)).",
         "ProjectWriteWaitingChangeReplayTests.test_a_page_setting_is_sent_again_with_its_versions": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase F waiting changes kept across a restart or crash: failed first with production unchanged (inert declarations: the coordinator accepted the keeper but journaled and replayed nothing; the write service had no replayer) and fails against in-memory mutants (F1-F5, F7-F9, K1-K6, J1-J2, W1-W4 killed beyond clean baselines (coordinator, keeper, journal, project_write_service, base_write_service); F6 and F10 were equivalent and their code was removed (a dropped change's later changes carry the same base and are dropped by the version check; new writes need not be journaled outside a drop)).",
         "ProjectWriteWaitingChangeReplayTests.test_a_placement_is_named_as_not_sent": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase F waiting changes kept across a restart or crash: failed first with production unchanged (inert declarations: the coordinator accepted the keeper but journaled and replayed nothing; the write service had no replayer) and fails against in-memory mutants (F1-F5, F7-F9, K1-K6, J1-J2, W1-W4 killed beyond clean baselines (coordinator, keeper, journal, project_write_service, base_write_service); F6 and F10 were equivalent and their code was removed (a dropped change's later changes carry the same base and are dropped by the version check; new writes need not be journaled outside a drop)).",
-        "ProjectWriteWaitingChangeReplayTests.test_a_replay_the_database_refuses_says_so_once": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase F waiting changes kept across a restart or crash: failed first with production unchanged (inert declarations: the coordinator accepted the keeper but journaled and replayed nothing; the write service had no replayer) and fails against in-memory mutants (F1-F5, F7-F9, K1-K6, J1-J2, W1-W4 killed beyond clean baselines (coordinator, keeper, journal, project_write_service, base_write_service); F6 and F10 were equivalent and their code was removed (a dropped change's later changes carry the same base and are dropped by the version check; new writes need not be journaled outside a drop))."
+        "ProjectWriteExistenceDependencyTests.test_queued_commands_send_every_existence_dependency": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_local_commands_send_every_existence_dependency": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_every_pinned_existence_dependency_belongs_to_a_command": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_an_ai_apply_checks_that_its_pages_still_exist": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_a_direct_placement_refused_by_a_dependency_names_it_as_one": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_a_reassignment_without_a_target_condition_checks_none": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_a_reassignment_update_without_a_target_fails_before_the_commit": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteExistenceDependencyTests.test_a_queued_move_keeps_its_surface_and_edit_lease": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteWaitingChangeReplayTests.test_a_takeoff_change_is_sent_again_with_its_versions": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteWaitingChangeReplayTests.test_a_change_that_cannot_be_rebuilt_is_named_and_the_rest_is_sent": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteWaitingChangeReplayTests.test_no_change_is_sent_again_into_a_locked_active_bid": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ProjectWriteWaitingChangeReplayTests.test_only_a_replay_that_was_not_saved_says_so_once": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -22111,7 +22193,8 @@
         "2026-12-21 phase F waiting changes kept across a restart or crash: added ProjectWriteWaitingChangeReplayTests.test_a_move_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_delete_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_an_annotation_change_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_page_setting_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_placement_is_named_as_not_sent, ProjectWriteWaitingChangeReplayTests.test_a_replay_the_database_refuses_says_so_once"
       ],
       "changes_2026-12-22": [
-        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed",
+        "2026-12-22 test quality review, phase 1: added ProjectWriteExistenceDependencyTests.test_queued_commands_send_every_existence_dependency, ProjectWriteExistenceDependencyTests.test_local_commands_send_every_existence_dependency, ProjectWriteExistenceDependencyTests.test_every_pinned_existence_dependency_belongs_to_a_command, ProjectWriteExistenceDependencyTests.test_an_ai_apply_checks_that_its_pages_still_exist, ProjectWriteExistenceDependencyTests.test_a_direct_placement_refused_by_a_dependency_names_it_as_one, ProjectWriteExistenceDependencyTests.test_a_reassignment_without_a_target_condition_checks_none, ProjectWriteExistenceDependencyTests.test_a_reassignment_update_without_a_target_fails_before_the_commit, ProjectWriteExistenceDependencyTests.test_a_queued_move_keeps_its_surface_and_edit_lease, ProjectWriteWaitingChangeReplayTests.test_a_takeoff_change_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_change_that_cannot_be_rebuilt_is_named_and_the_rest_is_sent, ProjectWriteWaitingChangeReplayTests.test_no_change_is_sent_again_into_a_locked_active_bid, ProjectWriteWaitingChangeReplayTests.test_only_a_replay_that_was_not_saved_says_so_once; strengthened or adapted ProjectWriteWaitingChangeReplayTests.test_a_move_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_delete_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_an_annotation_change_is_sent_again_with_its_versions, ProjectWriteWaitingChangeReplayTests.test_a_page_setting_is_sent_again_with_its_versions; removed ProjectWriteWaitingChangeReplayTests.test_a_replay_the_database_refuses_says_so_once"
       ]
     },
     "tests/application/use_cases/annotation_view/test_open_annotation_view_use_case.py": {
@@ -23468,13 +23551,19 @@
         "HierarchyReaderPersistenceTests.test_status_and_employee_maps_decode_names_and_tolerate_missing_tables": "NEW. Missing tables give {}; NULL status names and first/last name trimming/joining verified.",
         "HierarchyReaderPersistenceTests.test_parse_hierarchy_projects_bids_with_counts_status_and_estimator": "NEW. First successful _parse_hierarchy test: project name/description, bid fields, page and condition counts, status/estimator lookups, orphan bid (unknown project) defaults, database name from the file stem.",
         "HierarchyRealSchemaTests.test_full_hierarchy_maps_every_bid_field_and_orders_bids_and_projects": "Updated 2026-11-19 (DBP-05, owner decision): bid 11 stores TakeoffIncrements 0 and now expects 0.0 (snap off) instead of 1.0; NULL still reads 1.0 (orphan bid of the parse test).",
-        "HierarchyRealSchemaTests.test_page_query_without_any_sort_column_reaches_the_uid_guard": "RECORDED 2026-12-17 (added in 465a549a on 2026-11-06; the ledger never listed it; author note, not independently reviewed): survivor #180. A BidPages table without Sequence, Name and UID, called directly through _get_bid_folder_page_structure: the ORDER BY falls back to [UID], which names the NULL alias of the SELECT, so the malformed-UID guard reports the page instead of an SQL error. Unreachable through _parse_hierarchy, which requires BidPages.UID first (hierarchy_reader.py:56)."
+        "HierarchyRealSchemaTests.test_page_query_without_any_sort_column_reaches_the_uid_guard": "RECORDED 2026-12-17 (added in 465a549a on 2026-11-06; the ledger never listed it; author note, not independently reviewed): survivor #180. A BidPages table without Sequence, Name and UID, called directly through _get_bid_folder_page_structure: the ORDER BY falls back to [UID], which names the NULL alias of the SELECT, so the malformed-UID guard reports the page instead of an SQL error. Unreachable through _parse_hierarchy, which requires BidPages.UID first (hierarchy_reader.py:56).",
+        "HierarchyRealSchemaTests.test_a_bid_carries_its_page_folders": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "HierarchyRealSchemaTests.test_negative_page_index_and_folder_parent_are_tolerated": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "HierarchyRealSchemaTests.test_folders_with_equal_names_are_ordered_by_uid": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
       ],
       "changes_2026-12-17": [
         "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): ledger only, no test or code change: #180 recorded as decided and the existing test test_page_query_without_any_sort_column_reaches_the_uid_guard added to reviewed_tests."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added HierarchyRealSchemaTests.test_a_bid_carries_its_page_folders, HierarchyRealSchemaTests.test_negative_page_index_and_folder_parent_are_tolerated, HierarchyRealSchemaTests.test_folders_with_equal_names_are_ordered_by_uid; strengthened or adapted HierarchyReaderTests.test_hierarchy_rejects_duplicate_and_malformed_project_uids, HierarchyReaderTests.test_hierarchy_rejects_duplicate_and_malformed_bid_uids, HierarchyReaderTests.test_page_hierarchy_rejects_folder_parent_cycles, HierarchyReaderTests.test_page_hierarchy_rejects_duplicate_folder_uid, HierarchyReaderTests.test_page_hierarchy_rejects_duplicate_page_uid, HierarchyReaderPersistenceTests.test_hierarchy_reader_rejects_duplicate_job_status_uid, HierarchyReaderPersistenceTests.test_hierarchy_reader_rejects_duplicate_employee_uid, HierarchyReaderPersistenceTests.test_status_and_employee_maps_decode_names_and_tolerate_missing_tables, HierarchyRealSchemaTests.test_full_hierarchy_maps_every_bid_field_and_orders_bids_and_projects, HierarchyRealSchemaTests.test_pages_without_a_uid_column_are_rejected_as_malformed, HierarchyRealSchemaTests.test_page_query_without_any_sort_column_reaches_the_uid_guard"
       ]
     },
     "tests/infrastructure/mdb/components/test_identity_allocation.py": {
@@ -23686,7 +23775,14 @@
         "PageOperationsGuardTests.test_image_rotations_that_are_not_quarter_turns_are_stored_as_zero": "Added in the 2026-10-16 round-2 targeted second pass: image rotations that are not quarter turns are stored as zero. Kills in-memory mutants of page_operations.py the first-pass tests let survive.",
         "PageOperationsGuardTests.test_page_area_settings_are_required_and_the_page_must_be_unambiguous": "Added in the 2026-10-16 round-2 targeted second pass: page area settings are required and the page must be unambiguous. Kills in-memory mutants of page_operations.py the first-pass tests let survive.",
         "PageOperationsGuardTests.test_selecting_an_area_without_a_settings_uid_column_replaces_the_selection": "Added in the 2026-10-16 round-2 targeted second pass: selecting an area without a settings uid column replaces the selection. Kills in-memory mutants of page_operations.py the first-pass tests let survive.",
-        "PageOperationsGuardTests.test_an_area_update_reuses_the_first_selected_row_when_none_has_the_requested_mode": "Added in the 2026-10-16 round-2 targeted second pass: an area update reuses the first selected row when none has the requested mode. Kills in-memory mutants of page_operations.py the first-pass tests let survive."
+        "PageOperationsGuardTests.test_an_area_update_reuses_the_first_selected_row_when_none_has_the_requested_mode": "Added in the 2026-10-16 round-2 targeted second pass: an area update reuses the first selected row when none has the requested mode. Kills in-memory mutants of page_operations.py the first-pass tests let survive.",
+        "PageOperationsCoverSheetPathTests.test_saving_overlay_placement_accepts_a_size_below_one_unit": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageOperationsRealContractTests.test_a_page_name_may_have_the_maximum_length_but_not_one_more": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageOperationsRealContractTests.test_overlay_placement_reports_the_columns_it_had_to_skip": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageOperationsRealContractTests.test_a_scale_change_moves_an_overlay_that_has_no_translation_columns": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageScaleChangeContentTests.test_scale_change_skips_a_content_table_without_a_uid_column": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageScaleChangeContentTests.test_a_scale_change_that_cannot_be_stored_is_refused_as_a_range_error": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageScaleChangeContentTests.test_annotations_and_overlays_keep_small_values_a_takeoff_could_not": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16, round 2); untouched first-pass tests not individually re-read",
@@ -23724,7 +23820,8 @@
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement."
       ],
       "changes_2026-12-22": [
-        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed",
+        "2026-12-22 test quality review, phase 1: added PageOperationsCoverSheetPathTests.test_saving_overlay_placement_accepts_a_size_below_one_unit, PageOperationsRealContractTests.test_a_page_name_may_have_the_maximum_length_but_not_one_more, PageOperationsRealContractTests.test_overlay_placement_reports_the_columns_it_had_to_skip, PageOperationsRealContractTests.test_a_scale_change_moves_an_overlay_that_has_no_translation_columns, PageScaleChangeContentTests.test_scale_change_skips_a_content_table_without_a_uid_column, PageScaleChangeContentTests.test_a_scale_change_that_cannot_be_stored_is_refused_as_a_range_error, PageScaleChangeContentTests.test_annotations_and_overlays_keep_small_values_a_takeoff_could_not; strengthened or adapted PageOperationsCoverSheetPathTests.test_saving_overlay_placement_rejects_bad_input_before_opening_database, PageOperationsGuardTests.test_selecting_an_area_without_a_settings_uid_column_replaces_the_selection, PageOperationsGuardTests.test_an_area_update_reuses_the_first_selected_row_when_none_has_the_requested_mode, PageOperationsRelationshipTests.test_save_page_area_normalizes_duplicate_physical_uids, PageOperationsRealContractTests.test_page_show_mode_is_stored_as_an_integer_for_one_page, PageOperationsRealContractTests.test_every_page_save_logs_its_own_failure_and_changes_nothing, PageOperationsRealContractTests.test_fatal_mutation_errors_propagate_instead_of_returning_false"
       ]
     },
     "tests/infrastructure/mdb/components/test_project_operations.py": {
@@ -23996,7 +24093,8 @@
         "TakeoffLifecycleOwnershipTests.test_curve_change_writes_geometry_and_curve_flag_together": "ADDED: success control with Curve column present writes encoded position and curve.",
         "TakeoffLifecycleOwnershipTests.test_legacy_schema_cannot_silently_discard_requested_takeoff_state": "Strengthened: each subtest asserts the missing-column reason; control test shows legacy insert without optional state succeeds.",
         "TakeoffLifecycleOwnershipTests.test_legacy_schema_accepts_insert_that_requests_no_optional_state": "ADDED: legacy table without optional columns inserts UID 8 when no optional state is requested.",
-        "TakeoffLifecycleOwnershipTests.test_insert_rejects_parent_on_another_page_before_any_write": "Strengthened: asserts the same-page message and adds a same-page parent control inserting UID 8 with ParentUID 7."
+        "TakeoffLifecycleOwnershipTests.test_insert_rejects_parent_on_another_page_before_any_write": "Strengthened: asserts the same-page message and adds a same-page parent control inserting UID 8 with ParentUID 7.",
+        "TakeoffChunkedWriteRecoveryTests.test_a_fatal_error_during_the_row_by_row_retry_propagates": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-11-26": [
         "2026-11-26: lower-layer texts moved to ost_visualizer/shared/texts.py; assertions that compared exact text now import the constants (or the reworded text where the wording round changed it). No assertion removed."
@@ -24010,6 +24108,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S608: SQL text moved to module template constants with bracketed() identifiers; symbolic SQL comparison found no differing statement.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added TakeoffChunkedWriteRecoveryTests.test_a_fatal_error_during_the_row_by_row_retry_propagates; strengthened or adapted TakeoffInsertPersistenceTests.test_raw_extras_keep_declared_columns_and_regenerate_the_guid, TakeoffInsertPersistenceTests.test_empty_batch_returns_empty_without_opening_the_database"
       ]
     },
     "tests/infrastructure/mdb/exporters/test_ost_exporter.py": {
@@ -24034,7 +24135,15 @@
         "TakeoffLifecycleQuantityTests.test_ost_export_subtracts_attachment_footprint_only_for_net_area_quantity": "ADDED: calc 12 (net of attachments) gives 96, gross CALC_AREA stays 100; attachment condition counts.",
         "ConditionUomConsistencyTests.test_metric_raw_ost_export_normalizes_stale_condition_uom_and_quantity": "Strengthened: both directions (metric bid with LF -> m 3.048; imperial bid with m -> LF 10.0) with raw input unchanged.",
         "OverlayCoordinateContractTests.test_ost_export_preserves_raw_overlay_columns": "Sound: raw overlay rect/offset strings pass through the page builder unchanged.",
-        "OstExporterFileWriteTests.test_a_destination_open_in_another_program_is_named_as_the_cause": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: an OST write that fails with a sharing violation names the cause after 'The file could not be written.'."
+        "OstExporterFileWriteTests.test_a_destination_open_in_another_program_is_named_as_the_cause": "ADDED 2026-11-27 (author note; not independently reviewed): fourth wording round: Failed first: an OST write that fails with a sharing violation names the cause after 'The file could not be written.'.",
+        "OstExporterResultContractTests.test_an_unexpected_error_is_not_described_as_a_write_failure": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ConditionRowDefaultsTests.test_an_unsupported_condition_type_without_takeoffs_is_not_reported": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "OstExporterSortRowsDefaultsTests.test_a_missing_sort_key_ties_with_an_explicit_zero": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "OstExporterSortRowsDefaultsTests.test_pages_with_an_empty_or_fractional_sequence_are_exported_in_order": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ExportedTextTests.test_a_tab_in_a_text_is_read_back_as_a_space": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "ExportedTextTests.test_a_character_xml_forbids_is_exported_but_cannot_be_read_back": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "OstExporterGlobalSelectionTests.test_a_missing_reference_does_not_select_a_global_row_without_a_uid": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "OstExporterGlobalSelectionTests.test_a_bid_employee_without_a_reference_selects_no_employee": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-11-27": [
         "2026-11-27 third wording round: assertions of changed texts import the constants or carry the new wording (user sentences instead of raw exception text, reload instead of refresh, full per-case strings, capitalized progress steps); log assertions keep the developer detail; no assertion removed (two tests renamed, listed in removed_tests).",
@@ -24044,6 +24153,9 @@
         "2026-12-15 S314: XML parsed through infrastructure/mdb/xml_documents.py (DOCTYPE refused); hostile documents from tests/helpers/hostile_xml.py.",
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added OstExporterResultContractTests.test_an_unexpected_error_is_not_described_as_a_write_failure, ConditionRowDefaultsTests.test_an_unsupported_condition_type_without_takeoffs_is_not_reported, OstExporterSortRowsDefaultsTests.test_a_missing_sort_key_ties_with_an_explicit_zero, OstExporterSortRowsDefaultsTests.test_pages_with_an_empty_or_fractional_sequence_are_exported_in_order, ExportedTextTests.test_a_tab_in_a_text_is_read_back_as_a_space, ExportedTextTests.test_a_character_xml_forbids_is_exported_but_cannot_be_read_back, OstExporterGlobalSelectionTests.test_a_missing_reference_does_not_select_a_global_row_without_a_uid, OstExporterGlobalSelectionTests.test_a_bid_employee_without_a_reference_selects_no_employee; strengthened or adapted OstExporterRelationshipTests.test_ost_export_rounds_area_condition_totals_after_aggregating_takeoffs, OstExporterResultContractTests.test_invalid_references_fail_with_message_and_write_nothing, ConditionQuantityContractTests.test_area_takeoff_passes_holes_and_attachment_totals_for_main_takeoffs_only, ConditionRowDefaultsTests.test_takeoff_without_uid_fails_the_export_instead_of_being_grouped"
       ]
     },
     "tests/infrastructure/mdb/importers/test_osp_importer.py": {
@@ -24310,7 +24422,9 @@
         "MdbConnectionManagerEvictionCloseFailureTests.test_an_interrupt_outlives_a_failed_close_of_a_deferred_eviction": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (same two causes). Read lease with a failed cursor cleanup, KeyboardInterrupt, close() fails once in _release_lease: the interrupt propagates, one WARNING, handle pooled and flagged, no lease left. Killed by release_guard_driver_only, release_no_log.",
         "MdbConnectionManagerEvictionCloseFailureTests.test_a_failed_close_while_condemning_before_an_interrupt_replaces_nothing": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (RuntimeError replaced the 08S01 error; pyodbc.Error: no WARNING). Close failure first: a connection-class error whose eviction close fails keeps the 08S01 error, logs once, leaves the handle pooled and flagged; the next lease retries the close, gets a fresh handle and its interrupt propagates.",
         "MdbConnectionManagerEvictionCloseFailureTests.test_a_failed_close_of_a_deferred_eviction_before_an_interrupt_replaces_nothing": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Failed first against HEAD 35045138 (RuntimeError escaped a successful lease; pyodbc.Error: no WARNING). Close failure first on the deferred path (failed cursor cleanup, no error): nothing raised, one WARNING; the next lease retries the close and its interrupt propagates.",
-        "MdbConnectionManagerEvictionCloseFailureTests.test_an_interrupt_raised_by_the_eviction_close_itself_propagates": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Coverage (passed on HEAD): close() itself raising KeyboardInterrupt on both eviction paths propagates and logs nothing. Killed by condemn_guard_baseexception, release_guard_baseexception."
+        "MdbConnectionManagerEvictionCloseFailureTests.test_an_interrupt_raised_by_the_eviction_close_itself_propagates": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): Coverage (passed on HEAD): close() itself raising KeyboardInterrupt on both eviction paths propagates and logs nothing. Killed by condemn_guard_baseexception, release_guard_baseexception.",
+        "MdbConnectionManagerMessageAndNoteContractTests.test_a_failed_close_is_noted_once_on_the_first_of_several_cursor_errors": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "MdbConnectionManagerMessageAndNoteContractTests.test_an_interrupt_during_a_health_check_or_close_is_never_replaced": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -24421,6 +24535,9 @@
       ],
       "changes_2026-12-17": [
         "2026-12-17 owner decisions (eviction close, corpus line-208, hierarchy #180): MdbConnectionManagerEvictionCloseFailureTests (5 tests) added. Seven existing tests that inject a pyodbc close failure on an eviction path now wrap that lease in assertLogs(connection_manager, WARNING) (test_failed_unhealthy_close_is_retried_before_connection_reuse, test_failed_close_after_connection_error_is_attempted_once_per_release, test_connection_class_error_with_failed_close_stays_owned_and_is_retried, test_failed_close_after_failed_cursor_cleanup_annotates_the_cursor_error, both test_failed_deferred_close_stays_owned_and_is_retried_by_the_next_lease, and test_outer_connection_error_after_a_nested_one_closes_the_handle_once with assertNoLogs when the close succeeds), so the new WARNING is captured instead of printed and pinned on the nested and deferred paths; assertions otherwise unchanged. Mutants killed in memory: 15 of 15."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added MdbConnectionManagerMessageAndNoteContractTests.test_a_failed_close_is_noted_once_on_the_first_of_several_cursor_errors, MdbConnectionManagerMessageAndNoteContractTests.test_an_interrupt_during_a_health_check_or_close_is_never_replaced; strengthened or adapted MdbConnectionManagerLifecycleTests.test_write_block_rejects_writer_leases_and_closes_cached_writers_only, MdbConnectionManagerLifecycleTests.test_close_attempts_every_connection_and_reports_all_failures, MdbConnectionManagerHandleHealthTests.test_failed_rollback_evicts_writer_even_when_the_health_probe_passes, MdbConnectionManagerHandleHealthTests.test_failed_rollback_of_a_borrowed_writer_read_lease_evicts_only_that_handle, MdbConnectionManagerHandleReplacementTests.test_probe_failure_keeps_the_handle_flagged_until_its_close_succeeds, MdbConnectionManagerHandleReplacementTests.test_write_handle_close_failures_stay_owned_and_are_all_reported, MdbConnectionManagerMessageAndNoteContractTests.test_client_task_exhaustion_message_is_the_exact_user_guidance, MdbConnectionManagerMessageAndNoteContractTests.test_nested_refusals_on_a_condemned_handle_carry_exact_messages, MdbConnectionManagerMessageAndNoteContractTests.test_replacement_check_returns_a_strict_boolean_for_each_signal, MdbConnectionManagerConnectContractTests.test_close_database_with_only_the_read_pool_failing_closes_the_writer"
       ]
     },
     "tests/infrastructure/mdb/test_database_creator.py": {
@@ -27362,10 +27479,14 @@
         "MenuBuilderTests.test_missing_check_and_radio_callbacks_are_safe_no_ops": "Strengthened: had no assertions at all; now checks initial check states from the getters, check/radio toggling and radio exclusivity after triggering with missing callbacks, and variable_actions bookkeeping. Mutations check_wrong_state/radio_check_wrong killed.",
         "MenuBuilderTests.test_check_and_radio_actions_pass_state_and_value_to_callbacks": "New: check callbacks receive the new checked bool, radio callbacks receive the entry value, actions carry setData(value) and exclusive group state. Mutations radio_passes_checked and no_exclusive killed.",
         "MenuBuilderTests.test_cleanup_is_idempotent": "Strengthened: command action works before cleanup, repeated cleanup is safe, triggering after cleanup no longer calls the callback (signal disconnected) and all builder references are None. Mutation cleanup_no_disconnect killed.",
-        "MenuBuilderTests.test_every_menu_the_controller_looks_up_by_key_exists": "ADDED 2026-11-26 (author note; not independently reviewed): Reads every self._menus.get(\"...\") key from menu_controller.py, builds the real menu bar with shared actions for every shared entry, and asserts each key exists (the keys come from lowercased menu titles, so a reworded title would break the controller); the never-built \"html export options\" key is asserted absent."
+        "MenuBuilderTests.test_every_menu_the_controller_looks_up_by_key_exists": "ADDED 2026-11-26 (author note; not independently reviewed): Reads every self._menus.get(\"...\") key from menu_controller.py, builds the real menu bar with shared actions for every shared entry, and asserts each key exists (the keys come from lowercased menu titles, so a reworded title would break the controller); the never-built \"html export options\" key is asserted absent.",
+        "MenuBuilderPreferenceTests.test_toolbars_menu_ends_with_reset_layout_below_the_settings_toolbar": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Reset Layout in the Toolbars menu. Fails without the change."
       },
       "changes_2026-11-26": [
         "2026-11-26: UI text centralization completed: hard-coded texts that moved to texts.py (or changed by the recorded wording decisions) now use the constants; progress doubles take label_text instead of action_text. No assertion removed."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 Reset Layout in the Toolbars menu: added MenuBuilderPreferenceTests.test_toolbars_menu_ends_with_reset_layout_below_the_settings_toolbar"
       ]
     },
     "tests/presentation/coordinators/test_remote_plan_update_pipeline.py": {
@@ -28561,7 +28682,11 @@
         "WriterPlacerLockTests.test_a_failing_lock_insert_rolls_the_whole_placement_back": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14.",
         "WriterPlacerLockTests.test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14.",
         "WriterPlacerLockTests.test_without_the_request_no_lock_is_created": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14.",
-        "WriterPlacerLockTests.test_a_write_that_creates_no_plan_item_sends_no_lock_batch": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14."
+        "WriterPlacerLockTests.test_a_write_that_creates_no_plan_item_sends_no_lock_batch": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase E placer lock in the insert transaction: failed first with production unchanged (inert declarations: no placer-lock batch, no created_locks) and fails against in-memory mutants E1-E14.",
+        "WriterLockValidationSemanticsTests.test_the_item_of_the_deleted_bid_is_named_among_several": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "WriterLockValidationSemanticsTests.test_only_the_dependencys_own_version_row_decides_that_it_exists": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "WriterPrepareAndValidationEdgeTests.test_a_missing_dependency_ordinal_outside_the_dependencies_is_rejected": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "WriterPlacerLockTests.test_an_ordinal_outside_the_created_items_rolls_the_placement_back": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -28825,7 +28950,8 @@
         "2026-12-21 phase E placer lock in the insert transaction: added WriterPlacerLockTests.test_every_new_takeoff_and_annotation_is_locked_in_the_insert_transaction, WriterPlacerLockTests.test_a_failing_lock_insert_rolls_the_whole_placement_back, WriterPlacerLockTests.test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept, WriterPlacerLockTests.test_without_the_request_no_lock_is_created, WriterPlacerLockTests.test_a_write_that_creates_no_plan_item_sends_no_lock_batch"
       ],
       "changes_2026-12-22": [
-        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed",
+        "2026-12-22 test quality review, phase 1: added WriterLockValidationSemanticsTests.test_the_item_of_the_deleted_bid_is_named_among_several, WriterLockValidationSemanticsTests.test_only_the_dependencys_own_version_row_decides_that_it_exists, WriterPrepareAndValidationEdgeTests.test_a_missing_dependency_ordinal_outside_the_dependencies_is_rejected, WriterPlacerLockTests.test_an_ordinal_outside_the_created_items_rolls_the_placement_back; strengthened or adapted WriterPrepareAndValidationEdgeTests.test_an_owner_conflict_without_a_display_name_reports_a_plain_lock, WriterPlacerLockTests.test_every_new_takeoff_and_annotation_is_locked_in_the_insert_transaction, WriterPlacerLockTests.test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept, WriterVerifierReworkTests.test_existence_dependencies_take_a_shared_lock_in_the_same_order"
       ]
     },
     "tests/presentation/components/test_project_tree_view.py": {
@@ -30458,7 +30584,10 @@
         "PageComboPreferenceTests.test_single_page_combo_same_page_reload_keeps_selection_without_activation": "NEW. Sibling success path: reload keeps the selected page and emits no page_activated (killed by clearing selection on reload).",
         "PageScaleSurfaceSyncRegressionTests.test_page_combo_reports_whether_active_page_signal_was_emitted": "restore_selection returns True the first time and False when nothing changed, with exactly one active_page_changed. Sound.",
         "RefreshScopeTests.test_page_label_projection_keeps_qt_items_selection_and_signals": "Strengthened: also asserts model dataChanged/itemChanged stay silent (previously only modelReset and selection signals were watched, so removing QSignalBlocker was invisible), the stored Page object is the refreshed one, and the display text equals the new label exactly instead of assertIn. Signal-blocker mutation killed.",
-        "SinglePageComboInteractionTests.test_pressing_the_line_edit_opens_the_popup_and_cleanup_removes_the_filter": "CHANGED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first against the old instance assignment: a real mouse press on the line edit opens the popup, cleanup removes the event filter (a press afterwards does nothing) and clears the delegate and selection."
+        "SinglePageComboInteractionTests.test_pressing_the_line_edit_opens_the_popup_and_cleanup_removes_the_filter": "CHANGED 2026-12-01 (author note; not independently reviewed): 2026-12-01 Pages combo tree expansion: Failed first against the old instance assignment: a real mouse press on the line edit opens the popup, cleanup removes the event filter (a press afterwards does nothing) and clears the delegate and selection.",
+        "PageComboConstructionAndModelTests.test_folder_names_follow_the_theme_text_color": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageComboConstructionAndModelTests.test_pages_can_still_be_checked_after_a_theme_switch": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PageComboConstructionAndModelTests.test_a_larger_font_makes_the_combo_taller": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-11-28": [
         "2026-11-28 View > Theme (System, Dark, Light): pins extended for the new theme field, menu, state getter and callback; the fixed grey 120 expectations now read the palette's disabled text colour; no assertion removed."
@@ -30473,6 +30602,9 @@
       },
       "changes_2026-12-16": [
         "2026-12-16 theme consistency: the folder test now expects the window text color (was disabled gray); test_the_no_takeoff_page_icon_follows_the_theme_text_color added for both combos (no-takeoff icon pure white on Dracula and pure black on Modern Light, takeoff icon stays #00bcd4). Both failed first; in-memory mutants (no PaletteChange rebuild, disabled color back) killed. test_a_released_combo_ignores_a_theme_switch added: two combos released by cleanup() go through two theme switches without a slot error; it crashed the process first (the first refresh raised AttributeError on the None page items inside changeEvent), and the mutant without the guard is killed."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added PageComboConstructionAndModelTests.test_folder_names_follow_the_theme_text_color, PageComboConstructionAndModelTests.test_pages_can_still_be_checked_after_a_theme_switch, PageComboConstructionAndModelTests.test_a_larger_font_makes_the_combo_taller"
       ]
     },
     "tests/presentation/components/test_settings_bar.py": {
@@ -30620,7 +30752,6 @@
         "UIEventCoordinatorTakeoffsChangedTests.test_sql_layer_rename_queues_exact_rename_without_reloading_sidebar": "Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 13 mutants of ui_event_coordinator.py (0 of them only this test), mostly in _on_layer_renamed (13); e.g. L6748 'drop early return' in _on_layer_renamed killed by 2 test(s); L6763 'remove call statement' in _on_layer_renamed killed by 5 test(s).",
         "UIEventCoordinatorTakeoffsChangedTests.test_queued_layer_failure_uses_canonical_error_boundary": "Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 13 mutants of ui_event_coordinator.py (0 of them only this test), mostly in _finish_queued_layer_write (10), _on_queued_layer_write_complete (3); e.g. L6790 'str const 'Layer Update'' in _on_queued_layer_write_complete killed by 2 test(s); L6803 'swap adjacent call statements' in _finish_queued_layer_write killed by 2 test(s).",
         "UIEventCoordinatorTakeoffsChangedTests.test_queued_layer_commit_and_cleanup_do_not_reload_or_report": "Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 12 mutants of ui_event_coordinator.py (1 of them only this test), mostly in _finish_queued_layer_write (8), _on_queued_layer_write_complete (2), _on_queued_layer_delete_complete (2); e.g. L6799 'drop early return' in _finish_queued_layer_write killed by 1 test(s); L6793 'remove call statement' in _on_queued_layer_delete_complete killed by 3 test(s).",
-        "UIEventCoordinatorTakeoffsChangedTests.test_access_layer_delete_failure_restores_sidebar_and_reports_error": "Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 14 mutants of ui_event_coordinator.py (0 of them only this test), mostly in _on_layer_deleted (14); e.g. L6519 'str const 'Delete Layer'' in _on_layer_deleted killed by 2 test(s); L6516 'remove call statement' in _on_layer_deleted killed by 4 test(s).",
         "UIEventCoordinatorTakeoffsChangedTests.test_sql_layer_delete_failure_reports_delete_operation": "Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 24 mutants of ui_event_coordinator.py (1 of them only this test), mostly in _on_layer_deleted (11), _finish_queued_layer_write (10), _on_queued_layer_delete_complete (3); e.g. L6793 'str const 'Delete Layer'' in _on_queued_layer_delete_complete killed by 1 test(s); L6803 'swap adjacent call statements' in _finish_queued_layer_write killed by 2 test(s).",
         "UIEventCoordinatorTakeoffsChangedTests.test_projection_recovery_does_not_open_a_premature_modal_error": "Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 3 mutants of ui_event_coordinator.py (1 of them only this test), mostly in present_queued_mutation_error (3); e.g. L2934 'drop early return' in present_queued_mutation_error killed by 1 test(s); L2933 'negate condition' in present_queued_mutation_error killed by 9 test(s).",
         "UIEventCoordinatorTakeoffsChangedTests.test_queued_mutation_error_presentation_follows_outcome": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 three more non-intrusive messages: the fake result carries conflict=None like the real QueuedMutationResult. Previous note: CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 non-intrusive lock refusals: commit unknown is logged, not a warning; results carry lock_holder=None. Previous note: Second pass: read in full against ui_event_coordinator.py and its fakes; mixed SQL lifecycle/status/lease/error-presentation and non-SQL wiring (hand-written SimpleNamespace/stub fakes on UIEventCoordinator.__new__); agrees with first pass. Second pass (sweep): kills 23 mutants of ui_event_coordinator.py (1 of them only this test), mostly in present_queued_mutation_error (23); e.g. L2932 'drop early return' in present_queued_mutation_error killed by 1 test(s); L2939 'remove call statement' in present_queued_mutation_error killed by 2 test(s).",
@@ -32068,7 +32199,20 @@
         "StaleWriteWithoutDraftTests.test_the_notice_names_a_dependency_that_changed_or_was_deleted": "ADDED 2026-12-20 (author note; not independently reviewed): 2026-12-20 phase A dependency checks: failed first with production unchanged (needless refusal at HEAD babb81cc) or against an in-memory mutant reverting the change.",
         "StaleWriteWithoutDraftTests.test_a_dependency_notice_never_covers_a_more_important_status": "ADDED 2026-12-20 (author note; not independently reviewed): 2026-12-20 phase A dependency checks: failed first with production unchanged (needless refusal at HEAD babb81cc) or against an in-memory mutant reverting the change.",
         "Sp3a5eRemoteBidContentTests.test_a_remote_change_drops_only_the_history_entries_it_touches": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase B undo history: fails against in-memory mutants restoring HEAD behaviour (full clear on any remote change, refused entry kept frozen) or removing the change.",
-        "Sp3a5eRemoteBidContentTests.test_a_remote_change_without_item_uids_drops_that_whole_kind": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase B undo history: fails against in-memory mutants restoring HEAD behaviour (full clear on any remote change, refused entry kept frozen) or removing the change."
+        "Sp3a5eRemoteBidContentTests.test_a_remote_change_without_item_uids_drops_that_whole_kind": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase B undo history: fails against in-memory mutants restoring HEAD behaviour (full clear on any remote change, refused entry kept frozen) or removing the change.",
+        "UIEventCoordinatorOnNativeSceneUpdatedTests.test_a_scene_that_arrives_during_a_refresh_is_requested_again_afterwards": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5bMeshReplayTests.test_replay_only_presents_a_scene_the_surface_already_shows": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "SceneFrameMissingTests.test_the_state_is_logged_and_the_selected_pages_are_drawn_again": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "SceneFrameMissingTests.test_a_scene_that_is_still_being_built_is_only_checked_again_later": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "SceneFrameMissingTests.test_a_hidden_view_and_a_closing_window_ignore_the_report": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5bRequestOrDeferMeshRefreshTests.test_a_view_hidden_during_its_refresh_is_refreshed_when_shown_again": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5cExecWithCollaborationLeaseTests.test_a_lease_lost_while_the_dialog_is_open_closes_the_dialog": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "StaleWriteWithoutDraftTests.test_an_item_whose_version_is_not_confirmed_gets_its_own_notice": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "StaleWriteWithoutDraftTests.test_only_a_write_lost_to_the_connection_is_a_notice": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5gPageDialogOpenTests.test_a_page_deleted_before_its_dialog_is_built_opens_nothing": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5gPageDialogOpenTests.test_adjust_images_saves_the_users_changes_over_the_current_page": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5gPageDialogOpenTests.test_adjust_images_compares_with_the_values_of_the_last_apply": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "Sp3a5hRenamePageDialogTests.test_a_page_removed_while_the_lease_was_pending_opens_no_dialog": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -33606,7 +33750,8 @@
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added UIEventCoordinatorTakeoffsChangedTests.test_settings_bar_sync_stores_validated_area_uid, UIEventCoordinatorOnRemoteAreasChangedTests.test_remote_area_change_refreshes_3d_even_without_settings_bar, Sp3a5aSurfaceRegistrationTests.test_settings_bar_is_kept_forwarded_and_its_signals_are_wired, Sp3a5aSurfaceRegistrationTests.test_clearing_the_settings_bar_wires_nothing, Sp3a5bStagedTakeoffRestoreTests.test_reset_workspace_state_tolerates_missing_settings_bar, Sp3a5eRemoteBidContentTests.test_page_change_without_active_page_and_without_settings_bar, Sp3a5eAreasTests.test_remote_area_change_without_settings_bar_still_defers, Sp3a5FUpdateSettingsBarTests.test_empty_page_uid_clears_the_bar_without_loading, Sp3a5FUpdateSettingsBarTests.test_unknown_page_clears_the_bar_without_loading, Sp3a5FUpdateSettingsBarTests.test_known_page_is_loaded_into_the_bar, Sp3a5gSettingsBarProjectionTests.test_selected_area_uid_mirrors_the_bar_selection, Sp3a5gSettingsBarProjectionTests.test_selected_area_uid_becomes_empty_string_when_bar_has_none; removed UIEventCoordinatorTakeoffsChangedTests.test_page_settings_bar_sync_stores_validated_area_uid, UIEventCoordinatorOnRemoteAreasChangedTests.test_remote_area_change_refreshes_3d_even_without_page_settings_bar, Sp3a5aSurfaceRegistrationTests.test_page_settings_bar_is_kept_forwarded_and_its_signals_are_wired, Sp3a5aSurfaceRegistrationTests.test_clearing_the_page_settings_bar_wires_nothing, Sp3a5bStagedTakeoffRestoreTests.test_reset_workspace_state_tolerates_missing_page_settings_bar, Sp3a5eRemoteBidContentTests.test_page_change_without_active_page_and_without_page_settings_bar, Sp3a5eAreasTests.test_remote_area_change_without_page_settings_bar_still_defers, Sp3a5FUpdatePageSettingsBarTests.test_empty_page_uid_clears_the_bar_without_loading, Sp3a5FUpdatePageSettingsBarTests.test_unknown_page_clears_the_bar_without_loading, Sp3a5FUpdatePageSettingsBarTests.test_known_page_is_loaded_into_the_bar, Sp3a5gPageSettingsBarProjectionTests.test_selected_area_uid_mirrors_the_bar_selection, Sp3a5gPageSettingsBarProjectionTests.test_selected_area_uid_becomes_empty_string_when_bar_has_none; the removed tests covered the three splitters that no longer exist"
       ],
       "changes_2026-12-22": [
-        "2026-12-22 blank 3D view: the tab change test also covers an active 3D view, the registration test expects scene_frame_missing, the surface fakes have present_displayed_scene; no assertion removed"
+        "2026-12-22 blank 3D view: the tab change test also covers an active 3D view, the registration test expects scene_frame_missing, the surface fakes have present_displayed_scene; no assertion removed",
+        "2026-12-22 test quality review, phase 1: added UIEventCoordinatorOnNativeSceneUpdatedTests.test_a_scene_that_arrives_during_a_refresh_is_requested_again_afterwards, Sp3a5bMeshReplayTests.test_replay_only_presents_a_scene_the_surface_already_shows, SceneFrameMissingTests.test_the_state_is_logged_and_the_selected_pages_are_drawn_again, SceneFrameMissingTests.test_a_scene_that_is_still_being_built_is_only_checked_again_later, SceneFrameMissingTests.test_a_hidden_view_and_a_closing_window_ignore_the_report, Sp3a5bRequestOrDeferMeshRefreshTests.test_a_view_hidden_during_its_refresh_is_refreshed_when_shown_again, Sp3a5cExecWithCollaborationLeaseTests.test_a_lease_lost_while_the_dialog_is_open_closes_the_dialog, StaleWriteWithoutDraftTests.test_an_item_whose_version_is_not_confirmed_gets_its_own_notice, StaleWriteWithoutDraftTests.test_only_a_write_lost_to_the_connection_is_a_notice, Sp3a5gPageDialogOpenTests.test_a_page_deleted_before_its_dialog_is_built_opens_nothing, Sp3a5gPageDialogOpenTests.test_adjust_images_saves_the_users_changes_over_the_current_page, Sp3a5gPageDialogOpenTests.test_adjust_images_compares_with_the_values_of_the_last_apply, Sp3a5hRenamePageDialogTests.test_a_page_removed_while_the_lease_was_pending_opens_no_dialog; strengthened or adapted UIEventCoordinatorTakeoffsChangedTests.test_plan_conflict_restores_select_mode_before_modal_dialog, UIEventCoordinatorRemotelyDeletedActiveBidTests.test_a_remote_deletion_closes_the_bid_with_a_plain_notice, PlanEditRefusalStatusTests.test_without_a_status_panel_the_refusal_is_dropped, Sp3a5cOpenMasterDataDialogTests.test_access_employees_dialog_reads_through_the_read_service, Sp3a5cOpenMasterDataDialogTests.test_sql_employees_dialog_reads_snapshots_and_binds_a_lease_session, Sp3a5cOpenMasterDataDialogTests.test_job_status_dialog_resources_and_lease_wiring, Sp3a5cOpenMasterDataDialogTests.test_access_job_status_dialog_has_no_lease_and_reads_usage_from_read_service, Sp3a5cOpenMasterDataDialogTests.test_sql_condition_type_dialog_uses_snapshot_types_and_a_lease_session, Sp3a5cOpenMasterDataDialogTests.test_access_condition_type_dialog_reads_types_by_database_without_a_lease, Sp3a5dMasterDataDialogOpenerTests.test_condition_types_dialog_uses_sql_queue_session_and_snapshot_reads, Sp3a5dMasterDataDialogOpenerTests.test_condition_types_dialog_without_sql_queue_reads_services_directly, Sp3a5dMasterDataDialogOpenerTests.test_payroll_dialog_uses_snapshot_and_queue_when_sql_collaboration_is_on, Sp3a5dMasterDataDialogOpenerTests.test_payroll_dialog_without_sql_queue_takes_pay_classes_from_read_service, Sp3a5dMasterDataDialogOpenerTests.test_default_layers_dialog_reads_snapshot_and_binds_lease_session, Sp3a5dMasterDataDialogOpenerTests.test_default_layers_dialog_without_sql_queue_reads_services_and_has_no_async, StaleWriteWithoutDraftTests.test_a_stale_write_without_a_draft_is_dropped_with_a_short_notice, StaleWriteWithoutDraftTests.test_writes_queued_behind_the_reload_dialog_open_no_warning_box, StaleWriteWithoutDraftTests.test_a_healthy_database_warns_about_cancelled_and_refused_writes_again, StaleWriteWithoutDraftTests.test_other_refusals_during_recovery_keep_their_warning, Sp3a5hRenamePageDialogTests.test_active_page_that_cannot_be_resolved_does_not_open_the_dialog; removed UIEventCoordinatorTakeoffsChangedTests.test_access_layer_delete_failure_restores_sidebar_and_reports_error"
       ]
     },
     "tests/presentation/dialogs/cover_sheet/test_dialog.py": {
@@ -40921,7 +41066,26 @@
         "DetachedWindowA3GapTests.test_a_selection_asked_for_during_the_write_is_locked_after_it": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 text toolbar and placement locks: Kills window_no_hold_guard: a selection's request during a write in flight waits and is made at the settle.",
         "DetachedWindowScaleAndTakeoffProjectionTests.test_repeated_refusals_of_one_item_do_not_extend_the_notice": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 non-intrusive lock refusals: Kills the mutant window_no_dedupe: a repeat of the shown sentence does not restart the timer.",
         "DetachedWindowScaleAndTakeoffProjectionTests.test_the_short_notice_gives_way_back_to_a_write_refusal": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 non-intrusive lock refusals: Failed first against HEAD 1c002a69 (production modules loaded from HEAD in memory). A short notice over a sticky write refusal returns to the write refusal when it clears.",
-        "DetachedWindowLocalAndQueueBranchTests.test_two_property_saves_of_one_annotation_restore_once_both_finish": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase C numbered restores: fails against in-memory mutants restoring HEAD behaviour (each failed save restores its own old value) or removing the change."
+        "DetachedWindowLocalAndQueueBranchTests.test_two_property_saves_of_one_annotation_restore_once_both_finish": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase C numbered restores: fails against in-memory mutants restoring HEAD behaviour (each failed save restores its own old value) or removing the change.",
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_refused_gesture_with_nothing_to_name_or_mark_posts_no_notice": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_refusal_about_an_earlier_selection_leaves_the_present_one": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_refusal_naming_another_holder_replaces_the_notice_at_once": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowScaleAndTakeoffProjectionTests.test_a_constructed_window_shows_a_lock_refusal_for_a_few_seconds": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_lost_lease_is_asked_for_once_when_the_connection_is_healthy": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_lost_lease_is_not_asked_for_once_the_selection_moved_on": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_healthy_connection_leaves_a_lease_taken_again_alone": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_the_lease_is_kept_until_every_borrowing_write_has_settled": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_settled_write_gives_the_selection_its_grant_back": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_write_that_settles_without_edit_access_ends_the_lease": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_write_without_a_lease_asks_for_none_when_it_settles": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_write_that_outlives_its_lease_does_not_touch_the_next_one": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_a_property_edit_drops_a_lease_it_cannot_borrow": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowLeaseRecoveryTests.test_only_a_shared_database_keeps_asking_for_a_lease_after_a_release": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowMoveRestoreTests.test_a_refused_move_on_a_reloaded_page_restores_only_what_it_still_shows": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowMoveRestoreTests.test_a_refused_move_restores_nothing_without_edit_access": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowMoveRestoreTests.test_a_refused_edit_keeps_a_selection_made_during_the_write": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowMoveRestoreTests.test_overlapping_moves_mark_the_newer_edit_until_one_has_finished": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "DetachedWindowMoveRestoreTests.test_pending_marks_show_nothing_while_no_bid_is_open": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -41328,7 +41492,8 @@
         "2026-12-21 phase C numbered restores: the hand-built window fixture also sets _annotation_restore_saves."
       ],
       "changes_2026-12-22": [
-        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed"
+        "2026-12-22 text constant names: only the names of text constants changed; no assertion or expected text changed",
+        "2026-12-22 test quality review, phase 1: added DetachedWindowScaleAndTakeoffProjectionTests.test_a_refused_gesture_with_nothing_to_name_or_mark_posts_no_notice, DetachedWindowScaleAndTakeoffProjectionTests.test_a_refusal_about_an_earlier_selection_leaves_the_present_one, DetachedWindowScaleAndTakeoffProjectionTests.test_a_refusal_naming_another_holder_replaces_the_notice_at_once, DetachedWindowScaleAndTakeoffProjectionTests.test_a_constructed_window_shows_a_lock_refusal_for_a_few_seconds, DetachedWindowLeaseRecoveryTests.test_a_lost_lease_is_asked_for_once_when_the_connection_is_healthy, DetachedWindowLeaseRecoveryTests.test_a_lost_lease_is_not_asked_for_once_the_selection_moved_on, DetachedWindowLeaseRecoveryTests.test_a_healthy_connection_leaves_a_lease_taken_again_alone, DetachedWindowLeaseRecoveryTests.test_the_lease_is_kept_until_every_borrowing_write_has_settled, DetachedWindowLeaseRecoveryTests.test_a_settled_write_gives_the_selection_its_grant_back, DetachedWindowLeaseRecoveryTests.test_a_write_that_settles_without_edit_access_ends_the_lease, DetachedWindowLeaseRecoveryTests.test_a_write_without_a_lease_asks_for_none_when_it_settles, DetachedWindowLeaseRecoveryTests.test_a_write_that_outlives_its_lease_does_not_touch_the_next_one, DetachedWindowLeaseRecoveryTests.test_a_property_edit_drops_a_lease_it_cannot_borrow, DetachedWindowLeaseRecoveryTests.test_only_a_shared_database_keeps_asking_for_a_lease_after_a_release, DetachedWindowMoveRestoreTests.test_a_refused_move_on_a_reloaded_page_restores_only_what_it_still_shows, DetachedWindowMoveRestoreTests.test_a_refused_move_restores_nothing_without_edit_access, DetachedWindowMoveRestoreTests.test_a_refused_edit_keeps_a_selection_made_during_the_write, DetachedWindowMoveRestoreTests.test_overlapping_moves_mark_the_newer_edit_until_one_has_finished, DetachedWindowMoveRestoreTests.test_pending_marks_show_nothing_while_no_bid_is_open; strengthened or adapted DetachedWindowDestroyedOwnerAndHotlinkHistoryTests.test_sql_completions_delivered_after_the_window_was_collected_are_dropped, DetachedWindowScaleAndTakeoffProjectionTests.test_an_access_refresh_clears_the_refusal_only_once_the_item_is_released, DetachedWindowLeaseAndContextGuardTests.test_helpers_tolerate_a_missing_plan_view_or_page_data, DetachedWindowLockHolderTooltipTests.test_a_held_child_takeoff_or_annotation_is_named_like_the_main_view"
       ]
     },
     "tests/presentation/windows/test_mesh_view_window.py": {
@@ -47390,7 +47555,18 @@
         "RegionDeadlineCoverageTests.test_the_jamb_scan_checks_the_deadline": "Added (mutation coverage): a closed ring with no dangling ends stops in the jamb scan.",
         "RegionDeadlineCoverageTests.test_gap_closing_stops_at_the_deadline": "Added (failing first): 900 strokes with gap closing examine over 1,000 neighbours without a deadline and none once it expires after splitting.",
         "PairingEdgeCaseTests.test_a_steep_segment_never_walks_more_than_the_cell_cap": "Added (failing first): an 89 degree segment estimated under the cap is abandoned at 4,097 yielded cells, goes oversized, and every productive pair of its 49 crossings is still found.",
-        "PairingEdgeCaseTests.test_a_finite_segment_too_short_to_square_is_treated_as_a_point": "Added (failing first): a 1e-170 segment no longer raises and leaves the regions unchanged."
+        "PairingEdgeCaseTests.test_a_finite_segment_too_short_to_square_is_treated_as_a_point": "Added (failing first): a 1e-170 segment no longer raises and leaves the regions unchanged.",
+        "PlanarGapClosingTests.test_a_loose_end_is_not_closed_along_a_gap_that_is_already_closed": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "RunsAlongAnEdgeTests.test_slanted_edges_follow_the_same_rule_at_any_length": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "OwnOuterRingIsNeverAHoleTests.test_an_outline_never_becomes_a_hole_of_its_own_drawing": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "PlanarCallSiteTests.test_every_stage_of_the_search_checks_the_deadline_it_was_given": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "NearVerticesContractTests.test_a_vertex_exactly_one_reach_away_is_never_missed": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "TouchingOutlineTests.test_the_combined_region_is_the_largest_outline_of_a_connected_drawing": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "TouchingOutlineTests.test_a_bow_tie_of_no_area_is_not_a_region_of_its_drawing": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "TouchingOutlineTests.test_a_drawing_whose_only_loop_has_no_area_gives_no_region": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "HoleAndSliverSelectionTests.test_a_shape_in_the_notch_of_another_hole_is_a_hole_of_its_own": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "HoleAndSliverSelectionTests.test_a_hole_after_a_nested_shape_is_still_found": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier.",
+        "HoleAndSliverSelectionTests.test_a_sliver_below_the_minimum_area_does_not_hide_the_regions_after_it": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
@@ -47398,6 +47574,9 @@
       "changes_2026-12-15": [
         "2026-12-15 S311: randomness goes through NonCryptographicRandom with the same seeds and the same sequences; no assertion changed.",
         "2026-12-15 second ruff round: EM101: one-word exception messages assigned to a local msg before the raise; AST proof shows every raise identical once msg is inlined."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added PlanarGapClosingTests.test_a_loose_end_is_not_closed_along_a_gap_that_is_already_closed, RunsAlongAnEdgeTests.test_slanted_edges_follow_the_same_rule_at_any_length, OwnOuterRingIsNeverAHoleTests.test_an_outline_never_becomes_a_hole_of_its_own_drawing, PlanarCallSiteTests.test_every_stage_of_the_search_checks_the_deadline_it_was_given, NearVerticesContractTests.test_a_vertex_exactly_one_reach_away_is_never_missed, TouchingOutlineTests.test_the_combined_region_is_the_largest_outline_of_a_connected_drawing, TouchingOutlineTests.test_a_bow_tie_of_no_area_is_not_a_region_of_its_drawing, TouchingOutlineTests.test_a_drawing_whose_only_loop_has_no_area_gives_no_region, HoleAndSliverSelectionTests.test_a_shape_in_the_notch_of_another_hole_is_a_hole_of_its_own, HoleAndSliverSelectionTests.test_a_hole_after_a_nested_shape_is_still_found, HoleAndSliverSelectionTests.test_a_sliver_below_the_minimum_area_does_not_hide_the_regions_after_it; strengthened or adapted CanonicalOrderTieTests.test_a_split_point_is_a_near_split_point_of_a_line_it_misses_by_a_hair, VertexIndexTieTests.test_a_point_between_two_vertices_at_equal_distance_joins_the_last_one_visited; removed PlanarCallSiteTests.test_the_near_split_pass_checks_the_deadline_the_search_was_given"
       ]
     },
     "tests/infrastructure/persistence/test_ai_takeoff_audit_log.py": {
@@ -49725,13 +49904,17 @@
         "MainTests.test_a_baseline_without_a_time_still_compares": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; an older state without taken_at compares with the plain result lines.",
         "MainTests.test_a_second_snapshot_keeps_the_baseline_unless_replace_is_given": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; a second snapshot is refused (exit 2) and leaves the baseline byte for byte, so the compare still finds what appeared after it; --replace starts a new baseline. Killed by the overwrite mutant.",
         "MainTests.test_replace_is_offered_only_by_snapshot": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; compare rejects --replace (argparse exit 2).",
-        "MainTests.test_the_snapshot_records_when_it_was_taken": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; the state stores taken_at from _now(). Killed by the time-not-recorded mutant."
+        "MainTests.test_the_snapshot_records_when_it_was_taken": "ADDED 2026-12-17 (author note; not independently reviewed): 2026-12-17 detached holder tooltip and stray-folder baseline: Failed first against the unfixed code; the state stores taken_at from _now(). Killed by the time-not-recorded mutant.",
+        "ClockTests.test_a_snapshot_time_is_the_local_time_to_the_second_with_its_offset": "Added in the 2026-12-22 test quality review, phase 1; approved by a separate verifier."
       },
       "second_pass": {
         "reviewed_tests": {}
       },
       "changes_2026-12-17": [
         "2026-12-17 detached holder tooltip and stray-folder baseline: _Case pins stray._now; the exact result lines name their baseline (_CLEAN, 'N stray finding(s) since ...'); the three tests that re-baseline the same state pass --replace; _run_with_fingerprint_limit forwards extra arguments."
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 test quality review, phase 1: added ClockTests.test_a_snapshot_time_is_the_local_time_to_the_second_with_its_offset"
       ]
     },
     "tests/tools/test_prepare_tower_crane_asset.py": {
@@ -50552,7 +50735,18 @@
         "TextToolbarWaitsForTheLockTests.test_the_toolbar_is_filled_from_the_text_as_it_is_when_the_lock_arrives": "ADDED 2026-12-18 (author note; not independently reviewed): 2026-12-18 editors lock first: Failed first with production unchanged (HEAD 6d3dd471, or an in-memory mutant reverting the change).",
         "ItemDeletedBeforeTheGrantTests.test_the_toolbar_and_the_inline_editor_stay_closed": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase G deleted item at the lock grant: a pin; it passes on unchanged presentation code and fails against mutants G1 and G5 (a granted lock lets the drag or nudge write).",
         "ItemDeletedBeforeTheGrantTests.test_a_drag_or_nudge_of_the_deleted_item_writes_nothing": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase G deleted item at the lock grant: a pin; it passes on unchanged presentation code and fails against mutants G1 and G5 (a granted lock lets the drag or nudge write).",
-        "ItemDeletedBeforeTheGrantTests.test_the_detached_window_drops_the_item_with_one_message": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase G deleted item at the lock grant: a pin; it passes on unchanged presentation code and fails against mutants G1 and G5 (a granted lock lets the drag or nudge write)."
+        "ItemDeletedBeforeTheGrantTests.test_the_detached_window_drops_the_item_with_one_message": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 phase G deleted item at the lock grant: a pin; it passes on unchanged presentation code and fails against mutants G1 and G5 (a granted lock lets the drag or nudge write).",
+        "TabLeavesTheInlineEditorTests.test_tab_moves_on_and_ends_the_edit_like_a_click_elsewhere": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Fails without the fix.",
+        "TabLeavesTheInlineEditorTests.test_tab_saves_the_text_while_the_pointer_rests_on_the_text_toolbar": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Fails without the fix.",
+        "TabLeavesTheInlineEditorTests.test_tab_inside_the_text_toolbar_keeps_the_text_open": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Guards the focus condition: fails when Tab inside the toolbar ends the edit.",
+        "TabLeavesTheInlineEditorTests.test_tab_in_an_empty_draft_types_nothing_and_places_nothing": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Fails without the fix.",
+        "TabLeavesTheInlineEditorTests.test_tab_with_a_refused_view_name_asks_once_and_keeps_the_name_open": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Fails without the fix.",
+        "TabLeavesTheInlineEditorTests.test_escape_still_drops_the_typed_text": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Passes with and without the fix: guards that Escape is unchanged.",
+        "TabLeavesTheInlineEditorTests.test_tab_on_a_plan_without_an_editor_only_moves_the_focus": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Passes with and without the fix: Tab without an editor is unchanged.",
+        "TabLeavesTheInlineEditorTests.test_tab_leaves_the_editor_again_when_the_text_is_edited_twice": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Fails without the fix.",
+        "TabLeavesTheInlineEditorTests.test_tab_leaves_the_editor_of_a_detached_window": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab leaves the inline text editor. Fails without the fix.",
+        "TabLeavesTheInlineEditorTests.test_tab_on_the_plan_after_an_edit_moves_the_focus": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab on the plan after an edit. Fails without the fix for an existing text and an existing named view.",
+        "TabLeavesTheInlineEditorTests.test_shift_tab_from_the_text_toolbar_returns_to_the_open_text": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 Tab on the plan after an edit. Guards the fix: Shift+Tab from the toolbar must still return to the open text."
       },
       "changes_2026-12-18": [
         "2026-12-18 text toolbar and placement locks: new module. The real TakeoffPlanView offscreen (the _Harness of test_own_completion_projection) with the real PlanViewActionHandler, its lease signals wired, and FakeWriteService answering lock requests when told; a real AnnotationViewWindow (_DetachedHarness) for the detached cases. show_warning of lock_refusal is patched in setUp, so no real dialog opens.",
@@ -50562,6 +50756,10 @@
       "changes_2026-12-21": [
         "2026-12-21 phase G deleted item at the lock grant: added ItemDeletedBeforeTheGrantTests.test_the_toolbar_and_the_inline_editor_stay_closed, ItemDeletedBeforeTheGrantTests.test_a_drag_or_nudge_of_the_deleted_item_writes_nothing, ItemDeletedBeforeTheGrantTests.test_the_detached_window_drops_the_item_with_one_message",
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added none; removed none"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 Tab leaves the inline text editor: added TabLeavesTheInlineEditorTests.test_tab_moves_on_and_ends_the_edit_like_a_click_elsewhere, TabLeavesTheInlineEditorTests.test_tab_saves_the_text_while_the_pointer_rests_on_the_text_toolbar, TabLeavesTheInlineEditorTests.test_tab_inside_the_text_toolbar_keeps_the_text_open, TabLeavesTheInlineEditorTests.test_tab_in_an_empty_draft_types_nothing_and_places_nothing, TabLeavesTheInlineEditorTests.test_tab_with_a_refused_view_name_asks_once_and_keeps_the_name_open, TabLeavesTheInlineEditorTests.test_escape_still_drops_the_typed_text, TabLeavesTheInlineEditorTests.test_tab_on_a_plan_without_an_editor_only_moves_the_focus, TabLeavesTheInlineEditorTests.test_tab_leaves_the_editor_again_when_the_text_is_edited_twice, TabLeavesTheInlineEditorTests.test_tab_leaves_the_editor_of_a_detached_window",
+        "2026-12-22 Tab on the plan after an edit: added TabLeavesTheInlineEditorTests.test_tab_on_the_plan_after_an_edit_moves_the_focus, TabLeavesTheInlineEditorTests.test_shift_tab_from_the_text_toolbar_returns_to_the_open_text"
       ]
     },
     "tests/integration/sql/test_editor_lock_first.py": {
@@ -51218,6 +51416,9 @@
       "changes_2026-12-21": [
         "2026-12-21 toolbar names, Main toolbar size and sidebar panels: added ToolbarNameTests.test_the_items_use_the_reference_names, ToolbarNameTests.test_the_view_menu_and_the_grip_menu_show_the_reference_names, ToolbarNameTests.test_grips_and_floating_windows_show_the_reference_names, ToolbarNameTests.test_the_options_groups_show_the_reference_names, ToolbarNameTests.test_the_old_identifiers_are_left_only_in_the_migration, OldToolbarLayoutTests.test_old_mixed_and_new_layouts_open_as_they_were, OldToolbarLayoutTests.test_a_damaged_old_layout_is_still_kept_aside; removed none",
         "2026-12-21 removal of the per-item toolbar visibility settings: added none; renamed or adapted none; removed ToolbarNameTests.test_the_options_groups_show_the_reference_names"
+      ],
+      "changes_2026-12-22": [
+        "2026-12-22 Reset Layout in the Toolbars menu: ToolbarNameTests.test_the_view_menu_and_the_grip_menu_show_the_reference_names expects a separator and Reset Layout after the toolbars of the menu bar."
       ]
     },
     "tests/integration/preferences/test_failed_option_saves.py": {
@@ -52981,6 +53182,26 @@
       "suites": "affected modules, reversed: 12395 tests; the rest is the full suite",
       "mutation": "an independent verifier broke 24 names in memory (15 reported) and changed 10 texts under unchanged names (4 reported); the dropped-negation and untrue-ending gaps were closed afterwards",
       "full_suite": "run before the commit in separate processes, offscreen: 21413 tests, 57 skipped; the native Qt tests also on the Windows platform, one process each"
+    },
+    "round_2026-12-22_test_quality_phase_1": {
+      "round": "2026-12-22 test quality review, phase 1",
+      "base_commit": "32701ac2",
+      "suites": "every changed test module and the affected modules of the three production fixes, forward and reversed; tests/architecture",
+      "mutation": "total 5803, killed 5546, broken 2, survived 239, uncovered 3, timeouts 4, crash 9",
+      "full_suite": "not run, by rule"
+    },
+    "round_2026-12-22_tab_leaves_text_editor": {
+      "round": "2026-12-22 Tab leaves the inline text editor",
+      "base_commit": "32701ac2 with the uncommitted phase 1 work",
+      "suites": "every test module that names the plan view, both orders; tests/architecture",
+      "mutation": "9 of 11 in-memory mutations of the fix are caught; the other two are a guard against a missing item and a return value that matters only when nothing else can take the focus; 5 of 6 mutations of PlanGraphicsScene are caught, the sixth only changes the focus reason",
+      "full_suite": "run before the commit in separate processes: 21583 tests discovered, no failure left. Four tests failed in the runner itself (spawned processes without a __main__ guard) and pass through unittest. tests.helpers.test_qt_leaks fails only right after test_page_combo in one process, because tests/helpers/qt_leaks.py compares id() of short-lived wrappers; it passes alone and in discovery order"
+    },
+    "round_2026-12-22_reset_layout_menu": {
+      "round": "2026-12-22 Reset Layout in the Toolbars menu",
+      "base_commit": "32701ac2 with uncommitted work",
+      "suites": "test_menu_builder, test_menu_controller, test_main_window, tests/integration/docking, tests/architecture",
+      "full_suite": "run before the commit in separate processes: 21583 tests discovered, no failure left. Four tests failed in the runner itself (spawned processes without a __main__ guard) and pass through unittest. tests.helpers.test_qt_leaks fails only right after test_page_combo in one process, because tests/helpers/qt_leaks.py compares id() of short-lived wrappers; it passes alone and in discovery order"
     }
   },
   "skip_observations": [
@@ -54457,11 +54678,10 @@
       "state": "All agents were stopped at their own checkpoint. Their full reports (tests/_audit_progress/*.json) were not retained (deleted 2026-11-06); the ledger keeps the conclusions."
     },
     "module_counts": {
-      "Verified": 127,
+      "Verified": 133,
       "Awaiting Verification": 5,
-      "In Progress": 12,
+      "In Progress": 8,
       "Blocked": 18,
-      "Partial": 2,
       "Merged into test_pdf_exporter.py": 1,
       "Merged into test_schema_validator.py": 1,
       "Merged into test_server.py": 1
@@ -54623,6 +54843,48 @@
           ],
           "verifier": "V13c",
           "sha256": "bc4121e3145cb91cdcd5dc11dcd6fcc0b8553b134a9314fb9a115394f914cf4f"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice C auditor",
+          "verifier": "slice C verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 278,
+          "tests_now": 282,
+          "orders": "forward and reversed, no failure",
+          "sha256": "079bb2bb0162d4da25ff8c7f3026ed075a5ff83a64573ed9b0dc0a00e4a05738",
+          "production": "ost_visualizer/infrastructure/sql/writer.py",
+          "production_sha256": "2e11b3530ea937651e40594fb260a2730dcf1b4a6dc1ca409e39d54eb5eec1e5",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "changed production lines",
+            "total": 134,
+            "killed": 130,
+            "broken": 0,
+            "survived": 3,
+            "uncovered": 1,
+            "timeouts": 0,
+            "crash": 0,
+            "survivors_rerun_whole_module": true
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 4,
+            "UNREACHABLE": 1,
+            "LOW VALUE": 1,
+            "NOT": 1
+          },
+          "tests_strengthened": [
+            "WriterPrepareAndValidationEdgeTests.test_an_owner_conflict_without_a_display_name_reports_a_plain_lock",
+            "WriterPlacerLockTests.test_every_new_takeoff_and_annotation_is_locked_in_the_insert_transaction",
+            "WriterPlacerLockTests.test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept",
+            "WriterVerifierReworkTests.test_existence_dependencies_take_a_shared_lock_in_the_same_order"
+          ],
+          "not_checked": [
+            "SQL Server behaviour: the SQL runs only against fakes and sqlite; locking hints, collation, real blocking and T-SQL acceptance are not verified",
+            "Unchanged production lines were not swept (scope: changed lines since 109bf4ba)"
+          ]
         }
       },
       "tests/infrastructure/sql/test_schema_definition.py": {
@@ -54850,7 +55112,7 @@
         "auditor": "A2",
         "status": "Awaiting Verification",
         "note": "V2 failed first pass (#397 hash-seed-dependent, #638 misclassified); A2 added V2s two tests, V2 must re-run multi-seed sweep",
-        "outstanding": "Four hang-only mutants (connected-states closure loop) have no assertion-based kill.; Equivalence of #503, #511, #659 rests on arguments plus differential chaos evidence, not on a machine proof.; SQL fidelity: the SQL path is the queue_page_setting_if_sql boundary of a fake; nothing proves server behaviour.; Full multi-seed (PYTHONHASHSEED) mutation re-sweep of deferred_persistence_manager.py incomplete: stopped at 700/855 for seeds 2, 5, 6; the 15-17 load timeouts per seed (240 s limit) and the 4 true hang mutants were not re-run. Authoritative per-seed survivor list therefore not produced; V",
+        "outstanding": "resume here (2026-12-22): not touched in phase 1; stays Awaiting Verification because owner question Q18 (switching a database between SQL and Access in place) is unanswered. After the answer: re-read the module, sweep the production file whole, then a separate verifier. Earlier: Four hang-only mutants (connected-states closure loop) have no assertion-based kill.; Equivalence of #503, #511, #659 rests on arguments plus differential chaos evidence, not on a machine proof.; SQL fidelity: the SQL path is the queue_page_setting_if_sql boundary of a fake; nothing proves server behaviour.; Full multi-seed (PYTHONHASHSEED) mutation re-sweep of deferred_persistence_manager.py incomplete: stopped at 700/855 for seeds 2, 5, 6; the 15-17 load timeouts per seed (240 s limit) and the 4 true hang mutants were not re-run. Authoritative per-seed survivor list therefore not produced; V",
         "mutation": {
           "total": 855,
           "killed": 815,
@@ -55161,6 +55423,39 @@
             }
           },
           "sha256": "442fe4a882ba07eb7abc98602c394495daadc16ce8c5ff8e0c337a8640d9e10e"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice D auditor",
+          "verifier": "slice D verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 148,
+          "tests_now": 148,
+          "orders": "forward and reversed, no failure",
+          "sha256": "e3dcd64919169f1ed4915bbc3a9ed3f6617f0c2e0808ebc7fc14d44f2fe80922",
+          "production": "ost_visualizer/presentation/handlers/file_operation_handler.py",
+          "production_sha256": "32f6d47d279d9a8b768315be8849e1a81c2d5ae0140a935b51297a98d9ed40e4",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 3,
+            "killed": 3,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "LOW VALUE": 1
+          },
+          "tests_strengthened": [],
+          "not_checked": [
+            "The unchanged production lines and unchanged tests were not swept or reviewed in full.",
+            "The module was not run together with other modules; the full suite was not run."
+          ]
         }
       },
       "tests/application/services/test_project_write_service.py": {
@@ -55611,6 +55906,47 @@
             }
           },
           "sha256": "d25c86d24312415fccb260d728bee27f188e7b3fcb0d547f07dc656200540145"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice C auditor",
+          "verifier": "slice C verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 323,
+          "tests_now": 334,
+          "orders": "forward and reversed, no failure",
+          "sha256": "e43db7de22b7db9c175eb6760ddccd560b575e7c52270fc14a46f71a45033bfd",
+          "production": "ost_visualizer/application/services/project_write_service.py",
+          "production_sha256": "d356d06a7a7a4c66b1db055760c39724d84b2a8f972dd55197a1072230a1e323",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "changed production lines",
+            "total": 154,
+            "killed": 143,
+            "broken": 0,
+            "survived": 11,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0,
+            "survivors_rerun_whole_module": true
+          },
+          "survivors_by_class": {
+            "LOW VALUE": 2,
+            "UNREACHABLE": 3,
+            "EQUIVALENT": 3
+          },
+          "tests_strengthened": [
+            "ProjectWriteWaitingChangeReplayTests.test_a_move_is_sent_again_with_its_versions",
+            "ProjectWriteWaitingChangeReplayTests.test_a_delete_is_sent_again_with_its_versions",
+            "ProjectWriteWaitingChangeReplayTests.test_an_annotation_change_is_sent_again_with_its_versions",
+            "ProjectWriteWaitingChangeReplayTests.test_a_page_setting_is_sent_again_with_its_versions"
+          ],
+          "not_checked": [
+            "Unchanged production lines were not swept (scope: changed lines since 109bf4ba)",
+            "The real SQL coordinator's queue: the harness provider is a fake"
+          ]
         }
       },
       "tests/presentation/components/test_page_combo.py": {
@@ -55964,6 +56300,40 @@
             }
           },
           "sha256": "24929719aa8165e17bfbf79817ef412a0db01abd401f9aaabc2bdcb0eb2af5bc"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice D auditor",
+          "verifier": "slice D verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 77,
+          "tests_now": 80,
+          "orders": "forward and reversed, no failure",
+          "sha256": "4a23970ec4c7e57e6c9e5f4ae97784004534651b7110982566fffc79cfdbcb1a",
+          "production": "ost_visualizer/presentation/components/page_combo.py",
+          "production_sha256": "88d7863d1f843a864ffa8866db79ff26467753a3fee0a0bcf59dcd9734a67dfd",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 18,
+            "killed": 12,
+            "broken": 0,
+            "survived": 3,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 3
+          },
+          "survivors_by_class": {
+            "KILLED": 3,
+            "EQUIVALENT": 3
+          },
+          "tests_strengthened": [],
+          "not_checked": [
+            "The unchanged production lines and unchanged tests were not swept or reviewed in full.",
+            "The module was not run together with other modules; the full suite was not run."
+          ]
         }
       },
       "tests/presentation/coordinators/test_ui_event_coordinator.py": {
@@ -56379,6 +56749,62 @@
             }
           },
           "sha256": "76121e3f17c7a9adb7c9f3f440daf4ed5021687a202cb361be2006cdb6116045"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice B auditor",
+          "verifier": "slice B verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 1553,
+          "tests_now": 1565,
+          "orders": "forward and reversed, no failure",
+          "sha256": "77ccb47e27f77ced576014ffc5ba7f6e8069c3069b8f704a8ef8bc50628bc31a",
+          "production": "ost_visualizer/presentation/coordinators/ui_event_coordinator.py",
+          "production_sha256": "5aee61afbb603b641e4fd75a1f62264385fc1c7cfb49024ef8d49da4ce69d523",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba (139 ranges, 1013 lines)",
+            "total": 518,
+            "killed": 511,
+            "broken": 0,
+            "survived": 7,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0,
+            "note": "#307 (L4762) survived the per-line test selection and is killed by the whole module. After the test was replaced, the 36 mutants of L5995-6112 (the image adjustment code) were rerun against the whole module: only the two argued survivors (L6025, L6098) remain. The other results come from the run before that replacement; no test outside it changed."
+          },
+          "survivors_by_class": {
+            "UNREACHABLE": 4,
+            "EQUIVALENT": 3
+          },
+          "tests_strengthened": [
+            "UIEventCoordinatorTakeoffsChangedTests.test_plan_conflict_restores_select_mode_before_modal_dialog",
+            "UIEventCoordinatorRemotelyDeletedActiveBidTests.test_a_remote_deletion_closes_the_bid_with_a_plain_notice",
+            "PlanEditRefusalStatusTests.test_without_a_status_panel_the_refusal_is_dropped",
+            "Sp3a5cOpenMasterDataDialogTests.test_access_employees_dialog_reads_through_the_read_service",
+            "Sp3a5cOpenMasterDataDialogTests.test_sql_employees_dialog_reads_snapshots_and_binds_a_lease_session",
+            "Sp3a5cOpenMasterDataDialogTests.test_job_status_dialog_resources_and_lease_wiring",
+            "Sp3a5cOpenMasterDataDialogTests.test_access_job_status_dialog_has_no_lease_and_reads_usage_from_read_service",
+            "Sp3a5cOpenMasterDataDialogTests.test_sql_condition_type_dialog_uses_snapshot_types_and_a_lease_session",
+            "Sp3a5cOpenMasterDataDialogTests.test_access_condition_type_dialog_reads_types_by_database_without_a_lease",
+            "Sp3a5dMasterDataDialogOpenerTests.test_condition_types_dialog_uses_sql_queue_session_and_snapshot_reads",
+            "Sp3a5dMasterDataDialogOpenerTests.test_condition_types_dialog_without_sql_queue_reads_services_directly",
+            "Sp3a5dMasterDataDialogOpenerTests.test_payroll_dialog_uses_snapshot_and_queue_when_sql_collaboration_is_on",
+            "Sp3a5dMasterDataDialogOpenerTests.test_payroll_dialog_without_sql_queue_takes_pay_classes_from_read_service",
+            "Sp3a5dMasterDataDialogOpenerTests.test_default_layers_dialog_reads_snapshot_and_binds_lease_session",
+            "Sp3a5dMasterDataDialogOpenerTests.test_default_layers_dialog_without_sql_queue_reads_services_and_has_no_async",
+            "StaleWriteWithoutDraftTests.test_a_stale_write_without_a_draft_is_dropped_with_a_short_notice",
+            "StaleWriteWithoutDraftTests.test_writes_queued_behind_the_reload_dialog_open_no_warning_box",
+            "StaleWriteWithoutDraftTests.test_a_healthy_database_warns_about_cancelled_and_refused_writes_again",
+            "StaleWriteWithoutDraftTests.test_other_refusals_during_recovery_keep_their_warning",
+            "Sp3a5hRenamePageDialogTests.test_active_page_that_cannot_be_resolved_does_not_open_the_dialog"
+          ],
+          "not_checked": [
+            "Unchanged production lines and unchanged tests",
+            "The fix with the real dialog, lease session and database together: SQL ordering (projection before COMMITTED) and the Access reload were read in code, not run"
+          ]
         }
       },
       "tests/presentation/windows/components/test_window.py": {
@@ -56608,13 +57034,53 @@
             }
           },
           "sha256": "d43c8ed2e0e7dce17b2279a522e7e703017304efef65c38ca269e0dcc620d8da"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice D auditor",
+          "verifier": "slice D verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 395,
+          "tests_now": 414,
+          "orders": "forward and reversed, no failure",
+          "sha256": "bf09315bea54d68a00de98646f11eb24c9ec7b331908f2e3c46c775d41e6a464",
+          "production": "ost_visualizer/presentation/windows/components/window.py",
+          "production_sha256": "6b1642b38e57ba5ff728241a1005ccc8a98fcc0928ada7809bad3a44190e97e3",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 347,
+            "killed": 331,
+            "broken": 0,
+            "survived": 16,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 10,
+            "LOW VALUE": 2,
+            "UNREACHABLE": 4
+          },
+          "tests_strengthened": [
+            "DetachedWindowDestroyedOwnerAndHotlinkHistoryTests.test_sql_completions_delivered_after_the_window_was_collected_are_dropped",
+            "DetachedWindowScaleAndTakeoffProjectionTests.test_an_access_refresh_clears_the_refusal_only_once_the_item_is_released",
+            "DetachedWindowLeaseAndContextGuardTests.test_helpers_tolerate_a_missing_plan_view_or_page_data",
+            "DetachedWindowLockHolderTooltipTests.test_a_held_child_takeoff_or_annotation_is_named_like_the_main_view"
+          ],
+          "not_checked": [
+            "The unchanged production lines and unchanged tests were not swept or reviewed in full.",
+            "The module was not run together with other modules; the full suite was not run."
+          ]
         }
       },
       "tests/presentation/test_main_window.py": {
         "auditor": "A3",
         "status": "Awaiting Verification",
         "note": "V3 failed first pass; all V3 corrections applied by A3, not yet re-verified",
-        "outstanding": "The 158 older tests were not re-read individually in this pass; mutation evidence only.; Survivors are classified equivalent with per-line arguments (28); V3 should re-check the arguments, especially those for guards that only matter against a real Qt object.",
+        "outstanding": "resume here (2026-12-22): not touched in phase 1; stays Awaiting Verification because owner question Q17 (bool() coercion in the tests) is unanswered. After the answer: re-read the module, sweep the production file whole, then a separate verifier. Earlier: The 158 older tests were not re-read individually in this pass; mutation evidence only.; Survivors are classified equivalent with per-line arguments (28); V3 should re-check the arguments, especially those for guards that only matter against a real Qt object.",
         "mutation": {
           "total": 1758,
           "killed": 1730,
@@ -57276,6 +57742,30 @@
             "production_diff": "1 file changed, 8 insertions(+), 3 deletions(-)",
             "sweep": "not run: production diff (AST-normalised) is typing/import/annotation modernisation, named constants or moved message text only; no sweep needed"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 56,
+          "tests_now": 56,
+          "orders": "forward and reversed, no failure",
+          "sha256": "f83bf55debab8cbcf6bec99d59f65f32b00fb091f3b60083dc7b473c28ed11a2",
+          "production": "ost_visualizer/mcp_takeoff/proxy.py",
+          "production_sha256": "5a68413c215b4621ffa81ff777939a64b64e44a2b45768094eef18f1435a02c2",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/mcp_takeoff/test_tool_catalog.py": {
@@ -57453,6 +57943,30 @@
             "production_diff": "1 file changed, 1 insertion(+)",
             "sweep": "not run: production diff (AST-normalised) is typing/import/annotation modernisation, named constants or moved message text only; no sweep needed"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 15,
+          "tests_now": 15,
+          "orders": "forward and reversed, no failure",
+          "sha256": "e0bf021f4dc4d798acbdbb20bd56bc1e8545ecbbaff35ae7f971fc050c3d478d",
+          "production": "ost_visualizer/mcp_server/main.py",
+          "production_sha256": "f70cc4b4398eb5a137d1b65f1487d41224bbf41eed8c5f57785676e4a02f41a4",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/mcp_server/test_output_artifacts.py": {
@@ -58215,6 +58729,30 @@
           "not_done": [],
           "verifier": "V13b",
           "sha256": "c2358b7e899eda37aabd764453c18d4dc165f63fbd8000698fa057d8f6a70c13"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 119,
+          "tests_now": 119,
+          "orders": "forward and reversed, no failure",
+          "sha256": "7186bcc7117afc3188a713eb76ed4c4bba953c75f687e4ff6de642e15acf5838",
+          "production": "ost_visualizer/infrastructure/mdb/components/layer_operations.py",
+          "production_sha256": "a89de073a36d66d9ccd02477326d1e5de551419095b20186623e5d8e6daf2b25",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_bid_data_reader.py": {
@@ -58357,6 +58895,30 @@
           ],
           "verifier": "V13c",
           "sha256": "aa568f3add2d6fcf7f05889693a6694b69b02760d4d9971305f62642289493f5"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 185,
+          "tests_now": 185,
+          "orders": "forward and reversed, no failure",
+          "sha256": "1d3cb4fa3db4025377ef21e088e3bde0a96796fd293d654293323ab9259cf2a9",
+          "production": "ost_visualizer/infrastructure/mdb/components/bid_data_reader.py",
+          "production_sha256": "1f0c1bc2a13956bb86805f0efaec9ae882b1270064a466ad884c7925fe0dcaf9",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_bid_operations.py": {
@@ -58390,7 +58952,7 @@
         }
       },
       "tests/domain/services/test_ai_planar_regions.py": {
-        "status": "Partial",
+        "status": "Verified",
         "auditor": "W3-PLANAR",
         "verifier": "V3-PLANAR",
         "second_pass": {
@@ -58493,6 +59055,45 @@
             "Offsets 2 and 3 of the sampled rest-of-module sweep were not re-run by V1d (A1d2 ran them); 7 non-terminating mutants counted as hangs."
           ],
           "left_open": "by owner decision (reduced scope); not finished in this round"
+        },
+        "status_before_phase1_2026-12-22": "Partial",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice E auditor",
+          "verifier": "slice E verifier 1 (a separate agent that did not see the audit)",
+          "scope": "whole test and production file",
+          "tests_before": 246,
+          "tests_now": 256,
+          "orders": "forward and reversed, no failure",
+          "sha256": "2b19d2926172d9342304ba596226417153701b9ddcdde043b1535d89f9d79716",
+          "production": "ost_visualizer/domain/services/ai_planar_regions.py",
+          "production_sha256": "a3c15ccb49ab172fde38738ff8beca985db55094b15f767856667881eb338032",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "whole file",
+            "note": "combined: earlier full sweep (jobs/V_ai_planar_regions) with 185 of 1439 mutants rerun on the current test file (jobs/V3_ai_planar_regions): all 87 survivors, 2 uncovered, 4 timeouts and the 92 whose recorded killer is a test changed since HEAD, or removed. Production is unchanged",
+            "total": 1439,
+            "killed": 1352,
+            "broken": 0,
+            "survived": 81,
+            "uncovered": 2,
+            "timeouts": 4,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 66,
+            "LOW VALUE": 17,
+            "UNREACHABLE": 5
+          },
+          "tests_strengthened": [
+            "CanonicalOrderTieTests.test_a_split_point_is_a_near_split_point_of_a_line_it_misses_by_a_hair",
+            "VertexIndexTieTests.test_a_point_between_two_vertices_at_equal_distance_joins_the_last_one_visited"
+          ],
+          "not_checked": [
+            "equivalence of the pairing mutants is argued plus fuzzed (24,267 or 5,870 random drawings), not proved for extreme coordinates",
+            "wall-clock limits on a slow machine"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_overlay_rect.py": {
@@ -58850,6 +59451,30 @@
           "not_done": [],
           "verifier": "V13d",
           "sha256": "addbafb37ec3ad77c2411733544b703082c426168bc3b6c6076163e4ea7adf95"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 40,
+          "tests_now": 40,
+          "orders": "forward and reversed, no failure",
+          "sha256": "71ac69d41cbfe67630f881e7ae624fa3059d014780d20f820be5a2e060071fd2",
+          "production": "ost_visualizer/infrastructure/mdb/components/project_operations.py",
+          "production_sha256": "ae9debdf73a60b73034bacf3fdc879964891bb6dc74983af97d55c4fea117b1f",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_condition_folder_operations.py": {
@@ -59133,6 +59758,30 @@
             }
           },
           "sha256": "a6bab7802f085f9d0b0ba76ff2dd192fa3c2b4dcc1f0f6fc80ac59b61a64dfe4"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 35,
+          "tests_now": 35,
+          "orders": "forward and reversed, no failure",
+          "sha256": "ef0e47cb76d9cadf515a6793d8b8522a74b67122c8c3395dab1ee7bb658fe97d",
+          "production": "ost_visualizer/infrastructure/mdb/components/condition_folder_operations.py",
+          "production_sha256": "fdb6fa457f49abca1f0149ad60c587c0c3e0e7d227ef40485ee51cc8e03fa1bf",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_condition_operations.py": {
@@ -59260,6 +59909,30 @@
           "not_done": [],
           "verifier": "V13a",
           "sha256": "7a80dcd89700e874be447f65d8969ca6e642ca84a708454ae479cf6e3c285236"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 21,
+          "tests_now": 21,
+          "orders": "forward and reversed, no failure",
+          "sha256": "fdd2005fb6dc1ad9ae748e79e986e98bc45fcfecc00cdd4070876586460da4ca",
+          "production": "ost_visualizer/infrastructure/mdb/components/bulk_write_helpers.py",
+          "production_sha256": "f3dcc1329793b6dd154907777fa063b04038b1a2aa2729f132d0124933fe9fcd",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/parsers/test_position_parser.py": {
@@ -59505,6 +60178,36 @@
           ],
           "verifier": "V13a",
           "sha256": "051b1648fe7514a6828941eed92e3ca688bb0cc612783aeaa7a43285f9340870"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 70,
+          "tests_now": 70,
+          "orders": "forward and reversed, no failure",
+          "sha256": "051b1648fe7514a6828941eed92e3ca688bb0cc612783aeaa7a43285f9340870",
+          "production": "ost_visualizer/infrastructure/mdb/importers/ost_importer.py",
+          "production_sha256": "a83c8eb0f778fac1fbbc3e35f1c620bcac13f0c47466b7da69d37b85087fe4e1",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 1,
+            "killed": 1,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/importers/test_osp_importer.py": {
@@ -59807,8 +60510,7 @@
       },
       "tests/infrastructure/mdb/exporters/test_ost_exporter.py": {
         "auditor": "A5b",
-        "status": "In Progress",
-        "outstanding": "Final full sweep (exp2: 986 mutants) ran before the last edit: one extra case ('page without UID') was added to test_rows_without_the_required_condition_reference_or_uid_fail_the_export to support the argument for survivor #916 (and its per-test note). Re-run the full ost_exporter sweep (about 35 min with 5 workers) to refresh numbers; expect 916 to remain unreachable or be killed.; The 30 survivors listed are argued, but the arguments for UID-less-takeoff defaults (lines 775, 837) rest on data-domain invariants (UID primary key), not on a code guard.",
+        "status": "Verified",
         "mutation": {
           "total": 986,
           "killed": 956,
@@ -59816,7 +60518,53 @@
           "equivalent": 30,
           "excluded": 0,
           "timeouts": 0
-        }
+        },
+        "status_before_phase1_2026-12-22": "In Progress",
+        "outstanding_before_phase1_2026-12-22": "Final full sweep (exp2: 986 mutants) ran before the last edit: one extra case ('page without UID') was added to test_rows_without_the_required_condition_reference_or_uid_fail_the_export to support the argument for survivor #916 (and its per-test note). Re-run the full ost_exporter sweep (about 35 min with 5 workers) to refresh numbers; expect 916 to remain unreachable or be killed.; The 30 survivors listed are argued, but the arguments for UID-less-takeoff defaults (lines 775, 837) rest on data-domain invariants (UID primary key), not on a code guard.",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice E auditor",
+          "verifier": "slice E verifier 2 (a separate agent that did not see the audit)",
+          "scope": "whole test and production file",
+          "tests_before": 73,
+          "tests_now": 81,
+          "orders": "forward and reversed, no failure",
+          "sha256": "17d3ebb1bfeda709f514b8408fffc473a17f93c8d54c40053e2d5448031de800",
+          "production": "ost_visualizer/infrastructure/mdb/exporters/ost_exporter.py",
+          "production_sha256": "51f4c7e7da5f09691bd6bf2e67a75c86ee0b8da2256584c01f7d27544f3efe9a",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "whole file, round 1 production and tests (job V_ost_exporter); only line 919 changed since and was swept again, see line_919",
+            "total": 1244,
+            "killed": 1206,
+            "broken": 0,
+            "survived": 38,
+            "uncovered": 0,
+            "crash": 0,
+            "timeouts": 0
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 27,
+            "LOW VALUE": 3,
+            "UNREACHABLE": 8
+          },
+          "tests_strengthened": [
+            "OstExporterRelationshipTests.test_ost_export_rounds_area_condition_totals_after_aggregating_takeoffs",
+            "OstExporterResultContractTests.test_invalid_references_fail_with_message_and_write_nothing",
+            "ConditionQuantityContractTests.test_area_takeoff_passes_holes_and_attachment_totals_for_main_takeoffs_only",
+            "ConditionRowDefaultsTests.test_takeoff_without_uid_fails_the_export_instead_of_being_grouped"
+          ],
+          "not_checked": [
+            "opening an exported file in On-Screen Takeoff",
+            "the effect of the page element order on re-import",
+            "whether real databases contain NULL or fractional page Sequences or forbidden characters"
+          ]
+        },
+        "known_defects_2026-12-22": [
+          "Open for the owner: a character that XML forbids (U+0000, U+000B, U+FFFE) in a text is exported and reported as success, but the file cannot be read back. Pinned by ExportedTextTests.test_a_character_xml_forbids_is_exported_but_cannot_be_read_back.",
+          "Open for the owner: a tab in a text is read back as a space. Pinned by ExportedTextTests.test_a_tab_in_a_text_is_read_back_as_a_space."
+        ]
       },
       "tests/infrastructure/mdb/components/test_annotation_operations.py": {
         "auditor": "A5b",
@@ -60226,6 +60974,36 @@
           ],
           "verifier": "V13c",
           "sha256": "3d1a42be93c1b5c3af9d0af945721306a74d065b58596add5ad620a8bb7c0b3e"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 68,
+          "tests_now": 68,
+          "orders": "forward and reversed, no failure",
+          "sha256": "f3624588fa12fab6467bf5d3c844a8ec95aa2d09c01333aab90af366d0d9a4d6",
+          "production": "ost_visualizer/infrastructure/mdb/mdb_writer.py",
+          "production_sha256": "912c0b7aed818267700bdf29ceee934e09cef8895d732911ef7a415f6e8507c4",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 0,
+            "killed": 0,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/test_database_creator.py": {
@@ -60311,6 +61089,30 @@
           ],
           "verifier": "V13d",
           "sha256": "64abc89acc8aadb8eb1d4f13faeffa7ada5d4533a63790055a2d3bfa2ae30bab"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 92,
+          "tests_now": 92,
+          "orders": "forward and reversed, no failure",
+          "sha256": "94c0f1ddeb4df612ef540d749302846a4f85e22258c9ccabce8b0a1678d709d4",
+          "production": "ost_visualizer/infrastructure/mdb/database_creator.py",
+          "production_sha256": "cebb7f997f784c932c76444298c29c3fefdeafceef7158e9dabf4b1708206c2d",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/test_database_maintenance.py": {
@@ -60394,10 +61196,40 @@
           ],
           "verifier": "V13c",
           "sha256": "e92ec5daf3af56c7af7b66a38943a7beb5333911b1562ccb170336fd4b9382b1"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 89,
+          "tests_now": 89,
+          "orders": "forward and reversed, no failure",
+          "sha256": "c06868d601d00036057db40766017d8e8e568642aee00d00dc6d972de2252838",
+          "production": "ost_visualizer/infrastructure/mdb/database_maintenance.py",
+          "production_sha256": "a132b2ba7e01db726e90b44a953d5b595958ce888c90204001453eabd934652d",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 2,
+            "killed": 2,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/test_connection_manager.py": {
-        "status": "Partial",
+        "status": "Verified",
         "auditor": "W3-CONN",
         "verifier": "V3-CONN",
         "second_pass": {
@@ -60498,6 +61330,53 @@
             "The production fix (connection_wrapper, connection_manager, sql/writer) is Approved by V9b round 2; the 11 new manager/wrapper tests have exact assertions."
           ],
           "left_open": "by owner decision (reduced scope); not finished in this round"
+        },
+        "status_before_phase1_2026-12-22": "Partial",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice E auditor",
+          "verifier": "slice E verifier 1 (a separate agent that did not see the audit)",
+          "scope": "whole test and production file",
+          "tests_before": 142,
+          "tests_now": 144,
+          "orders": "forward and reversed, no failure",
+          "sha256": "26ebe518de60859f650ef939e3bef063c3c386eace9aedb9ae0d23f7783d2f6c",
+          "production": "ost_visualizer/infrastructure/mdb/connection_manager.py",
+          "production_sha256": "811e3285e94ef2a43265e7c565a05849f396874ae25e65c46c438e50c460332c",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "whole file",
+            "note": "full sweep on the final test file (jobs/V6_connection_manager)",
+            "total": 296,
+            "killed": 286,
+            "broken": 0,
+            "survived": 4,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 6
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 6,
+            "LOW VALUE": 4,
+            "UNREACHABLE": 1
+          },
+          "tests_strengthened": [
+            "MdbConnectionManagerLifecycleTests.test_write_block_rejects_writer_leases_and_closes_cached_writers_only",
+            "MdbConnectionManagerLifecycleTests.test_close_attempts_every_connection_and_reports_all_failures",
+            "MdbConnectionManagerHandleHealthTests.test_failed_rollback_evicts_writer_even_when_the_health_probe_passes",
+            "MdbConnectionManagerHandleHealthTests.test_failed_rollback_of_a_borrowed_writer_read_lease_evicts_only_that_handle",
+            "MdbConnectionManagerHandleReplacementTests.test_probe_failure_keeps_the_handle_flagged_until_its_close_succeeds",
+            "MdbConnectionManagerHandleReplacementTests.test_write_handle_close_failures_stay_owned_and_are_all_reported",
+            "MdbConnectionManagerMessageAndNoteContractTests.test_client_task_exhaustion_message_is_the_exact_user_guidance",
+            "MdbConnectionManagerMessageAndNoteContractTests.test_nested_refusals_on_a_condemned_handle_carry_exact_messages",
+            "MdbConnectionManagerMessageAndNoteContractTests.test_replacement_check_returns_a_strict_boolean_for_each_signal",
+            "MdbConnectionManagerConnectContractTests.test_close_database_with_only_the_read_pool_failing_closes_the_writer"
+          ],
+          "not_checked": [
+            "behaviour of a real Access database (only one failing connect to a missing file)",
+            "log wording beyond the tests' own asserts"
+          ]
         }
       },
       "tests/infrastructure/mdb/test_mdb_reader.py": {
@@ -60655,6 +61534,36 @@
             "production_diff": "1 file changed, 24 insertions(+), 16 deletions(-)",
             "sweep": "not run: production diff (AST-normalised) is typing/import/annotation modernisation, named constants or moved message text only; no sweep needed"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 28,
+          "tests_now": 28,
+          "orders": "forward and reversed, no failure",
+          "sha256": "dcc010bf1986a580a844724ac47151bfc6785d24f3ea5f9067b4401a9e2715d1",
+          "production": "ost_visualizer/infrastructure/mdb/schema_compatibility.py",
+          "production_sha256": "d1a8f81d62ce004140f3ec0e6228a15bfd3a7c7989cdc5612ef4683266aec733",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 2,
+            "killed": 2,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/infrastructure/mdb/test_schema_contract.py": {
@@ -61191,8 +62100,7 @@
       },
       "tests/infrastructure/mdb/components/test_page_operations.py": {
         "auditor": "A5b",
-        "status": "In Progress",
-        "outstanding": "Re-run a full sweep of page_operations against the final tests and confirm survivor #192 is now killed (tests added: test_overlay_rect_without_any_overlay_columns_has_nothing_to_write, test_overlay_rect_reports_the_translation_columns_it_had_to_skip).; Then change status to Awaiting Verification; survivors #86, #170, #226 are argued unreachable/equivalent in the list.",
+        "status": "Verified",
         "mutation": {
           "total": 333,
           "killed": 329,
@@ -61200,12 +62108,54 @@
           "equivalent": 3,
           "excluded": 1,
           "timeouts": 0
+        },
+        "status_before_phase1_2026-12-22": "In Progress",
+        "outstanding_before_phase1_2026-12-22": "Re-run a full sweep of page_operations against the final tests and confirm survivor #192 is now killed (tests added: test_overlay_rect_without_any_overlay_columns_has_nothing_to_write, test_overlay_rect_reports_the_translation_columns_it_had_to_skip).; Then change status to Awaiting Verification; survivors #86, #170, #226 are argued unreachable/equivalent in the list.",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice E auditor",
+          "verifier": "slice E verifier 2 (a separate agent that did not see the audit)",
+          "scope": "whole test and production file",
+          "tests_before": 81,
+          "tests_now": 88,
+          "orders": "forward and reversed, no failure",
+          "sha256": "4ecf47f33b3f9450f5c04e412838dacd29ec9d6a0400847cd99dc5a8feaa26d7",
+          "production": "ost_visualizer/infrastructure/mdb/components/page_operations.py",
+          "production_sha256": "01765ca6a13f2dc9ba697fb71adca2810df9286ac404f5210e4d99674bd4277d",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "whole file (job Vb_page_operations; survivors and uncovered rerun on the whole module)",
+            "total": 526,
+            "killed": 506,
+            "broken": 0,
+            "survived": 20,
+            "uncovered": 0,
+            "crash": 0,
+            "timeouts": 0
+          },
+          "survivors_by_class": {
+            "UNREACHABLE": 11,
+            "OWNED ELSEWHERE": 1,
+            "EQUIVALENT": 8
+          },
+          "tests_strengthened": [
+            "PageOperationsCoverSheetPathTests.test_saving_overlay_placement_rejects_bad_input_before_opening_database",
+            "PageOperationsGuardTests.test_selecting_an_area_without_a_settings_uid_column_replaces_the_selection",
+            "PageOperationsGuardTests.test_an_area_update_reuses_the_first_selected_row_when_none_has_the_requested_mode",
+            "PageOperationsRelationshipTests.test_save_page_area_normalizes_duplicate_physical_uids",
+            "PageOperationsRealContractTests.test_page_show_mode_is_stored_as_an_integer_for_one_page",
+            "PageOperationsRealContractTests.test_every_page_save_logs_its_own_failure_and_changes_nothing",
+            "PageOperationsRealContractTests.test_fatal_mutation_errors_propagate_instead_of_returning_false"
+          ],
+          "not_checked": [
+            "real Access/ODBC and SQL Server: the tests use sqlite and fakes, and sqlite column affinity hides removed int()/float() conversions"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_takeoff_operations.py": {
         "auditor": "A5b",
-        "status": "In Progress",
-        "outstanding": "Run the full takeoff_operations sweep against the final tests; expect only #122, #287, #288 as argued survivors.; Add 'TypGroupMarkerUID' to TakeoffInsertPersistenceTests._EXTRAS and its expectation in test_raw_extras_from_another_bid_drop_bid_scoped_references_only (survivor #15).; Re-classify any survivor that remains after the re-sweep individually; then change status to Awaiting Verification.",
+        "status": "Verified",
         "mutation": {
           "total": 344,
           "killed": 316,
@@ -61213,12 +62163,48 @@
           "equivalent": 3,
           "excluded": 0,
           "timeouts": 0
+        },
+        "status_before_phase1_2026-12-22": "In Progress",
+        "outstanding_before_phase1_2026-12-22": "Run the full takeoff_operations sweep against the final tests; expect only #122, #287, #288 as argued survivors.; Add 'TypGroupMarkerUID' to TakeoffInsertPersistenceTests._EXTRAS and its expectation in test_raw_extras_from_another_bid_drop_bid_scoped_references_only (survivor #15).; Re-classify any survivor that remains after the re-sweep individually; then change status to Awaiting Verification.",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice E auditor",
+          "verifier": "slice E verifier 2 (a separate agent that did not see the audit)",
+          "scope": "whole test and production file",
+          "tests_before": 74,
+          "tests_now": 75,
+          "orders": "forward and reversed, no failure",
+          "sha256": "499ae65cb1793583c1b0a68374afba38d5e61076cee4aa02c4e40e9931727f20",
+          "production": "ost_visualizer/infrastructure/mdb/components/takeoff_operations.py",
+          "production_sha256": "67943eb02ebb277abf6d4894bf1a7ba56ae4fa3bf74995175725011fbb22c301",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "whole file (job V_takeoff_operations; survivors and uncovered rerun on the whole module)",
+            "total": 447,
+            "killed": 437,
+            "broken": 0,
+            "survived": 10,
+            "uncovered": 0,
+            "crash": 0,
+            "timeouts": 0
+          },
+          "survivors_by_class": {
+            "UNREACHABLE": 1,
+            "EQUIVALENT": 9
+          },
+          "tests_strengthened": [
+            "TakeoffInsertPersistenceTests.test_raw_extras_keep_declared_columns_and_regenerate_the_guid",
+            "TakeoffInsertPersistenceTests.test_empty_batch_returns_empty_without_opening_the_database"
+          ],
+          "not_checked": [
+            "real Access/ODBC and SQL Server: the tests use sqlite and fakes, and sqlite column affinity hides the removed int()/float() conversions"
+          ]
         }
       },
       "tests/infrastructure/mdb/components/test_hierarchy_reader.py": {
         "auditor": "A5b",
-        "status": "In Progress",
-        "outstanding": "#179 done: test_pages_with_equal_sequence_and_name_are_ordered_by_uid.; #180 DECIDED 2026-12-17 (owner, no code change): the ORDER BY fallback of the page query (hierarchy_reader._get_bid_folder_page_structure, order_by_existing(\"BidPages\", (\"Sequence\", \"Name\", \"UID\"), \"[UID]\")) is unreachable through _parse_hierarchy, which requires BidPages.UID first (require_column at hierarchy_reader.py:56) and is the only production caller; for direct calls it is pinned by test_page_query_without_any_sort_column_reaches_the_uid_guard (added in 465a549a on 2026-11-06, not listed before), which reaches the malformed-UID guard instead of an SQL error.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification.",
+        "status": "Verified",
         "mutation": {
           "total": 244,
           "killed": 233,
@@ -61227,7 +62213,55 @@
           "excluded": 0,
           "timeouts": 0
         },
-        "outstanding_before_2026-12-17": "Write a test with two pages of equal Sequence and Name but different UIDs inserted in reverse order (survivor #179).; Decide #180 (ORDER BY fallback of the page query when BidPages lacks Sequence, Name and UID): test with such a table via a direct _get_bid_folder_page_structure call or argue unreachability.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification."
+        "outstanding_before_2026-12-17": "Write a test with two pages of equal Sequence and Name but different UIDs inserted in reverse order (survivor #179).; Decide #180 (ORDER BY fallback of the page query when BidPages lacks Sequence, Name and UID): test with such a table via a direct _get_bid_folder_page_structure call or argue unreachability.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification.",
+        "status_before_phase1_2026-12-22": "In Progress",
+        "outstanding_before_phase1_2026-12-22": "#179 done: test_pages_with_equal_sequence_and_name_are_ordered_by_uid.; #180 DECIDED 2026-12-17 (owner, no code change): the ORDER BY fallback of the page query (hierarchy_reader._get_bid_folder_page_structure, order_by_existing(\"BidPages\", (\"Sequence\", \"Name\", \"UID\"), \"[UID]\")) is unreachable through _parse_hierarchy, which requires BidPages.UID first (require_column at hierarchy_reader.py:56) and is the only production caller; for direct calls it is pinned by test_page_query_without_any_sort_column_reaches_the_uid_guard (added in 465a549a on 2026-11-06, not listed before), which reaches the malformed-UID guard instead of an SQL error.; Run the full hierarchy_reader sweep against the final tests, classify what remains, then set Awaiting Verification.",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice E auditor",
+          "verifier": "slice E verifier 1 (a separate agent that did not see the audit)",
+          "scope": "whole test and production file",
+          "tests_before": 31,
+          "tests_now": 34,
+          "orders": "forward and reversed, no failure",
+          "sha256": "b1880aa67a20ad897dc3c977af4ba7f555be5a317a7081f9fa9ca7ccd65c694e",
+          "production": "ost_visualizer/infrastructure/mdb/components/hierarchy_reader.py",
+          "production_sha256": "a0f66624d5a4ea28ba57da97f1068808f5b3368e422ca28b6ae7a9673a632f4f",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "whole file",
+            "note": "full sweep on the current test file (jobs/V3_hierarchy_reader)",
+            "total": 351,
+            "killed": 333,
+            "broken": 0,
+            "survived": 18,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 17,
+            "UNREACHABLE": 2,
+            "LOW VALUE": 1
+          },
+          "tests_strengthened": [
+            "HierarchyReaderTests.test_hierarchy_rejects_duplicate_and_malformed_project_uids",
+            "HierarchyReaderTests.test_hierarchy_rejects_duplicate_and_malformed_bid_uids",
+            "HierarchyReaderTests.test_page_hierarchy_rejects_folder_parent_cycles",
+            "HierarchyReaderTests.test_page_hierarchy_rejects_duplicate_folder_uid",
+            "HierarchyReaderTests.test_page_hierarchy_rejects_duplicate_page_uid",
+            "HierarchyReaderPersistenceTests.test_hierarchy_reader_rejects_duplicate_job_status_uid",
+            "HierarchyReaderPersistenceTests.test_hierarchy_reader_rejects_duplicate_employee_uid",
+            "HierarchyReaderPersistenceTests.test_status_and_employee_maps_decode_names_and_tolerate_missing_tables",
+            "HierarchyRealSchemaTests.test_full_hierarchy_maps_every_bid_field_and_orders_bids_and_projects",
+            "HierarchyRealSchemaTests.test_pages_without_a_uid_column_are_rejected_as_malformed",
+            "HierarchyRealSchemaTests.test_page_query_without_any_sort_column_reaches_the_uid_guard"
+          ],
+          "not_checked": [
+            "a real MDB file: the tests use SQLite with a stand-in schema class"
+          ]
+        }
       },
       "tests/infrastructure/mdb/components/test_settings_reader.py": {
         "status": "Verified",
@@ -61509,6 +62543,36 @@
             }
           },
           "sha256": "6b6261dadebe396d4c8ba2f5b8e850bed4ce721ca606efb19b47ae6c9741e41f"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 152,
+          "tests_now": 152,
+          "orders": "forward and reversed, no failure",
+          "sha256": "6b6261dadebe396d4c8ba2f5b8e850bed4ce721ca606efb19b47ae6c9741e41f",
+          "production": "ost_visualizer/presentation/visualization/exporters/pdf_exporter.py",
+          "production_sha256": "a809c10af4aa9dfd75c6110c5df5249cb13a1f12af51a879b6a02c7f4f4012d1",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 1,
+            "killed": 1,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/presentation/visualization/exporters/test_osp_exporter.py": {
@@ -62488,6 +63552,36 @@
           "not_done": [],
           "verifier": "V13d",
           "sha256": "398d5c5b498633cdb896384fa1420e8a78e1c4d475b6d20c0e008bb0e23d143a"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 49,
+          "tests_now": 49,
+          "orders": "forward and reversed, no failure",
+          "sha256": "5db750f69409172f1b991c55f620df105e80838620556004b18ea6e7f0c57a00",
+          "production": "ost_visualizer/domain/aggregates/config_aggregate.py",
+          "production_sha256": "bf8876ff96cc6c0728e13304a1f2364f968afbf64ad97503f64828d7cc43b879",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 12,
+            "killed": 12,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/domain/aggregates/test_file_state_aggregate.py": {
@@ -63649,6 +64743,38 @@
           "not_done": [],
           "verifier": "V13b",
           "sha256": "5cd616d6499544e831572002d3ba1e4fb725ad40a20e366d3d1aba930689598b"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 30,
+          "tests_now": 30,
+          "orders": "forward and reversed, no failure",
+          "sha256": "f1930ac10d6797f16eaf11c88851ce5e9ec19f77f3f88cc899a3d2397ebce688",
+          "production": "ost_visualizer/domain/entities/config.py",
+          "production_sha256": "e1c94f37fbbb3447c583f925ed70a9d72e484fc4dc094aec4b6c0ced13ebe1e9",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 19,
+            "killed": 3,
+            "broken": 0,
+            "survived": 16,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "OWNED ELSEWHERE": 1
+          },
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/domain/entities/test_database_descriptor.py": {
@@ -63910,6 +65036,42 @@
             "production_diff": "1 file changed, 42 insertions(+), 35 deletions(-)",
             "sweep": "not run: production diff (AST-normalised) is typing/import/annotation modernisation, named constants or moved message text only; no sweep needed"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 48,
+          "tests_now": 52,
+          "orders": "forward and reversed, no failure",
+          "sha256": "644308f961d1642dee28c94e1283977236c1497436a1e82b6f3c1522cb933e2f",
+          "production": "ost_visualizer/domain/entities/workspace_state.py",
+          "production_sha256": "6a60aae97dec01f1b1ecfbd3ad9cf0dedaefaa143bae617bd5de30e728bc111a",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 158,
+            "killed": 154,
+            "broken": 1,
+            "survived": 3,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0,
+            "note": "the 1 broken mutant is a dataclass definition error at import (runner label: crash)"
+          },
+          "survivors_by_class": {
+            "EQUIVALENT": 2
+          },
+          "tests_strengthened": [
+            "SavedSidebarTests.test_a_save_before_the_panels_took_them_keeps_them_and_their_version",
+            "WorkspaceStateFullRoundTripTests.test_toolbar_names_before_version_four_are_renamed_once"
+          ],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/domain/services/test_condition_quantity_service.py": {
@@ -64463,6 +65625,36 @@
           ],
           "verifier": "V13b",
           "sha256": "cd7cd180fbcf9668d36810a23cdda19e2fc1a9aede3ad031c3e502b6900f7b3f"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 109,
+          "tests_now": 109,
+          "orders": "forward and reversed, no failure",
+          "sha256": "edf67afee21b5b6979f8af82c66e17bc86238d4d18b6ddc52b3ff40bbceeb4a4",
+          "production": "ost_visualizer/domain/services/uom_service.py",
+          "production_sha256": "2e0177eb92a9c871c8e340bc7786064e79df6c2428bd0061a0d01ff7607a9d3b",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 0,
+            "killed": 0,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/domain/services/test_project_data_service.py": {
@@ -64761,6 +65953,36 @@
             "production_diff": "unchanged",
             "sweep": "not run: production unchanged"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 8,
+          "tests_now": 11,
+          "orders": "forward and reversed, no failure",
+          "sha256": "e6ba5b59eca83c18fc5586dcbac952e135f34d9ff1678629b77c3fda68624524",
+          "production": "ost_visualizer/application/render_quality.py",
+          "production_sha256": "57958e71100bf5ba57aa0f6b707a88d702dced949b986859af00a91584ebbe93",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 31,
+            "killed": 31,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/application/dtos/test_annotation_caption_dto.py": {
@@ -65254,6 +66476,43 @@
             "changes": "item 8: DatabaseMutationRequest accepts the enum member (2 new tests, 1 pin of the old rejection removed)",
             "status_unchanged": "In Progress"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 90,
+          "tests_now": 93,
+          "orders": "forward and reversed, no failure",
+          "sha256": "c3ef1f4290a0bd2f0006085824ba57d054d353d0f4ccf93d293b4a9f2b5124f9",
+          "production": "ost_visualizer/application/dtos/collaboration_dtos.py",
+          "production_sha256": "d1970ae0756099e2f463223f4d4dd1e118ef3d172cde31f95569fe4b139d9b4e",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 55,
+            "killed": 47,
+            "broken": 1,
+            "survived": 7,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0,
+            "note": "the 1 broken mutant is a dataclass definition error at import (runner label: crash)"
+          },
+          "survivors_by_class": {
+            "LOW VALUE": 2
+          },
+          "tests_strengthened": [
+            "DtoShapeContractTests.test_polling_policy_and_metrics_defaults",
+            "CanonicalMutationHashTests.test_hash_is_the_sha256_of_compact_sorted_ascii_json",
+            "LockHolderMessageTests.test_the_refusal_names_the_holders_user_and_computer_when_known"
+          ],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/application/dtos/test_collaboration_resource_catalog.py": {
@@ -65611,6 +66870,38 @@
             "production_diff": "1 file changed, 21 insertions(+), 12 deletions(-)",
             "sweep": "not run: production diff (AST-normalised) is typing/import/annotation modernisation, named constants or moved message text only; no sweep needed"
           }
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 23,
+          "tests_now": 25,
+          "orders": "forward and reversed, no failure",
+          "sha256": "d6a3c662608f85e087e13b12a67844571066bddc6980c1b8b81716aed660853d",
+          "production": "ost_visualizer/application/dtos/remote_projection_dtos.py",
+          "production_sha256": "9feebe3beadc8e1b0e375e5ebbe1f5e58d710442d8cac4755defbe57675ad36a",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 17,
+            "killed": 17,
+            "broken": 0,
+            "survived": 0,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "LOW VALUE": 2
+          },
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/application/dtos/test_scene_data_dto.py": {
@@ -66800,6 +68091,30 @@
           "not_done": [],
           "verifier": "V13c",
           "sha256": "556776aa15d542ffb3b9276cf7aac375cceecf92fd8b8f3ed8c02ed85435fd6e"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 21,
+          "tests_now": 21,
+          "orders": "forward and reversed, no failure",
+          "sha256": "b9b9791b893f131f51945e444c1ec14e22428f2b34d0b5d90bcf1bb2afb5c8f9",
+          "production": "ost_visualizer/domain/services/elevation_text.py",
+          "production_sha256": "a03ea67cde81a2896f94d44f68420f28b63075f41a319cd774e0b71680844ab0",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "no production change since 109bf4ba, nothing to sweep",
+            "total": 0
+          },
+          "survivors_by_class": {},
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       },
       "tests/domain/entities/test_cover_sheet.py": {
@@ -66959,6 +68274,38 @@
           ],
           "verifier": "V13c",
           "sha256": "c41158788b9957cf3d6ef88dc596ca05eff3bc61614561d7427741ce61c9618f"
+        },
+        "status_before_phase1_2026-12-22": "Verified",
+        "phase1_2026-12-22": {
+          "date": "2026-12-22",
+          "verdict": "Verified",
+          "auditor": "slice A auditor",
+          "verifier": "slice A verifier (a separate agent that did not see the audit)",
+          "scope": "changes since the last verification (109bf4ba)",
+          "tests_before": 123,
+          "tests_now": 124,
+          "orders": "forward and reversed, no failure",
+          "sha256": "6412b96d4893d49dce229c09ec1d59b2da8db1119d03f8a72c266445bf769204",
+          "production": "tools/check_stray_folders.py",
+          "production_sha256": "698214231175811a2cf951b8e057fe90dbae9a3b1e02ae3195c03f5e9af8296d",
+          "hash_rule": "sha256 of the file text with LF line endings",
+          "mutation": {
+            "scope": "production lines changed since 109bf4ba",
+            "total": 28,
+            "killed": 26,
+            "broken": 0,
+            "survived": 2,
+            "uncovered": 0,
+            "timeouts": 0,
+            "crash": 0
+          },
+          "survivors_by_class": {
+            "LOW VALUE": 1
+          },
+          "tests_strengthened": [],
+          "not_checked": [
+            "Only the changed lines and tests were reviewed, not the whole module"
+          ]
         }
       }
     },
@@ -68901,7 +70248,90 @@
           "sha_vs_recorded": "no sha recorded",
           "blocker": "Rest of the module not re-read; the window.py hotlink-cancel sweep needs the native windows platform (its baseline was flaky inside the harness); 2 tests skip offscreen."
         }
-      }
+      },
+      "closed_2026-12-22": [
+        "tests/domain/services/test_ai_planar_regions.py",
+        "tests/infrastructure/mdb/components/test_hierarchy_reader.py",
+        "tests/infrastructure/mdb/components/test_page_operations.py",
+        "tests/infrastructure/mdb/components/test_takeoff_operations.py",
+        "tests/infrastructure/mdb/exporters/test_ost_exporter.py",
+        "tests/infrastructure/mdb/test_connection_manager.py"
+      ]
+    },
+    "module_counts_before_phase1_2026-12-22": {
+      "Verified": 127,
+      "Awaiting Verification": 5,
+      "In Progress": 12,
+      "Blocked": 18,
+      "Partial": 2,
+      "Merged into test_pdf_exporter.py": 1,
+      "Merged into test_schema_validator.py": 1,
+      "Merged into test_server.py": 1
+    },
+    "phase1_2026-12-22": {
+      "scope": "re-verification of the 28 Verified modules whose test or production file had changed, and closure of the six near-finished entries",
+      "reverified": [
+        "tests/application/dtos/test_collaboration_dtos.py",
+        "tests/application/dtos/test_remote_projection_dtos.py",
+        "tests/application/services/test_project_write_service.py",
+        "tests/application/test_render_quality.py",
+        "tests/domain/aggregates/test_config_aggregate.py",
+        "tests/domain/entities/test_config.py",
+        "tests/domain/entities/test_workspace_state.py",
+        "tests/domain/services/test_elevation_text.py",
+        "tests/domain/services/test_uom_service.py",
+        "tests/infrastructure/mdb/components/test_bid_data_reader.py",
+        "tests/infrastructure/mdb/components/test_bulk_write_helpers.py",
+        "tests/infrastructure/mdb/components/test_condition_folder_operations.py",
+        "tests/infrastructure/mdb/components/test_layer_operations.py",
+        "tests/infrastructure/mdb/components/test_project_operations.py",
+        "tests/infrastructure/mdb/importers/test_ost_importer.py",
+        "tests/infrastructure/mdb/test_database_creator.py",
+        "tests/infrastructure/mdb/test_database_maintenance.py",
+        "tests/infrastructure/mdb/test_mdb_writer.py",
+        "tests/infrastructure/mdb/test_schema_compatibility.py",
+        "tests/infrastructure/sql/test_writer.py",
+        "tests/mcp_server/test_main.py",
+        "tests/mcp_takeoff/test_proxy.py",
+        "tests/presentation/components/test_page_combo.py",
+        "tests/presentation/coordinators/test_ui_event_coordinator.py",
+        "tests/presentation/handlers/test_file_operation_handler.py",
+        "tests/presentation/visualization/exporters/test_pdf_exporter.py",
+        "tests/presentation/windows/components/test_window.py",
+        "tests/tools/test_check_stray_folders.py"
+      ],
+      "closed": [
+        "tests/domain/services/test_ai_planar_regions.py",
+        "tests/infrastructure/mdb/components/test_hierarchy_reader.py",
+        "tests/infrastructure/mdb/components/test_page_operations.py",
+        "tests/infrastructure/mdb/components/test_takeoff_operations.py",
+        "tests/infrastructure/mdb/exporters/test_ost_exporter.py",
+        "tests/infrastructure/mdb/test_connection_manager.py"
+      ],
+      "official_figure": {
+        "rule": "status Verified and test and production file unchanged since the verdict",
+        "phase_start": "127 Verified, 99 of them unchanged (2,847 tests)",
+        "after": "133 Verified, all unchanged"
+      },
+      "mutation_totals": {
+        "total": 5803,
+        "killed": 5546,
+        "broken": 2,
+        "survived": 239,
+        "uncovered": 3,
+        "timeouts": 4,
+        "crash": 9
+      },
+      "agents": "5 auditor or author agents, 6 separate verifier agents, one ledger writer",
+      "runner": "in-memory, one process per mutant, tests selected by line trace, baseline failures excluded; it lived in the coordinator's scratch folder and is not in the repository",
+      "runner_limits": [
+        "text inside SQL strings, empty defaults, dict() copies and lock removal are not mutated; hand mutants covered a selection",
+        "per-line test selection can report a false survivor on a multi-line expression; survivors were rerun against the whole module where stated"
+      ],
+      "owner_questions_open": [
+        "Q17 (test_main_window)",
+        "Q18 (test_deferred_persistence_manager)"
+      ]
     }
   },
   "audit_evidence_note": "The audit evidence folder tests/_audit_progress/ (agent, verifier and resolution-phase reports, per-test notes, survivor lists, killer-test drafts, harness copies) was deleted on 2026-11-06 and is not retained anywhere, including git. References to files in it are kept only to identify the source and say 'not retained'. The ledger keeps the conclusions it records (module statuses, owner decisions, the resolution section, per-test notes inside module entries); wave-2 verifier outcomes that were never consolidated into modules{} are not kept (see audit_2026-11-05_checkpoint.resolution_2026-11-06.module_status_note). Wave-3 (2026-11-07) verdicts are recorded in the module entries (second_pass) and in audit_2026-11-05_checkpoint.wave3_2026-11-07."

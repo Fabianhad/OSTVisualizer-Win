@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import FrozenInstanceError
 
 from ost_visualizer.application import render_quality as rq
 from ost_visualizer.application.render_quality import (
@@ -81,6 +82,33 @@ class RenderFrameAlignmentTests(unittest.TestCase):
 
         for scale in (0.0, -1.0, -0.5):
             self.assertEqual(rq.align_rendered_frame_origin(3.3, scale), 3.3)
+
+
+class PlanTextureQualityTests(unittest.TestCase):
+    def test_each_choice_doubles_the_sheet_pixels_tile_memory_and_tile_scale(self):
+        for name, pixels, memory_mb, tile_scale in (
+            ("low", 8_000_000, 128, 4.0),
+            ("balanced", 16_000_000, 256, 8.0),
+            ("high", 32_000_000, 512, 16.0),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    rq.plan_texture_quality(name),
+                    rq.PlanTextureQuality(pixels, memory_mb * 1_048_576, tile_scale),
+                )
+        self.assertEqual(rq.MEBIBYTE, 1_048_576)
+        self.assertEqual(rq.PLAN_BASE_MAX_RENDER_SCALE, 4.0)
+
+    def test_an_unknown_choice_uses_balanced(self):
+        for name in ("ultra", "", "High"):
+            with self.subTest(name=name):
+                self.assertIs(
+                    rq.plan_texture_quality(name), rq.plan_texture_quality("balanced")
+                )
+
+    def test_the_shared_quality_values_cannot_be_changed(self):
+        with self.assertRaises(FrozenInstanceError):
+            rq.plan_texture_quality("low").base_max_pixels = 1
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import shutil
 import stat
 import tempfile
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -154,6 +155,18 @@ class DefaultsTests(unittest.TestCase):
             stray.STRAY_NAMES["t"],
         )
         self.assertEqual(stray.TEMP_FOLDER_PREFIX, "ostv_osp_")
+
+
+class ClockTests(unittest.TestCase):
+    def test_a_snapshot_time_is_the_local_time_to_the_second_with_its_offset(self):
+        before = datetime.now().astimezone().replace(microsecond=0)
+        text = stray._now()
+        after = datetime.now().astimezone()
+        self.assertRegex(text, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+        taken = datetime.fromisoformat(text)
+        self.assertLessEqual(before, taken)
+        self.assertLessEqual(taken, after)
+        self.assertEqual(taken.utcoffset(), after.utcoffset())
 
 
 class ScanTests(_Case):

@@ -196,7 +196,7 @@ class HierarchyReaderTests(unittest.TestCase):
             with self.subTest(project_rows=project_rows):
                 connection = self._hierarchy_connection(project_rows, ())
                 with self.assertRaisesRegex(
-                    RuntimeError, f"BidProjects contains {message}"
+                    RuntimeError, f"^BidProjects contains {message}"
                 ):
                     _SqliteHierarchyReader(connection)._parse_hierarchy(
                         _SqliteConnection(connection), "malformed.mdb"
@@ -212,7 +212,7 @@ class HierarchyReaderTests(unittest.TestCase):
         for bid_rows, message in fixtures:
             with self.subTest(bid_rows=bid_rows):
                 connection = self._hierarchy_connection(((1, "Project"),), bid_rows)
-                with self.assertRaisesRegex(RuntimeError, f"Bids contains {message}"):
+                with self.assertRaisesRegex(RuntimeError, f"^Bids contains {message}"):
                     _SqliteHierarchyReader(connection)._parse_hierarchy(
                         _SqliteConnection(connection), "malformed.mdb"
                     )
@@ -299,7 +299,7 @@ class HierarchyReaderTests(unittest.TestCase):
                 self.subTest(folder_rows=folder_rows),
                 self.assertRaisesRegex(
                     RuntimeError,
-                    rf"BidPageFolders\.{message} participates in a ParentUID cycle",
+                    rf"^BidPageFolders\.{message} participates in a ParentUID cycle",
                 ),
             ):
                 _Reader()._get_bid_folder_page_structure(
@@ -356,7 +356,7 @@ class HierarchyReaderTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(
             RuntimeError,
-            "BidPageFolders contains duplicate UID 10",
+            "^BidPageFolders contains duplicate UID 10",
         ):
             _Reader()._get_bid_folder_page_structure(connection, "1", _Schema())
 
@@ -382,7 +382,7 @@ class HierarchyReaderTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(
             RuntimeError,
-            "BidPages contains duplicate UID 20",
+            "^BidPages contains duplicate UID 20",
         ):
             _Reader()._get_bid_folder_page_structure(
                 _Connection([], pages), "1", _Schema()
@@ -399,7 +399,7 @@ class HierarchyReaderPersistenceTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(
             RuntimeError,
-            "JobStatuses contains duplicate UID 7",
+            "^JobStatuses contains duplicate UID 7",
         ):
             MdbReader._load_status_map(
                 _SqliteMdbOps(conn), _SqliteConnectionWrapper(conn)
@@ -416,7 +416,7 @@ class HierarchyReaderPersistenceTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(
             RuntimeError,
-            "Employees contains duplicate UID 7",
+            "^Employees contains duplicate UID 7",
         ):
             MdbReader._load_employee_map(
                 _SqliteMdbOps(conn), _SqliteConnectionWrapper(conn)
@@ -437,7 +437,7 @@ class HierarchyReaderPersistenceTests(unittest.TestCase):
         )
         conn.executemany(
             "INSERT INTO Employees VALUES (?, ?, ?)",
-            ((3, " Ann ", "Smith"), (4, None, "Cher"), (5, "Solo", None)),
+            ((3, " Ann ", " Smith "), (4, None, "Cher"), (5, "Solo", None)),
         )
         self.assertEqual(
             MdbReader._load_status_map(ops, wrapper), {"1": "Open", "2": ""}
@@ -726,8 +726,8 @@ class HierarchyRealSchemaTests(unittest.TestCase):
             "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
             "CREATE TABLE Employees (UID INTEGER, FirstName TEXT, LastName TEXT)",
             "INSERT INTO BidProjects VALUES (2, 'Beta', 'd2')",
-            "INSERT INTO BidProjects VALUES (1, 'Alpha', 'd1')",
             "INSERT INTO BidProjects VALUES (3, 'Alpha', NULL)",
+            "INSERT INTO BidProjects VALUES (1, 'Alpha', 'd1')",
             "INSERT INTO Bids VALUES (10, 1, 7, 'B10', 'J10', 2, '2024-05-01', "
             "X'6E6F7465207465FA', 5, 6, 3, 'ts', 1, 0.5)",
             "INSERT INTO Bids VALUES (11, 1, 0, 'B11', NULL, 1, NULL, NULL, 0, 0, "
@@ -746,6 +746,8 @@ class HierarchyRealSchemaTests(unittest.TestCase):
             "INSERT INTO BidConditions VALUES (32, 10)",
             "INSERT INTO JobStatuses VALUES (5, 'Won')",
             "INSERT INTO Employees VALUES (6, 'Eve', 'Estimator')",
+            # Bid 11 has EstimatorUID 0, which means no estimator, not this row.
+            "INSERT INTO Employees VALUES (0, 'No', 'One')",
         )
         entry = _SqliteHierarchyReader(connection)._parse_hierarchy(
             _SqliteConnection(connection), "C:/data/dir/sample.mdb"
@@ -854,6 +856,48 @@ class HierarchyRealSchemaTests(unittest.TestCase):
             ],
         )
 
+    def test_a_bid_carries_its_page_folders(self):
+        connection = self.connection(
+            "CREATE TABLE BidProjects (UID INTEGER, Name TEXT)",
+            "CREATE TABLE Bids (UID INTEGER, BidProjectUID INTEGER, JobName TEXT)",
+            "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT)",
+            f"CREATE TABLE BidPages ({_FULL_PAGE_COLUMNS})",
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidProjects VALUES (1, 'P')",
+            "INSERT INTO Bids VALUES (8, 1, 'With folder')",
+            "INSERT INTO BidPageFolders VALUES (10, 8, 'Plans')",
+            "INSERT INTO BidPages (UID, BidUID, BidPageFolderUID) VALUES (20, 8, 10)",
+            "INSERT INTO BidPages (UID, BidUID) VALUES (21, 8)",
+        )
+        entry = _SqliteHierarchyReader(connection)._parse_hierarchy(
+            _SqliteConnection(connection), "x.mdb"
+        )
+        (bid,) = entry.bid_projects["1"].bids
+        self.assertEqual(
+            [
+                (uid, folder.name, [page.uid for page in folder.pages])
+                for uid, folder in bid.folders.items()
+            ],
+            [("10", "Plans", ["20"])],
+        )
+        self.assertEqual([page.uid for page in bid.pages_without_folder], ["21"])
+        self.assertEqual(bid.page_count, 2)
+
+    def test_negative_page_index_and_folder_parent_are_tolerated(self):
+        connection = self.connection(
+            "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT, "
+            "ParentUID INTEGER)",
+            f"CREATE TABLE BidPages ({_FULL_PAGE_COLUMNS})",
+            "INSERT INTO BidPageFolders VALUES (10, 1, 'Orphan', -1)",
+            "INSERT INTO BidPages (UID, BidUID, BidPageFolderUID, Index1) "
+            "VALUES (20, 1, 10, -3)",
+        )
+        folders, loose = self.structure(connection)
+        self.assertEqual(list(folders), ["10"])
+        self.assertEqual(folders["10"].parent_uid, "-1")
+        self.assertEqual([page.page_index for page in folders["10"].pages], [0])
+        self.assertEqual(loose, [])
+
     def test_status_and_employee_maps_require_their_identity_columns(self):
         for load, table, setup in (
             (
@@ -934,6 +978,18 @@ class HierarchyRealSchemaTests(unittest.TestCase):
             [bid.uid for bid in entry.bid_projects["1"].bids], ["10", "11", "12"]
         )
 
+    def test_folders_with_equal_names_are_ordered_by_uid(self):
+        connection = self.connection(
+            "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT)",
+            f"CREATE TABLE BidPages ({_FULL_PAGE_COLUMNS})",
+            "INSERT INTO BidPageFolders VALUES (12, 1, 'Same')",
+            "INSERT INTO BidPageFolders VALUES (10, 1, 'Same')",
+            "INSERT INTO BidPages (UID, BidUID, BidPageFolderUID) VALUES (20, 1, 12)",
+            "INSERT INTO BidPages (UID, BidUID, BidPageFolderUID) VALUES (21, 1, 10)",
+        )
+        folders, _loose = self.structure(connection)
+        self.assertEqual(list(folders), ["10", "12"])
+
     def test_folders_without_a_parent_column_are_all_roots(self):
         connection = self.connection(
             "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT)",
@@ -957,7 +1013,7 @@ class HierarchyRealSchemaTests(unittest.TestCase):
             "INSERT INTO BidPages VALUES (1, 'orphan row')",
         )
         with self.assertRaisesRegex(
-            RuntimeError, "BidPages contains malformed UID <missing>"
+            RuntimeError, "^BidPages contains malformed UID <missing>"
         ):
             self.structure(connection)
 
@@ -981,7 +1037,7 @@ class HierarchyRealSchemaTests(unittest.TestCase):
             "INSERT INTO BidPages VALUES (1)",
         )
         with self.assertRaisesRegex(
-            RuntimeError, "BidPages contains malformed UID <missing>"
+            RuntimeError, "^BidPages contains malformed UID <missing>"
         ):
             self.structure(connection)
 

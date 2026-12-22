@@ -218,8 +218,10 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THIS_BID_HAS_NO_LAYERS_OF_ITS,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
     UI_EVENT_COORDINATOR_TITLE_LAYER_VISIBILITY,
@@ -246,7 +248,10 @@ from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.raised import Raised
@@ -329,7 +334,10 @@ from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
 )
 from ost_visualizer.domain.entities.named_view import build_named_view_from_annotation
-from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
+from ost_visualizer.presentation.components.mesh_view import (
+    OpenGLViewer,
+    SceneFrameState,
+)
 from ost_visualizer.presentation.handlers import condition_action_handler
 from ost_visualizer.presentation.handlers.cover_sheet_handler import (
     CoverSheetHandler,
@@ -1624,7 +1632,6 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 "enter_resource_conflict": lambda _self, *_args: sequence.append(
                     "conflict"
                 ),
-                "has_unsaved_local_drafts": lambda _self, _database_id: True,
             },
         )()
         coordinator._icon_provider = object()
@@ -2801,32 +2808,6 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             coordinator._on_queued_layer_delete_complete(failed)
         self.assertEqual(len(logs.output), 2)
         self.assertEqual(calls, [])
-
-    def test_access_layer_delete_failure_restores_sidebar_and_reports_error(self):
-        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
-        calls = []
-        coordinator.ui_access_manager = SimpleNamespace(
-            is_allowed=lambda _feature: True
-        )
-        coordinator.ui_state_manager = SimpleNamespace(
-            get_selected_bid_ref=lambda: BidRef("db.mdb", "8")
-        )
-        coordinator._project_write_service = SimpleNamespace(
-            uses_sql_collaboration_mutations=lambda _database_id: False,
-            delete_layer=lambda _database_id, _layer_uid: False,
-        )
-        coordinator._flush_deferred_for_file = lambda _database_id: True
-        coordinator._sidebar = SimpleNamespace(
-            load_bid_layers_sidebar=lambda: calls.append("reload")
-        )
-        coordinator.main_window = object()
-        with patch(
-            "ost_visualizer.presentation.coordinators.ui_event_coordinator.show_error"
-        ) as show_error:
-            coordinator._on_layer_deleted("layer-1")
-        self.assertEqual(calls, ["reload"])
-        show_error.assert_called_once()
-        self.assertEqual(show_error.call_args.args[1], "Delete Layer")
 
     def test_sql_layer_delete_failure_reports_delete_operation(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -4826,17 +4807,15 @@ class UIEventCoordinatorRemotelyDeletedActiveBidTests(
 
     def test_a_remote_deletion_closes_the_bid_with_a_plain_notice(self):
         bid_ref = BidRef("sql-database", "7")
-        for local_completion, notice in (
-            (False, WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER),
-            (True, ""),
+        for options, notice in (
+            ({}, WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER),
+            ({"local_completion": True}, ""),
         ):
-            with self.subTest(local_completion=local_completion):
+            with self.subTest(options=options):
                 status = _CollaborationStatusPanel()
                 selected = []
                 coordinator, project_view = self._coordinator(bid_ref, status, selected)
-                coordinator._on_remote_hierarchy_changed(
-                    bid_ref.file_path, local_completion=local_completion
-                )
+                coordinator._on_remote_hierarchy_changed(bid_ref.file_path, **options)
                 self.assertEqual(
                     selected, [(bid_ref.file_path, {"is_database_root": True})]
                 )
@@ -8043,6 +8022,34 @@ class UIEventCoordinatorOnNativeSceneUpdatedTests(
         publish(identity)
         self.assertEqual(len(embedded.mesh_calls), 1)
         self.assertEqual(len(detached.mesh_calls), 1)
+
+    def test_a_scene_that_arrives_during_a_refresh_is_requested_again_afterwards(self):
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.ui_state_manager = FakeUiState()
+        coordinator.project_data = FakeProjectData()
+        embedded = FakeMeshReceiver()
+        visualization = FakeVisualization()
+        configure_mesh_state(
+            coordinator,
+            view_index=0,
+            opengl_viewer=embedded,
+            visualization=visualization,
+        )
+        active_ref = BidRef("test.mdb", "bid-1")
+        coordinator.ui_state_manager.get_selected_bid_ref = lambda: active_ref
+        coordinator._pending_dirty_mesh_refresh = True
+        coordinator._nav = SimpleNamespace(is_refreshing=True)
+        coordinator._on_native_scene_updated(
+            geometries=[],
+            scene_identity=scene_identity(active_ref, 5),
+            scene_failed=False,
+        )
+        self.assertEqual(embedded.mesh_calls, [])
+        self.assertEqual(coordinator._dirty_mesh_page_uids, {"page-1"})
+        self.assertEqual(visualization.mesh_pages, [])
+        coordinator._nav = FakeNav()
+        coordinator._flush_dirty_mesh_refresh_if_needed()
+        self.assertEqual(visualization.mesh_pages, [["page-1"]])
 
     def test_older_scene_callback_cannot_replace_cached_authoritative_generation(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -17961,6 +17968,16 @@ class Sp3a5bMeshReplayTests(unittest.TestCase):
             ],
         )
 
+    def test_replay_only_presents_a_scene_the_surface_already_shows(self):
+        identity = scene_identity(_SP3A5B_BID, 3)
+        coordinator = self._coordinator(self._publication(identity))
+        surface = _Sp3a5bSurface()
+        surface.present_displayed_scene = lambda shown: (
+            surface.log.append(("present", shown)) or True
+        )
+        self.assertIs(coordinator._replay_mesh_if_current(surface), True)
+        self.assertEqual(surface.log, [("present", identity), ("pending", set())])
+
     def test_replay_discards_buffer_whose_identity_is_not_a_mesh_scene_identity(self):
         impostor = SimpleNamespace(
             bid_ref=_SP3A5B_BID, page_uids=("page-1",), generation=1
@@ -18081,6 +18098,77 @@ class Sp3a5bEmbeddedAndDirtyStateTests(unittest.TestCase):
         self.assertEqual(coordinator._dirty_mesh_page_uids, {"7", "p"})
 
 
+class SceneFrameMissingTests(unittest.TestCase):
+    """The embedded 3D view reports that it drew an empty frame for a scene
+    that has content."""
+
+    STATE = SceneFrameState(
+        widget_size=(640, 480),
+        viewport=(800, 600),
+        near=0.5,
+        far=900.0,
+        bounds_min=(1.0, 2.0, 3.0),
+        bounds_max=(4.0, 5.0, 6.0),
+        mesh_count=11,
+        instance_count=12,
+        scene_generation=13,
+        suspended=False,
+        refresh_pending=True,
+        plan_visible=False,
+        plan_upload_pending=True,
+        camera_finite=False,
+    )
+
+    def _coordinator(self, *, pending=None, view_index=0):
+        coordinator = _sp3a5b_bare()
+        viewer = _Sp3a5bSurface()
+        viewer.check_scene_frame_later = lambda: viewer.log.append(("check later",))
+        configure_mesh_state(
+            coordinator,
+            view_index=view_index,
+            opengl_viewer=viewer,
+            visualization=FakeVisualization(pending_mesh_scene_identity=pending),
+        )
+        coordinator.ui_state_manager = _Sp3a5bUiState(bid_ref=_SP3A5B_BID)
+        coordinator.project_data = _Sp3a5bProjectData(selected_page_uids=["page-1"])
+        coordinator._mesh_scene_dirty = True
+        return coordinator, viewer
+
+    def test_the_state_is_logged_and_the_selected_pages_are_drawn_again(self):
+        coordinator, viewer = self._coordinator()
+        with self.assertLogs(_SP3A5B_COORDINATOR, level="WARNING") as logs:
+            coordinator._on_scene_frame_missing(self.STATE)
+        (record,) = logs.records
+        self.assertEqual(
+            record.getMessage(),
+            "The 3D view came out empty although its scene has content; "
+            "drawing it again: widget=(640, 480) viewport=(800, 600) near=0.5 "
+            "far=900 bounds=(1.0, 2.0, 3.0)..(4.0, 5.0, 6.0) meshes=11 "
+            "instances=12 scene=13 dirty=True refreshing=False suspended=False "
+            "refresh_pending=True plan_visible=False plan_upload_pending=True "
+            "camera_finite=False",
+        )
+        self.assertEqual(coordinator.visualization_service.mesh_pages, [["page-1"]])
+        self.assertEqual(viewer.log, [("prepare", _SP3A5B_BID, ("page-1",))])
+
+    def test_a_scene_that_is_still_being_built_is_only_checked_again_later(self):
+        coordinator, viewer = self._coordinator(pending=scene_identity(_SP3A5B_BID, 4))
+        with self.assertNoLogs(_SP3A5B_COORDINATOR, level="WARNING"):
+            coordinator._on_scene_frame_missing(self.STATE)
+        self.assertEqual(viewer.log, [("check later",)])
+        self.assertEqual(coordinator.visualization_service.mesh_pages, [])
+
+    def test_a_hidden_view_and_a_closing_window_ignore_the_report(self):
+        for view_index, cleaning_up in ((1, False), (0, True)):
+            with self.subTest(view_index=view_index, cleaning_up=cleaning_up):
+                coordinator, viewer = self._coordinator(view_index=view_index)
+                coordinator._is_cleaning_up = cleaning_up
+                with self.assertNoLogs(_SP3A5B_COORDINATOR, level="WARNING"):
+                    coordinator._on_scene_frame_missing(self.STATE)
+                self.assertEqual(viewer.log, [])
+                self.assertEqual(coordinator.visualization_service.mesh_pages, [])
+
+
 class Sp3a5bRequestOrDeferMeshRefreshTests(unittest.TestCase):
     def _coordinator(
         self, *, allowed=True, bid_ref=_SP3A5B_BID, tab=TAB_INDEX_PROJECTS
@@ -18154,6 +18242,22 @@ class Sp3a5bRequestOrDeferMeshRefreshTests(unittest.TestCase):
             coordinator._request_or_defer_mesh_refresh(["page-1"])
             self.assertIs(coordinator._pending_dirty_mesh_refresh, dirty)
             self.assertEqual(coordinator.visualization_service.mesh_pages, [["page-1"]])
+
+    def test_a_view_hidden_during_its_refresh_is_refreshed_when_shown_again(self):
+        coordinator = self._coordinator(tab=TAB_INDEX_TAKEOFF)
+        stack = SimpleNamespace(index=0)
+        coordinator._view_stack = SimpleNamespace(currentIndex=lambda: stack.index)
+        coordinator.project_data = _Sp3a5bProjectData(selected_page_uids=["page-1"])
+        pages = coordinator.visualization_service.mesh_pages
+        coordinator._mark_mesh_scene_dirty(["page-1"])
+        coordinator._flush_dirty_mesh_refresh_if_needed()
+        self.assertEqual(pages, [["page-1"]])
+        stack.index = 1
+        coordinator._request_or_defer_mesh_refresh(["page-1"])
+        self.assertEqual(pages, [["page-1"]])
+        stack.index = 0
+        coordinator._flush_dirty_mesh_refresh_if_needed()
+        self.assertEqual(pages, [["page-1"], ["page-1"]])
 
     def test_flush_skips_when_view_3d_is_not_allowed(self):
         coordinator = self._coordinator(allowed=False)
@@ -20730,6 +20834,7 @@ class PlanEditRefusalStatusTests(unittest.TestCase):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._status_panel = None
         coordinator._on_plan_edit_refusal_changed(message="held")
+        coordinator._on_lock_refusal_notice(message="held")
 
 
 class Sp3a5cSubscriptionTests(unittest.TestCase):
@@ -20908,7 +21013,7 @@ class Sp3a5cExecWithCollaborationLeaseTests(unittest.TestCase):
             resources=(ResourceRef("condition_type", "1"),),
         )
 
-    def _start(self, loaded_files):
+    def _start(self, loaded_files, lease_session=None):
         log = []
 
         class Dialog(QtWidgets.QDialog):
@@ -20951,6 +21056,7 @@ class Sp3a5cExecWithCollaborationLeaseTests(unittest.TestCase):
             "db.mdb",
             (ResourceRef("condition_type", "1"),),
             lambda _dialog, executed: log.append(("after_close", executed)),
+            lease_session,
             operation_id="ConditionTypesDialog",
         )
         self.assertEqual(len(requests), 1)
@@ -21002,6 +21108,53 @@ class Sp3a5cExecWithCollaborationLeaseTests(unittest.TestCase):
         handle = self._handle("d1")
         args[2](EditLeaseResult(True, handle=handle))
         self.assertEqual(log, [("release", handle)])
+
+    def test_a_lease_lost_while_the_dialog_is_open_closes_the_dialog(self):
+        handle = self._handle("d1")
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                bus = EventBus()
+                released = []
+                session = ModalEditLeaseSession(
+                    SimpleNamespace(end_collaboration_edit=released.append),
+                    "db.mdb",
+                    handle.resources,
+                    "ConditionTypesDialog",
+                    event_bus=bus,
+                )
+                dialog, (args, _kwargs), log = self._start([], session)
+                dialog.rejected.connect(lambda log=log: log.append(("rejected",)))
+
+                def show(_dialog, _bus, *, log=log, bus=bus, lost=lost):
+                    log.append(("exec",))
+                    if lost:
+                        bus.publish(
+                            AppEvents.EDIT_LEASE_LOST,
+                            loss=EditLeaseLoss(
+                                database_id=handle.database_id,
+                                draft_id=handle.draft_id,
+                                runtime_generation=handle.runtime_generation,
+                                operation_id=handle.operation_id,
+                                owning_surface=handle.owning_surface,
+                                resources=handle.resources,
+                                reason="expired",
+                            ),
+                        )
+
+                with patch(f"{_SP3A5C_MODULE}.exec_with_ost_blocking", new=show):
+                    args[2](EditLeaseResult(True, handle=handle))
+                self.assertEqual(
+                    log,
+                    [
+                        ("build",),
+                        ("exec",),
+                        *([("rejected",)] if lost else []),
+                        ("after_close", True),
+                        ("cleanup",),
+                        ("delete", dialog),
+                    ],
+                )
+                self.assertEqual(released, [] if lost else [handle])
 
     def test_a_denied_lease_builds_nothing(self):
         _dialog, (args, _kwargs), log = self._start([])
@@ -21566,8 +21719,9 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
                 ),
             ),
         )
-        self.assertIs(exec_kwargs["lease_session"], None)
-        self.assertEqual(set(exec_kwargs), {"lease_session", "operation_id"})
+        self.assertEqual(
+            exec_kwargs, {"lease_session": None, "operation_id": "EmployeesDialog"}
+        )
 
     def test_sql_employees_dialog_reads_snapshots_and_binds_a_lease_session(self):
         run = self._open_employees(sql=True)
@@ -21612,8 +21766,9 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         )
         self.assertEqual(lease.kwargs, {"event_bus": "bus"})
         self.assertEqual(lease.bound_to, [dialog])
-        self.assertIs(exec_kwargs["lease_session"], lease)
-        self.assertEqual(set(exec_kwargs), {"lease_session", "operation_id"})
+        self.assertEqual(
+            exec_kwargs, {"lease_session": lease, "operation_id": "EmployeesDialog"}
+        )
         self.assertIs(run.built, dialog)
         self.assertEqual(args[1], "db.mdb")
 
@@ -21737,8 +21892,9 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         args, exec_kwargs = self._exec_parts(run)
         self.assertIs(run.built, dialog)
         self.assertEqual(args[1:], ("db.mdb", resources))
-        self.assertIs(exec_kwargs["lease_session"], lease)
-        self.assertEqual(set(exec_kwargs), {"lease_session", "operation_id"})
+        self.assertEqual(
+            exec_kwargs, {"lease_session": lease, "operation_id": "JobStatusesDialog"}
+        )
         self.assertEqual(
             lease.args, (run.coordinator, "db.mdb", resources, "JobStatusesDialog")
         )
@@ -21765,8 +21921,9 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
             ("read-uids", "db.mdb", "job_statuses"),
         )
         _args, exec_kwargs = self._exec_parts(run)
-        self.assertIs(exec_kwargs["lease_session"], None)
-        self.assertEqual(set(exec_kwargs), {"lease_session", "operation_id"})
+        self.assertEqual(
+            exec_kwargs, {"lease_session": None, "operation_id": "JobStatusesDialog"}
+        )
         self.assertIs(run.built, dialog)
 
     def test_job_status_dialog_save_callbacks_forward_with_the_database_path(self):
@@ -21826,8 +21983,10 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
         args, exec_kwargs = self._exec_parts(run)
         self.assertIs(run.built, dialog)
         self.assertEqual(args[1:3], ("db.mdb", resources))
-        self.assertIs(exec_kwargs["lease_session"], lease)
-        self.assertEqual(set(exec_kwargs), {"lease_session", "operation_id"})
+        self.assertEqual(
+            exec_kwargs,
+            {"lease_session": lease, "operation_id": "ConditionTypesDialog"},
+        )
 
     def test_access_condition_type_dialog_reads_types_by_database_without_a_lease(self):
         run = self._open_condition_types(sql=False)
@@ -21847,8 +22006,9 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
                 ResourceRef("condition_type", "15"),
             ),
         )
-        self.assertIs(exec_kwargs["lease_session"], None)
-        self.assertEqual(set(exec_kwargs), {"lease_session", "operation_id"})
+        self.assertEqual(
+            exec_kwargs, {"lease_session": None, "operation_id": "ConditionTypesDialog"}
+        )
 
 
 class Sp3a5cBidAreaAsyncQueueTests(unittest.TestCase):
@@ -22107,15 +22267,16 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         env.session = env.sessions[0] if env.sessions else None
         return env
 
-    def _assert_exec(self, env, resources):
+    def _assert_exec(self, env, operation, resources):
         self.assertEqual(len(env.execs), 1)
         args, kwargs = env.execs[0]
         self.assertEqual(len(args), 3)
         self.assertIs(env.built, env.dialog)
         self.assertEqual(args[1], env.file_path)
         self.assertEqual(args[2], resources)
-        self.assertEqual(set(kwargs), {"lease_session", "operation_id"})
-        self.assertIs(kwargs["lease_session"], env.session)
+        self.assertEqual(
+            kwargs, {"lease_session": env.session, "operation_id": operation}
+        )
 
     def _assert_session(self, env, operation, resources):
         self.assertEqual(len(env.sessions), 1)
@@ -22136,7 +22297,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             ResourceRef("condition_type", "11"),
         )
         self._assert_session(env, "ConditionTypesDialog", resources)
-        self._assert_exec(env, resources)
+        self._assert_exec(env, "ConditionTypesDialog", resources)
         kwargs = env.dialog.kwargs
         self.assertIs(env.dialog.args[0], env.coordinator._icon_provider)
         self.assertEqual(len(env.dialog.args), 1)
@@ -22185,7 +22346,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             ),
             ResourceRef("condition_type", "12"),
         )
-        self._assert_exec(env, resources)
+        self._assert_exec(env, "ConditionTypesDialog", resources)
         kwargs = env.dialog.kwargs
         self.assertEqual([item.uid for item in kwargs["condition_types"]], [12])
         self.assertIsNone(kwargs["callbacks"].save_async_fn)
@@ -22222,7 +22383,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             ResourceRef("pay_class", "21"),
         )
         self._assert_session(env, "PayrollClassListDialog", resources)
-        self._assert_exec(env, resources)
+        self._assert_exec(env, "PayrollClassListDialog", resources)
         kwargs = env.dialog.kwargs
         self.assertEqual(len(env.dialog.args), 1)
         self.assertIs(env.dialog.args[0], env.coordinator._icon_provider)
@@ -22280,7 +22441,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             ),
             ResourceRef("pay_class", "22"),
         )
-        self._assert_exec(env, resources)
+        self._assert_exec(env, "PayrollClassListDialog", resources)
         kwargs = env.dialog.kwargs
         self.assertEqual([item.source for item in kwargs["pay_classes"]], ["read"])
         self.assertEqual(
@@ -22313,7 +22474,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             ),
         )
         self._assert_session(env, "LayersDialog", resources)
-        self._assert_exec(env, resources)
+        self._assert_exec(env, "LayersDialog", resources)
         kwargs = env.dialog.kwargs
         self.assertEqual(len(env.dialog.args), 1)
         self.assertIs(env.dialog.args[0], env.coordinator._icon_provider)
@@ -22347,6 +22508,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             self.assertIsNone(getattr(kwargs["callbacks"], key), key)
         self._assert_exec(
             env,
+            "LayersDialog",
             (
                 ResourceRef(
                     CollaborationResourceType.DEFAULT_LAYERS_COLLECTION.value,
@@ -27086,7 +27248,6 @@ class Sp3a5eSynchronizationConflictTests(unittest.TestCase):
             log,
             "sql",
             ("enter_conflict", "enter_resource_conflict", "discard_local_draft"),
-            has_unsaved_local_drafts=lambda _database_id: True,
         )
         coordinator._icon_provider = "icons"
         coordinator.main_window = "window"
@@ -27349,7 +27510,14 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
 
     def test_a_stale_write_without_a_draft_is_dropped_with_a_short_notice(self):
         coordinator, panel, log, shown = self._coordinator()
-        self._stale(coordinator)
+        with self.assertLogs(_SP3A5E_MODULE, level="INFO") as logs:
+            self._stale(coordinator)
+        (record,) = logs.records
+        self.assertEqual(
+            record.getMessage(),
+            "Stale SQL write of takeoff:t1 was dropped; the change feed "
+            f"catches up: {self.STALE}",
+        )
         self.assertEqual(self.created, [])
         self.assertEqual(self.dialogs, [])
         self.assertEqual(log, [])
@@ -27405,6 +27573,33 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                 self.assertEqual(self.created, [])
                 self.assertEqual(self.dialogs, [])
                 self.assertEqual(log, [])
+
+    def test_an_item_whose_version_is_not_confirmed_gets_its_own_notice(self):
+        unconfirmed = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL
+        )
+        for dependency, message in (
+            (
+                "",
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED,
+            ),
+            (
+                ConflictDependency.DELETED.value,
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
+            ),
+        ):
+            with self.subTest(dependency=dependency):
+                coordinator, panel, _log, _shown = self._coordinator()
+                self._stale(
+                    coordinator,
+                    resource_type="page",
+                    message=unconfirmed,
+                    dependency=dependency,
+                )
+                self.assertEqual(
+                    self._notice(panel),
+                    message.format(item=UI_EVENT_COORDINATOR_LABEL_A_PAGE),
+                )
 
     def test_a_dependency_notice_never_covers_a_more_important_status(self):
         coordinator, panel, _log, _shown = self._coordinator()
@@ -27540,41 +27735,120 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         )
 
     def test_writes_queued_behind_the_reload_dialog_open_no_warning_box(self):
-        coordinator, _panel, log, _shown = self._coordinator()
+        coordinator, _panel, log, shown = self._coordinator()
         self._stale(coordinator, draft_id="draft-1")
         self.assertEqual(len(self.created), 1)
         log.clear()
-        self._queued_behind(coordinator)
+        with self.assertLogs(_SP3A5E_MODULE, level="INFO") as logs:
+            self._queued_behind(coordinator)
         self.assertEqual(self.dialogs, [])
         self.assertEqual(log, [])
+        self.assertEqual(shown, [])
+        prefix = "Write queued behind a stale SQL write was not applied: "
+        cancelled = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED
+        )
+        not_ready = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [prefix + text for text in (cancelled, not_ready, not_ready)],
+        )
 
     def test_a_healthy_database_warns_about_cancelled_and_refused_writes_again(
         self,
     ):
-        coordinator, _panel, _log, _shown = self._coordinator()
+        coordinator, _panel, _log, shown = self._coordinator()
         self._stale(coordinator, draft_id="draft-1")
         self._healthy(coordinator)
         self._queued_behind(coordinator)
         # 2026-12-18: the two not-ready refusals are a status notice now;
         # only the cancelled write keeps its warning.
         self.assertEqual(len(self.dialogs), 1)
+        self.assertEqual(
+            shown, [UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE]
+        )
+
+    def test_only_a_write_lost_to_the_connection_is_a_notice(self):
+        did_not_commit = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT
+        )
+        stopped = SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+        not_ready = (
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
+        )
+        failed = MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        for status, message, connection_lost, quiet in (
+            (failed, did_not_commit, True, True),
+            (MutationOutcomeStatus.CANCELLED_BEFORE_START, stopped, False, True),
+            (MutationOutcomeStatus.REJECTED, not_ready, False, True),
+            (MutationOutcomeStatus.REJECTED, did_not_commit, False, False),
+            (failed, not_ready, False, False),
+        ):
+            with self.subTest(status=status, message=message):
+                self.dialogs.clear()
+                coordinator, _panel, log, shown = self._coordinator()
+                coordinator._is_cleaning_up = False
+                result = QueuedMutationResult(
+                    database_id="db",
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=status,
+                    message=message,
+                    connection_lost=connection_lost,
+                )
+                with self.assertLogs(level="INFO") as logs:
+                    logging.getLogger(__name__).info("start")
+                    coordinator.present_queued_mutation_error(
+                        "db", "Rename Page", result
+                    )
+                lost = (
+                    f"SQL write {result.operation_id} was not saved while the "
+                    f"connection was down: {message}"
+                )
+                self.assertEqual(
+                    [
+                        record.getMessage()
+                        for record in logs.records
+                        if record.name == _SP3A5E_MODULE
+                    ],
+                    [lost] if quiet else [],
+                )
+                self.assertEqual(
+                    shown,
+                    [UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE]
+                    if quiet
+                    else [],
+                )
+                self.assertEqual(len(self.dialogs), 0 if quiet else 1)
+                self.assertEqual(log, [] if quiet else [("prepare", "db")])
 
     def test_other_refusals_during_recovery_keep_their_warning(self):
-        coordinator, _panel, _log, _shown = self._coordinator()
-        self._stale(coordinator, draft_id="draft-1")
-        coordinator._is_cleaning_up = False
-        coordinator.present_queued_mutation_error(
-            "db",
-            "Rename Page",
-            QueuedMutationResult(
-                database_id="db",
-                runtime_generation=1,
-                operation_id=str(uuid.uuid4()),
-                outcome_status=MutationOutcomeStatus.REJECTED,
-                message="The page name is already used.",
+        for status, message in (
+            (MutationOutcomeStatus.REJECTED, "The page name is already used."),
+            (
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
             ),
-        )
-        self.assertEqual(len(self.dialogs), 1)
+        ):
+            with self.subTest(status=status):
+                self.dialogs.clear()
+                coordinator, _panel, _log, _shown = self._coordinator()
+                self._stale(coordinator, draft_id="draft-1")
+                coordinator._is_cleaning_up = False
+                coordinator.present_queued_mutation_error(
+                    "db",
+                    "Rename Page",
+                    QueuedMutationResult(
+                        database_id="db",
+                        runtime_generation=1,
+                        operation_id=str(uuid.uuid4()),
+                        outcome_status=status,
+                        message=message,
+                    ),
+                )
+                self.assertEqual(len(self.dialogs), 1)
 
     def test_another_database_still_warns_while_one_recovers(self):
         coordinator, _panel, _log, _shown = self._coordinator()
@@ -32188,6 +32462,158 @@ class Sp3a5gPageDialogOpenTests(unittest.TestCase):
                 on_complete(False, None)
                 self.assertEqual(completions, [True, False])
 
+    def test_a_page_deleted_before_its_dialog_is_built_opens_nothing(self):
+        for kind in self.K.ALL:
+            for uses_sql in (False, True):
+                with self.subTest(kind=kind.name, uses_sql=uses_sql):
+                    pages = {"p1": self.K.make_page()}
+                    coordinator, ctx = self._build(uses_sql=uses_sql, pages=pages)
+
+                    def resources(_bid_ref, uid, *, pages=pages, ctx=ctx):
+                        del pages[uid]
+                        return ctx.resources
+
+                    coordinator._page_dialog_resources = resources
+                    self._open(kind, coordinator, ctx)
+                    self.assertEqual(pages, {})
+                    self.assertEqual(ctx.dialogs, [])
+                    self.assertEqual(
+                        [c[0] for c in self._effects(ctx)],
+                        ["lease_exec"] if uses_sql else [],
+                    )
+
+    def test_adjust_images_saves_the_users_changes_over_the_current_page(self):
+        cases = (
+            (False, ImageAdjustmentSettings(180, True, True, False, False, False)),
+            (True, ImageAdjustmentSettings(90, True, True, True, False, True)),
+        )
+        for uses_sql in (False, True):
+            for apply_to_all, expected in cases:
+                with self.subTest(uses_sql=uses_sql, apply_to_all=apply_to_all):
+                    pages = {"p1": self.K.make_page()}
+                    coordinator, ctx = self._build(uses_sql=uses_sql, pages=pages)
+                    saved = []
+                    coordinator._save_image_adjustments = lambda *a, saved=saved: (
+                        saved.append(a[3]) or True
+                    )
+                    coordinator._save_image_adjustments_async = (
+                        lambda *a, saved=saved, **_kw: saved.append(a[2]) or True
+                    )
+                    coordinator._page_dialog_context_is_current = lambda *_a: True
+                    self._open(self.K.ADJUST, coordinator, ctx)
+                    pages["p1"] = self.K.make_page(rotation=180, invert=False)
+                    user = ImageAdjustmentSettings(
+                        90, True, True, True, False, apply_to_all
+                    )
+                    (dialog,) = ctx.dialogs
+                    if uses_sql:
+                        dialog.kwargs["save_async_fn"](user, lambda _success: None)
+                        ((mutation, _done),) = ctx.sessions[0].submitted
+                        mutation(object(), lambda _success, _value: None)
+                    else:
+                        dialog.kwargs["save_fn"](user)
+                    self.assertEqual(saved, [expected])
+
+    def _adjust_images_saves(self, uses_sql, steps):
+        fields = {
+            "rotation": 0,
+            "flip_x": False,
+            "flip_y": False,
+            "invert": True,
+            "bitonal": False,
+        }
+        page, shown = dict(fields), dict(fields)
+        pages = {"p1": self.K.make_page(**page)}
+        coordinator, ctx = self._build(uses_sql=uses_sql, pages=pages)
+        saved = []
+        outcome = {"success": True}
+
+        def write(settings):
+            saved.append({field: getattr(settings, field) for field in fields})
+            if outcome["success"]:
+                page.update(saved[-1])
+            return outcome["success"]
+
+        coordinator._save_image_adjustments = lambda *a: write(a[3])
+        coordinator._save_image_adjustments_async = lambda *a, **_kw: a[3](write(a[2]))
+        coordinator._page_dialog_context_is_current = lambda *_a: True
+        self._open(self.K.ADJUST, coordinator, ctx)
+        (dialog,) = ctx.dialogs
+        for who, changes in steps:
+            if who == "another user":
+                page.update(changes)
+            else:
+                outcome["success"] = who != "user, save fails"
+                shown.update(changes)
+                settings = ImageAdjustmentSettings(
+                    **shown, apply_to_all_pages=who == "user, all pages"
+                )
+                results = []
+                if uses_sql:
+                    dialog.kwargs["save_async_fn"](settings, results.append)
+                    mutation, done = ctx.sessions[0].submitted[-1]
+                    mutation(object(), done)
+                elif outcome["success"]:
+                    results.append(dialog.kwargs["save_fn"](settings))
+                else:
+                    with self.assertLogs(_UEC, level="WARNING"):
+                        results.append(dialog.kwargs["save_fn"](settings))
+                self.assertEqual(results, [outcome["success"]])
+            pages["p1"] = self.K.make_page(**page)
+        return [
+            {field: value for field, value in save.items() if value != fields[field]}
+            for save in saved
+        ]
+
+    def test_adjust_images_compares_with_the_values_of_the_last_apply(self):
+        cases = [
+            (f"{field} set back", [("user", {field: new}), ("user", {field: old})])
+            for field, old, new in (
+                ("rotation", 0, 90),
+                ("flip_x", False, True),
+                ("flip_y", False, True),
+                ("invert", True, False),
+                ("bitonal", False, True),
+            )
+        ]
+        expected = {name: [dict(steps[0][1]), {}] for name, steps in cases}
+        for name, steps, saves in (
+            (
+                "another user's change stays through two applies",
+                [
+                    ("another user", {"invert": False}),
+                    ("user", {"rotation": 90}),
+                    ("user", {"flip_x": True}),
+                ],
+                [
+                    {"rotation": 90, "invert": False},
+                    {"rotation": 90, "invert": False, "flip_x": True},
+                ],
+            ),
+            (
+                "set back after all pages",
+                [("user, all pages", {"rotation": 90}), ("user", {"rotation": 0})],
+                [{"rotation": 90}, {}],
+            ),
+            (
+                "a failed save is not remembered",
+                [
+                    ("user, save fails", {"rotation": 90}),
+                    ("another user", {"rotation": 180}),
+                    ("user", {"rotation": 0}),
+                ],
+                [{"rotation": 90}, {"rotation": 180}],
+            ),
+        ):
+            cases.append((name, steps))
+            expected[name] = saves
+        for uses_sql in (False, True):
+            for name, steps in cases:
+                with self.subTest(case=name, uses_sql=uses_sql):
+                    self.assertEqual(
+                        self._adjust_images_saves(uses_sql, steps), expected[name]
+                    )
+
     def _opened_save_fn(self, kind):
         coordinator, ctx = self._build()
         saves = []
@@ -32972,8 +33398,36 @@ class Sp3a5hRenamePageDialogTests(unittest.TestCase):
                 return Page(uid="p1", name="aliased")
             return None
 
-        coordinator = self._coordinator(log, order=("alias",), get_page=get_page)
-        self._assert_nothing_opened(coordinator, log)
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                coordinator = self._coordinator(
+                    log, sql=sql, order=("alias",), get_page=get_page
+                )
+                self._assert_nothing_opened(coordinator, log)
+
+    def test_a_page_removed_while_the_lease_was_pending_opens_no_dialog(self):
+        for removed, opened in (("p1", 0), ("p2", 1)):
+            with self.subTest(removed=removed):
+                self.setUp()
+                log = []
+                order = ["p1", "p2"]
+                coordinator = self._coordinator(log, sql=True)
+                coordinator.takeoff_sidebar = SimpleNamespace(
+                    get_page_order=lambda order=order: list(order)
+                )
+                grant = coordinator._exec_with_collaboration_lease
+
+                def grant_later(
+                    *args, order=order, removed=removed, grant=grant, **kwargs
+                ):
+                    order.remove(removed)
+                    grant(*args, **kwargs)
+
+                coordinator._exec_with_collaboration_lease = grant_later
+                self._open(coordinator, log)
+                self.assertEqual(len(_Sp3a5hRenameDialog.instances), opened)
+                (session,) = _Sp3a5hLeaseSession.instances
+                self.assertEqual(session.bound, _Sp3a5hRenameDialog.instances)
 
     def test_dialog_is_built_for_all_sidebar_pages_when_active_page_is_one_of_them(
         self,

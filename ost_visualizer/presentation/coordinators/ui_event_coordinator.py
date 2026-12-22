@@ -6001,6 +6001,21 @@ class UIEventCoordinator:
         ) -> ImageAdjustmentSettings:
             return self._image_adjustments_to_save(page_uid, shown, settings)
 
+        def save_and_remember(settings: ImageAdjustmentSettings) -> bool:
+            saved = save(unchanged_fields_from_page(settings))
+            if saved:
+                shown.update(_image_adjustment_values(settings))
+            return saved
+
+        def finish_async_save(
+            settings: ImageAdjustmentSettings,
+            success: bool,
+            completed: Callable[[bool], None],
+        ) -> None:
+            if success:
+                shown.update(_image_adjustment_values(settings))
+            completed(success)
+
         def build_dialog():
             nonlocal page
             current = self.project_data.get_page(page_uid)
@@ -6017,7 +6032,7 @@ class UIEventCoordinator:
                 page.flip_y,
                 page.invert,
                 page.bitonal,
-                save_fn=lambda settings: save(unchanged_fields_from_page(settings)),
+                save_fn=save_and_remember,
                 save_async_fn=(
                     (
                         lambda settings, completed: lease_session.submit_mutation(
@@ -6030,7 +6045,9 @@ class UIEventCoordinator:
                                     edit_lease_handle=handle,
                                 )
                             ),
-                            lambda success, _value: completed(success),
+                            lambda success, _value: finish_async_save(
+                                settings, success, completed
+                            ),
                         )
                     )
                     if uses_sql_queue

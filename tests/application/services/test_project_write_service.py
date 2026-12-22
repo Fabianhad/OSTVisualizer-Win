@@ -22160,6 +22160,200 @@ class LayerWriteBidContextTests(unittest.TestCase):
         )
 
 
+_EXISTENCE_CHECKED = {
+    "queue_bid_create": "employee:5@None,job_status:2@None,project:3@None",
+    "queue_bids_move": "project_bids:3@None,project_bids:4@None",
+    "queue_bids_move to orphan": "project_bids:orphan@None",
+    "queue_bids_duplicate": "project_bids:4@None",
+    "queue_condition_create": "condition_folder:f1@7,condition_type:3@None,layer:40@7",
+    "queue_conditions_duplicate": "condition_folder:f1@7,condition_type:3@None",
+    "queue_conditions_update": "condition_folder:f1@7,condition_type:3@None,layer:40@7",
+    "queue_condition_folder_create": "condition_folder:f1@7",
+    "queue_project_import": "project:9@None",
+    "placement": "area:5@7,page:20@7,page:21@7",
+    "delete mixed": "condition:10@7,page:20@7,page:21@7",
+    "delete takeoffs only": "page:20@7",
+    "geometry mixed": "condition:10@7,page:20@7,page:21@7",
+    "geometry rotation only": "page:21@7",
+    "properties takeoff_text": "page:20@7",
+    "properties takeoff_area": "condition:10@7",
+    "properties takeoff_curve": "page:20@7,page:21@7",
+    "paste same bid": "page:p1@7",
+    "paste cross bid": "page:p1@7",
+    "insert_takeoffs_result consistency": "page:21@7",
+    "delete_local mixed": "condition:10@7,page:20@7,page:21@7",
+    "delete_local takeoffs only without refresh": "page:20@7",
+    "geometry_local mixed": "condition:10@7,page:20@7,page:21@7",
+    "geometry_local rotation only": "page:21@7",
+    "properties_local takeoff_text": "page:20@7",
+    "paste_local same bid": "page:p1@7",
+    "paste_local cross bid": "page:p1@7",
+}
+
+
+class ProjectWriteExistenceDependencyTests(unittest.TestCase):
+    """A dependency whose value the write does not use is sent as an existence check:
+    it must still be there, but a change to it does not refuse the write. The harness
+    knows no item versions unless ``tokens.guard`` is on, and an item without a known
+    version is not checked, so these tests turn it on."""
+
+    @staticmethod
+    def _existing(harness):
+        return ",".join(
+            harness.resource_text(resource)
+            for resource in harness.executor.requests[-1].required_existing
+        )
+
+    def test_queued_commands_send_every_existence_dependency(self):
+        for label, results, submit, setup in _bid_lock_queue_rows():
+            with self.subTest(command=label):
+                harness = _Harness(results)
+                if setup:
+                    setup(harness)
+                harness.tokens.guard = True
+                submit(harness.service, lambda _result: None)
+                request, execute, _callback = harness.provider.requests[-1]
+                execute()
+                self.assertEqual(
+                    self._existing(harness), _EXISTENCE_CHECKED.get(label, "")
+                )
+                sent = harness.executor.requests[-1]
+                self.assertEqual(
+                    {
+                        resource.resource_type
+                        for resource in set(request.dependency_resources)
+                        - set(sent.resources)
+                        - set(sent.required_existing)
+                        if not resource.resource_type.endswith("_collection")
+                    },
+                    set(),
+                )
+
+    def test_local_commands_send_every_existence_dependency(self):
+        for rows, sql in ((_local_rows, True), (_plan_local_rows, False)):
+            for label, results, command in rows():
+                with self.subTest(command=label):
+                    harness = _Harness(results, sql=sql)
+                    harness.tokens.guard = True
+                    command(harness.service)
+                    if harness.executor.requests:
+                        self.assertEqual(
+                            self._existing(harness), _EXISTENCE_CHECKED.get(label, "")
+                        )
+                    else:
+                        self.assertNotIn(label, _EXISTENCE_CHECKED)
+
+    def test_every_pinned_existence_dependency_belongs_to_a_command(self):
+        labels = {
+            row[0]
+            for row in (*_bid_lock_queue_rows(), *_local_rows(), *_plan_local_rows())
+        }
+        self.assertLessEqual(set(_EXISTENCE_CHECKED), labels)
+
+    def test_an_ai_apply_checks_that_its_pages_still_exist(self):
+        contract = ProjectWriteAiChangesetContractTests
+        plan = contract.write_plan()
+        for label, sql in (("queued", True), ("local", False)):
+            with self.subTest(label):
+                harness = _Harness(contract.results(), sql=sql)
+                harness.tokens.guard = True
+                if sql:
+                    harness.service.queue_ai_changeset(
+                        _Harness.DATABASE, "7", plan, lambda _result: None
+                    )
+                    harness.provider.requests[-1][1]()
+                else:
+                    harness.service.execute_ai_changeset_local(
+                        _Harness.DATABASE, "7", plan
+                    )
+                self.assertEqual(self._existing(harness), "page:20@7,page:21@7")
+
+    def test_a_direct_placement_refused_by_a_dependency_names_it_as_one(self):
+        condition = ResourceRef("condition", "10", 7)
+        collection = ResourceRef("takeoffs_collection", "7", 7)
+        old, new = ConcurrencyToken(b"\x01" * 8), ConcurrencyToken(b"\x02" * 8)
+        for resource, versions, dependency in (
+            (condition, (old, new), "changed"),
+            (ResourceRef("page", "20", 7), (None, None), "deleted"),
+            (collection, (old, new), None),
+        ):
+            with self.subTest(resource=resource.resource_type):
+                harness = _Harness()
+                harness.executor.status = MutationOutcomeStatus.CONFLICT
+                harness.executor.conflict = SynchronizationConflict(
+                    _Harness.DATABASE,
+                    resource,
+                    "stale",
+                    *versions,
+                    kind=SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
+                )
+                result = harness.service.insert_takeoffs_result(
+                    _Harness.DATABASE,
+                    "7",
+                    _plan_specs(),
+                    consistency_resources=(condition, ResourceRef("page", "20", 7)),
+                )
+                self.assertFalse(result.write_success)
+                ((event, payload),) = harness.events.published
+                self.assertIs(event, AppEvents.SYNCHRONIZATION_CONFLICT)
+                self.assertEqual(payload["resource_type"], resource.resource_type)
+                self.assertEqual(payload.get("dependency"), dependency)
+
+    def test_a_reassignment_without_a_target_condition_checks_none(self):
+        harness = _Harness()
+        harness.tokens.guard = True
+        harness.service.queue_plan_properties(
+            _Harness.DATABASE,
+            "7",
+            "takeoff_condition",
+            [("32", ""), ("31", "10")],
+            lambda _result: None,
+        )
+        harness.provider.requests[-1][1]()
+        self.assertEqual(
+            harness.executor.requests[-1].resources,
+            (
+                ResourceRef("condition", "10", 7),
+                ResourceRef("takeoff", "31", 7),
+                ResourceRef("takeoff", "32", 7),
+            ),
+        )
+
+    def test_a_reassignment_update_without_a_target_fails_before_the_commit(self):
+        harness = _Harness(sql=False)
+        result = harness.service.execute_plan_properties_local(
+            _Harness.DATABASE, "7", "takeoff_condition", [("32",)]
+        )
+        self.assertEqual(
+            result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+        self.assertEqual(harness.calls, [])
+        self.assertEqual(harness.executor.recorder.changes, [])
+
+    def test_a_queued_move_keeps_its_surface_and_edit_lease(self):
+        takeoff = ResourceRef("takeoff", "30", 7)
+        lease = EditLeaseHandle(
+            database_id=_Harness.DATABASE,
+            draft_id="takeoff-drag",
+            runtime_generation=1,
+            operation_id="drag-1",
+            owning_surface="detached-plan",
+            resources=(takeoff,),
+        )
+        harness = _Harness()
+        harness.service.queue_plan_geometry(
+            _Harness.DATABASE,
+            "7",
+            lambda _result: None,
+            takeoff_positions=[("30", [1.0, 2.0])],
+            owning_surface="detached-plan",
+            edit_lease_handle=lease,
+        )
+        request = harness.provider.requests[-1][0]
+        self.assertEqual(request.owning_surface, "detached-plan")
+        self.assertIs(request.edit_lease_handle, lease)
+
+
 class ProjectWritePlacerLockTests(unittest.TestCase):
     """Phase E (2026-12-21): a placement and a paste (an annotation insert, a
     paste or a duplicate) ask the writer to lock their new items in the insert
@@ -22235,8 +22429,9 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
 
     BASE = "0909090909090909"
 
-    def _replayed(self, queue):
+    def _replayed(self, queue, *, guard=False):
         harness = _Harness()
+        harness.tokens.guard = guard
         queue(harness.service, lambda _result: None)
         original, _execute, _callback = harness.provider.requests[-1]
         change = WaitingSqlChange(
@@ -22257,19 +22452,17 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
             change=change, expected_versions=change.base_versions
         )
         restarted = _Harness()
+        restarted.tokens.guard = guard
         not_sent = restarted.service.replay_waiting_changes(
             _Harness.DATABASE, (replay,)
         )
         return original, restarted, not_sent
 
-    def _assert_sent_again(self, queue):
-        original, restarted, not_sent = self._replayed(queue)
+    def _assert_sent_again(self, queue, *, guard=False):
+        original, restarted, not_sent = self._replayed(queue, guard=guard)
         self.assertEqual(not_sent, ())
-        request, execute, _callback = restarted.provider.requests[-1]
-        self.assertEqual(request.operation_id, original.operation_id)
-        self.assertEqual(request.mutation_type, original.mutation_type)
-        self.assertEqual(request.resources, original.resources)
-        self.assertEqual(request.payload, original.payload)
+        ((request, execute, _callback),) = restarted.provider.requests
+        self.assertEqual(request, original)
         execute()
         sent = restarted.executor.requests[-1]
         self.assertEqual(sent.operation_id, original.operation_id)
@@ -22288,15 +22481,25 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
                 "8",
                 cb,
                 takeoff_positions=[("10", [1.0, 2.0])],
+                takeoff_rotations=[("10", 45.5), ("11", 90.0)],
                 annotation_positions=[("a1", "rect", [3.0, 4.0, 5.0, 6.0])],
                 page_uids=("20",),
+                dependency_resources=(ResourceRef("layer", "40", 8),),
+                owning_surface="detached-plan",
             )
         )
 
     def test_a_delete_is_sent_again_with_its_versions(self):
         self._assert_sent_again(
             lambda s, cb: s.queue_plan_items_delete(
-                _Harness.DATABASE, "8", ["10"], [("a1", "rect")], cb
+                _Harness.DATABASE,
+                "8",
+                ["10"],
+                [("a1", "rect")],
+                cb,
+                page_uids=("20",),
+                dependency_resources=(ResourceRef("condition", "5", 8),),
+                owning_surface="page-dialog",
             )
         )
 
@@ -22308,13 +22511,33 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
                 "annotation_text",
                 [("a1", "rect", {"Text": "T"})],
                 cb,
+                page_uids=("20",),
+                owning_surface="detached-plan",
             )
+        )
+
+    def test_a_takeoff_change_is_sent_again_with_its_versions(self):
+        self._assert_sent_again(
+            lambda s, cb: s.queue_plan_properties(
+                _Harness.DATABASE,
+                "7",
+                "takeoff_text",
+                [("32", {"Text": "T"})],
+                cb,
+                page_uids=("21",),
+            ),
+            guard=True,
         )
 
     def test_a_page_setting_is_sent_again_with_its_versions(self):
         self._assert_sent_again(
             lambda s, cb: s.queue_page_settings(
-                _Harness.DATABASE, "8", "name", [["20", "Renamed"]], cb
+                _Harness.DATABASE,
+                "8",
+                "name",
+                [["20", "Renamed"]],
+                cb,
+                owning_surface="page-dialog",
             )
         )
 
@@ -22338,27 +22561,106 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
         self.assertEqual(not_sent, (original.operation_id,))
         self.assertEqual(restarted.provider.requests, [])
 
-    def test_a_replay_the_database_refuses_says_so_once(self):
-        _original, restarted, _not_sent = self._replayed(
-            lambda s, cb: s.queue_plan_items_delete(
-                _Harness.DATABASE, "8", ["10"], [], cb
-            )
+    def _change(self, **overrides):
+        values = {
+            "operation_id": str(uuid.uuid4()),
+            "mutation_type": CollaborationMutationType.PLAN_ITEMS_DELETE.value,
+            "owning_surface": "main-plan",
+            "bid_uid": 7,
+            "page_uid": "",
+            "resources": (ResourceRef("takeoff", "30", 7),),
+            "dependency_resources": (),
+            "payload": {"takeoff_uids": ["30"], "annotations": []},
+            "base_versions": (),
+            "saved_at": 0.0,
+        }
+        return WaitingSqlChange(**{**values, **overrides})
+
+    def test_a_change_that_cannot_be_rebuilt_is_named_and_the_rest_is_sent(self):
+        geometry = CollaborationMutationType.PLAN_GEOMETRY.value
+        properties = CollaborationMutationType.TAKEOFF_PROPERTIES.value
+        page_setting = {"setting_kind": "name", "updates_json": '[["20", "N"]]'}
+        text_change = {"property_kind": "takeoff_text", "updates_json": "[[]]"}
+        for label, overrides, base in (
+            ("payload not kept", {"payload": None}, self.BASE),
+            ("payload of another shape", {"payload": ["30"]}, self.BASE),
+            ("no bid", {"bid_uid": None}, self.BASE),
+            (
+                "unknown kind",
+                {"mutation_type": "future_kind", "payload": page_setting},
+                self.BASE,
+            ),
+            ("missing values", {"mutation_type": geometry, "payload": {}}, self.BASE),
+            ("null values", {"payload": {"takeoff_uids": None}}, self.BASE),
+            (
+                "empty update",
+                {"mutation_type": properties, "payload": text_change},
+                self.BASE,
+            ),
+            ("unreadable version", {}, "not hexadecimal"),
+        ):
+            with self.subTest(label):
+                change, sendable = self._change(**overrides), self._change()
+                harness = _Harness()
+                not_sent = harness.service.replay_waiting_changes(
+                    _Harness.DATABASE,
+                    tuple(
+                        WaitingSqlChangeReplay(
+                            change=item,
+                            expected_versions=((item.resources[0], version),),
+                        )
+                        for item, version in (
+                            (change, base),
+                            (sendable, self.BASE),
+                        )
+                    ),
+                )
+                self.assertEqual(not_sent, (change.operation_id,))
+                self.assertEqual(
+                    [request.operation_id for request, *_ in harness.provider.requests],
+                    [sendable.operation_id],
+                )
+
+    def test_no_change_is_sent_again_into_a_locked_active_bid(self):
+        change = self._change()
+        harness = _Harness()
+        harness.data.locked = True
+        not_sent = harness.service.replay_waiting_changes(
+            _Harness.DATABASE,
+            (WaitingSqlChangeReplay(change=change, expected_versions=()),),
         )
-        request, _execute, callback = restarted.provider.requests[-1]
-        callback(
-            QueuedMutationResult(
-                database_id=_Harness.DATABASE,
-                runtime_generation=1,
-                operation_id=request.operation_id,
-                outcome_status=MutationOutcomeStatus.REJECTED,
-                message="refused",
-            )
-        )
-        self.assertEqual(
-            [
-                payload
-                for event, payload in restarted.events.published
-                if event is AppEvents.STATUS_NOTICE
-            ],
-            [{"message": NOT_SENT_AFTER_RESTART.format(kinds="delete")}],
-        )
+        self.assertEqual(not_sent, (change.operation_id,))
+        self.assertEqual(harness.provider.requests, [])
+
+    def test_only_a_replay_that_was_not_saved_says_so_once(self):
+        notice = [{"message": NOT_SENT_AFTER_RESTART.format(kinds="delete")}]
+        refused = {
+            MutationOutcomeStatus.REJECTED,
+            MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            MutationOutcomeStatus.CONFLICT,
+        }
+        for status in MutationOutcomeStatus:
+            with self.subTest(status=status.value):
+                _original, restarted, _not_sent = self._replayed(
+                    lambda s, cb: s.queue_plan_items_delete(
+                        _Harness.DATABASE, "8", ["10"], [], cb
+                    )
+                )
+                request, _execute, callback = restarted.provider.requests[-1]
+                callback(
+                    QueuedMutationResult(
+                        database_id=_Harness.DATABASE,
+                        runtime_generation=1,
+                        operation_id=request.operation_id,
+                        outcome_status=status,
+                        message="refused",
+                    )
+                )
+                self.assertEqual(
+                    [
+                        payload
+                        for event, payload in restarted.events.published
+                        if event is AppEvents.STATUS_NOTICE
+                    ],
+                    notice if status in refused else [],
+                )

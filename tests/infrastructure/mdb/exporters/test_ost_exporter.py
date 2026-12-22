@@ -32,6 +32,7 @@ from ost_visualizer.infrastructure.mdb.xml_documents import (
     parse_xml_text,
 )
 from ost_visualizer.shared.texts import (
+    EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
 )
@@ -49,6 +50,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 def _disk_full() -> OSError:
     return OSError("disk full")
+
+
+def _not_a_file_error() -> ValueError:
+    return ValueError("not a file error")
 
 
 def _replace_failed() -> OSError:
@@ -748,7 +753,8 @@ class OstExporterRelationshipTests(unittest.TestCase):
 
     def test_ost_export_rounds_area_condition_totals_after_aggregating_takeoffs(self):
         def calculate_condition_quantities(request):
-            return request.position[0], 0.0, 0.0
+            x = request.position[0]
+            return x, 2.0 * x, 4.0 * x
 
         def takeoff(uid, area_uid, x):
             return {
@@ -774,6 +780,8 @@ class OstExporterRelationshipTests(unittest.TestCase):
                         "Name": "Linear",
                         "Type": "1",
                         "UOM1": "2",
+                        "UOM2": "2",
+                        "UOM3": "2",
                         "RoundQuantity": "1",
                         "RoundUp": "6",
                     }
@@ -804,10 +812,17 @@ class OstExporterRelationshipTests(unittest.TestCase):
                 .findall("./Bid/BidConditions/BidCondition/BidAreaConditions/*")
             )
         # Area 10 totals 4 inches = 0.333 ft, which rounds up once to the 0.5 ft
-        # increment; rounding each takeoff before summing would yield 1.0 ft.
+        # increment; rounding each takeoff before summing would yield 1.0 ft. The other
+        # two quantities are twice and four times the first one and round on their own.
         self.assertEqual(
-            [(row.get("AreaUID"), float(row.get("Quantity1"))) for row in rows],
-            [("20", 0.5), ("10", 0.5)],
+            [
+                (
+                    row.get("AreaUID"),
+                    [float(row.get(f"Quantity{number}")) for number in (1, 2, 3)],
+                )
+                for row in rows
+            ],
+            [("20", [0.5, 0.5, 1.0]), ("10", [0.5, 1.0, 1.5])],
         )
 
 
@@ -1652,10 +1667,14 @@ class OstExporterResultContractTests(unittest.TestCase):
         progress = []
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "invalid.ost"
-            result = OstExporter(SimpleNamespace()).export(
-                raw_data, str(output_path), lambda *args: progress.append(args)
-            )
+            with self.assertLogs(ost_exporter_module.__name__, level="ERROR") as logs:
+                result = OstExporter(SimpleNamespace()).export(
+                    raw_data, str(output_path), lambda *args: progress.append(args)
+                )
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(str(output_path), logs.records[0].getMessage())
+        self.assertIn("BidLayers", logs.records[0].getMessage())
         self.assertIs(result.success, False)
         self.assertEqual(result.format_name, "OST")
         self.assertEqual(result.error_code, ExportErrorCode.UNEXPECTED)
@@ -1685,6 +1704,27 @@ class OstExporterResultContractTests(unittest.TestCase):
         self.assertIsNone(result.error_message)
         self.assertIsNone(result.error_code)
         self.assertEqual(progress, [(1, 1, "Writing OST")])
+
+    def test_an_unexpected_error_is_not_described_as_a_write_failure(self):
+        with (
+            tempfile.TemporaryDirectory() as temp_dir,
+            patch.object(
+                ost_exporter_module, "_write_element", side_effect=_not_a_file_error()
+            ),
+            self.assertLogs(ost_exporter_module.__name__, level="ERROR"),
+        ):
+            result = OstExporter(SimpleNamespace()).export(
+                RawBidData(
+                    bid_row={"UID": "1", "JobName": "Bid"},
+                    bid_tables={"BidConditions": [], "BidPages": []},
+                ),
+                str(Path(temp_dir) / "out.ost"),
+            )
+        self.assertIs(result.success, False)
+        self.assertEqual(
+            result.error_message,
+            EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
+        )
 
     def test_unwritable_destination_directory_reports_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1804,11 +1844,22 @@ class ConditionQuantityContractTests(unittest.TestCase):
         self._build(
             service,
             [
-                {"UID": "10", "Type": "1", "Quantity1": "12", "Width": "1.5"},
-                {"UID": "11", "Type": "1"},
+                {
+                    "UID": "10",
+                    "Type": "1",
+                    "Quantity1": "12",
+                    "Width": "1.5",
+                    "Rise": "2.5",
+                    "Run": "3.5",
+                    "GridSize1": "4.5",
+                    "GridSize2": "5.5",
+                    "Gap": "6.5",
+                },
+                # Only attachments add to the footprint, whatever size the others have.
+                {"UID": "11", "Type": "1", "Width": "20", "Depth": "30"},
                 {"UID": "12", "Type": "3", "Width": "2", "Depth": "3"},
                 {"UID": "13", "Type": "3", "Width": "1", "Depth": "1"},
-                {"UID": "14", "Type": "2"},
+                {"UID": "14", "Type": "2", "Width": "40", "Depth": "50"},
             ],
             [
                 {
@@ -1875,11 +1926,11 @@ class ConditionQuantityContractTests(unittest.TestCase):
                 hole_positions=[[2.0, 2.0, 4.0, 2.0, 4.0, 4.0, 2.0, 4.0]],
                 attachment_footprint=7.0,
                 attachment_perimeter=14.0,
-                rise=0.0,
-                run=0.0,
-                grid_size1=0.0,
-                grid_size2=0.0,
-                gap=0.0,
+                rise=2.5,
+                run=3.5,
+                grid_size1=4.5,
+                grid_size2=5.5,
+                gap=6.5,
                 round_quantity=False,
                 round_up=0.0,
             ),
@@ -2782,6 +2833,11 @@ class ConditionRowDefaultsTests(unittest.TestCase):
                         ],
                     )
 
+    def test_an_unsupported_condition_type_without_takeoffs_is_not_reported(self):
+        with self.assertNoLogs(ost_exporter_module.__name__, level="WARNING"):
+            root = self._build(self._stub(None), [{"UID": "10", "Type": "7"}], [])
+        self.assertEqual(self._rows(root), [("1", "0", "0", "0", "0", "0")])
+
     def test_rows_without_the_required_condition_reference_or_uid_fail_the_export(
         self,
     ):
@@ -2834,23 +2890,27 @@ class ConditionRowDefaultsTests(unittest.TestCase):
     def test_takeoff_without_uid_fails_the_export_instead_of_being_grouped(self):
         # A UID-less takeoff would share the blank group key with every parentless
         # takeoff; the takeoff-graph validation rejects it before any grouping.
+        raw_data = RawBidData(
+            bid_row={"UID": "1", "JobName": "Bid"},
+            bid_tables={
+                "BidConditions": [{"UID": "10", "BidUID": "1"}],
+                "BidPages": [{"UID": "20", "BidUID": "1"}],
+            },
+            page_tables={
+                "BidTakeoffs": [
+                    {"BidUID": "1", "BidPageUID": "20", "BidConditionUID": "10"}
+                ]
+            },
+        )
         with tempfile.TemporaryDirectory() as temp_dir:
-            result = OstExporter(SimpleNamespace()).export(
-                RawBidData(
-                    bid_row={"UID": "1", "JobName": "Bid"},
-                    bid_tables={
-                        "BidConditions": [{"UID": "10", "BidUID": "1"}],
-                        "BidPages": [{"UID": "20", "BidUID": "1"}],
-                    },
-                    page_tables={
-                        "BidTakeoffs": [
-                            {"BidUID": "1", "BidPageUID": "20", "BidConditionUID": "10"}
-                        ]
-                    },
-                ),
-                str(Path(temp_dir) / "invalid.ost"),
-            )
+            output_path = Path(temp_dir) / "invalid.ost"
+            with self.assertLogs(ost_exporter_module.__name__, level="ERROR") as logs:
+                result = OstExporter(SimpleNamespace()).export(
+                    raw_data, str(output_path)
+                )
             self.assertEqual(list(Path(temp_dir).iterdir()), [])
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(str(output_path), logs.records[0].getMessage())
         self.assertIs(result.success, False)
         self.assertEqual(
             result.error_message,
@@ -2900,6 +2960,81 @@ class OstExporterSortRowsDefaultsTests(unittest.TestCase):
             ["one", "blank", "missing"],
         )
 
+    def test_a_missing_sort_key_ties_with_an_explicit_zero(self):
+        exporter = OstExporter(SimpleNamespace())
+        for table, key in (
+            ("BidLayers", "UID"),
+            ("BidConditions", "UID"),
+            ("BidTakeoffs", "UID"),
+            ("BidPageSettings", "UID"),
+            ("BidNamedViews", "UID"),
+            ("BidPages", "Sequence"),
+        ):
+            for rows in (
+                [{"tag": "missing"}, {"tag": "zero", key: "0"}],
+                [{"tag": "zero", key: "0"}, {"tag": "missing"}],
+            ):
+                with self.subTest(table=table, first=rows[0]["tag"]):
+                    self.assertEqual(exporter._sort_rows(table, rows), rows)
+
+    def test_pages_with_an_empty_or_fractional_sequence_are_exported_in_order(self):
+        pages = [
+            {"UID": uid, "BidUID": "1", "Sequence": sequence}
+            for uid, sequence in (
+                ("20", "2"),
+                ("21", "1.5"),
+                ("22", "NULL"),
+                ("23", ""),
+                ("24", "1"),
+            )
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "sequence.ost"
+            result = OstExporter(SimpleNamespace()).export(
+                RawBidData(
+                    bid_row={"UID": "1", "JobName": "Bid"},
+                    bid_tables={"BidConditions": [], "BidPages": pages},
+                    global_tables={},
+                ),
+                str(output_path),
+            )
+            self.assertTrue(result.success, result.error_message)
+            root = parse_xml_file(output_path).getroot()
+        self.assertEqual(
+            [page.get("UID") for page in root.iter("BidPage")],
+            ["22", "23", "24", "21", "20"],
+        )
+
+
+class ExportedTextTests(unittest.TestCase):
+    def _export(self, folder, job_name):
+        output_path = Path(folder) / "text.ost"
+        result = OstExporter(SimpleNamespace()).export(
+            RawBidData(
+                bid_row={"UID": "1", "JobName": job_name},
+                bid_tables={"BidConditions": [], "BidPages": []},
+                global_tables={},
+            ),
+            str(output_path),
+        )
+        self.assertTrue(result.success, result.error_message)
+        return output_path
+
+    def test_a_tab_in_a_text_is_read_back_as_a_space(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = parse_xml_file(self._export(folder, "a\tb")).getroot()
+        self.assertEqual(root.find("./Bid").get("JobName"), "a b")
+
+    def test_a_character_xml_forbids_is_exported_but_cannot_be_read_back(self):
+        for character in ("\x00", "\x0b", "\ufffe"):
+            with (
+                self.subTest(character=ascii(character)),
+                tempfile.TemporaryDirectory() as folder,
+            ):
+                output_path = self._export(folder, f"a{character}b")
+                with self.assertRaises(ET.ParseError):
+                    parse_xml_file(output_path)
+
 
 class OstExporterGlobalSelectionTests(unittest.TestCase):
     def _root(self, bid_row, **global_tables):
@@ -2923,6 +3058,33 @@ class OstExporterGlobalSelectionTests(unittest.TestCase):
             JobStatuses=[{"UID": "XX", "Name": "Status"}],
         )
         self.assertEqual([child.tag for child in root], ["OST", "Bid"])
+
+    def test_a_missing_reference_does_not_select_a_global_row_without_a_uid(self):
+        blank = [{"UID": "", "Name": "Blank"}]
+        root = self._root({}, Employees=blank)
+        self.assertEqual(root.findall("./Employees"), [])
+        root = self._root(
+            {"EstimatorUID": "7"},
+            Employees=[{"UID": "7", "FirstName": "Ada"}],
+            PayClasses=blank,
+            AccessLevels=blank,
+        )
+        self.assertEqual([child.tag for child in root], ["OST", "Bid", "Employees"])
+
+    def test_a_bid_employee_without_a_reference_selects_no_employee(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "bid_employee.ost"
+            result = OstExporter(SimpleNamespace()).export(
+                RawBidData(
+                    bid_row={"UID": "1", "JobName": "Bid"},
+                    bid_tables={"BidEmployees": [{"UID": "5", "BidUID": "1"}]},
+                    global_tables={"Employees": [{"UID": "", "FirstName": "Blank"}]},
+                ),
+                str(output_path),
+            )
+            self.assertTrue(result.success, result.error_message)
+            root = parse_xml_file(output_path).getroot()
+        self.assertEqual(root.findall("./Employees"), [])
 
     def test_zero_and_blank_pay_class_and_access_level_references_select_nothing(self):
         root = self._root(

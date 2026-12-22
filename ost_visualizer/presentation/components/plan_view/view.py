@@ -40,7 +40,6 @@ from PySide6.QtWidgets import (
     QGraphicsPathItem,
     QGraphicsPixmapItem,
     QGraphicsRectItem,
-    QGraphicsScene,
     QGraphicsTextItem,
     QGraphicsView,
     QHBoxLayout,
@@ -165,6 +164,7 @@ from .components.graphics_items import (
     NAMED_VIEW_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
     ImageBackgroundItem,
+    PlanGraphicsScene,
     TileGraphicsItem,
 )
 from .components.handle_style import (
@@ -473,7 +473,7 @@ class TakeoffPlanView(
     ):
         super().__init__(parent)
         self._is_cleaning_up = False
-        self._scene = QGraphicsScene(self)
+        self._scene = PlanGraphicsScene(self)
         self.setScene(self._scene)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._load_coordinator = load_coordinator
@@ -1569,6 +1569,7 @@ class TakeoffPlanView(
             item.destroyed.connect(self._on_inline_text_item_destroyed)
         self._set_inline_text_document(item.document())
         item.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
+        item.setTabChangesFocus(True)
         item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsFocusable, True)
         item.setFocus(Qt.FocusReason.MouseFocusReason)
         if cursor_pos is not None:

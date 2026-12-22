@@ -257,9 +257,10 @@ class MenuBuilder:
                             )
                             for spec in DOCK_TOOLBARS
                         ),
+                        ("sep",),
+                        ("cmd", MENU_BUILDER_ACTION_RESET_LAYOUT, ACTION_RESET_LAYOUT),
                     ],
                 ),
-                ("cmd", MENU_BUILDER_ACTION_RESET_LAYOUT, ACTION_RESET_LAYOUT),
                 (
                     "cascade",
                     MENU_BUILDER_MENU_TAKEOFF,

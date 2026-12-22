@@ -108,6 +108,7 @@ from ost_visualizer.shared.texts import (
     WRITER_MESSAGE_SQL_WRITES_MUST_RUN_THROUGH_A,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_CHANGED_BEFORE,
     WRITER_MESSAGE_THE_SQL_COLLABORATION_SESSION_EXPIRED_BEFORE,
+    WRITER_MESSAGE_THE_SQL_PLACER_LOCK_BATCH_RETURNED,
     WRITER_MESSAGE_THE_TAKEOFF_RELATIONSHIP_GRAPH_CHANGED_BEFORE,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
     WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
@@ -4403,6 +4404,25 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         self.assertNotIn("DECLARE @Changes TABLE", " ".join(server.statements(1)))
         server.assert_everything_closed()
 
+    def test_the_item_of_the_deleted_bid_is_named_among_several(self):
+        gone = ResourceRef("takeoff", "11", 7)
+        for others in (
+            (ResourceRef("annotation", "rect/1", 8),),
+            (ResourceRef("takeoff", "99", 8),),
+            (ResourceRef("annotation", "rect/1", 8), ResourceRef("takeoff", "99", 8)),
+        ):
+            for resources in ((gone, *others), (*others, gone)):
+                with self.subTest(resources=resources):
+                    result, _request, _server, executed = self._run(
+                        self._database(), resources
+                    )
+                    self.assertEqual(
+                        result.conflict.reason,
+                        WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
+                    )
+                    self.assertEqual(result.conflict.resource, gone)
+                    self.assertEqual(executed, [])
+
     def test_an_existing_bid_or_the_bid_row_itself_is_not_refused_as_deleted(self):
         cases = (
             ("existing bid", ResourceRef("takeoff", "10", 8)),
@@ -4450,6 +4470,34 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
                 self.assertEqual(executed, [])
                 raw = server.connections[0]
                 self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
+
+    def test_only_the_dependencys_own_version_row_decides_that_it_exists(self):
+        page = ResourceRef("page", "20", 8)
+        committed = MutationOutcomeStatus.COMMITTED
+        refused = MutationOutcomeStatus.CONFLICT
+        for label, own_row, other, other_deleted, outcome in (
+            ("same id of a live layer", False, ("layer", "20"), False, refused),
+            ("same id of a deleted layer", True, ("layer", "20"), True, committed),
+            ("another live page", False, ("page", "21"), False, refused),
+            ("another deleted page", True, ("page", "21"), True, committed),
+        ):
+            with self.subTest(case=label):
+                database = self._database().add_version(
+                    *other, b"\x02" * 8, deleted=other_deleted
+                )
+                if own_row:
+                    database.add_version("page", "20", b"\x01" * 8)
+                result, _request, _server, executed = self._run(
+                    database, [self.TAKEOFF], required_existing=(page,)
+                )
+                self.assertEqual(result.outcome_status, outcome)
+                self.assertEqual(executed, [1] if outcome == committed else [])
+                if outcome == refused:
+                    self.assertEqual(result.conflict.resource, page)
+                    self.assertEqual(
+                        result.conflict.reason,
+                        WRITER_MESSAGE_AN_ITEM_THIS_CHANGE_NEEDS_WAS,
+                    )
 
     def test_an_existence_dependency_ignores_its_version_and_other_locks(self):
         page = ResourceRef("page", "20", 8)
@@ -6719,6 +6767,52 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
                 {resource},
             )
 
+    def test_a_missing_dependency_ordinal_outside_the_dependencies_is_rejected(self):
+        takeoff = ResourceRef("takeoff", "10", 8)
+        layer, page = ResourceRef("layer", "40", 8), ResourceRef("page", "20", 8)
+        request = _DatabaseMutationRequest(
+            database_id="database",
+            session_id="session-1",
+            operation_id=str(uuid.uuid4()),
+            mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT.value,
+            request_hash="a" * 64,
+            resources=(takeoff,),
+            required_existing=(layer, page),
+        )
+
+        class _Cursor:
+            def __init__(self, ordinal):
+                self.ordinal = ordinal
+
+            def execute(self, _sql, *_parameters):
+                pass
+
+            def fetchone(self):
+                return ("missing", None, self.ordinal, None, None)
+
+        def validate(ordinal):
+            SqlProjectWriter._validate_mutation_locks(
+                SimpleNamespace(request=request),
+                strict_cursor(_Cursor(ordinal)),
+                {takeoff},
+            )
+
+        for ordinal in (-1, 2, 3):
+            with (
+                self.subTest(ordinal=ordinal),
+                self.assertRaisesRegex(
+                    RuntimeError,
+                    "^The SQL rowversion validation batch returned an invalid "
+                    "ordinal[.]$",
+                ),
+            ):
+                validate(ordinal)
+        for ordinal, dependency in enumerate((layer, page)):
+            with self.subTest(ordinal=ordinal):
+                with self.assertRaises(_OptimisticConflict) as raised:
+                    validate(ordinal)
+                self.assertEqual(raised.exception.resource, dependency)
+
     def test_an_owner_conflict_without_a_display_name_reports_a_plain_lock(self):
         resource = ResourceRef("takeoff", "10", 8)
         request = _DatabaseMutationRequest(
@@ -6731,21 +6825,40 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
         )
 
         class _Cursor:
+            def __init__(self, *row):
+                self.row = row
+
             def execute(self, _sql, *_parameters):
                 pass
 
             def fetchone(self):
-                return ("item_owner", None, None, None, "PC-7")
+                return self.row
 
-        with self.assertRaises(SqlInfrastructureError) as raised:
-            SqlProjectWriter._validate_mutation_locks(
-                SimpleNamespace(request=request), strict_cursor(_Cursor()), {resource}
-            )
-        self.assertEqual(raised.exception.details.code, SqlErrorCode.LOCKED)
-        self.assertEqual(
-            str(raised.exception), "This item is being edited by another user."
-        )
-        self.assertIsNone(raised.exception.lock_holder)
+        for kind, message in (
+            ("item_owner", "This item is being edited by another user."),
+            ("bid_owner", "This bid is being changed by another user."),
+            (
+                "child_owner",
+                "This bid contains an item being edited by another user.",
+            ),
+            ("active_editor", "This bid is actively being edited by another user."),
+        ):
+            for owner in (None, ""):
+                for computer in ("PC-7", None):
+                    with self.subTest(kind=kind, owner=owner, computer=computer):
+                        with self.assertRaises(SqlInfrastructureError) as raised:
+                            SqlProjectWriter._validate_mutation_locks(
+                                SimpleNamespace(request=request),
+                                strict_cursor(
+                                    _Cursor(kind, owner, None, None, computer)
+                                ),
+                                {resource},
+                            )
+                        self.assertEqual(
+                            raised.exception.details.code, SqlErrorCode.LOCKED
+                        )
+                        self.assertEqual(str(raised.exception), message)
+                        self.assertIsNone(raised.exception.lock_holder)
 
 
 class WriterFinishChangePayloadTests(unittest.TestCase):
@@ -7250,9 +7363,10 @@ class _PlacerLockServer(_EvaluatedMutationServer):
     """The evaluated mutation server that also RUNS the writer's placer-lock
     batch on the sqlite rows (``LockDatabase.placer_locks``)."""
 
-    def __init__(self, database, *, fail_placer=False, **kwargs):
+    def __init__(self, database, *, fail_placer=False, placer_rows=None, **kwargs):
         super().__init__(database, **kwargs)
         self.fail_placer = fail_placer
+        self.placer_rows = placer_rows
         self.placer_calls = []
         self.locks_after = None
         self.on("DECLARE @CreatedItems TABLE", self._placer)
@@ -7263,6 +7377,8 @@ class _PlacerLockServer(_EvaluatedMutationServer):
             state, deadlock = "40001", "Transaction was deadlocked"
             raise sql_server_error(state, deadlock, 1205)
         rows, self.locks_after = self.database.placer_locks(call.sql, call.params)
+        if self.placer_rows is not None:
+            rows = self.placer_rows
         return Reply.rows(*rows)
 
 
@@ -7362,6 +7478,13 @@ class WriterPlacerLockTests(unittest.TestCase):
         commit = [kind for kind, _detail in kinds].index("commit")
         self.assertLess(finish, placer)
         self.assertLess(placer, commit)
+        steps = [
+            kind for number, kind, _detail in server.events if number == raw.number
+        ]
+        before_commit = steps[: steps.index("commit")]
+        self.assertEqual(
+            before_commit.count("cursor_close"), before_commit.count("cursor_open")
+        )
         self.assertEqual((raw.commits, raw.rollbacks), (1, 0))
         server.assert_everything_closed()
 
@@ -7372,6 +7495,23 @@ class WriterPlacerLockTests(unittest.TestCase):
         raw = self.server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
         self.server.assert_everything_closed()
+
+    def test_an_ordinal_outside_the_created_items_rolls_the_placement_back(self):
+        takeoffs, _annotations = self._created()
+        self.assertEqual(len(takeoffs), 2)
+        for ordinal in (-1, 2, 3):
+            with self.subTest(ordinal=ordinal):
+                with self.assertRaises(RuntimeError) as raised:
+                    self._run(
+                        self._database(), takeoffs, placer_rows=[(0,), (ordinal,)]
+                    )
+                self.assertEqual(
+                    str(raised.exception),
+                    WRITER_MESSAGE_THE_SQL_PLACER_LOCK_BATCH_RETURNED,
+                )
+                raw = self.server.connections[0]
+                self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
+                self.server.assert_everything_closed()
 
     def test_an_expired_row_of_a_reused_id_is_replaced_and_a_live_one_is_kept(self):
         takeoffs, annotations = self._created()
@@ -7397,6 +7537,27 @@ class WriterPlacerLockTests(unittest.TestCase):
         self.assertEqual(rows[("takeoff", "11")][4], held.upper())
         own_row = rows[("annotation", annotations[0].resource_id)]
         self.assertEqual((own_row[3], own_row[4]), (self.ME, own.upper()))
+        for label, held_row, expires_in, holder in (
+            ("live, another type", ("condition", "10"), 60, "ana-session"),
+            ("expired, another type", ("condition", "10"), -1, "ana-session"),
+            ("expired, another takeoff", ("takeoff", "99"), -1, "ana-session"),
+            ("expires at this instant", ("takeoff", "10"), 0, self.ME),
+        ):
+            with self.subTest(label):
+                database = self._database()
+                database.add_lock(
+                    *held_row,
+                    "ana-session",
+                    str(uuid.uuid4()),
+                    bid_uid=8,
+                    expires_in=expires_in,
+                )
+                result, _request, server = self._run(database, takeoffs)
+                self.assertEqual(
+                    [lock.resource for lock in result.created_locks], list(takeoffs)
+                )
+                owners = {(row[0], row[1]): row[3] for row in server.locks_after}
+                self.assertEqual(owners.get(held_row), holder)
 
     def test_without_the_request_no_lock_is_created(self):
         takeoffs, annotations = self._created()
@@ -8969,10 +9130,11 @@ class WriterVerifierReworkTests(unittest.TestCase):
         annotation = ResourceRef("annotation", "1", 8)
         layer = ResourceRef("layer", "2", 8)
         page = ResourceRef("page", "3", 5)
+        condition_type = ResourceRef("condition_type", "4")
         request = self._request(
             descriptor,
             resources=(annotation,),
-            required_existing=(page, layer, annotation),
+            required_existing=(page, layer, annotation, condition_type),
         )
         _resource, mutate = _record_database_update(descriptor)
         seen = []
@@ -8995,6 +9157,7 @@ class WriterVerifierReworkTests(unittest.TestCase):
                     (ResourceRef("bid", "5", 5), "Shared"),
                     (ResourceRef("bid", "8", 8), "Shared"),
                     (annotation, "Exclusive"),
+                    (condition_type, "Shared"),
                     (layer, "Shared"),
                     (page, "Shared"),
                 )

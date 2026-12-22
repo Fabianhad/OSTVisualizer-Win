@@ -5,6 +5,7 @@ import unittest
 import weakref
 
 from ost_visualizer.application.dtos.remote_projection_dtos import (
+    ProjectionFailureCause,
     RemoteProjectionBarrier,
     RemoteProjectionToken,
 )
@@ -442,6 +443,31 @@ class RemoteProjectionLateFailureTests(unittest.TestCase):
         main.complete(True)
         self.assertEqual(results, [False])
         self.assertIs(barrier._completed, True)
+
+    def test_the_first_noted_cause_is_kept_and_does_not_fail_the_batch(self):
+        results = []
+        barrier = _barrier(results.append)
+        main = barrier.register("main")
+        self.assertEqual(barrier.failure_cause, "")
+        barrier.note_failure("")
+        barrier.note_failure(ProjectionFailureCause.EDIT_IN_PROGRESS)
+        barrier.note_failure(ProjectionFailureCause.SUPERSEDED)
+        self.assertEqual(barrier.failure_cause, "edit-in-progress")
+        barrier.seal()
+        self.assertEqual(results, [])
+        main.complete(True)
+        self.assertEqual(results, [True])
+        barrier.note_failure(ProjectionFailureCause.PAGE_MISSING)
+        self.assertEqual(barrier.failure_cause, "edit-in-progress")
+
+    def test_each_cause_is_written_in_the_log_as_its_own_name(self):
+        self.assertEqual(
+            {cause.name: cause.value for cause in ProjectionFailureCause},
+            {
+                name: name.lower().replace("_", "-")
+                for name in ProjectionFailureCause.__members__
+            },
+        )
 
     def test_a_failure_reported_before_sealing_still_fails_a_pending_batch(self):
         results = []

@@ -1406,6 +1406,10 @@ class _PlannedFailureOps(RealContractOps):
         )
 
 
+def _fatal_retry_failure() -> RuntimeError:
+    return RuntimeError("fatal retry failure")
+
+
 def _hy001():
     return pyodbc.OperationalError(
         "HY001",
@@ -1554,7 +1558,8 @@ class TakeoffInsertPersistenceTests(unittest.TestCase):
         for source_bid in (None, "1", 1):
             with self.subTest(source_bid_uid=source_bid):
                 conn = self.database()
-                result = RealContractOps(conn).insert_takeoffs(
+                ops = RealContractOps(conn)
+                result = ops.insert_takeoffs(
                     "x.mdb",
                     "1",
                     [
@@ -1570,6 +1575,7 @@ class TakeoffInsertPersistenceTests(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(result, ["8", "9"])
+                self.assertEqual(ops.skips, [])
                 rows = self.rows(
                     conn,
                     "UID, BidUID, BidConditionUID, BidPageUID, BidAreaUID, Position, "
@@ -1650,13 +1656,9 @@ class TakeoffInsertPersistenceTests(unittest.TestCase):
         self.assertEqual(self.rows(conn, "UID", where="1=1"), [(7,)])
 
     def test_empty_batch_returns_empty_without_opening_the_database(self):
-        class Unreachable(RealContractOps):
-            def _connection(self, _db_path):
-                raise _must_not_connect()
-
-        self.assertEqual(
-            Unreachable(self.database()).insert_takeoffs("x.mdb", "1", []), []
-        )
+        ops = _PlannedFailureOps(self.database(), lambda _index: None)
+        self.assertEqual(ops.insert_takeoffs("x.mdb", "1", []), [])
+        self.assertEqual((ops.statements, ops.events), ([], []))
 
     def test_malformed_bid_uid_is_reported_without_inserting(self):
         conn = self.database()
@@ -2299,6 +2301,31 @@ class TakeoffChunkedWriteRecoveryTests(unittest.TestCase):
         self.assertEqual(ops.events, ["rollback", "rollback"])
         self.assertEqual(len(ops.statements), 13)
         self.assertEqual(self.area_values(conn), {None})
+
+    def test_a_fatal_error_during_the_row_by_row_retry_propagates(self):
+        class FatalRetryOps(_PlannedFailureOps):
+            @staticmethod
+            def _record_caught_mutation_error(exc):
+                return not isinstance(exc, pyodbc.Error)
+
+        def plan(index):
+            return {0: _hy001(), 1: _fatal_retry_failure()}.get(index)
+
+        for name, call in (
+            ("save", lambda ops: ops.save_takeoffs_area("x.mdb", ["1", "2"], "30")),
+            ("delete", lambda ops: ops.delete_takeoffs("x.mdb", ["1", "2"])),
+        ):
+            with self.subTest(name):
+                conn = self.database()
+                ops = FatalRetryOps(conn, plan)
+                with (
+                    self.assertLogs("test", level="WARNING") as logs,
+                    self.assertRaisesRegex(RuntimeError, "^fatal retry failure$"),
+                ):
+                    call(ops)
+                self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+                self.assertEqual(ops.events, ["rollback", "rollback"])
+                self.assertEqual(self.area_values(conn), {None})
 
     def test_other_failures_roll_back_and_are_not_retried(self):
         conn = self.database()

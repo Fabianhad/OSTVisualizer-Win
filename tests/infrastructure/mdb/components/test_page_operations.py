@@ -8,7 +8,9 @@ from xml.etree.ElementTree import ParseError
 
 import pyodbc
 
+from ost_visualizer.application.dtos.page_write_errors import PageScaleRangeError
 from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ost_visualizer.infrastructure.database.annotation_storage import (
     ANNOTATION_TYPE_BY_TABLE,
 )
@@ -33,6 +35,7 @@ from ost_visualizer.infrastructure.mdb.xml_documents import (
 )
 from ost_visualizer.shared.texts import (
     MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS,
+    PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE,
     PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT,
 )
 from tests.helpers.mdb.import_export_support import (
@@ -502,6 +505,7 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
     def test_saving_overlay_placement_rejects_bad_input_before_opening_database(self):
         cases = (
             ((0.0, 0.0, 0.0, 100.0), 0.0, 0.0),
+            ((0.0, 0.0, 100.0, 0.0), 0.0, 0.0),
             ((0.0, 0.0, 100.0, float("nan")), 0.0, 0.0),
             ((0.0, 0.0, 100.0, 100.0), float("inf"), 0.0),
             ((0.0, 0.0, 100.0, 100.0), float("nan"), 0.0),
@@ -519,6 +523,19 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
                 )
                 self.assertEqual(ops.updates, [])
                 self.assertEqual(ops.conn.enter_count, 0)
+
+    def test_saving_overlay_placement_accepts_a_size_below_one_unit(self):
+        ops = _path_support__PageOverlayOps()
+        self.assertIs(
+            ops.save_page_overlay_placement(
+                "bid.mdb", "11", (0.0, 0.0, 0.5, 0.25), 0.0, True, 0.0
+            ),
+            True,
+        )
+        self.assertEqual(
+            ops.updates[0]["values"]["OverlayRect"],
+            "0.000000,0.000000,0.500000,0.250000",
+        )
 
     def test_saving_overlay_placement_rejects_invalid_page_calibration(self):
         ops = _path_support__PageOverlayOps(scale_factor1=0.0)
@@ -788,7 +805,7 @@ class PageOperationsGuardTests(unittest.TestCase):
             "INSERT INTO BidAreas VALUES (10, 1), (11, 1);"
             "CREATE TABLE BidPageSettings (BidPageUID INTEGER, BidAreaUID INTEGER,"
             " BidAreaSelected INTEGER);"
-            "INSERT INTO BidPageSettings VALUES (20, 10, 2), (20, 99, 0);"
+            "INSERT INTO BidPageSettings VALUES (20, 10, 2), (20, NULL, 1), (20, 99, 0);"
         )
         self.assertIs(ops.save_page_area("t.mdb", "20", "11"), True)
         self.assertEqual(
@@ -818,6 +835,17 @@ class PageOperationsGuardTests(unittest.TestCase):
                 "FROM BidPageSettings ORDER BY UID"
             ).fetchall(),
             [(7, 20, 11, 2), (8, 20, 10, None), (9, 21, 10, 2)],
+        )
+        # With several other modes the row with the highest one is reused.
+        connection.execute("UPDATE BidPageSettings SET BidAreaSelected=3 WHERE UID=7")
+        connection.execute("UPDATE BidPageSettings SET BidAreaSelected=4 WHERE UID=8")
+        self.assertIs(ops.save_page_area("t.mdb", "20", "10"), True)
+        self.assertEqual(
+            connection.execute(
+                "SELECT UID, BidPageUID, BidAreaUID, BidAreaSelected "
+                "FROM BidPageSettings ORDER BY UID"
+            ).fetchall(),
+            [(8, 20, 10, 2), (9, 21, 10, 2)],
         )
 
 
@@ -965,7 +993,8 @@ class PageOperationsRelationshipTests(unittest.TestCase):
         )
         connection.execute(
             "INSERT INTO BidPageSettings "
-            "(UID, BidPageUID, BidAreaUID, BidAreaSelected) VALUES (5, 20, 11, 2)"
+            "(UID, BidPageUID, BidAreaUID, BidAreaSelected) VALUES (5, 20, 11, 2), "
+            "(6, 20, 10, 0), (7, 21, 10, 2)"
         )
         self.assertIs(
             _import_export_support__SqliteMdbWriter(connection).save_page_area(
@@ -974,11 +1003,10 @@ class PageOperationsRelationshipTests(unittest.TestCase):
             True,
         )
         rows = connection.execute(
-            "SELECT UID, BidAreaUID, BidAreaSelected FROM BidPageSettings "
-            "WHERE BidPageUID=20"
+            "SELECT UID, BidPageUID, BidAreaUID, BidAreaSelected FROM BidPageSettings "
+            "ORDER BY UID"
         ).fetchall()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][1:], (11, 2))
+        self.assertEqual(rows, [(6, 20, 10, 0), (7, 21, 10, 2), (8, 20, 11, 2)])
 
     def test_clear_page_area_preserves_nonselected_page_settings_rows(self):
         connection = sqlite3.connect(":memory:")
@@ -1303,6 +1331,22 @@ class PageOperationsRealContractTests(unittest.TestCase):
             [(20, "Renamed"), (21, "Sheet B"), (30, "Other bid")],
         )
 
+    def test_a_page_name_may_have_the_maximum_length_but_not_one_more(self):
+        conn = self.database()
+        ops = self.ops_class(conn)
+        longest = "x" * PAGE_NAME_MAX_LENGTH
+        self.assertIs(ops.save_page_name("x.mdb", "20", longest), True)
+        with self.assertLogs("test", level="ERROR") as logs:
+            self.assertIs(ops.save_page_name("x.mdb", "20", longest + "y"), False)
+        self.assertEqual(
+            str(logs.records[0].exc_info[1]),
+            f"Page name is longer than {PAGE_NAME_MAX_LENGTH} characters",
+        )
+        self.assertEqual(
+            self.pages(conn, "UID, Name"),
+            [(20, longest), (21, "Sheet B"), (30, "Other bid")],
+        )
+
     def test_page_name_without_a_name_column_fails_and_is_logged(self):
         conn = contract_db(
             "CREATE TABLE Bids (UID INTEGER)",
@@ -1368,7 +1412,10 @@ class PageOperationsRealContractTests(unittest.TestCase):
         )
 
     def test_page_show_mode_is_stored_as_an_integer_for_one_page(self):
-        conn = self.database()
+        conn = self.database(
+            "ALTER TABLE BidPages DROP COLUMN [Show]",
+            "ALTER TABLE BidPages ADD COLUMN [Show] DEFAULT 0",
+        )
         ops = self.ops_class(conn)
         self.assertIs(ops.save_page_show_mode("x.mdb", "20", "2"), True)
         self.assertEqual(self.pages(conn, "UID, [Show]"), [(20, 2), (21, 0), (30, 0)])
@@ -1472,6 +1519,13 @@ class PageOperationsRealContractTests(unittest.TestCase):
                 "Failed to save page overlay rect for page 99 in x.mdb",
             ),
             (
+                "save_page_overlay_placement",
+                lambda ops: ops.save_page_overlay_placement(
+                    "x.mdb", "99", (0.0, 0.0, 5.0, 5.0), 0.0, False, 0.0
+                ),
+                "Failed to save page overlay placement for page 99 in x.mdb",
+            ),
+            (
                 "save_page_invert",
                 lambda ops: ops.save_page_invert("x.mdb", "99", True),
                 "Failed to save page invert state for page 99 in x.mdb",
@@ -1520,6 +1574,9 @@ class PageOperationsRealContractTests(unittest.TestCase):
             lambda: ops.save_page_show_mode("x.mdb", "99", 1),
             lambda: ops.save_page_overlay_image("x.mdb", "99", "o.pdf"),
             lambda: ops.save_page_overlay_rect("x.mdb", "99", (0.0, 0.0, 5.0, 5.0)),
+            lambda: ops.save_page_overlay_placement(
+                "x.mdb", "99", (0.0, 0.0, 5.0, 5.0), 0.0, False, 0.0
+            ),
             lambda: ops.save_page_invert("x.mdb", "99", True),
             lambda: ops.save_page_bitonal("x.mdb", "99", True),
             lambda: ops.save_page_image_adjustments(
@@ -1829,6 +1886,45 @@ class PageOperationsRealContractTests(unittest.TestCase):
             ],
         )
 
+    def test_overlay_placement_reports_the_columns_it_had_to_skip(self):
+        conn = self.overlay_rect_database(", OverlayRect TEXT, OverlayRotation REAL")
+        ops = self.ops_class(conn)
+        self.assertIs(
+            ops.save_page_overlay_placement(
+                "x.mdb", "20", (1.0, 2.0, 5.0, 5.0), 0.5, True, 0.25
+            ),
+            True,
+        )
+        self.assertEqual(
+            conn.execute(
+                "SELECT OverlayRect, OverlayRotation FROM BidPages"
+            ).fetchall(),
+            [("1.000000,2.000000,5.000000,5.000000", 0.5)],
+        )
+        self.assertEqual(
+            ops.skips,
+            [
+                ("BidPages", column, "save_page_overlay_placement")
+                for column in (
+                    "OverlayOffsetX",
+                    "OverlayOffsetY",
+                    "OverlayResized",
+                    "DeskewRotationOverlay",
+                )
+            ],
+        )
+
+    def test_a_scale_change_moves_an_overlay_that_has_no_translation_columns(self):
+        conn = self.overlay_rect_database(", OverlayRect TEXT")
+        conn.execute("UPDATE BidPages SET OverlayRect='10,20,30,40'")
+        ops = self.ops_class(conn)
+        self.assertIs(ops.save_page_scale("x.mdb", "20", 0.0625, 12.0), True)
+        self.assertEqual(
+            conn.execute("SELECT OverlayRect FROM BidPages").fetchall(),
+            [("20.000000,40.000000,60.000000,80.000000",)],
+        )
+        self.assertEqual(ops.skips, [])
+
 
 _SCALED_TABLES = (
     "BidTakeoffs",
@@ -2012,6 +2108,73 @@ class PageScaleChangeContentTests(unittest.TestCase):
             self.positions(conn, "BidTakeoffs")[0], (1, 20, [5.0, 10.0, 15.0, 20.0])
         )
         self.assertEqual(ops.skips, [])
+
+    def test_scale_change_skips_a_content_table_without_a_uid_column(self):
+        conn = self.database()
+        conn.execute("CREATE TABLE BidHighlights (BidPageUID INTEGER, Position BLOB)")
+        conn.execute("INSERT INTO BidHighlights VALUES (20, '1;2;3;4')")
+        conn.commit()
+        ops = _TransactionalContractOps(conn)
+        self.assertIs(self.save_scale(ops, "20", 0.0625, 12.0)[0], True)
+        self.assertEqual(
+            conn.execute("SELECT Position FROM BidHighlights").fetchall(),
+            [("1;2;3;4",)],
+        )
+        self.assertEqual(
+            self.positions(conn, "BidTakeoffs")[0], (1, 20, [20.0, 40.0, 60.0, 80.0])
+        )
+
+    def test_a_scale_change_that_cannot_be_stored_is_refused_as_a_range_error(self):
+        # The new scale of the first case quarters every value, and a takeoff position
+        # keeps three decimals, so 0.001 would become 0. The second one doubles a width
+        # that is close to the largest float.
+        for name, statement, scale_factor1 in (
+            (
+                "takeoff point becomes zero",
+                "UPDATE BidTakeoffs SET Position='0.001;20;30;40' WHERE UID=1",
+                0.5,
+            ),
+            (
+                "overlay width becomes infinite",
+                "UPDATE BidPages SET OverlayRect='10,20,1e308,40' WHERE UID=20",
+                0.0625,
+            ),
+            (
+                "overlay height becomes infinite",
+                "UPDATE BidPages SET OverlayRect='10,20,30,1e308' WHERE UID=20",
+                0.0625,
+            ),
+        ):
+            with self.subTest(name):
+                conn = self.database()
+                conn.execute("DELETE FROM BidTakeoffs WHERE UID=4")
+                conn.execute(statement)
+                conn.commit()
+                before = list(conn.iterdump())
+                with self.assertRaises(PageScaleRangeError) as raised:
+                    _TransactionalContractOps(conn).save_page_scale(
+                        "x.mdb", "20", scale_factor1, 12.0
+                    )
+                self.assertEqual(
+                    str(raised.exception),
+                    PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE,
+                )
+                self.assertEqual(list(conn.iterdump()), before)
+
+    def test_annotations_and_overlays_keep_small_values_a_takeoff_could_not(self):
+        conn = self.database()
+        conn.execute("UPDATE BidArrows SET Position='0.001;20;30;40' WHERE UID=1")
+        conn.execute("UPDATE BidPages SET OverlayRect='0.001,20,30,40' WHERE UID=20")
+        conn.commit()
+        ops = _TransactionalContractOps(conn)
+        self.assertIs(self.save_scale(ops, "20", 0.5, 12.0)[0], True)
+        self.assertEqual(
+            self.positions(conn, "BidArrows")[0], (1, 20, [0.00025, 5.0, 7.5, 10.0])
+        )
+        self.assertEqual(
+            conn.execute("SELECT OverlayRect FROM BidPages WHERE UID=20").fetchone(),
+            ("0.000250,5.000000,7.500000,10.000000",),
+        )
 
     def test_scale_change_below_the_epsilon_does_not_rewrite_content(self):
         conn = self.database()

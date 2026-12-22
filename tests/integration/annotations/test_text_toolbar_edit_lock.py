@@ -4,6 +4,7 @@ the real plan handler and a SQL lease service that answers when told."""
 import os
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -32,6 +33,10 @@ from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_ANNOTATION_PLACE,
+    CURSOR_MODE_SELECT,
+)
 from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER,
@@ -665,6 +670,272 @@ class DetachedWindowTextLockTests(_Case):
         self.assertEqual(len(harness.lock_requests), count + 1)
         self.answer(harness, True)
         self.assertTrue(harness.plan.request_geometry_edit_lease({"43"}))
+
+
+class TabLeavesTheInlineEditorTests(_Case):
+    """2026-12-22: Tab typed a tab character into the text. Tab and Shift+Tab
+    leave every inline editor, with the same result as a click elsewhere."""
+
+    EDITORS = ("text", "text draft", "named view", "named view draft")
+    SAVED: ClassVar[dict] = {
+        "text": [("edited", "New text")],
+        "text draft": [("text placed", "New text")],
+        "named view": [("edited", "New text")],
+        "named view draft": [("view placed", "New text")],
+    }
+
+    def open_editor(self, kind, *, typed="New text"):
+        surface = self.surface(
+            _annotation("text", "42"), _annotation(ANNOTATION_TYPE_NAMED_VIEW, "43")
+        )
+        plan = surface.plan
+        plan.set_selection_enabled(True)
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.close)
+        layout = QtWidgets.QVBoxLayout(window)
+        surface.before = QtWidgets.QLineEdit()
+        surface.after = QtWidgets.QLineEdit()
+        for widget in (surface.before, plan, surface.after):
+            layout.addWidget(widget)
+        self.addCleanup(plan.setParent, None)
+        surface.window = window
+        surface.saved = self.record_saves(plan)
+        window.resize(800, 600)
+        window.show()
+        window.activateWindow()
+        plan.setFocus()
+        self.app.processEvents()
+        if kind is not None:
+            self.begin(surface, kind)
+            self.type_text(plan, typed)
+        return surface
+
+    @staticmethod
+    def record_saves(plan):
+        saved = []
+        plan.annotation_text_properties_flushed.connect(
+            lambda changes: saved.extend(
+                ("edited", new["Text"]) for _uid, _kind, _old, new in changes
+            )
+        )
+        plan.text_annotation_created.connect(
+            lambda _position, _page, properties: saved.append(
+                ("text placed", properties["Text"])
+            )
+        )
+        plan.named_view_created.connect(
+            lambda _position, _page, properties: saved.append(
+                ("view placed", properties["Text"])
+            )
+        )
+        return saved
+
+    def begin(self, surface, kind):
+        plan = surface.plan
+        if kind == "text":
+            surface.select_text("42")
+            surface.answer(True)
+            self.assertTrue(plan._begin_text_annotation_edit("42"))
+        elif kind == "named view":
+            plan.set_selected_uids({"43"})
+            surface.answer(True)
+            self.assertTrue(plan._begin_named_view_rename("43"))
+        elif kind == "text draft":
+            self.assertTrue(
+                plan.begin_text_annotation_draft([60.0, 60.0, 80.0, 24.0], "page-1")
+            )
+        else:
+            box = [10.0, 10.0, 90.0, 10.0, 90.0, 60.0, 10.0, 60.0]
+            self.assertTrue(plan.begin_named_view_draft(box, "page-1"))
+
+    @staticmethod
+    def type_text(plan, typed):
+        plan.handle_inline_text_shortcut("select_all")
+        plan.handle_inline_text_shortcut("delete")
+        QTest.keyClicks(plan.viewport(), typed)
+
+    @staticmethod
+    def press_tab(window, *, back=False):
+        modifier = QtCore.Qt.KeyboardModifier
+        QTest.keyClick(
+            window.windowHandle(),
+            QtCore.Qt.Key.Key_Backtab if back else QtCore.Qt.Key.Key_Tab,
+            modifier.ShiftModifier if back else modifier.NoModifier,
+        )
+
+    def outcome(self, surface):
+        plan = surface.plan
+        return {
+            "editing": surface.editing(),
+            "toolbar": surface.toolbar_visible(),
+            "saved": list(surface.saved),
+            "mode": plan._cursor_mode,
+            "selected": set(plan.get_selected_uids()),
+            "locks asked": [
+                sorted(resource.resource_id for resource in request[1])
+                for request in surface.write.edit_lease_requests
+            ],
+            "locks ended": len(surface.write.ended_edit_leases),
+            "texts": {
+                uid: annotation.properties.get("Text")
+                for uid, annotation in plan._current_annotations.items()
+            },
+        }
+
+    def test_tab_moves_on_and_ends_the_edit_like_a_click_elsewhere(self):
+        for kind in self.EDITORS:
+            clicked = self.open_editor(kind)
+            QTest.mouseClick(clicked.after, QtCore.Qt.MouseButton.LeftButton)
+            expected = self.outcome(clicked)
+            self.assertEqual(expected["saved"], self.SAVED[kind])
+            self.assertFalse(expected["editing"])
+            for back in (False, True):
+                with self.subTest(editor=kind, back=back):
+                    surface = self.open_editor(kind)
+                    self.press_tab(surface.window, back=back)
+                    self.assertIs(
+                        self.app.focusWidget(),
+                        surface.before if back else surface.after,
+                    )
+                    self.assertEqual(self.outcome(surface), expected)
+        self.assertEqual(self.dialogs, [])
+
+    def test_tab_saves_the_text_while_the_pointer_rests_on_the_text_toolbar(self):
+        for back in (False, True):
+            with self.subTest(back=back):
+                surface = self.open_editor("text")
+                with patch.object(
+                    surface.plan,
+                    "_text_toolbar_contains_global_point",
+                    return_value=True,
+                ):
+                    self.press_tab(surface.window, back=back)
+                self.assertEqual(surface.saved, self.SAVED["text"])
+                self.assertFalse(surface.editing())
+
+    def test_tab_inside_the_text_toolbar_keeps_the_text_open(self):
+        surface = self.open_editor("text")
+        plan = surface.plan
+        plan._condition_text_font_combo.setFocus()
+        self.press_tab(surface.window)
+        self.assertIs(self.app.focusWidget(), plan._condition_text_size_combo)
+        self.assertTrue(surface.editing())
+        self.assertEqual(surface.saved, [])
+
+    def test_tab_in_an_empty_draft_types_nothing_and_places_nothing(self):
+        for kind in ("text draft", "named view draft"):
+            with self.subTest(editor=kind):
+                surface = self.open_editor(kind, typed="")
+                item = surface.plan._active_inline_text_item()
+                self.press_tab(surface.window)
+                self.assertIsNot(self.app.focusWidget(), surface.plan)
+                self.assertEqual(item.toPlainText(), "")
+                self.assertEqual(surface.saved, [])
+
+    def test_tab_with_a_refused_view_name_asks_once_and_keeps_the_name_open(self):
+        surface = self.open_editor("named view")
+        asked = []
+        surface.plan.set_named_view_name_validator(
+            lambda name, uid: asked.append((name, uid)) or False
+        )
+        self.press_tab(surface.window)
+        self.assertEqual(asked, [("New text", "43")])
+        self.assertIs(self.app.focusWidget(), surface.after)
+        self.assertTrue(surface.editing())
+        self.assertEqual(
+            surface.plan._active_inline_text_item().toPlainText(), "New text"
+        )
+        self.assertEqual(surface.saved, [])
+
+    def test_escape_still_drops_the_typed_text(self):
+        for kind in self.EDITORS:
+            with self.subTest(editor=kind):
+                surface = self.open_editor(kind)
+                QTest.keyClick(surface.plan, QtCore.Qt.Key.Key_Escape)
+                self.assertFalse(surface.editing())
+                self.assertEqual(surface.saved, [])
+
+    def test_tab_on_a_plan_without_an_editor_only_moves_the_focus(self):
+        for mode in (CURSOR_MODE_SELECT, CURSOR_MODE_ANNOTATION_PLACE):
+            for back in (False, True):
+                with self.subTest(mode=mode, back=back):
+                    surface = self.open_editor(None)
+                    plan = surface.plan
+                    if mode == CURSOR_MODE_ANNOTATION_PLACE:
+                        self.assertTrue(plan.activate_annotation_placement("text"))
+                    self.assertEqual(plan._cursor_mode, mode)
+                    expected = self.outcome(surface)
+                    self.press_tab(surface.window, back=back)
+                    self.assertIs(
+                        self.app.focusWidget(),
+                        surface.before if back else surface.after,
+                    )
+                    self.assertEqual(self.outcome(surface), expected)
+
+    def test_tab_on_the_plan_after_an_edit_moves_the_focus(self):
+        for kind in self.EDITORS:
+            for ending in ("saved", "cancelled"):
+                for back in (False, True):
+                    with self.subTest(editor=kind, ending=ending, back=back):
+                        surface = self.open_editor(kind)
+                        plan = surface.plan
+                        plan._finish_active_inline_text_edit(commit=ending == "saved")
+                        surface.after.setFocus()
+                        plan.setFocus()
+                        expected = self.outcome(surface)
+                        self.press_tab(surface.window, back=back)
+                        self.assertIs(
+                            self.app.focusWidget(),
+                            surface.before if back else surface.after,
+                        )
+                        self.assertEqual(self.outcome(surface), expected)
+
+    def test_shift_tab_from_the_text_toolbar_returns_to_the_open_text(self):
+        surface = self.open_editor("text")
+        plan = surface.plan
+        plan._condition_text_font_combo.setFocus()
+        self.press_tab(surface.window, back=True)
+        self.assertIs(self.app.focusWidget(), plan)
+        self.assertTrue(plan._active_inline_text_item().hasFocus())
+        QTest.keyClicks(plan.viewport(), "!")
+        self.assertEqual(plan._active_inline_text_item().toPlainText(), "New text!")
+        self.assertEqual(surface.saved, [])
+
+    def test_tab_leaves_the_editor_again_when_the_text_is_edited_twice(self):
+        surface = self.open_editor("text")
+        plan = surface.plan
+        self.press_tab(surface.window)
+        plan.setFocus()
+        self.assertTrue(plan._begin_text_annotation_edit("42"))
+        self.type_text(plan, "Second text")
+        self.press_tab(surface.window)
+        self.assertIs(self.app.focusWidget(), surface.after)
+        self.assertEqual(
+            surface.saved, [("edited", "New text"), ("edited", "Second text")]
+        )
+
+    def test_tab_leaves_the_editor_of_a_detached_window(self):
+        for back in (False, True):
+            with self.subTest(back=back):
+                harness = DetachedWindowTextLockTests.window(self)
+                plan = harness.plan
+                saved = self.record_saves(plan)
+                harness.window.show()
+                harness.window.activateWindow()
+                plan.setFocus()
+                self.app.processEvents()
+                plan.set_selected_uids({"42"})
+                plan._select_text_annotation_label("42")
+                DetachedWindowTextLockTests.answer(self, harness, True)
+                self.assertTrue(plan._begin_text_annotation_edit("42"))
+                self.type_text(plan, "New text")
+                self.press_tab(harness.window, back=back)
+                focused = self.app.focusWidget()
+                self.assertIsNotNone(focused)
+                self.assertIsNot(focused, plan)
+                self.assertFalse(plan.isAncestorOf(focused))
+                self.assertFalse(plan.is_text_annotation_inline_edit_active())
+                self.assertEqual(saved, self.SAVED["text"])
 
 
 if __name__ == "__main__":

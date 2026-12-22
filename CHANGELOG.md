@@ -17,8 +17,9 @@
   title hide the sidebar at the edge until you click its name, detach it, or
   close it. The View menu, the View toolbar buttons and Ctrl+L (Layers) show
   and hide the sidebars as before.
-- **Reset Layout.** View > Reset Layout puts every toolbar and sidebar back in
-  its original place. View > Toolbars now lists every toolbar of the Takeoff tab.
+- **Reset Layout.** View > Toolbars > Reset Layout puts every toolbar and sidebar
+  back in its original place. View > Toolbars now lists every toolbar of the
+  Takeoff tab.
 - **Sharper plan in 3D.** The plan page on the ground of the 3D view and of
   the 3D HTML export stays sharp up close: the part near the camera is drawn
   with extra detail rendered on demand, and the far part is smoothed so it no
@@ -142,10 +143,24 @@
 
 - **The Takeoff Toolbar page of Options.** Options no longer hides single toolbar
   buttons, and its Restore Default Toolbar button is gone. View > Toolbars and
-  View > Reset Layout do that job for whole toolbars.
+  its Reset Layout command do that job for whole toolbars.
 
 ### Fixed
 
+- **Tab leaves a text you are editing.** Pressing Tab while typing a text
+  annotation or a named view's name added a tab to the text. It now keeps what
+  you typed and moves to the next field, and Shift+Tab moves to the previous one.
+  Tab also works on the plan again after an edit, where it could do nothing.
+- **Adjust Images saves a value you set back.** If you pressed Apply in
+  Adjust Images and then returned a setting to what it was when the dialog
+  opened, that second change was ignored. It is now saved.
+- **A page without a usable order number no longer stops an OST export.** If
+  the stored order number of one page was empty or had decimals, the whole
+  export ended with an error. Such a page is now exported in its place.
+- **A damaged workspace file no longer stops loading.** A saved toolbar and
+  sidebar layout from an earlier version that was damaged in one rare way
+  could raise an error while the settings were read. It is now skipped over
+  safely.
 - **The 3D view no longer comes up empty.** Going back to the 3D view, from
   the 2D view or from another tab, sometimes showed only the background, without
   the models and the plan page, until something such as choosing an area

@@ -24,6 +24,7 @@ from ost_visualizer.presentation.actions.action_ids import (
     ACTION_PASTE,
     ACTION_PREVIOUS_PAGE,
     ACTION_REDO,
+    ACTION_RESET_LAYOUT,
     ACTION_RESET_VIEW,
     ACTION_SELECT_ALL,
     ACTION_STATUS_BAR,
@@ -118,6 +119,17 @@ class MenuBuilderPreferenceTests(unittest.TestCase):
         finally:
             builder.cleanup()
             menu.deleteLater()
+
+    def test_toolbars_menu_ends_with_reset_layout_below_the_settings_toolbar(self):
+        view_items = MenuBuilder(None, {})._get_menu_definition()["View"]
+        toolbars = next(
+            item for item in view_items if item[:2] == ("cascade", "Toolbars")
+        )
+        *_others, settings, separator, reset = toolbars[2]
+        self.assertEqual(settings[:2], ("check", "Settings"))
+        self.assertEqual(separator, ("sep",))
+        self.assertEqual(reset, ("cmd", "Reset Layout", ACTION_RESET_LAYOUT))
+        self.assertNotIn(reset, view_items)
 
     def test_tools_menu_lists_text_after_dimension_with_serif_icon(self):
         labels = {

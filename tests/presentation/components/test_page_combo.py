@@ -974,6 +974,42 @@ class PageComboConstructionAndModelTests(_ComboTestCase):
                     self.assertEqual(_icon_colors(combo, "p1"), {text})
                     self.assertEqual(_icon_colors(combo, "p2"), {"#00bcd4"})
 
+    def test_folder_names_follow_the_theme_text_color(self):
+        self.addCleanup(apply_theme_choice, current_theme_choice())
+        for combo_type in (PageComboBox, SinglePageComboBox):
+            combo = self.make(combo_type)
+            combo.load_bid(PageComboPreferenceTests._folder_bid())
+            folder = PageComboPreferenceTests._folder_item(combo, "Folder")
+            for theme, text in (("dracula", "#ffffff"), ("modern_light", "#000000")):
+                apply_theme_choice(theme)
+                self.app.processEvents()
+                with self.subTest(combo=combo_type, theme=theme):
+                    self.assertEqual(folder.foreground().color().name(), text)
+
+    def test_pages_can_still_be_checked_after_a_theme_switch(self):
+        self.addCleanup(apply_theme_choice, current_theme_choice())
+        combo = self.make()
+        combo.load_bid(_two_page_bid())
+        combo._page_items["p1"].setCheckState(QtCore.Qt.CheckState.Checked)
+        emitted = []
+        combo.page_selection_changed.connect(emitted.append)
+        for theme in ("dracula", "modern_light"):
+            apply_theme_choice(theme)
+            self.app.processEvents()
+        self.assertEqual(emitted, [])
+        combo._page_items["p2"].setCheckState(QtCore.Qt.CheckState.Checked)
+        self.assertEqual(emitted, [["p1", "p2"]])
+
+    def test_a_larger_font_makes_the_combo_taller(self):
+        for combo_type in (PageComboBox, SinglePageComboBox):
+            with self.subTest(combo=combo_type):
+                combo = self.make(combo_type)
+                before = combo.sizeHint().height()
+                font = combo.font()
+                font.setPointSize(font.pointSize() * 4)
+                combo.setFont(font)
+                self.assertGreater(combo.sizeHint().height(), before)
+
     def test_a_released_combo_ignores_a_theme_switch(self):
         self.addCleanup(apply_theme_choice, current_theme_choice())
         errors = self.capture_slot_errors()

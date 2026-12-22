@@ -91,6 +91,13 @@ All three folders that appeared under `C:\` (`T`, `outside`, `OSTVTemp`) were si
 4. Before and after every full suite run or sweep: `python tools\check_stray_folders.py snapshot --state <file>` and `python tools\check_stray_folders.py compare --state <same file>` (the file outside the repo and outside any drive root; exit 1 = findings, exit 2 = tool error; one stderr warning past 20,000 entries).
 5. A harness that imports the repo package must still chdir to a sandbox; `ost_visualizer/**/__pycache__` folders are git-ignored but must not be created by agents (`PYTHONDONTWRITEBYTECODE=1`).
 
+## Test quality review, phase 1 (2026-12-22)
+
+- Official figure: 133 Verified modules, all with test and production file unchanged since their verdict. The hashes (LF text) are in `phase1_2026-12-22` of each re-verified module.
+- Re-verified: the 28 Verified modules that had changed. Closed: `test_ai_planar_regions`, `test_connection_manager`, `test_page_operations`, `test_takeoff_operations`, `test_hierarchy_reader`, `test_ost_exporter`.
+- Still open: 5 Awaiting Verification, 8 In Progress and 18 Blocked. `test_main_window` waits for question 17 and `test_deferred_persistence_manager` for question 18.
+- New owner decisions: what an OST export does with characters that XML forbids, and with tabs (`known_defects_2026-12-22` of `test_ost_exporter`).
+
 ## Where the next round starts
 
 1. **Decide the owner questions** above; questions 9 (manager `close()` guards) and 17/18 unblock modules directly.

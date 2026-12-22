@@ -30,6 +30,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceLock,
     ResourceRef,
+    SynchronizationState,
 )
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
@@ -4859,6 +4860,8 @@ class DetachedWindowSecondPassTests(unittest.TestCase):
         self.assertIsNone(window._geometry_edit_lease_handle)
         self.assertEqual(window._geometry_edit_lease_request_id, "")
         self.assertEqual(window._geometry_edit_lease_selection, set())
+        self.assertEqual(window._geometry_edit_lease_holds, 0)
+        self.assertIsInstance(window._annotation_restore_saves, PlanEditSaves)
         self.assertFalse(window._is_closing)
         self.assertFalse(window._initial_show_requested)
         self.assertFalse(window._initial_page_geometry_ready)
@@ -7862,7 +7865,7 @@ class DetachedWindowDestroyedOwnerAndHotlinkHistoryTests(
         self.assertEqual(plan_view.geometry_lease_granted, set())
 
     def test_sql_completions_delivered_after_the_window_was_collected_are_dropped(self):
-        for label in ("geometry", "insert", "delete"):
+        for label in ("geometry", "properties", "insert", "delete"):
             for result in (_committed(), _failed()):
                 with self.subTest(operation=label, result=result.outcome_status):
                     window, plan_view, queued, undo = self._window()
@@ -9328,13 +9331,15 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
             return resource not in locked
 
         window.set_resource_edit_check(editable)
+        window._scale_combo = None
+        window._refresh_annotation_tool_access = lambda: None
         self._refuse(window, queued, held)
-        window._clear_geometry_edit_refusal_on_access_change()
+        window.set_access_state(_full_plan_surface_access())
         self.assertEqual(bar.currentMessage(), held)
         self.assertTrue(plan_view.geometry_edit_refused)
         self.assertEqual(checked, [ResourceRef("annotation", "text/a1", 7)])
         locked.clear()
-        window._clear_geometry_edit_refusal_on_access_change()
+        window.set_access_state(_full_plan_surface_access())
         self.assertEqual(bar.currentMessage(), "")
         self.assertFalse(plan_view.geometry_edit_refused)
 
@@ -9418,6 +9423,64 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         warning.assert_not_called()
         self.assertEqual(posted, [])
         self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
+
+    def test_a_refused_gesture_with_nothing_to_name_or_mark_posts_no_notice(self):
+        held = "This item is being edited by Alice on PC-7."
+        for label, message, selected in (
+            ("no message", "", {"a1"}),
+            ("deselected meanwhile", held, set()),
+        ):
+            with self.subTest(case=label):
+                window, plan_view, queued, _bar, posted = self._refusing_window()
+                window._on_positions_flushed(
+                    [], [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
+                )
+                plan_view.set_selected_uids(selected)
+                queued.geometry_calls[-1][0][2](
+                    QueuedMutationResult(
+                        database_id="bid.mdb",
+                        runtime_generation=2,
+                        operation_id=str(uuid.uuid4()),
+                        outcome_status=MutationOutcomeStatus.CONFLICT,
+                        message=message,
+                        lock_holder=LockHolder("Alice", "PC-7"),
+                    )
+                )
+                self.assertEqual(posted, [])
+                self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
+
+    def test_a_refusal_about_an_earlier_selection_leaves_the_present_one(self):
+        held = "This item is being edited by Alice on PC-7."
+        window, plan_view, queued, _bar, posted = self._refusing_window()
+        window._on_geometry_edit_lease_requested(["a1"])
+        plan_view.selected_uids = {"a3"}
+        queued.edit_lease_requests[-1][4](EditLeaseResult(False, held))
+        self.assertEqual(plan_view.selected_uids, {"a3"})
+        self.assertEqual(getattr(plan_view, "refused_edit_leases", []), [])
+        self.assertEqual(posted, [])
+
+    def test_a_refusal_naming_another_holder_replaces_the_notice_at_once(self):
+        held = "This item is being edited by Alice on PC-7."
+        other = "This item is being edited by Bob on PC-9."
+        window, plan_view, queued, bar, posted = self._refusing_window()
+        self._refuse_selection(window, queued, held)
+        plan_view.selected_uids = {"a1"}
+        self._refuse_selection(window, queued, other)
+        self.assertEqual(bar.currentMessage(), other)
+        self.assertEqual(posted, [held, other])
+
+    def test_a_constructed_window_shows_a_lock_refusal_for_a_few_seconds(self):
+        held = "This item is being edited by Alice on PC-7."
+        window = _recording_window(self)
+        self.assertEqual(window.statusBar().currentMessage(), "")
+        window._report_lock_refusal(held, "edit_lease_refused", ("a1",))
+        timer = window._lock_refusal_notice_timer
+        self.assertEqual(window.statusBar().currentMessage(), held)
+        self.assertTrue(timer.isActive())
+        self.assertTrue(timer.isSingleShot())
+        self.assertEqual(timer.interval(), LOCK_REFUSAL_NOTICE_MS)
+        timer.timeout.emit()
+        self.assertEqual(window.statusBar().currentMessage(), "")
 
     def test_a_refused_property_edit_keeps_the_held_gesture_lease(self):
         window, _plan_view, queued, handle = self._property_lease_window()
@@ -9714,7 +9777,14 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
             window._annotation_keys_for_identities({("a1", "text")}), set()
         )
         self.assertEqual(window._annotation_page_uids_for_keys({"a1"}), ())
+        self.assertIs(
+            window._annotation_shows_position("a1", "text", [1.0, 1.0]), False
+        )
+        window._set_annotation_items_pending(
+            BidRef("bid.mdb", "7"), {("a1", "text")}, True
+        )
         window.plan_view = plan_view
+        self.assertIs(window._annotation_shows_position("a1", "text", None), False)
         self.assertEqual(window._annotation_page_uids_for_keys({"a1"}), ("p1",))
         window.page_data = None
         self.assertIsNone(window._page_entity_for_uid("p1"))
@@ -12514,6 +12584,17 @@ class DetachedWindowLockHolderTooltipTests(unittest.TestCase):
                 )
                 self.assertEqual(window._plan_item_lock_message(uid), self.HELD)
                 self.assertEqual(window._plan_item_lock_message("missing"), "")
+        other_items = {
+            ResourceRef("takeoff", "a1", 7): LockHolder("Bob", "PC-9"),
+            ResourceRef("takeoff", "t4", 7): LockHolder("Bob", "PC-9"),
+        }
+        window = self._window(plan_view, other_items, [])
+        window.page_data.takeoffs.extend(
+            [None, Takeoff(uid="t4", condition_uid="c", page_uid="p1")]
+        )
+        for uid in ("t1", "a1"):
+            with self.subTest(uid=uid, held="another item"):
+                self.assertEqual(window._plan_item_lock_message(uid), "")
 
     def test_without_a_lookup_or_a_saved_bid_no_holder_is_named(self):
         holders = {ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")}
@@ -12540,3 +12621,309 @@ class DetachedWindowLockHolderTooltipTests(unittest.TestCase):
             window.plan_view.calls_named("set_plan_item_lock_message_provider"),
             [((window._plan_item_lock_message,), {})],
         )
+
+
+class DetachedWindowLeaseRecoveryTests(_DetachedPageViewManagerLifecycleFixture):
+    """The selection's lease while writes borrow it, after it is lost, and when the
+    connection is healthy again."""
+
+    def _fixture(self):
+        return DetachedWindowGestureLeaseLifecycleTests._fixture(self)
+
+    def _leased(self):
+        window, plan_view, queued, _undo = self._fixture()
+        window._on_geometry_edit_lease_requested(["a1"])
+        handle = DetachedWindowGestureLeaseLifecycleTests._grant(window, queued)
+        return window, plan_view, queued, handle
+
+    @staticmethod
+    def _write(kind, window, queued, uid="a1"):
+        if kind == "geometry":
+            window._on_positions_flushed([], [(uid, "text", [1.0, 1.0], [2.0, 2.0])])
+            return queued.geometry_calls[-1][0][2]
+        window._on_annotation_text_properties_flushed(
+            [(uid, "text", {"k": "old"}, {"k": "new"})]
+        )
+        return queued.property_calls[-1][0][4]
+
+    @staticmethod
+    def _lose(window, handle):
+        window._on_edit_lease_lost(
+            EditLeaseLoss(
+                database_id=handle.database_id,
+                draft_id=handle.draft_id,
+                runtime_generation=handle.runtime_generation,
+                operation_id=handle.operation_id,
+                owning_surface=handle.owning_surface,
+                resources=handle.resources,
+                reason="trust-lost",
+            )
+        )
+
+    @staticmethod
+    def _state(window, state=SynchronizationState.HEALTHY, database_id="bid.mdb"):
+        window._on_collaboration_state_changed(
+            database_id=database_id, state=state.value
+        )
+
+    @staticmethod
+    def _select(window, plan_view, uids):
+        plan_view.set_selected_uids(set(uids))
+        window._on_plan_item_selection_changed(list(uids))
+
+    def test_a_lost_lease_is_asked_for_once_when_the_connection_is_healthy(self):
+        window, plan_view, queued, handle = self._leased()
+        self._lose(window, handle)
+        window._on_plan_item_selection_changed(["a1"])
+        self._state(window, SynchronizationState.CATCHING_UP)
+        self._state(window, database_id="other.mdb")
+        view, window.view = window.view, None
+        self._state(window)
+        window.view = view
+        self.assertEqual(len(queued.edit_lease_requests), 1)
+        self._state(window)
+        self.assertEqual(len(queued.edit_lease_requests), 2)
+        self.assertEqual(queued.edit_lease_requests[1][1], handle.resources)
+        self.assertEqual(plan_view.geometry_lease_pending, {"a1"})
+        queued.edit_lease_requests[1][4](EditLeaseResult(False))
+        self._state(window)
+        self.assertEqual(len(queued.edit_lease_requests), 2)
+
+    def test_a_lost_lease_is_not_asked_for_once_the_selection_moved_on(self):
+        def reselected(window, plan_view, queued, handle):
+            self._lose(window, handle)
+            self._select(window, plan_view, ["a3"])
+            self._select(window, plan_view, ["a1"])
+
+        def moved_before_the_loss(window, plan_view, queued, handle):
+            self._write("geometry", window, queued)
+            self._select(window, plan_view, ["a3"])
+            self._lose(window, handle)
+            self._select(window, plan_view, ["a1"])
+
+        def dropped_by_a_refresh(window, plan_view, queued, handle):
+            self._lose(window, handle)
+            plan_view.selected_uids = {"a3"}
+
+        def plan_view_gone(window, plan_view, queued, handle):
+            self._lose(window, handle)
+            window.plan_view = None
+
+        for change in (
+            reselected,
+            moved_before_the_loss,
+            dropped_by_a_refresh,
+            plan_view_gone,
+        ):
+            with self.subTest(change=change.__name__):
+                window, plan_view, queued, handle = self._leased()
+                change(window, plan_view, queued, handle)
+                self._state(window)
+                self.assertEqual(len(queued.edit_lease_requests), 1)
+
+    def test_a_healthy_connection_leaves_a_lease_taken_again_alone(self):
+        window, plan_view, queued, handle = self._leased()
+        self._lose(window, handle)
+        window._on_geometry_edit_lease_requested(["a1"])
+        again = DetachedWindowGestureLeaseLifecycleTests._grant(window, queued)
+        plan_view.annotations["a1"].layer_uid = "layer-moved"
+        self._state(window)
+        self.assertIs(window._geometry_edit_lease_handle, again)
+        self.assertEqual(len(queued.edit_lease_requests), 2)
+        self.assertEqual(queued.ended_edit_leases, [])
+
+    def test_the_lease_is_kept_until_every_borrowing_write_has_settled(self):
+        for kinds in (
+            ("geometry", "geometry"),
+            ("properties", "properties"),
+            ("geometry", "properties"),
+            ("properties", "geometry"),
+        ):
+            for deselected in ("before the first settles", "between the two"):
+                with self.subTest(kinds=kinds, deselected=deselected):
+                    self._check_lease_outlives_both(kinds, deselected)
+
+    def _check_lease_outlives_both(self, kinds, deselected):
+        window, plan_view, queued, handle = self._leased()
+        first = self._write(kinds[0], window, queued)
+        second = self._write(kinds[1], window, queued)
+        for pending in (
+            MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+            MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+        ):
+            first(_failed(pending))
+            second(_failed(pending))
+        if deselected == "before the first settles":
+            self._select(window, plan_view, ["a3"])
+        first(_committed())
+        first(_committed())
+        self._select(window, plan_view, ["a3"])
+        self.assertEqual(queued.ended_edit_leases, [])
+        second(_committed())
+        self.assertEqual(queued.ended_edit_leases, [handle])
+
+    def test_a_settled_write_gives_the_selection_its_grant_back(self):
+        for kind in ("geometry", "properties"):
+            with self.subTest(kind=kind):
+                window, plan_view, queued, handle = self._leased()
+                complete = self._write(kind, window, queued)
+                plan_view.set_geometry_edit_lease_pending({"a1"})
+                window._on_geometry_edit_lease_requested(["a1"])
+                self.assertEqual(plan_view.geometry_lease_granted, {"a1"})
+                plan_view.set_geometry_edit_lease_pending({"a1"})
+                complete(_committed())
+                self.assertEqual(plan_view.geometry_lease_granted, {"a1"})
+                self.assertIs(window._geometry_edit_lease_handle, handle)
+                self.assertEqual(len(queued.edit_lease_requests), 1)
+
+    def test_a_write_that_settles_without_edit_access_ends_the_lease(self):
+        window, plan_view, queued, handle = self._leased()
+        complete = self._write("geometry", window, queued)
+        window._access_state = PlanSurfaceAccessState()
+        complete(_committed())
+        self.assertEqual(queued.ended_edit_leases, [handle])
+        self.assertEqual(plan_view.geometry_lease_granted, set())
+
+    def test_a_write_without_a_lease_asks_for_none_when_it_settles(self):
+        for kind in ("geometry", "properties"):
+            with self.subTest(kind=kind):
+                window, _plan_view, queued, _undo = self._fixture()
+                complete = self._write(kind, window, queued)
+                complete(_committed())
+                self.assertEqual(queued.edit_lease_requests, [])
+
+    def test_a_write_that_outlives_its_lease_does_not_touch_the_next_one(self):
+        def refreshed(window, handle):
+            window.prepare_for_authoritative_refresh()
+
+        def lost(window, handle):
+            self._lose(window, handle)
+
+        for end in (refreshed, lost):
+            with self.subTest(ended=end.__name__):
+                window, plan_view, queued, handle = self._leased()
+                plan_view.prepare_for_authoritative_refresh = lambda: None
+                late = self._write("geometry", window, queued)
+                end(window, handle)
+                ended = list(queued.ended_edit_leases)
+                self._select(window, plan_view, ["a3"])
+                window._on_geometry_edit_lease_requested(["a3"])
+                self.assertEqual(len(queued.edit_lease_requests), 2)
+                following = DetachedWindowGestureLeaseLifecycleTests._grant(
+                    window, queued
+                )
+                self._write("geometry", window, queued, "a3")
+                late(_committed())
+                self._select(window, plan_view, ["a1"])
+                self.assertIs(window._geometry_edit_lease_handle, following)
+                self.assertEqual(queued.ended_edit_leases, ended)
+
+    def test_a_property_edit_drops_a_lease_it_cannot_borrow(self):
+        window, plan_view, queued, _undo = self._fixture()
+        window._on_geometry_edit_lease_requested(["a1"])
+        self._write("properties", window, queued)
+        self.assertEqual(plan_view.geometry_lease_pending, set())
+        late = DetachedWindowGestureLeaseLifecycleTests._grant(window, queued)
+        self.assertEqual(queued.ended_edit_leases, [late])
+        self._select(window, plan_view, ["a3"])
+        window._on_geometry_edit_lease_requested(["a3"])
+        self.assertEqual(len(queued.edit_lease_requests), 2)
+        window, plan_view, queued, handle = self._leased()
+        window.view = SimpleNamespace(bid_ref=BidRef("other.mdb", "7"))
+        self._write("properties", window, queued)
+        self.assertEqual(queued.ended_edit_leases, [handle])
+        self.assertIsNone(window._geometry_edit_lease_handle)
+
+    def test_only_a_shared_database_keeps_asking_for_a_lease_after_a_release(self):
+        for shared in (True, False):
+            with self.subTest(shared=shared):
+                window, plan_view, queued, _handle = self._leased()
+                required = []
+                plan_view.set_geometry_edit_lease_pending = lambda uids, r=required: (
+                    r.append(("required", set(uids)))
+                )
+                plan_view.disable_geometry_edit_leasing = lambda r=required: r.append(
+                    "not required"
+                )
+                queued.uses_sql_collaboration_mutations = lambda _path, s=shared: s
+                window._on_plan_item_selection_changed([])
+                self.assertEqual(
+                    required, [("required", set())] if shared else ["not required"]
+                )
+
+
+class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
+    """What a refused move puts back when the page or the selection changed while
+    the write was queued."""
+
+    MOVE = ("a1", "text", [1.0, 1.0], [2.0, 2.0])
+
+    def _fixture(self):
+        window, plan_view, queued, undo = DetachedWindowSqlQueueTests._fixture(self)
+        page = Page(uid="p1", name="Original")
+        window.page_data = PageViewDto(page=page, ordered_pages=[page])
+        return window, plan_view, queued, undo
+
+    def test_a_refused_move_on_a_reloaded_page_restores_only_what_it_still_shows(self):
+        cases = (
+            ("still shown", [2.0, 2.0], [([], [self.MOVE])]),
+            ("already refreshed", [1.0, 1.0], []),
+            ("moved by someone else", [5.0, 5.0], []),
+            ("deleted", None, []),
+        )
+        for label, position, restored in cases:
+            with self.subTest(case=label):
+                window, plan_view, queued, _undo = self._fixture()
+                window._on_positions_flushed([], [self.MOVE])
+                page = Page(uid="p1", name="Reloaded")
+                window.page_data = PageViewDto(page=page, ordered_pages=[page])
+                if position is None:
+                    plan_view.annotations.clear()
+                else:
+                    plan_view.annotations["a1"].position = position
+                plan_view.selected_uids = {"theirs"}
+                queued.geometry_calls[0][0][2](_failed())
+                self.assertEqual(plan_view.restored_positions, restored)
+                self.assertEqual(plan_view.selected_uids, {"theirs"})
+
+    def test_a_refused_move_restores_nothing_without_edit_access(self):
+        window, plan_view, queued, _undo = self._fixture()
+        window._on_positions_flushed([], [self.MOVE])
+        plan_view.annotations["a1"].position = [2.0, 2.0]
+        window._access_state = PlanSurfaceAccessState()
+        queued.geometry_calls[0][0][2](_failed())
+        self.assertEqual(plan_view.restored_positions, [])
+
+    def test_a_refused_edit_keeps_a_selection_made_during_the_write(self):
+        for operation in ("geometry", "properties"):
+            with self.subTest(operation=operation):
+                window, plan_view, queued, _undo = self._fixture()
+                callback = DetachedWindowCompletionStateTests._start(
+                    self, operation, window, queued
+                )
+                plan_view.set_selected_uids({"theirs"})
+                callback(_failed())
+                self.assertEqual(plan_view.selected_uids, {"theirs"})
+
+    def test_overlapping_moves_mark_the_newer_edit_until_one_has_finished(self):
+        window, plan_view, queued, _undo = self._fixture()
+        window._on_positions_flushed([], [self.MOVE])
+        self.assertEqual(plan_view.newer_local_edit_calls[-1], set())
+        window._on_positions_flushed([], [("a1", "text", [2.0, 2.0], [3.0, 3.0])])
+        self.assertEqual(plan_view.newer_local_edit_calls[-1], {"a1"})
+        queued.geometry_calls[0][0][2](_committed())
+        self.assertEqual(plan_view.newer_local_edit_calls[-1], set())
+        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
+
+    def test_pending_marks_show_nothing_while_no_bid_is_open(self):
+        for label, view in (
+            ("no view", None),
+            ("no bid", SimpleNamespace(bid_ref=None)),
+        ):
+            with self.subTest(case=label):
+                window, plan_view, _queued, _undo = self._fixture()
+                window.view = view
+                window._set_annotation_items_pending(
+                    BidRef("bid.mdb", "7"), {("a1", "text")}, True
+                )
+                self.assertEqual(plan_view.pending_mutation_uids, set())

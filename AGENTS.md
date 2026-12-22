@@ -426,7 +426,8 @@ infrastructure ----------|
   values shown after the grant and, for each field the user left as shown,
   saves the page's current value
   (`UIEventCoordinator._image_adjustments_to_save`), so a concurrent change to
-  another field survives; Set Scale saves only a changed scale and Rename Page
+  another field survives; a successful Apply updates the shown values, a failed
+  one does not; Set Scale saves only a changed scale and Rename Page
   only a changed name. The Cover Sheet saves its whole form under its
   cover-sheet and bid locks, refused when stale.
   Local snapshot rejection returns the normal failed mutation result. Top-level-
@@ -1243,7 +1244,7 @@ infrastructure ----------|
   toolbar's visibility. A layout that cannot be read, or a main-window state Qt
   refuses, copies the whole file byte for byte to
   `workspace_state.unreadable-<hash>.json`, logs one WARNING that names the
-  copy, and that part starts with its default. View > Reset Layout
+  copy, and that part starts with its default. View > Toolbars > Reset Layout
   (`MainWindow.reset_dock_layout`) returns every tab to its default and must
   always work.
 - Qt's offscreen plugin crashes when a main window is destroyed after a second
@@ -3055,6 +3056,12 @@ Raw OST export/import uses the same Latin-1 Name mapping for BidTexts and
 BidCallOuts on MDB and SQL. Other text blobs retain UTF-8. Raw serialization
 receives table/column identity and rejects unsupported binary text encoding
 instead of dropping bytes; it must not guess an encoding from byte validity.
+Tab and Shift+Tab leave every inline editor (`setTabChangesFocus` in
+`_begin_inline_text_edit_for_item`). `focusNextPrevChild` of the plan view commits
+a text edit before the focus moves, so Tab goes past the text toolbar, which closes
+with the edit, and the result is that of a click elsewhere. Tab inside the toolbar
+keeps the edit open. `PlanGraphicsScene` ignores a finished text that Qt remembers
+as the last focused item, which would otherwise hold Tab on the plan.
 ClippedTextGraphicsItem owns wrapping/clipping; do not destructively pre-elide its
 stored text. Resize follows the established unrotated model contract in both preview
 and commit.
