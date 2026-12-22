@@ -39,7 +39,7 @@ from tests.helpers.on_screen_takeoff import on_screen_takeoff_closed
 from tests.helpers.qt_leaks import (
     flush_deferred_deletes,
     leaked_top_levels,
-    live_top_level_ids,
+    mark_live_top_levels,
 )
 from tests.integration.ai_takeoff.access_app_support import (
     in_access_child,
@@ -211,7 +211,7 @@ class RealWindow:
         testcase.addCleanup(temporary.cleanup)
         folder = Path(temporary.name)
         self._folder = folder
-        self._top_levels_before = live_top_level_ids()
+        self._top_level_mark = mark_live_top_levels()
         self._pdf_workers_before = _live_pdf_workers()
         self.seeded = seed_bid(folder, locked=locked)
         home = folder / "home"
@@ -332,7 +332,7 @@ class RealWindow:
         workers = _live_pdf_workers() - self._pdf_workers_before
         if workers:
             problems.append(f"live PDF render workers: {len(workers)}")
-        windows = leaked_top_levels(self._top_levels_before)
+        windows = leaked_top_levels(self._top_level_mark)
         if windows:
             problems.append(f"live top-level widgets: {windows}")
         if problems:

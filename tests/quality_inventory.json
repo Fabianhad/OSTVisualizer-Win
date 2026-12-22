@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 744,
-  "method_count": 21542,
+  "method_count": 21544,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -103094,7 +103094,7 @@
       "duplicate_method_names": []
     },
     "tests/helpers/test_qt_leaks.py": {
-      "sha256": "c585823846b4b04b0e848ef04b705eca15078e7091da55575e2ef10f7aaf0a32",
+      "sha256": "28139d8434e11fd8c22a7a135a00c34722ff0bb0b25cdddb12372a5b204f603e",
       "methods": [
         {
           "name": "GuardTopLevelWidgetsTests.test_a_parentless_widget_left_alive_fails_the_test",
@@ -103141,8 +103141,52 @@
           "second_pass_note": ""
         },
         {
-          "name": "GuardTopLevelWidgetsTests.test_a_popup_owned_by_a_live_parent_is_not_a_leak",
+          "name": "GuardTopLevelWidgetsTests.test_every_leak_is_found_in_the_memory_of_deleted_windows",
           "line": 63,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtWidgets.QWidget",
+            "_run_guarded",
+            "delete",
+            "leaked.extend",
+            "len",
+            "range",
+            "result.failures[0][1].count",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 widget leak guard. Fails with id() (no leak reported) and with memory addresses (21 of 40 reported).",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GuardTopLevelWidgetsTests.test_an_inner_guard_does_not_hide_a_leak_from_the_outer_one",
+          "line": 79,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "QtWidgets.QWidget",
+            "_run_guarded",
+            "delete",
+            "guard_top_level_widgets",
+            "leaked.append",
+            "len",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 widget leak guard. Guards that each guard has its own mark.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "GuardTopLevelWidgetsTests.test_a_popup_owned_by_a_live_parent_is_not_a_leak",
+          "line": 90,
           "assertions": [
             "self.assertEqual"
           ],
@@ -103150,7 +103194,7 @@
             "QtWidgets.QMenu",
             "QtWidgets.QWidget",
             "leaked_top_levels",
-            "live_top_level_ids",
+            "mark_live_top_levels",
             "menu.show",
             "self.addCleanup",
             "self.assertEqual"
@@ -543535,7 +543579,7 @@
     }
   },
   "discovery": {
-    "count": 21583,
+    "count": 21585,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

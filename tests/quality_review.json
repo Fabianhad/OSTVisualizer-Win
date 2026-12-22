@@ -49414,8 +49414,13 @@
       "reviewed_tests": {
         "GuardTopLevelWidgetsTests.test_a_parentless_widget_left_alive_fails_the_test": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups.",
         "GuardTopLevelWidgetsTests.test_a_deleted_or_parented_widget_passes": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups.",
-        "GuardTopLevelWidgetsTests.test_a_popup_owned_by_a_live_parent_is_not_a_leak": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups."
-      }
+        "GuardTopLevelWidgetsTests.test_a_popup_owned_by_a_live_parent_is_not_a_leak": "ADDED 2026-12-01 (author note; not independently reviewed): 2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers: New behaviour; asserts the requested result: the top-level widget guard fails a test that leaves a parentless widget alive and passes deleted, deleteLater'd and parent-owned popups.",
+        "GuardTopLevelWidgetsTests.test_every_leak_is_found_in_the_memory_of_deleted_windows": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 widget leak guard. Fails with id() (no leak reported) and with memory addresses (21 of 40 reported).",
+        "GuardTopLevelWidgetsTests.test_an_inner_guard_does_not_hide_a_leak_from_the_outer_one": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 widget leak guard. Guards that each guard has its own mark."
+      },
+      "changes_2026-12-22": [
+        "2026-12-22 widget leak guard: added GuardTopLevelWidgetsTests.test_every_leak_is_found_in_the_memory_of_deleted_windows, GuardTopLevelWidgetsTests.test_an_inner_guard_does_not_hide_a_leak_from_the_outer_one; the helper marks widgets with a property instead of comparing id()"
+      ]
     },
     "tests/integration/selection/test_real_window_resources.py": {
       "status": "added 2026-12-01 (2026-12-01 second round: Access client tasks, real-window teardown and leak guards, wording leftovers); author notes, not independently reviewed",
@@ -53202,6 +53207,12 @@
       "base_commit": "32701ac2 with uncommitted work",
       "suites": "test_menu_builder, test_menu_controller, test_main_window, tests/integration/docking, tests/architecture",
       "full_suite": "run before the commit in separate processes: 21583 tests discovered, no failure left. Four tests failed in the runner itself (spawned processes without a __main__ guard) and pass through unittest. tests.helpers.test_qt_leaks fails only right after test_page_combo in one process, because tests/helpers/qt_leaks.py compares id() of short-lived wrappers; it passes alone and in discovery order"
+    },
+    "round_2026-12-22_widget_leak_guard": {
+      "round": "2026-12-22 widget leak guard",
+      "base_commit": "8239b7ee",
+      "suites": "test_qt_leaks after and before test_page_combo; every module that uses the guard; the full suite",
+      "full_suite": "run before the commit in separate processes"
     }
   },
   "skip_observations": [
