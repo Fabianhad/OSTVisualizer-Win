@@ -441,6 +441,24 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         self.assertEqual(completed, [True])
         viewer.cleanup()
 
+    def test_changed_annotation_types_are_kept_or_read_from_the_page(self):
+        for name, uid, given, expected in (
+            ("given", "annotation-1", ["Rectangle"], ["Rectangle"]),
+            ("read from the page", "annotation-1", None, ["Text"]),
+            ("no longer on the page", "deleted", None, []),
+        ):
+            with self.subTest(name):
+                viewer, _state, _bridge, _pool, _threads = self._make_viewer()
+                viewer.update_plan_view(
+                    "page-1",
+                    changed_annotation_uids=[uid],
+                    changed_annotation_types=given,
+                )
+                payload = viewer.plan_view.last_refresh_payload
+                self.assertEqual(payload["changed_annotation_uids"], [uid])
+                self.assertEqual(payload["changed_annotation_types"], expected)
+                viewer.cleanup()
+
     def test_annotation_coalescing_preserves_uid_type_pairs(self):
         viewer, _state, _bridge, _pool, _threads = self._make_viewer()
         previous = viewer._capture_plan_update(
@@ -625,6 +643,56 @@ class ViewerRemotePlanUpdateTests(unittest.TestCase):
         # so it showed it; reporting False here started a reload.
         self.assertEqual(viewer.plan_view.refreshes, 1)
         self.assertEqual(completed, [True])
+        viewer.cleanup()
+
+    def test_clearing_the_plan_confirms_in_flight_remote_result_without_drawing(self):
+        viewer, _state, bridge, pool, _threads = self._make_viewer()
+        completed = []
+        self._request_takeoffs(viewer, completed, ["takeoff-1"])
+        pool.finish()
+        viewer.clear_plan_view()
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        self.assertEqual(viewer.plan_view.refreshes, 0)
+        self.assertEqual(completed, [True])
+        viewer.cleanup()
+
+    def test_clearing_without_a_plan_view_does_nothing(self):
+        viewer, _state, _bridge, _pool, _threads = self._make_viewer()
+        viewer.plan_view = None
+        self.assertIsNone(viewer.clear_plan_view())
+        viewer.cleanup()
+
+    def test_page_deleted_during_preparation_rejects_worker_result(self):
+        viewer, _state, bridge, pool, _threads = self._make_viewer()
+        completed = []
+        self._request_takeoffs(viewer, completed, ["takeoff-1"])
+        pool.finish()
+        viewer._project_data.get_page = lambda _page_uid: None
+        callback, payload = bridge.callbacks.pop(0)
+        callback(payload)
+        self.assertEqual(viewer.plan_view.refreshes, 0)
+        self.assertEqual(completed, [False])
+        viewer.cleanup()
+
+    def test_update_without_an_active_page_uses_the_first_of_several_selected_pages(
+        self,
+    ):
+        viewer, state, _bridge, _pool, _threads = self._make_viewer()
+        state.active_page_uid = None
+        viewer._project_data.get_selected_page_uids = lambda: ["page-1", "page-2"]
+        viewer.update_plan_view_for_active()
+        self.assertEqual(viewer.plan_view.last_refresh_payload["page"].uid, "page-1")
+        viewer.cleanup()
+
+    def test_missing_bid_refreshes_the_plan_without_changing_snap_settings(self):
+        viewer, _state, _bridge, _pool, _threads = self._make_viewer()
+        viewer._project_data.get_bid = lambda _bid_ref: None
+        applied = []
+        viewer.plan_view.set_snap_settings = lambda *settings: applied.append(settings)
+        viewer.update_plan_view("page-1")
+        self.assertEqual(viewer.plan_view.refreshes, 1)
+        self.assertEqual(applied, [])
         viewer.cleanup()
 
     def test_request_refusals_name_their_cause(self):

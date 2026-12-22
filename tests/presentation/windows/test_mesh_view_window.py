@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from PySide6 import QtGui, QtWidgets
 
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.actions.action_ids import (
     ACTION_RESET_VIEW,
     ACTION_UNDO,
@@ -434,6 +435,37 @@ class MeshWindowHeldSceneTests(unittest.TestCase):
         window._is_closing = True
         self.assertFalse(MeshViewWindow.present_displayed_scene(window, scene))
         self.assertEqual(calls, [scene])
+
+
+class MeshWindowViewerForwardingTests(unittest.TestCase):
+    def test_saved_camera_eviction_reaches_the_viewer_until_the_window_closes(self):
+        calls = []
+
+        def discard_saved_camera_states(*, bid_ref=None, file_path=None):
+            calls.append((bid_ref, file_path))
+
+        window = MeshViewWindow.__new__(MeshViewWindow)
+        window._is_closing = False
+        window.viewer = SimpleNamespace(
+            discard_saved_camera_states=discard_saved_camera_states
+        )
+        bid_ref = BidRef("a.mdb", "1")
+        MeshViewWindow.discard_saved_camera_states(window, bid_ref=bid_ref)
+        MeshViewWindow.discard_saved_camera_states(window, file_path="a.mdb")
+        window._is_closing = True
+        window.viewer = None
+        MeshViewWindow.discard_saved_camera_states(window, bid_ref=bid_ref)
+        self.assertEqual(calls, [(bid_ref, None), (None, "a.mdb")])
+
+    def test_context_menu_conditions_reach_the_viewer_while_one_exists(self):
+        calls = []
+        window = MeshViewWindow.__new__(MeshViewWindow)
+        window.viewer = SimpleNamespace(set_context_menu_conditions_fn=calls.append)
+        conditions = object()
+        MeshViewWindow.set_context_menu_conditions_fn(window, conditions)
+        window.viewer = None
+        MeshViewWindow.set_context_menu_conditions_fn(window, object())
+        self.assertEqual(calls, [conditions])
 
 
 def _native_renderer_off(_viewer):

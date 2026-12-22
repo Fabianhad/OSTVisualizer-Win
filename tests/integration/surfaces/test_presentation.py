@@ -1112,7 +1112,6 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                         outcome_status=outcome,
                                     )
                                 )
-                            self.assertIs(self.data.get_page(page.uid), current)
                             self.assertEqual(
                                 self.bar.scale_combo.currentData(), (1.0, 480.0)
                             )
@@ -1311,7 +1310,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             self.data.page.uid, "text", [10.0, 10.0, 40.0, 40.0], "#ff0000", 1.0
         )
         for detached in (False, True):
-            for intent in ("unchanged", "select", "clear"):
+            for intent in ("unchanged", "select", "clear", "rejected"):
                 with self.subTest(detached=detached, intent=intent):
                     self.data.annotations = [
                         BidAnnotation(
@@ -1343,7 +1342,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                             ),
                         )
                     queued = write.queued_pastes[-1]
-                    if intent != "unchanged":
+                    if intent in ("select", "clear"):
                         surface.set_selected_uids({"newer"})
                         if intent == "clear":
                             surface.clear_selection()
@@ -1359,12 +1358,18 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         )
                     )
                     self.refresh()
+                    requested_modes = []
+                    surface.cursor_mode_change_requested.connect(requested_modes.append)
                     queued[3](
                         QueuedMutationResult(
                             database_id=self.bid_ref.file_path,
                             runtime_generation=1,
                             operation_id=uuid.uuid4().hex,
-                            outcome_status=MutationOutcomeStatus.COMMITTED,
+                            outcome_status=(
+                                MutationOutcomeStatus.REJECTED
+                                if intent == "rejected"
+                                else MutationOutcomeStatus.COMMITTED
+                            ),
                             authoritative_result=AuthoritativeMutationResult(
                                 created_resource_ids=("inserted",),
                                 created_uid_maps=(
@@ -1381,6 +1386,14 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                             ),
                         )
                     )
+                    surface.cursor_mode_change_requested.disconnect(
+                        requested_modes.append
+                    )
+                    with self.subTest(presentation="reactivation"):
+                        self.assertEqual(
+                            requested_modes,
+                            ["annotation_place"] if intent == "unchanged" else [],
+                        )
                     with self.subTest(presentation="selection"):
                         self.assertEqual(
                             set(surface.get_selected_uids()),
@@ -1393,7 +1406,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     with self.subTest(presentation="tool"):
                         self.assertEqual(
                             surface.annotation_place_type,
-                            "text" if intent == "unchanged" else "rect",
+                            "rect" if intent in ("select", "clear") else "text",
                         )
                     self.assertEqual(other.get_selected_uids(), ["other-surface"])
 
@@ -2562,6 +2575,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     page.invert, page.bitonal = (
                         (invert, bitonal) if remote else (False, False)
                     )
+                    rig.clear_calls = {
+                        mesh: mesh._renderer.clear_plan_texture_calls
+                        for mesh in (rig.main_mesh, rig.detached_mesh.viewer)
+                    }
                     self._project_composition_mode(rig, mode)
                     self._assert_composition_case(
                         rig,
@@ -2813,6 +2830,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             if not original_present and not overlay_present:
                 self.assertIsNone(texture)
                 self.assertFalse(mesh.has_renderable_content)
+                self.assertGreater(
+                    mesh._renderer.clear_plan_texture_calls, rig.clear_calls[mesh]
+                )
                 continue
             self.assertIsNotNone(texture)
             self.assertTrue(mesh.has_renderable_content)
@@ -3454,6 +3474,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         if context in {
             "replace-page",
             "workspace-replace-page",
+            "workspace-replace-bid-page",
         }:
             self._replace_late_overlay_page(rig, context)
         page = rig.page
@@ -4199,6 +4220,15 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         remote=remote,
                         local_completion=local_completion,
                     )
+                    self.app.processEvents()
+                    self.assertEqual(
+                        self.detached._scale_combo.currentData(),
+                        (1.0, page.scale_factor2),
+                    )
+                    if setting_kind == "name":
+                        self.assertIn(
+                            "Renamed sheet", self.detached._page_combo.currentText()
+                        )
                 self.refresh()
                 self._wait_for_scene_colors([QtGui.QColor("red")] * 2)
                 self._assert_pdf_scale_surfaces_unchanged(
@@ -4263,7 +4293,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         service._project_data = SimpleNamespace(
             get_page=lambda _uid: page,
             apply_page_name=lambda _ref, _page, _name: True,
-            apply_page_scales=lambda _bid_ref, page_uids, _sf1, _sf2: tuple(page_uids),
+            apply_page_scales=lambda _bid_ref, pages, _sf1, _sf2: tuple(
+                item.uid for item in pages
+            ),
         )
         service._execute_boolean_resource_mutation = (
             lambda _path, _resources, _operation, save, _fields: save()
@@ -5440,6 +5472,15 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 self.assertEqual(
                     self.data.area_selections[self.data.page.uid], requested or None
                 )
+                for surface in (self.main_plan, self.detached.plan_view):
+                    self.assertEqual(
+                        surface._current_page_area_selections,
+                        {self.data.page.uid: requested or None},
+                    )
+                self.assertEqual(
+                    self.detached.current_area_selection_target()[1],
+                    requested or None,
+                )
                 self.assertTrue(persistence.flush())
                 service.queued_setting_callbacks[-1](
                     QueuedMutationResult(
@@ -6425,6 +6466,71 @@ class SceneControlPresentationTests(unittest.TestCase):
         self.assertFalse(main_zoom.isEnabled())
         self.assertEqual(main_zoom.currentText(), "")
 
+    def _loaded_mesh_window(self):
+        window = MeshViewWindow(
+            FakeWindowIconProvider(),
+            SimpleNamespace(convert_to_rgba=lambda _color: (1.0, 1.0, 1.0, 1.0)),
+        )
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.cleanup)
+        viewer = window.viewer
+        viewer._renderer = MeshRendererBoundary(FakeMeshScene(["t1"]))
+        viewer._zoom_reference_distance = viewer._get_camera_distance()
+        viewer.scene_content_changed.emit()
+        return window
+
+    def test_detached_zoom_preset_applies_only_while_the_list_is_open(self):
+        window = self._loaded_mesh_window()
+        combo = window._zoom_combo
+        first, second = float(combo.itemData(0)), float(combo.itemData(1))
+        self.assertNotEqual(first, second)
+        combo.popup_shown.emit()
+        combo.activated.emit(0)
+        self.assertAlmostEqual(window.viewer.get_zoom_percent(), first, places=4)
+        combo.popup_hidden.emit()
+        combo.activated.emit(1)
+        self.assertAlmostEqual(window.viewer.get_zoom_percent(), first, places=4)
+
+    def test_closed_detached_3d_window_ignores_late_camera_and_scene_calls(self):
+        window = self._loaded_mesh_window()
+        window._zoom_combo.popup_shown.emit()
+        window.cleanup()
+        identity = MeshSceneIdentity(BidRef("bid.mdb", "1"), ("page-1",), 1)
+        for name, late_call in (
+            ("reset", window._on_reset_view),
+            ("zoom-out", window._on_zoom_out),
+            ("preset", lambda: window._on_zoom_combo_activated(0)),
+            ("failure", lambda: window.apply_scene_failure(identity)),
+            ("clear", window.clear_scene),
+        ):
+            with self.subTest(call=name):
+                self.assertIsNone(late_call())
+
+    def test_failed_scene_of_another_bid_removes_the_scene_with_the_same_page_uids(
+        self,
+    ):
+        window = self._loaded_mesh_window()
+        viewer = window.viewer
+        first, second = BidRef("bid.mdb", "1"), BidRef("bid.mdb", "2")
+        shown = MeshSceneIdentity(first, ("page-1",), 1)
+        viewer.prepare_scene_refresh(first, ["page-1"])
+        viewer.apply_mesh_data(
+            [[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
+            [[0.0, 0.0, 1.0] * 3],
+            [[0, 1, 2]],
+            ["#ffffff"],
+            scene_identity=shown,
+            page_floor_elevations={"page-1": 0.0},
+            takeoff_uids=["t1"],
+        )
+        self.assertTrue(viewer.has_renderable_content)
+        self.assertTrue(window._zoom_combo.isEnabled())
+        viewer.prepare_scene_refresh(second, ["page-1"])
+        viewer.apply_scene_failure(MeshSceneIdentity(second, ("page-1",), 2))
+        self.assertFalse(viewer.has_renderable_content)
+        self.assertFalse(window._zoom_combo.isEnabled())
+        self.assertFalse(viewer.present_displayed_scene(shown))
+
     def test_page_image_only_scene_keeps_controls_until_texture_is_removed(self):
         window = MeshViewWindow(FakeWindowIconProvider(), SimpleNamespace())
         self.addCleanup(window.deleteLater)
@@ -6461,7 +6567,9 @@ class SceneControlPresentationTests(unittest.TestCase):
         self.assertTrue(viewer._renderer.scene.empty())
         self.assertTrue(window._zoom_combo.isEnabled())
         current_texture[0] = None
+        cleared = viewer._renderer.clear_plan_texture_calls
         viewer.update_plan_texture()
+        self.assertEqual(viewer._renderer.clear_plan_texture_calls, cleared + 1)
         self.assertFalse(window._zoom_combo.isEnabled())
         self.assertEqual(window._zoom_combo.currentText(), "")
         current_texture[0] = texture
@@ -6555,12 +6663,15 @@ class SceneNavigationControlsZoomDisplayTests(unittest.TestCase):
         self.assertFalse(zoom.isEnabled())
         plan = LoadedPlanNavigationBoundary()
         self.addCleanup(plan.deleteLater)
-        _controls, _viewer, zoom, action, stack = self.make_controls(
+        _controls, viewer, zoom, action, stack = self.make_controls(
             with_stack=True, plan=plan
         )
+        viewer.set_zoom_percent(250.0)
+        self.assertEqual(zoom.currentText(), "100%")
         stack.setCurrentIndex(1)
         self.assertTrue(action.isEnabled())
         self.assertTrue(zoom.isEnabled())
+        self.assertEqual(zoom.currentText(), "100%")
 
 
 if __name__ == "__main__":

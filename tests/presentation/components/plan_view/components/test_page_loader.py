@@ -1140,6 +1140,23 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertEqual(view._current_render_requests, [])
         self.assertIs(view._pending_page_data, pending)
 
+    def test_failed_render_without_pending_load_does_not_report_missing_file(self):
+        view = TakeoffPlanView.__new__(TakeoffPlanView)
+        view._current_render_requests = ["req-1"]
+        view._pending_page_data = None
+        view._mark_load_geometry_ready = lambda: self.fail("geometry marked ready")
+        view._show_missing_page_file_status = lambda *_args: self.fail("status shown")
+        with self.assertLogs(
+            "ost_visualizer.presentation.components.plan_view.components.page_loader",
+            level="WARNING",
+        ):
+            data = view._resolve_pending_render(
+                RenderResult("req-1", False, None, "render failed"),
+                VISUAL_KIND_PAGE,
+            )
+        self.assertIsNone(data)
+        self.assertEqual(view._current_render_requests, [])
+
     def test_successful_render_of_current_load_returns_pending_data(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
@@ -1444,6 +1461,71 @@ class PlanViewInteractionTests(unittest.TestCase):
         self.assertEqual(canvas.rect(), QtCore.QRectF(0.0, 0.0, 1224.0, 1584.0))
         self.assertTrue(canvas.isVisible())
         self.assertEqual(view._loaded_visual_kind, VISUAL_KIND_PAGE)
+        view.cleanup()
+
+    def _page_result_case(self, rotation=0):
+        view = self._make_plan_view()
+        page = Page(
+            uid="p1",
+            name="P1",
+            image_path="page.pdf",
+            width_pts=612.0,
+            height_pts=792.0,
+            rotation=rotation,
+        )
+        self._install_page_canvas(view, page)
+        view._current_rotation = rotation
+        image = QImage(20, 20, QImage.Format.Format_ARGB32)
+        image.fill(0)
+        data = {
+            "page": page,
+            "show_mode": 0,
+            "show_overlay": False,
+            "rotation": rotation,
+            "view_scale": 2.0,
+            "base_raster_scale": 2.0,
+            "pdf_width_pts": 612.0,
+            "pdf_height_pts": 792.0,
+        }
+        return view, data, image
+
+    def test_page_results_turn_with_the_page_and_replace_the_previous_image(self):
+        view, data, image = self._page_result_case(rotation=90)
+        view._apply_page_result(data, RenderResult("r1", True, image, None))
+        first = view._background_item
+        self.assertEqual(
+            first.mapToScene(QtCore.QPointF(0.0, 0.0)), QtCore.QPointF(-180.0, 1404.0)
+        )
+        self.assertEqual(
+            first.sceneBoundingRect(), QtCore.QRectF(-180.0, 180.0, 1584.0, 1224.0)
+        )
+        view._apply_page_result(data, RenderResult("r2", True, image, None))
+        self.assertIsNot(view._background_item, first)
+        self.assertEqual(
+            [
+                item
+                for item in view._scene.items()
+                if isinstance(item, ImageBackgroundItem)
+            ],
+            [view._background_item],
+        )
+        view.cleanup()
+
+    def test_deferred_composite_result_is_shown_only_on_reveal(self):
+        view, data, image = self._page_result_case()
+        data.update(load_token=_FIXTURE_LOAD_1, render_identity={})
+        view._current_load_token = _FIXTURE_LOAD_1
+        view._current_render_identity = {}
+        view._pending_page_data = data
+        view._current_render_requests.append("r1")
+        view._load_geometry_ready = False
+        view.set_page_visual_reveal_deferred(True)
+        view._on_composite_loaded(RenderResult("r1", True, image, None))
+        self.assertIsNone(view._background_item)
+        self.assertTrue(view._load_geometry_ready)
+        view.reveal_deferred_page_visual()
+        self.assertIsNotNone(view._background_item)
+        self.assertEqual(view._loaded_visual_kind, VISUAL_KIND_COMPOSITE)
         view.cleanup()
 
     def test_move_overlay_hides_late_normal_overlay_result_during_preview(self):

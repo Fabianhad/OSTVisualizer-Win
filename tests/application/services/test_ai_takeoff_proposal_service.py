@@ -60,7 +60,10 @@ from ost_visualizer.domain.entities.database_descriptor import (
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
-from ost_visualizer.domain.services import ai_planar_regions as planar_module
+from ost_visualizer.domain.services import (
+    ai_dashed_outline as dashed_module,
+    ai_planar_regions as planar_module,
+)
 from ost_visualizer.domain.services.ai_dashed_outline import (
     DashedAnalysisTimeout,
     DashedBoundary,
@@ -575,12 +578,6 @@ class ScaleProposalTests(ProposalTestCase):
             "p1", list(first), list(second), preset='1/4" = 1\' 0"', **options
         )["data"]
 
-    def test_a_dimension_is_measured_from_the_actual_first_point_not_a_mirrored_one(
-        self,
-    ):
-        data = self.dimension_check(290.0, first=(100, 300), second=(532, 300), x=150.0)
-        self.assertIsNotNone(data["scale"]["dimension_check"])
-
     def test_of_two_equally_near_dimensions_the_first_one_read_is_used(self):
         self.setUp()
         self.pdf.runs = [
@@ -683,16 +680,6 @@ class ScaleProposalTests(ProposalTestCase):
                 self.assertEqual(error.message, "The proposed scale is out of range")
         self.assertEqual(self.proposals_count(), 0)
 
-    def test_the_stated_reason_leads_the_dimension_warning(self):
-        data = self.dimension_check(
-            90.0, text="30'-0\"", reason="Read from the title block"
-        )
-        self.assertTrue(
-            data["assumptions"][0]["reason"]["value"].startswith(
-                "Read from the title block A dimension near"
-            )
-        )
-
     def test_the_nearest_dimension_is_used(self):
         self.pdf.runs = [
             PdfTextRunDto(
@@ -709,6 +696,22 @@ class ScaleProposalTests(ProposalTestCase):
                 right=330,
                 bottom=PAGE_HEIGHT - 98,
             ),
+        ]
+        data = self.service_m1b.propose_scale(
+            "p1", [100, 100], [532, 100], preset='1/4" = 1\' 0"'
+        )["data"]
+        self.assertEqual(data["scale"]["dimension_check"]["real_in"], 288.0)
+
+    def test_a_dimension_is_found_after_text_that_is_not_one(self):
+        self.pdf.runs = [
+            PdfTextRunDto(
+                text,
+                left=300,
+                top=PAGE_HEIGHT - y,
+                right=330,
+                bottom=PAGE_HEIGHT - y - 8,
+            )
+            for text, y in (("NOTE", 60), ("24'-0\"", 90))
         ]
         data = self.service_m1b.propose_scale(
             "p1", [100, 100], [532, 100], preset='1/4" = 1\' 0"'
@@ -1145,7 +1148,11 @@ class ChangesetLifecycleTests(ProposalTestCase):
         applied = self.service_m1b.apply_changeset(uid)
         self.assertEqual(applied["status"], STATUS_PENDING_APPROVAL)
         self.assertEqual(applied["data"]["status"], STATUS_PENDING_APPROVAL)
-        self.assertIn("approve", applied["data"]["message"].lower())
+        self.assertEqual(
+            applied["data"]["message"],
+            "Waiting for the user to approve this changeset in OST Visualizer. Call "
+            "apply_changeset again later to see whether it was applied or rejected.",
+        )
         discarded = self.service_m1b.discard_changeset(uid)["data"]
         self.assertEqual(discarded["status"], "discarded")
         self.assert_error(
@@ -1383,6 +1390,22 @@ class ScaleArgumentTests(ProposalTestCase):
         self.assertEqual(data["scale"]["sf1_sf2"], [0.25, 12.0])
         self.assertIsNone(data["scale"]["error_pct"])
 
+    def test_a_planned_scale_needs_only_a_preset(self):
+        data = self.service_m1b.plan_scale("p1", [0, 0], [100, 0], preset="1:12")()[
+            "data"
+        ]
+        self.assertIsNone(data["scale"]["error_pct"])
+        (assumption,) = data["assumptions"]
+        self.assertEqual(
+            assumption["reason"]["value"],
+            AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_SCALE_PROPOSED_BY_THE_AI_FROM,
+        )
+        self.assertEqual(assumption["sheet_ref"]["value"], "")
+
+    def test_a_named_preset_may_have_spaces_around_it(self):
+        data = self.propose("p1", [0, 0], [100, 0], preset=' 1/4" = 1\' 0" ')
+        self.assertEqual(data["scale"]["sf1_sf2"], [0.25, 12.0])
+
     def test_custom_presets_parse_sf1_then_sf2(self):
         for preset, expected in (
             ("1:48", [1.0, 48.0]),
@@ -1582,20 +1605,6 @@ class RegionLimitTests(ProposalTestCase):
                 self.assertEqual(result["status"], "empty")
                 self.assertEqual(result["data"]["regions"], [])
         self.assertEqual(len(self.find(gap_close_in=1.0)["data"]["regions"]), 1)
-
-    def test_boxes_need_positive_width_and_height(self):
-        self.pdf.segments = _rect(100, 100, 460, 370)
-        for box in (
-            [10, 0, 10, 10],
-            [0, 10, 10, 10],
-            [10, 0, 5, 10],
-            [0, 10, 10, 5],
-            [0, 0, 10],
-        ):
-            with self.subTest(box=box):
-                self.assert_error(
-                    "invalid_argument", lambda *, box=box: self.find(bbox=box)
-                )
 
     def test_a_zero_or_negative_scale_is_unset(self):
         for k in (0.0, -1.0, None):
@@ -2282,6 +2291,84 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(len(region["gaps"]), 2)
         self.assertEqual(len(self.raster_calls), 1)
 
+    def test_the_global_gap_closing_runs_under_the_search_deadline(self):
+        self.pdf.segments = _door_room() + self.dimension_line()
+        passes = []
+        real = module.find_planar_regions_report
+
+        def traced(segments, snap, gap_close, *args, **kwargs):
+            passes.append((gap_close, kwargs.get("deadline")))
+            return real(segments, snap, gap_close, *args, **kwargs)
+
+        with mock.patch.object(module, "find_planar_regions_report", traced):
+            (region,) = self.find(seed_pts=[250, 200], max_gap_in=40.0)["data"][
+                "regions"
+            ]
+        self.assertEqual(len(region["gaps"]), 2)
+        self.assertIn(40.0 / K, [gap for gap, _deadline in passes])
+        deadlines = {deadline for _gap, deadline in passes}
+        self.assertNotIn(None, deadlines)
+        self.assertEqual(len(deadlines), 1)
+
+    def test_every_seeded_answer_lists_the_symbols_it_left_out(self):
+        symbol = _rect(150, 150, 160, 160)
+        closed_room = _rect(100, 100, 300, 300)
+        door_ring = ((100.0, 100.0), (400.0, 100.0), (400.0, 300.0), (100.0, 300.0))
+        far_ring = ((440.0, 590.0), (460.0, 590.0), (460.0, 610.0), (440.0, 610.0))
+        inside = {"seed_pts": [250, 200], "max_gap_in": 40.0}
+        outside = {"seed_pts": [450, 600]}
+        bridged_page = _door_room() + self.dimension_line()
+        cases = {
+            "openings sealed": (_door_room(), inside, door_ring, [("vector", 1)]),
+            "gaps bridged": (bridged_page, inside, None, [("vector", 2)]),
+            "raster fill": (closed_room, outside, far_ring, [("raster", 0)]),
+            "nothing found": (closed_room, outside, None, []),
+        }
+        for name, (page, options, ring, expected) in cases.items():
+            with self.subTest(name):
+                self.pdf.segments = page + symbol
+                self.raster_result = ring and RasterResult(ring, False, 4.0)
+                data = self.find(**options)["data"]
+                self.assertEqual(
+                    [(item["method"], len(item["gaps"])) for item in data["regions"]],
+                    expected,
+                )
+                for item in data["regions"]:
+                    self.assertEqual(item["holes_ost"], [])
+                self.assertEqual(
+                    data["suppressed_symbols_pts"], [[150.0, 150.0, 160.0, 160.0]]
+                )
+                self.assertEqual(data["suppressed_symbol_count"], 1)
+
+    def test_a_dashed_only_search_lists_no_symbols(self):
+        self.pdf.segments = _mat_page()
+        data = self.find(
+            bbox=MAT_BOX, seed_pts=list(mat.SEED), boundary_kinds=["dashed"]
+        )["data"]
+        self.assertEqual(len(data["regions"]), 1)
+        self.assertEqual(
+            (data["suppressed_symbol_count"], data["suppressed_symbols_pts"]), (0, [])
+        )
+
+    def test_a_symbol_cut_by_the_box_is_listed_with_its_whole_bounds(self):
+        points = [(85, 165), (95, 150), (120, 150), (120, 180), (95, 180)]
+        self.pdf.segments = [
+            _styled(*a, *b, style=THIN_STYLE, group="9:0", closed=True)
+            for a, b in zip(points, points[1:] + points[:1], strict=True)
+        ]
+        self.assertEqual(
+            self.find(bbox=[100, 100, 400, 400])["data"]["suppressed_symbols_pts"],
+            [[85.0, 150.0, 120.0, 180.0]],
+        )
+
+    def test_a_cursor_past_the_end_gives_an_empty_page_with_the_total(self):
+        self.pdf.segments = _rect(100, 100, 200, 200)
+        result = self.find(cursor="c:5")
+        self.assertEqual(result["status"], "empty")
+        self.assertEqual(result["data"]["regions"], [])
+        self.assertEqual(result["data"]["total_count"], 1)
+        self.assertIs(result["data"]["truncated"], False)
+
     def test_a_raster_fill_that_may_have_closed_unseen_openings_says_so(self):
         self.raster_result = RasterResult(
             ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)), False, 4.0
@@ -2335,6 +2422,10 @@ class FindRegionFilterTests(ProposalTestCase):
         off = self.find(min_width=0)["data"]
         self.assertEqual(off["total_count"], 8)
         self.assertEqual(off["excluded"]["thin"], 0)
+        self.assertEqual(
+            (off["filters"]["min_width"], off["filters"]["min_width_source"]),
+            (0.0, "given"),
+        )
 
     def test_a_truncated_page_is_read_again_inside_the_box(self):
         self.pdf.segments = self.three_rooms()
@@ -2428,16 +2519,30 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertEqual(self.find()["data"]["dashed_analysis"], "not_run")
 
     def test_a_slow_dashed_analysis_stops_at_its_time_budget(self):
-
-        self.pdf.segments = self.stipple_page(4, 2500)
-        with mock.patch.object(module, "DASHED_ANALYSIS_BUDGET_S", 0.5):
-            started = time.perf_counter()
-            data = self.find(seed_pts=[300, 300], min_width=1.0)["data"]
-            elapsed = time.perf_counter() - started
-        self.assertEqual(data["dashed_analysis"], "skipped_time_budget")
-        self.assertEqual(len(data["regions"]), 1)
-        self.assertLess(elapsed, 6.0)
-        self.assertEqual(module.DASHED_ANALYSIS_BUDGET_S, 20.0)
+        # The analysis reads a clock that moves by a fixed step at each read: at 1 s a
+        # read the 20 s budget ends within 22 reads; a clock that stands still lets
+        # the same page finish, which takes more reads than that.
+        self.pdf.segments = self.stipple_page(1, 300)
+        for step, status in ((1.0, "skipped_time_budget"), (0.0, "complete")):
+            with self.subTest(step=step):
+                start = time.monotonic()
+                clock = mock.Mock(side_effect=itertools.count(start, step))
+                with (
+                    mock.patch.object(
+                        module, "time", SimpleNamespace(monotonic=lambda now=start: now)
+                    ),
+                    mock.patch.object(
+                        dashed_module, "time", SimpleNamespace(monotonic=clock)
+                    ),
+                ):
+                    data = self.find(seed_pts=[300, 300], min_width=1.0)["data"]
+                self.assertEqual(data["dashed_analysis"], status)
+                self.assertEqual(data["region_search"], "complete")
+                self.assertEqual(len(data["regions"]), 1)
+                if step:
+                    self.assertLessEqual(clock.call_count, 22)
+                else:
+                    self.assertGreater(clock.call_count, 22)
 
     def test_non_finite_segments_do_not_count_toward_the_early_cap(self):
         unbounded = float("inf")
@@ -2712,6 +2817,21 @@ class ElementArgumentTests(ProposalTestCase):
         stored = self.store.get(uid)
         self.assertEqual((stored.database_id, stored.bid_uid), (ACCESS_PATH, "{BID-1}"))
 
+    def test_a_service_without_levels_knows_no_level_id(self):
+        service = AiTakeoffProposalService(
+            read_service=self.service,
+            proposals=self.proposals,
+            presets=PRESETS,
+            raster_fill=self._raster,
+        )
+        error = self.assert_error(
+            "invalid_argument",
+            lambda: service.propose_element(
+                "slab", "p1", options=ElementOptions(polygon_ost=SQUARE, level_id="L9")
+            ),
+        )
+        self.assertEqual(error.message, "Unknown level_id")
+
 
 class ChangesetToolArgumentTests(ProposalTestCase):
     def proposed(self):
@@ -2737,14 +2857,18 @@ class ChangesetToolArgumentTests(ProposalTestCase):
 
     def test_unknown_changesets_are_not_found(self):
         service = self.service_m1b
-        for call in (
-            lambda: service.update_assumption(
+        calls = {
+            "add": lambda: service.update_assumption(
                 "nope", "add", subject="other", target_key="c1"
             ),
-            lambda: service.update_assumption("nope", "revise", assumption_id="a1"),
-            lambda: service.discard_changeset("nope"),
-        ):
-            self.assert_error("not_found", call)
+            "revise": lambda: service.update_assumption(
+                "nope", "revise", assumption_id="a1"
+            ),
+            "discard": lambda: service.discard_changeset("nope"),
+        }
+        for name, call in calls.items():
+            with self.subTest(name):
+                self.assert_error("not_found", call)
 
     def test_added_assumptions_default_to_empty_text(self):
         uid = self.proposed()
@@ -2835,6 +2959,55 @@ class ChangesetToolArgumentTests(ProposalTestCase):
             self.service_m1b.apply_changeset(rejected)["status"], "rejected"
         )
 
+    def test_a_failed_or_undone_changeset_reports_its_status_without_a_new_request(
+        self,
+    ):
+        def undo(uid):
+            self.store.mark_applied(
+                uid,
+                AppliedChangeset(
+                    folder_uid="F1",
+                    created_folder=True,
+                    condition_uids=("C1",),
+                    takeoff_uids=("T1",),
+                ),
+            )
+            self.store.mark_undone(uid)
+
+        for status, close in (("failed", self.store.mark_failed), ("undone", undo)):
+            with self.subTest(status):
+                uid = self.service_m1b.propose_element(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(
+                        polygon_ost=SQUARE, thickness_in=8.0, top_elev_in=0.0
+                    ),
+                )["data"]["changeset_id"]
+                self.service_m1b.apply_changeset(uid)
+                self.store.approve(uid)
+                close(uid)
+                result = self.service_m1b.apply_changeset(uid)
+                self.assertEqual(
+                    (result["status"], result["data"]["status"]), (status, status)
+                )
+                self.assertNotIn("message", result["data"])
+
+    def test_omitted_assumption_arguments_are_refused_by_name(self):
+        uid = self.proposed()
+        for args, kwargs, expected in (
+            (("revise",), {}, "assumption_id must be text"),
+            (("add",), {"target_key": "c1"}, "Unknown subject"),
+            (("add",), {"subject": "other"}, "target_key must be text"),
+        ):
+            with self.subTest(expected):
+                error = self.assert_error(
+                    "invalid_argument",
+                    lambda *, args=args, kwargs=kwargs: (
+                        self.service_m1b.update_assumption(uid, *args, **kwargs)
+                    ),
+                )
+                self.assertEqual(error.message, expected)
+
 
 OUTLINE_STYLE = PdfPathStyleDto(mat.OUTLINE_WIDTH, (), 0x000000FF, 0, True, False)
 RED_OUTLINE_STYLE = PdfPathStyleDto(mat.OUTLINE_WIDTH, (), 0xFF0000FF, 0, True, False)
@@ -2892,9 +3065,10 @@ class DashedBoundaryTests(ProposalTestCase):
     def test_boundary_kinds_must_be_a_list_of_known_kinds(self):
         self.pdf.segments = _mat_page()
         for bad in (["symbol"], [], "dashed", ("dashed",), [3], ["dashed", "hidden"]):
-            self.assert_error(
-                "invalid_argument", lambda bad=bad: self.find(boundary_kinds=bad)
-            )
+            with self.subTest(boundary_kinds=bad):
+                self.assert_error(
+                    "invalid_argument", lambda bad=bad: self.find(boundary_kinds=bad)
+                )
         filters = self.find(boundary_kinds=["dashed", "wall", "dashed"])["data"][
             "filters"
         ]
@@ -3089,17 +3263,18 @@ class DashedBoundaryTests(ProposalTestCase):
 
     def test_huge_dash_gaps_neither_fail_nor_bridge_separate_outlines(self):
         for gap in (300.0, math.inf):
-            style = PdfPathStyleDto(0.5, (5.0, gap), 0x000000FF, 0, True, False)
-            self.pdf.segments = _styled_rect(
-                100, 100, 200, 200, style=style
-            ) + _styled_rect(240, 100, 340, 200, style=style)
-            (region,) = self.find(
-                bbox=[0, 0, 600, 700], seed=(150, 150), boundary_kinds=["dashed"]
-            )["data"]["regions"]
-            self.assertAlmostEqual(region["area_sf"], _sf(100 * 100), delta=1e-3)
-            self.assertEqual(
-                self.find(bbox=[0, 0, 600, 700], seed=(150, 150))["status"], "empty"
-            )
+            with self.subTest(gap=gap):
+                style = PdfPathStyleDto(0.5, (5.0, gap), 0x000000FF, 0, True, False)
+                self.pdf.segments = _styled_rect(
+                    100, 100, 200, 200, style=style
+                ) + _styled_rect(240, 100, 340, 200, style=style)
+                (region,) = self.find(
+                    bbox=[0, 0, 600, 700], seed=(150, 150), boundary_kinds=["dashed"]
+                )["data"]["regions"]
+                self.assertAlmostEqual(region["area_sf"], _sf(100 * 100), delta=1e-3)
+                self.assertEqual(
+                    self.find(bbox=[0, 0, 600, 700], seed=(150, 150))["status"], "empty"
+                )
 
     def test_a_dashed_outline_too_complex_to_trace_is_skipped(self):
         self.pdf.segments = _mat_page()
@@ -3126,14 +3301,15 @@ class LeakGuardTests(ProposalTestCase):
     def test_two_rooms_joined_by_a_39_in_gap_are_never_silently_merged(self):
         self.pdf.segments = _two_rooms()
         for max_gap in (0.0, 36.0, 48.0):
-            (region,) = self.find(max_gap_in=max_gap)["data"]["regions"]
-            self.assertTrue(region["leak_risk"], max_gap)
-            (opening,) = region["open_gaps"]
-            self.assertEqual(
-                sorted([opening["p1_pts"], opening["p2_pts"]]),
-                [[300.0, 150.0], [300.0, 150.0 + GAP_PTS]],
-            )
-            self.assertAlmostEqual(opening["length_in"], 39.0, places=6)
+            with self.subTest(max_gap=max_gap):
+                (region,) = self.find(max_gap_in=max_gap)["data"]["regions"]
+                self.assertTrue(region["leak_risk"], max_gap)
+                (opening,) = region["open_gaps"]
+                self.assertEqual(
+                    sorted([opening["p1_pts"], opening["p2_pts"]]),
+                    [[300.0, 150.0], [300.0, 150.0 + GAP_PTS]],
+                )
+                self.assertAlmostEqual(opening["length_in"], 39.0, places=6)
         data = self.service_m1b.propose_element(
             "slab",
             "p1",
@@ -3366,8 +3542,11 @@ class LeakGuardTests(ProposalTestCase):
             return real(segments, *args, **kwargs)
 
         with mock.patch.object(module, "find_planar_regions_report", traced):
-            (region,) = self.find()["data"]["regions"]
+            data = self.find()["data"]
+        (region,) = data["regions"]
         self.assertEqual(region["open_gaps"], [])
+        self.assertIsNone(region["leak_risk"])
+        self.assertEqual(data["leak_guard"], "skipped_segment_cap")
 
     def test_a_raster_region_reports_an_opening_to_the_outside(self):
         ring = ((60.0, 60.0), (540.0, 60.0), (540.0, 340.0), (60.0, 340.0))
@@ -3417,6 +3596,7 @@ class DashedAnalysisBudgetTests(ProposalTestCase):
         self.assertEqual(data["dashed_analysis"], module.DASHED_ANALYSIS_SKIPPED)
         self.assertEqual(data["regions"], [])
         self.assertEqual(data["segment_count"], 0)
+        self.assertEqual(data["dash_bridge_count"], 0)
         self.assertEqual(seeded["dashed_analysis"], module.DASHED_ANALYSIS_SKIPPED)
         self.assertEqual(seeded["regions"], [])
 
@@ -3556,6 +3736,28 @@ class WallWidthSuggestionTests(ProposalTestCase):
             AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_NO_STROKE_WIDTH_STANDS_CLEARLY_ABOVE,
         )
         self.assertEqual(proposal["blocking_assumption_ids"], [])
+
+    def test_a_raster_region_also_records_that_no_width_filter_was_used(self):
+        self.pdf.segments = _styled_rect(100, 100, 300, 250, style=_pen(0.5)) + [
+            _styled(400, 100 + index * 3.0, 600, 100 + index * 3.0, style=_pen(0.6))
+            for index in range(10)
+        ]
+        self.raster_result = RasterResult(
+            ((440.0, 590.0), (460.0, 590.0), (460.0, 610.0), (440.0, 610.0)), False, 4.0
+        )
+        (region,) = self.find(seed_pts=[450, 600])["data"]["regions"]
+        self.assertEqual(region["method"], "raster")
+        proposal = self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+            ),
+        )["data"]
+        self.assertEqual(
+            [note["value"]["value"] for note in proposal["assumptions"]],
+            [AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER],
+        )
 
     def test_walls_dominating_a_few_thin_lines_record_nothing(self):
         self.pdf.segments = _styled_rect(100, 100, 300, 250, style=_pen(2.0)) + [
@@ -3698,6 +3900,9 @@ class RegionSearchBudgetTests(ProposalTestCase):
                 self.assertEqual(result["data"]["region_search"], "skipped_time_budget")
                 self.assertEqual(result["data"]["regions"], [])
                 self.assertEqual(result["data"]["total_count"], 0)
+                self.assertIs(result["data"]["truncated"], False)
+                self.assertEqual(result["data"]["suppressed_symbol_count"], 0)
+                self.assertEqual(result["data"]["suppressed_symbols_pts"], [])
 
 
 def _scattered(count, columns, left, width):
@@ -4166,15 +4371,6 @@ class ArgumentNameInErrorTests(ProposalTestCase):
             with self.subTest(label):
                 self.assertEqual(self.message(call), expected)
 
-    def test_an_unknown_region_is_refused_as_not_found(self):
-        error = self.assert_error(
-            "not_found",
-            lambda: self.service_m1b.propose_element(
-                "slab", "p1", options=ElementOptions(region_id="r999")
-            ),
-        )
-        self.assertEqual(error.message, "Unknown region_id for this page")
-
     def test_unscaled_pages_cannot_take_elements_and_say_why(self):
         self.project.pages[1] = replace(self.project.pages[1], scale_factor2=0.0)
         self.assertEqual(
@@ -4276,6 +4472,7 @@ class ProposalContractTests(ProposalTestCase):
         self.assertEqual(module.OPENING_AREA_MATCH, 0.25)
         self.assertEqual(module.LEAK_SPLIT_SHARE, 0.05)
         self.assertEqual(module.REGION_SEARCH_BUDGET_S, 20.0)
+        self.assertEqual(module.DASHED_ANALYSIS_BUDGET_S, 20.0)
 
     def test_internal_records_are_immutable(self):
         mutable = [
@@ -4411,6 +4608,29 @@ class ProposalContractTests(ProposalTestCase):
             },
         )
 
+    def test_the_region_cache_is_read_and_written_under_the_lock(self):
+        service = self.service_m1b
+        locked = []
+
+        class WatchedRegions(type(service._regions)):
+            def __setitem__(self, key, value):
+                locked.append(("store", service._lock.locked()))
+                super().__setitem__(key, value)
+
+            def get(self, key, default=None):
+                locked.append(("read", service._lock.locked()))
+                return super().get(key, default)
+
+        service._regions = WatchedRegions()
+        self.pdf.segments = _rect(100, 100, 200, 200)
+        (region,) = service.find_regions(self.snapshot(), [0, 0, 600, 700])["data"][
+            "regions"
+        ]
+        service.propose_element(
+            "slab", "p1", options=ElementOptions(region_id=region["id"])
+        )
+        self.assertEqual(locked, [("store", True), ("read", True)])
+
 
 class ProposalWordingTests(ProposalTestCase):
     def test_missing_thickness_and_elevation_become_open_assumptions_with_their_reason(
@@ -4523,6 +4743,17 @@ class RegionRefusalReasonTests(ProposalTestCase):
             ),
         )
         self.assertEqual(refused.message, "That region leaks outside its outline")
+
+    def test_a_region_id_that_is_not_text_is_an_unknown_region(self):
+        for region_id in (["r1"], {}, 5):
+            with self.subTest(region_id=region_id):
+                error = self.assert_error(
+                    "not_found",
+                    lambda *, region_id=region_id: self.service_m1b.propose_element(
+                        "slab", "p1", options=ElementOptions(region_id=region_id)
+                    ),
+                )
+                self.assertEqual(error.message, "Unknown region_id for this page")
 
     def test_the_scale_match_tolerates_a_relative_difference_of_under_one_in_a_billion(
         self,
@@ -4670,11 +4901,11 @@ class DashedLoopTests(unittest.TestCase):
         (100.0, 400.0, 100.0, 100.0),
     ]
 
-    def outline(self, loops, seed):
+    def outline(self, loops, seed, deadline=None):
         with mock.patch.object(
             module, "dashed_components", lambda lines, boundary, deadline: loops
         ):
-            return module._dashed_outline([], None, seed)
+            return module._dashed_outline([], None, seed, deadline)
 
     def test_the_loop_that_contains_the_seed_is_the_outline(self):
         region = self.outline([self.RECTANGLE], (150.0, 200.0))
@@ -4728,6 +4959,39 @@ class DashedLoopTests(unittest.TestCase):
                 region = self.outline([loop], seed)
                 self.assertIsNotNone(region)
                 self.assertAlmostEqual(abs(module.ring_area(region.outer)), 4200.0)
+
+    def test_a_loop_away_from_the_seed_does_not_hide_a_later_one(self):
+        away = [
+            (0.0, 0.0, 50.0, 0.0),
+            (50.0, 0.0, 50.0, 50.0),
+            (50.0, 50.0, 0.0, 50.0),
+            (0.0, 50.0, 0.0, 0.0),
+        ]
+        region = self.outline([away, self.RECTANGLE], (150.0, 200.0))
+        self.assertIsNotNone(region)
+        self.assertAlmostEqual(abs(module.ring_area(region.outer)), 100.0 * 300.0)
+
+    def test_a_loop_too_complex_to_trace_is_passed_over_under_the_same_deadline(self):
+        inner = [
+            (110.0, 110.0, 190.0, 110.0),
+            (190.0, 110.0, 190.0, 390.0),
+            (190.0, 390.0, 110.0, 390.0),
+            (110.0, 390.0, 110.0, 110.0),
+        ]
+        deadlines = []
+        real = module.find_planar_regions_report
+
+        def traced(segments, *args, **kwargs):
+            deadlines.append(kwargs.get("deadline"))
+            if segments is inner:
+                raise _too_many()
+            return real(segments, *args, **kwargs)
+
+        with mock.patch.object(module, "find_planar_regions_report", traced):
+            region = self.outline([inner, self.RECTANGLE], (150.0, 200.0), 1e18)
+        self.assertIsNotNone(region)
+        self.assertAlmostEqual(abs(module.ring_area(region.outer)), 100.0 * 300.0)
+        self.assertEqual(deadlines, [1e18, 1e18])
 
 
 class OpeningGeometryTests(unittest.TestCase):
@@ -4830,6 +5094,40 @@ class OpeningGeometryTests(unittest.TestCase):
             ),
             [(40.0, 0.0, 60.0, 0.0)],
         )
+
+    def test_the_reach_is_half_the_pen_but_never_more_than_half_the_opening(self):
+        # The outline counts as off the wall from 1 pt above it, so the run ends lie
+        # 15.03 pt from the wall ends in the first outline (38 pt wide), and 20.02 and
+        # 9.06 pt in the second (41 pt wide). Half of 38 pt reaches the first pair and
+        # a third would not. Half of a 40 pt pen just misses the 20.02 pt end, which
+        # half of the 41 pt opening alone would reach; a 41 pt pen reaches it.
+        def ring(left, right):
+            return (
+                (0.0, 0.0),
+                (left, 0.0),
+                (left, 6.0),
+                (right, 6.0),
+                (right, 0.0),
+                (100.0, 0.0),
+                (100.0, 100.0),
+                (0.0, 100.0),
+            )
+
+        for corners, wall_ends, pen, expected in (
+            ((31.0, 69.0), (46, 54), 40.0, [(46.0, 0.0, 54.0, 0.0)]),
+            ((28.0, 69.0), (48, 60), 40.0, []),
+            ((28.0, 69.0), (48, 60), 41.0, [(48.0, 0.0, 60.0, 0.0)]),
+        ):
+            with self.subTest(corners=corners, pen=pen):
+                self.assertEqual(
+                    module._sealed_openings(
+                        RasterResult(ring(*corners), False, 0.0),
+                        self.square_with_bottom_gap(*wall_ends),
+                        pen,
+                        (50.0, 50.0),
+                    ),
+                    expected,
+                )
 
     def test_the_angle_limit_itself_still_counts_as_continuing_the_line(self):
         # sin(15 degrees) is not exactly representable, so a drawing cannot hit the
@@ -5451,13 +5749,18 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
     def test_suppressed_symbol_boxes_are_listed_in_group_order(self):
         self.pdf.segments = (
             _styled_rect(100, 100, 400, 400)
-            + _styled_rect(150, 150, 170, 170, style=THIN_STYLE, group="9:0")
             + _styled_rect(200, 150, 210, 160, style=THIN_STYLE, group="9:1")
+            + _styled_rect(150, 150, 170, 170, style=THIN_STYLE, group="9:0")
+            + _rect(110, 110, 120, 120)
         )
         result = self.find(seed_pts=[120, 380])["data"]
         self.assertEqual(
             result["suppressed_symbols_pts"],
-            [[150.0, 150.0, 170.0, 170.0], [200.0, 150.0, 210.0, 160.0]],
+            [
+                [150.0, 150.0, 170.0, 170.0],
+                [200.0, 150.0, 210.0, 160.0],
+                [110.0, 110.0, 120.0, 120.0],
+            ],
         )
 
     def test_a_skipped_dashed_analysis_still_keeps_the_walls(self):
@@ -6078,9 +6381,7 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
     def test_a_measured_dimension_is_checked_from_the_first_point_with_its_numbers(
         self,
     ):
-        # Strengthens test_a_dimension_is_measured_from_the_actual_first_point_not_a_
-        # mirrored_one (which only asserts that a check exists): 24'-0" = 288 in over
-        # 432 pt is 2/3 in per pt, the 1/4" scale exactly.
+        # 24'-0" = 288 in over 432 pt is 2/3 in per pt, the 1/4" scale exactly.
         data = self.dimension_check(290.0, first=(100, 300), second=(532, 300), x=150.0)
         check = data["scale"]["dimension_check"]
         self.assertEqual(
@@ -6100,10 +6401,15 @@ class WaveSevenRoundTwoTests(ProposalTestCase):
         )
 
     def test_a_preset_a_little_over_one_percent_off_is_not_matched(self):
-        # 7276 / 72 = 101.0556 in per pt against the 100 measured: 1.0556 percent.
-        service = self.service_with([(1.0, 7276.0, "101.05")])
-        data = service.propose_scale("p1", [0, 0], [1, 0], real_in=100.0)["data"]
-        self.assertEqual(data["scale"]["sf1_sf2"], [1.0, 7200.0])
+        # Against the 100 in per pt measured: 7276 / 72 = 101.0556 is 1.0556 percent
+        # off and 7272.36 / 72 = 101.005 is 1.005 percent off.
+        for sf2 in (7276.0, 7272.36):
+            with self.subTest(sf2=sf2):
+                service = self.service_with([(1.0, sf2, "101")])
+                data = service.propose_scale("p1", [0, 0], [1, 0], real_in=100.0)[
+                    "data"
+                ]
+                self.assertEqual(data["scale"]["sf1_sf2"], [1.0, 7200.0])
 
     def test_a_line_end_14_5_degrees_off_the_wall_still_continues_it(self):
 

@@ -4,15 +4,22 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 
+import pyodbc
+
 import tests.helpers.mdb.schema_support as access
+from ost_visualizer.application.dtos.collaboration_dtos import DatabaseMutationRequest
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
 from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
+)
+from ost_visualizer.application.services.database_session_registry import (
+    DatabaseSessionRegistry,
 )
 from ost_visualizer.application.use_cases.project.update_condition_use_case import (
     UpdateConditionUseCase,
@@ -34,6 +41,10 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     DuplicateBidOwnedUidError,
     MissingBidOwnedUidError,
 )
+from ost_visualizer.infrastructure.database.descriptor_registry import (
+    DatabaseDescriptorRegistry,
+)
+from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
@@ -42,7 +53,11 @@ from ost_visualizer.shared.texts import (
 )
 from tests.helpers import skips
 from tests.helpers.child_environment import isolated_child_environment
-from tests.helpers.mdb.operations import _SqliteCursorWrapper, _SqliteRow
+from tests.helpers.mdb.operations import (
+    _ParameterLimitedSqliteOps,
+    _SqliteCursorWrapper,
+    _SqliteRow,
+)
 from tests.helpers.mdb.real_write_contract import (
     ListParamConnection,
     ListParamCursor,
@@ -50,10 +65,6 @@ from tests.helpers.mdb.real_write_contract import (
     contract_db as _contract_db,
 )
 from tests.paths import REPO_ROOT
-
-_SqliteMdbOps = RealContractOps
-_SqliteDuplicateOps = RealContractOps
-
 
 _INSERT_SQL = "INSERT INTO {table} (UID, BidUID, BidConditionUID) VALUES (?, 1, ?)"
 _SELECT_SQL = "SELECT UID FROM {table}"
@@ -68,6 +79,12 @@ _INSERT_2_SQL = (
 _UIDS_SQL = "SELECT UID FROM {table} {where} ORDER BY UID"
 _INSERT_3_SQL = "INSERT INTO {table} VALUES (1)"
 _SELECT_2_SQL = "SELECT UID FROM {table} ORDER BY UID"
+_ROWS_SQL = "SELECT * FROM {table} ORDER BY 1"
+_INSERT_4_SQL = "INSERT INTO {table} VALUES (5, {value})"
+
+
+def _database_opened() -> AssertionError:
+    return AssertionError("the database was opened")
 
 
 def _numeric_text_bound_as_a_parameter(parameter, query) -> AssertionError:
@@ -102,6 +119,18 @@ def _renumber_near_the_limit(renumbered, rows) -> AssertionError:
 
 def _no_overflow_error(label) -> AssertionError:
     return AssertionError(f"{label}: no overflow error")
+
+
+def _partial_schema_error(exc) -> AssertionError:
+    return AssertionError(f"partial schema: {exc}")
+
+
+def _partial_schema_changed_rows(rows) -> AssertionError:
+    return AssertionError(f"partial schema changed rows: {rows}")
+
+
+def _partial_schema_was_accepted() -> AssertionError:
+    return AssertionError("the delete ran on a partial schema")
 
 
 def _changed_rows(label, rows) -> AssertionError:
@@ -175,7 +204,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "(UID, BidTypGroupViewUID) VALUES (?, ?)",
             ((50, 40), (51, 41)),
         )
-        self.assertTrue(_SqliteMdbOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
+        self.assertTrue(RealContractOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
         for table, surviving_uid in (
             ("BidPercents", 31),
             ("BidLaborActivity", 21),
@@ -211,7 +240,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
                 (81, 11, 80, 80, 80, 80),
             ),
         )
-        self.assertTrue(_SqliteMdbOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
+        self.assertTrue(RealContractOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
         self.assertEqual(
             conn.execute(
                 "SELECT UID, ParentUID, TypGroupTakeoffUID, TypPageTakeoffUID, "
@@ -233,7 +262,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         conn.executemany(
             "INSERT INTO BidConditionUser VALUES (?, 1, ?)", ((20, 10), (21, 11))
         )
-        self.assertTrue(_SqliteMdbOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
+        self.assertTrue(RealContractOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
         self.assertEqual(
             conn.execute("SELECT * FROM BidConditionUser").fetchall(), [(21, 1, 11)]
         )
@@ -262,7 +291,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "INSERT INTO BidDimensions VALUES (?, ?, ?)",
             ((90, 80, 70), (91, 70, 80), (92, 80, 80)),
         )
-        self.assertTrue(_SqliteMdbOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
+        self.assertTrue(RealContractOps(conn).delete_conditions("bid.mdb", "1", ["10"]))
         self.assertEqual(
             conn.execute("SELECT * FROM BidDimensions").fetchall(), [(92, 80, 80)]
         )
@@ -285,7 +314,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "INSERT INTO BidConditions VALUES (7, 1, 'source-guid', 1, 'Source')"
         )
         conn.execute("INSERT INTO BidTakeoffTotals VALUES (1, 8)")
-        new_uids = _SqliteDuplicateOps(conn).duplicate_conditions("bid.mdb", "1", ["7"])
+        new_uids = RealContractOps(conn).duplicate_conditions("bid.mdb", "1", ["7"])
         self.assertEqual(new_uids, ["9"])
         self.assertEqual(
             conn.execute(
@@ -307,7 +336,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             ((7, 1, "first-guid", "First"), (8, 2, "other-guid", "Other")),
         )
         with self.assertLogs("test", level="ERROR") as logs:
-            result = _SqliteDuplicateOps(conn).duplicate_conditions(
+            result = RealContractOps(conn).duplicate_conditions(
                 "malformed.mdb", "1", ["7", "8"]
             )
         self.assertIs(logs.records[0].exc_info[0], MissingBidOwnedUidError)
@@ -330,7 +359,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         conn.executemany("INSERT INTO BidConditions VALUES (?, ?)", ((7, 1), (8, 2)))
         conn.execute("INSERT INTO BidTakeoffs VALUES (70, 1, 7)")
         with self.assertLogs("test", level="ERROR") as logs:
-            result = _SqliteDuplicateOps(conn).delete_conditions(
+            result = RealContractOps(conn).delete_conditions(
                 "malformed.mdb", "1", ["7", "8"]
             )
         self.assertIs(logs.records[0].exc_info[0], MissingBidOwnedUidError)
@@ -358,7 +387,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "'Source', NULL, NULL)"
         )
         with self.assertLogs("test", level="ERROR") as logs:
-            result = _SqliteDuplicateOps(conn).duplicate_conditions_to_bid(
+            result = RealContractOps(conn).duplicate_conditions_to_bid(
                 "malformed.mdb", "1", "99", ["7"]
             )
         self.assertIs(logs.records[0].exc_info[0], MissingBidOwnedUidError)
@@ -407,7 +436,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
                 ),
             ),
         )
-        ops = _SqliteDuplicateOps(conn)
+        ops = RealContractOps(conn)
         result = ops.duplicate_conditions_to_bid("mixed.mdb", "1", "2", ["7"])
         self.assertEqual(len(result), 1)
         duplicated_uid = int(result["7"])
@@ -466,7 +495,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
                     "INSERT INTO BidConditionFolders VALUES (?, ?)", ((9, 1), (10, 2))
                 )
                 with self.assertLogs("test", level="ERROR") as logs:
-                    result = _SqliteDuplicateOps(conn).insert_condition(
+                    result = RealContractOps(conn).insert_condition(
                         "malformed.mdb",
                         "1",
                         CreateConditionSpec(
@@ -501,7 +530,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "INSERT INTO BidConditions (UID, BidUID, RefNo) VALUES (?, ?, ?)",
             ((3, 1, 5), (4, 2, 40)),
         )
-        new_uid = _SqliteDuplicateOps(conn).insert_condition(
+        new_uid = RealContractOps(conn).insert_condition(
             "bid.mdb",
             "1",
             CreateConditionSpec(
@@ -533,7 +562,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "BidConditionFolderUID INTEGER, Notes BLOB)"
         )
         conn.execute("INSERT INTO Bids VALUES (1)")
-        new_uid = _SqliteDuplicateOps(conn).insert_condition(
+        new_uid = RealContractOps(conn).insert_condition(
             "bid.mdb", "1", CreateConditionSpec(name="Plain", condition_type=1)
         )
         self.assertEqual(new_uid, "1")
@@ -574,7 +603,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
                 updates.set("layer_uid", layer_uid)
                 updates.set("folder_uid", folder_uid)
                 with self.assertLogs("test", level="ERROR") as logs:
-                    success = _SqliteDuplicateOps(conn).update_condition(
+                    success = RealContractOps(conn).update_condition(
                         "malformed.mdb", "1", "50", updates
                     )
                 self.assertIs(logs.records[0].exc_info[0], MissingBidOwnedUidError)
@@ -607,7 +636,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "INSERT INTO BidConditions VALUES (?, 1, 'Original', 1, 0, 7, 9, X'41', 4, 0)",
             ((50,), (51,)),
         )
-        ops = _SqliteDuplicateOps(conn)
+        ops = RealContractOps(conn)
         updates = UpdateConditionDto()
         updates.set("name", "Renamed")
         updates.set("backout", True)
@@ -648,7 +677,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT)"
         )
         conn.execute("INSERT INTO BidConditions VALUES (50, 1, 'Original')")
-        ops = _SqliteDuplicateOps(conn)
+        ops = RealContractOps(conn)
         unknown_only = UpdateConditionDto()
         unknown_only.set("not_a_condition_field", "ignored")
         self.assertTrue(
@@ -673,7 +702,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         updates = UpdateConditionDto()
         updates.set("ref_no", "2")
         self.assertTrue(
-            _SqliteDuplicateOps(conn).update_condition("bid.mdb", "1", "50", updates)
+            RealContractOps(conn).update_condition("bid.mdb", "1", "50", updates)
         )
         self.assertEqual(
             conn.execute(
@@ -692,7 +721,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         conn.execute("INSERT INTO BidTakeoffs VALUES (70, 1, 7)")
         with self.assertLogs("test", level="ERROR") as logs:
             self.assertFalse(
-                _SqliteMdbOps(conn).delete_conditions("malformed.mdb", "1", ["7"])
+                RealContractOps(conn).delete_conditions("malformed.mdb", "1", ["7"])
             )
         self.assertIs(logs.records[0].exc_info[0], DuplicateBidOwnedUidError)
         self.assertIn("BidConditions contains duplicate UID 7", logs.output[0])
@@ -717,7 +746,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         )
         statements = []
         conn.set_trace_callback(statements.append)
-        result = _SqliteDuplicateOps(conn).duplicate_conditions(
+        result = RealContractOps(conn).duplicate_conditions(
             "large.mdb", "1", [str(uid) for uid in range(1, 101)]
         )
         max_queries = [
@@ -749,7 +778,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             "UID INTEGER, BidUID INTEGER, Name TEXT, RefNo INTEGER)"
         )
         conn.execute("INSERT INTO BidConditions VALUES (7, 99, 'Orphan condition', 4)")
-        ops = _SqliteDuplicateOps(conn)
+        ops = RealContractOps(conn)
         updates = UpdateConditionDto()
         updates.set("name", "Changed")
         with self.assertLogs("test", level="ERROR") as edit_logs:
@@ -787,9 +816,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
             ((7, 1, 1), (8, 1, 2), (9, 1, 3), (10, 1, 9), (70, 2, 2)),
         )
         self.assertTrue(
-            _SqliteDuplicateOps(conn).renumber_conditions(
-                "bid.mdb", "1", ["9", "7", "8"]
-            )
+            RealContractOps(conn).renumber_conditions("bid.mdb", "1", ["9", "7", "8"])
         )
         self.assertEqual(
             conn.execute(
@@ -810,9 +837,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         )
         with self.assertLogs("test", level="ERROR") as logs:
             self.assertFalse(
-                _SqliteDuplicateOps(conn).renumber_conditions(
-                    "bid.mdb", "1", ["8", "7"]
-                )
+                RealContractOps(conn).renumber_conditions("bid.mdb", "1", ["8", "7"])
             )
         self.assertIs(logs.records[0].exc_info[0], MissingBidOwnedUidError)
         self.assertEqual(
@@ -826,7 +851,7 @@ class ConditionOperationsPersistenceTests(unittest.TestCase):
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER)")
         conn.execute("INSERT INTO BidConditions VALUES (7, 1)")
-        ops = _SqliteDuplicateOps(conn)
+        ops = RealContractOps(conn)
         self.assertEqual(ops.duplicate_conditions("bid.mdb", "1", []), [])
         self.assertEqual(ops.duplicate_conditions_to_bid("bid.mdb", "1", "2", []), {})
         self.assertEqual(
@@ -895,6 +920,7 @@ _COLUMNS = (
     "GridSize2 REAL, Gap REAL, DisplayDimension INTEGER, DisplayName INTEGER, "
     "DisplayGridWhileDrawing INTEGER, BidConditionFolderUID INTEGER"
 )
+_ONE_CHUNK_AND_THE_BID = 51
 _ALL_COLUMN_NAMES = [part.split()[0] for part in _COLUMNS.split(", ")]
 
 
@@ -990,6 +1016,24 @@ _COLUMN_OF_FIELD = {
     "display_grid_while_drawing": "DisplayGridWhileDrawing",
     "folder_uid": "BidConditionFolderUID",
 }
+
+
+def _add_conditions(conn, *rows):
+    conn.executemany(
+        "INSERT INTO BidConditions (UID, BidUID, RefNo, Name, Type) "
+        "VALUES (?, ?, ?, 'c', 0)",
+        rows,
+    )
+
+
+def _refs(conn):
+    return conn.execute("SELECT UID, RefNo FROM BidConditions ORDER BY UID").fetchall()
+
+
+def _ref_no_update(ref_no):
+    dto = UpdateConditionDto()
+    dto.set("ref_no", ref_no)
+    return dto
 
 
 def _cols(conn, names, where="1=1"):
@@ -1092,30 +1136,20 @@ class ConditionInsertContractTests(unittest.TestCase):
         self.assertIn(("BidConditions", "Height", "insert_condition"), ops.skips)
         self.assertEqual({op for _t, _c, op in ops.skips}, {"insert_condition"})
 
-    def test_the_insert_needs_its_identity_name_and_type_columns(self):
-        for dropped in ("UID", "BidUID", "Name", "Type"):
-            with self.subTest(dropped=dropped):
-                columns = [
-                    c
-                    for c in (
-                        "UID INTEGER",
-                        "BidUID INTEGER",
-                        "Name TEXT",
-                        "Type INTEGER",
-                    )
-                    if not c.startswith(dropped + " ")
-                ]
+    def test_a_layer_or_folder_is_not_looked_up_without_a_column_to_store_it(self):
+        for spec in (
+            CreateConditionSpec(layer_uid="30"),
+            CreateConditionSpec(folder_uid="40"),
+        ):
+            with self.subTest(spec=spec):
                 conn = _contract_db(
                     "CREATE TABLE Bids (UID INTEGER)",
                     "INSERT INTO Bids VALUES (1)",
-                    f"CREATE TABLE BidConditions ({', '.join(columns)})",
+                    "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, Name TEXT, Type INTEGER)",
                 )
-                with self.assertLogs("test", "ERROR"):
-                    self.assertIsNone(
-                        RealContractOps(conn).insert_condition(
-                            "x.mdb", "1", CreateConditionSpec()
-                        )
-                    )
+                self.assertEqual(
+                    RealContractOps(conn).insert_condition("x.mdb", "1", spec), "1"
+                )
 
     def test_a_layer_or_folder_of_another_bid_is_refused(self):
         conn = _full_db(
@@ -1145,8 +1179,6 @@ class ConditionUpdateContractTests(unittest.TestCase):
 
     def test_every_updatable_field_writes_its_own_column(self):
         for field, column in _COLUMN_OF_FIELD.items():
-            if field == "ref_no":
-                continue
             conn = self._seed()
             dto = UpdateConditionDto()
             value = _FULL_SPEC[field]
@@ -1198,26 +1230,19 @@ class ConditionUpdateContractTests(unittest.TestCase):
             (None, None, None, None, 0),
         )
 
-    def test_an_empty_change_set_succeeds_without_writing(self):
+    def test_an_unknown_field_does_not_stop_the_fields_after_it(self):
         conn = self._seed()
-        self.assertIs(
-            RealContractOps(conn).update_condition(
-                "x.mdb", "1", "10", UpdateConditionDto()
-            ),
-            True,
-        )
         dto = UpdateConditionDto()
         dto.set("not_a_field", 1)
+        dto.set("name", "New")
         self.assertIs(
             RealContractOps(conn).update_condition("x.mdb", "1", "10", dto), True
         )
         self.assertEqual(
-            conn.execute("SELECT Name FROM BidConditions").fetchall(), [("Old",)]
+            conn.execute("SELECT Name FROM BidConditions").fetchall(), [("New",)]
         )
 
-    def test_a_missing_column_is_reported_under_the_update_label_and_the_uid_columns_are_required(
-        self,
-    ):
+    def test_a_missing_column_is_reported_under_the_update_label(self):
         conn = _contract_db(
             "CREATE TABLE Bids (UID INTEGER)",
             "INSERT INTO Bids VALUES (1)",
@@ -1230,25 +1255,6 @@ class ConditionUpdateContractTests(unittest.TestCase):
         dto.set("height", 2.0)
         self.assertIs(ops.update_condition("x.mdb", "1", "10", dto), True)
         self.assertEqual(ops.skips, [("BidConditions", "Height", "update_condition")])
-        for dropped in ("UID", "BidUID"):
-            columns = [
-                c
-                for c in ("UID INTEGER", "BidUID INTEGER", "Name TEXT")
-                if not c.startswith(dropped + " ")
-            ]
-            conn = _contract_db(
-                "CREATE TABLE Bids (UID INTEGER)",
-                "INSERT INTO Bids VALUES (1)",
-                f"CREATE TABLE BidConditions ({', '.join(columns)})",
-            )
-            with (
-                self.subTest(dropped=dropped),
-                self.assertLogs("test", "ERROR"),
-            ):
-                self.assertIs(
-                    RealContractOps(conn).update_condition("x.mdb", "1", "10", dto),
-                    False,
-                )
 
     def test_updating_a_condition_of_another_bid_or_into_another_bids_layer_is_refused(
         self,
@@ -1274,11 +1280,6 @@ class ConditionUpdateContractTests(unittest.TestCase):
                 RealContractOps(conn).update_condition("x.mdb", "2", "10", dto), False
             )
 
-    def _refs(self, conn):
-        return conn.execute(
-            "SELECT UID, RefNo FROM BidConditions ORDER BY UID"
-        ).fetchall()
-
     def _numbered(self):
         conn = _full_db()
         for uid, ref in ((10, 1), (11, 2), (12, 3)):
@@ -1291,15 +1292,6 @@ class ConditionUpdateContractTests(unittest.TestCase):
         )
         return conn
 
-    def test_taking_a_reference_number_pushes_the_others_up(self):
-        conn = self._numbered()
-        dto = UpdateConditionDto()
-        dto.set("ref_no", "1")
-        self.assertIs(
-            RealContractOps(conn).update_condition("x.mdb", "1", "12", dto), True
-        )
-        self.assertEqual(self._refs(conn), [(10, 2), (11, 3), (12, 1), (20, 1)])
-
     def test_keeping_the_same_number_or_taking_a_free_one_shifts_nothing(self):
         conn = self._numbered()
         dto = UpdateConditionDto()
@@ -1307,12 +1299,38 @@ class ConditionUpdateContractTests(unittest.TestCase):
         self.assertIs(
             RealContractOps(conn).update_condition("x.mdb", "1", "12", dto), True
         )
-        self.assertEqual(self._refs(conn), [(10, 1), (11, 2), (12, 3), (20, 1)])
+        self.assertEqual(_refs(conn), [(10, 1), (11, 2), (12, 3), (20, 1)])
         dto.set("ref_no", 9)
         self.assertIs(
             RealContractOps(conn).update_condition("x.mdb", "1", "12", dto), True
         )
-        self.assertEqual(self._refs(conn), [(10, 1), (11, 2), (12, 9), (20, 1)])
+        self.assertEqual(_refs(conn), [(10, 1), (11, 2), (12, 9), (20, 1)])
+
+    def test_the_numbers_of_another_bid_neither_shift_nor_refuse_an_update(self):
+        for label, rows, ref_no, expected in (
+            (
+                "number used only in the other bid",
+                ((10, 1, 1), (11, 1, 7), (20, 2, 5)),
+                5,
+                [(10, 5), (11, 7), (20, 5)],
+            ),
+            (
+                "highest number only in the other bid",
+                ((10, 1, 1), (11, 1, 2), (20, 2, 2147483647)),
+                2,
+                [(10, 2), (11, 3), (20, 2147483647)],
+            ),
+        ):
+            with self.subTest(label):
+                conn = _full_db()
+                _add_conditions(conn, *rows)
+                self.assertIs(
+                    RealContractOps(conn).update_condition(
+                        "x.mdb", "1", "10", _ref_no_update(ref_no)
+                    ),
+                    True,
+                )
+                self.assertEqual(_refs(conn), expected)
 
     def test_a_condition_without_a_reference_number_takes_one_like_any_other(self):
         conn = self._numbered()
@@ -1327,7 +1345,7 @@ class ConditionUpdateContractTests(unittest.TestCase):
             RealContractOps(conn).update_condition("x.mdb", "1", "13", dto), True
         )
         self.assertEqual(
-            self._refs(conn),
+            _refs(conn),
             [(10, 1), (11, 2), (12, 3), (13, 9), (14, None), (20, 1)],
         )
         dto.set("ref_no", 2)
@@ -1335,7 +1353,7 @@ class ConditionUpdateContractTests(unittest.TestCase):
             RealContractOps(conn).update_condition("x.mdb", "1", "14", dto), True
         )
         self.assertEqual(
-            self._refs(conn),
+            _refs(conn),
             [(10, 1), (11, 3), (12, 4), (13, 10), (14, 2), (20, 1)],
         )
 
@@ -1345,7 +1363,7 @@ class ConditionUpdateContractTests(unittest.TestCase):
         conn = self._numbered()
         conn.execute("UPDATE BidConditions SET RefNo = 2147483647 WHERE UID = 12")
         conn.execute("UPDATE BidConditions SET Name = 'kept' WHERE UID = 10")
-        before = self._refs(conn)
+        before = _refs(conn)
         dto = UpdateConditionDto()
         dto.set("ref_no", 2)
         dto.set("name", "renamed")
@@ -1356,7 +1374,7 @@ class ConditionUpdateContractTests(unittest.TestCase):
             r"highest condition number\.$",
         ):
             RealContractOps(conn).update_condition("x.mdb", "1", "10", dto)
-        self.assertEqual(self._refs(conn), before)
+        self.assertEqual(_refs(conn), before)
         self.assertEqual(
             conn.execute("SELECT Name FROM BidConditions WHERE UID = 10").fetchone(),
             ("kept",),
@@ -1367,14 +1385,14 @@ class ConditionUpdateContractTests(unittest.TestCase):
             RealContractOps(conn).update_condition("x.mdb", "1", "10", dto), True
         )
         self.assertEqual(
-            self._refs(conn),
+            _refs(conn),
             [(10, 2147483646), (11, 2), (12, 2147483647), (20, 1)],
         )
         dto.set("ref_no", 2147483647)
         with self.assertRaises(ConditionNumberOverflowError):
             RealContractOps(conn).update_condition("x.mdb", "1", "11", dto)
         self.assertEqual(
-            self._refs(conn),
+            _refs(conn),
             [(10, 2147483646), (11, 2), (12, 2147483647), (20, 1)],
         )
         dto.set("ref_no", 2)
@@ -1382,9 +1400,27 @@ class ConditionUpdateContractTests(unittest.TestCase):
             RealContractOps(conn).update_condition("x.mdb", "1", "12", dto), True
         )
         self.assertEqual(
-            self._refs(conn),
+            _refs(conn),
             [(10, 2147483647), (11, 3), (12, 2), (20, 1)],
         )
+
+    def test_the_edited_condition_is_not_shifted_past_the_highest_number_on_the_way(
+        self,
+    ):
+        conn = _full_db()
+        _add_conditions(conn, (10, 1, 2), (11, 1, 2147483647))
+        conn.execute(
+            "CREATE TRIGGER long_range BEFORE UPDATE OF RefNo ON BidConditions "
+            "WHEN NEW.RefNo > 2147483647 "
+            "BEGIN SELECT RAISE(ABORT, 'numeric overflow'); END"
+        )
+        self.assertIs(
+            RealContractOps(conn).update_condition(
+                "x.mdb", "1", "11", _ref_no_update(2)
+            ),
+            True,
+        )
+        self.assertEqual(_refs(conn), [(10, 3), (11, 2)])
 
 
 class ConditionNumberAllocationLimitTests(unittest.TestCase):
@@ -1518,6 +1554,10 @@ class ConditionNumberAllocationLimitTests(unittest.TestCase):
             [2147483646, 2147483647, 1, 2],
         )
 
+    def test_temporaries_go_below_as_soon_as_one_would_pass_the_limit(self):
+        conn = self._db(2147483643)
+        self.assertEqual(self._seen_after_renumber(conn, ["10", "11"]), [-2, -1, 1, 2])
+
     def test_temporaries_below_may_start_exactly_at_the_lowest_access_number(self):
         conn = self._db(2147483647)
         conn.execute("UPDATE BidConditions SET RefNo = -2147483646 WHERE UID = 10")
@@ -1552,17 +1592,6 @@ class ConditionRenumberContractTests(unittest.TestCase):
         )
         return conn
 
-    def test_conditions_are_numbered_in_the_order_given_without_ever_colliding(self):
-        conn = self._db()
-        ops = RealContractOps(conn)
-        self.assertIs(ops.renumber_conditions("x.mdb", "1", ["12", "10", "11"]), True)
-        self.assertEqual(
-            conn.execute(
-                "SELECT UID, RefNo FROM BidConditions ORDER BY UID"
-            ).fetchall(),
-            [(10, 2), (11, 3), (12, 1), (20, 7)],
-        )
-
     def test_the_temporary_numbers_start_above_every_existing_number(self):
         conn = self._db()
         conn.execute(
@@ -1592,26 +1621,33 @@ class ConditionRenumberContractTests(unittest.TestCase):
         with self.assertLogs("test", "ERROR"):
             self.assertIs(ops.renumber_conditions("x.mdb", "1", ["20"]), False)
 
-    def test_the_renumber_needs_the_reference_column(self):
-        for dropped in ("UID", "BidUID", "RefNo"):
-            columns = [
-                c
-                for c in ("UID INTEGER", "BidUID INTEGER", "RefNo INTEGER")
-                if not c.startswith(dropped + " ")
-            ]
-            conn = _contract_db(f"CREATE TABLE BidConditions ({', '.join(columns)})")
-            with (
-                self.subTest(dropped=dropped),
-                self.assertLogs("test", "ERROR"),
-            ):
-                self.assertIs(
-                    RealContractOps(conn).renumber_conditions("x.mdb", "1", ["10"]),
-                    False,
-                )
+    def test_an_unusable_uid_is_raised_when_the_policy_is_strict(self):
+        with self.assertRaises(ValueError):
+            _StrictRealOps(self._db()).renumber_conditions("x.mdb", "1", ["x"])
+
+    def test_the_numbers_of_another_bid_do_not_limit_the_renumbering(self):
+        conn = _full_db()
+        _add_conditions(
+            conn, (10, 1, 1), (11, 1, 2), (20, 2, -2147483647), (21, 2, 2147483647)
+        )
+        self.assertIs(
+            RealContractOps(conn).renumber_conditions("x.mdb", "1", ["11", "10"]), True
+        )
+        self.assertEqual(
+            _refs(conn), [(10, 2), (11, 1), (20, -2147483647), (21, 2147483647)]
+        )
+
+    def test_conditions_without_any_number_are_numbered(self):
+        conn = _full_db()
+        _add_conditions(conn, (10, 1, None), (11, 1, None))
+        self.assertIs(
+            RealContractOps(conn).renumber_conditions("x.mdb", "1", ["11", "10"]), True
+        )
+        self.assertEqual(_refs(conn), [(10, 2), (11, 1)])
 
 
 class ConditionDuplicateContractTests(unittest.TestCase):
-    def _db(self, blob_typed=True):
+    def _db(self):
         conn = _full_db()
         conn.execute(
             "INSERT INTO BidConditions (UID, BidUID, GUID, RefNo, Name, Type, Notes, BidLayerUID, "
@@ -1680,7 +1716,47 @@ class ConditionDuplicateContractTests(unittest.TestCase):
             RealContractOps(conn).duplicate_conditions("x.mdb", "1", []), []
         )
 
-    def test_a_missing_optional_column_is_reported_under_the_duplicate_label(self):
+    def test_a_copy_that_fails_midway_reports_no_new_condition(self):
+        for name, call, expected in (
+            (
+                "duplicate",
+                lambda ops: ops.duplicate_conditions("x.mdb", "1", ["10", "11"]),
+                [],
+            ),
+            (
+                "duplicate_to_bid",
+                lambda ops: ops.duplicate_conditions_to_bid(
+                    "x.mdb", "1", "2", ["10", "11"]
+                ),
+                {},
+            ),
+        ):
+            with self.subTest(operation=name):
+                conn = self._db()
+                conn.execute(
+                    "CREATE TRIGGER second_fails BEFORE INSERT ON BidConditions "
+                    "WHEN NEW.UID = 13 BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+                )
+                with self.assertLogs("test", "ERROR"):
+                    self.assertEqual(call(RealContractOps(conn)), expected)
+
+    def test_a_long_list_is_read_in_chunks_and_every_condition_is_copied(self):
+        conn = _contract_db(
+            "CREATE TABLE Bids (UID INTEGER)",
+            "INSERT INTO Bids VALUES (1)",
+            "CREATE TABLE BidConditions (UID INTEGER, BidUID INTEGER, RefNo INTEGER, Name TEXT, Type INTEGER)",
+        )
+        _add_conditions(conn, *((uid, 1, uid) for uid in range(1, 121)))
+        self.assertEqual(
+            _ParameterLimitedSqliteOps(
+                conn, _ONE_CHUNK_AND_THE_BID
+            ).duplicate_conditions("x.mdb", "1", [str(uid) for uid in range(1, 121)]),
+            [str(uid) for uid in range(121, 241)],
+        )
+
+    def test_a_table_without_guid_and_number_columns_is_duplicated_without_a_skipped_column(
+        self,
+    ):
         conn = _contract_db(
             "CREATE TABLE Bids (UID INTEGER)",
             "INSERT INTO Bids VALUES (1)",
@@ -1691,24 +1767,7 @@ class ConditionDuplicateContractTests(unittest.TestCase):
         self.assertEqual(ops.duplicate_conditions("x.mdb", "1", ["10"]), ["11"])
         self.assertEqual(ops.skips, [])
 
-    def test_the_duplicate_needs_the_identity_columns(self):
-        for dropped in ("UID", "BidUID"):
-            columns = [
-                c
-                for c in ("UID INTEGER", "BidUID INTEGER")
-                if not c.startswith(dropped + " ")
-            ]
-            conn = _contract_db(f"CREATE TABLE BidConditions ({', '.join(columns)})")
-            with (
-                self.subTest(dropped=dropped),
-                self.assertLogs("test", "ERROR"),
-            ):
-                self.assertEqual(
-                    RealContractOps(conn).duplicate_conditions("x.mdb", "1", ["10"]),
-                    [],
-                )
-
-    def _two_bids(self, measure_base, destination_layer=30):
+    def _two_bids(self, measure_base):
         conn = _full_db()
         conn.execute("UPDATE Bids SET MeasureBase = ? WHERE UID = 2", (measure_base,))
         conn.execute(
@@ -1767,6 +1826,19 @@ class ConditionDuplicateContractTests(unittest.TestCase):
             ),
         )
         RealContractOps(conn).duplicate_conditions_to_bid("x.mdb", "1", "2", ["10"])
+        self.assertEqual(
+            conn.execute("SELECT UOM1 FROM BidConditions WHERE UID = 11").fetchone(),
+            (UOM_LINEAR_FEET,),
+        )
+
+    def test_a_destination_bid_without_a_stored_measure_system_is_imperial(self):
+        conn = self._two_bids(None)
+        self.assertEqual(
+            RealContractOps(conn).duplicate_conditions_to_bid(
+                "x.mdb", "1", "2", ["10"]
+            ),
+            {"10": "11"},
+        )
         self.assertEqual(
             conn.execute("SELECT UOM1 FROM BidConditions WHERE UID = 11").fetchone(),
             (UOM_LINEAR_FEET,),
@@ -1842,28 +1914,6 @@ class ConditionDuplicateContractTests(unittest.TestCase):
             ).fetchall(),
             [("Slab", 1), ("Wall", 2)],
         )
-
-    def test_the_cross_bid_copy_needs_the_identity_columns_and_names_its_label(self):
-        for dropped in ("UID", "BidUID"):
-            columns = [
-                c
-                for c in ("UID INTEGER", "BidUID INTEGER")
-                if not c.startswith(dropped + " ")
-            ]
-            conn = _contract_db(
-                "CREATE TABLE Bids (UID INTEGER)",
-                f"CREATE TABLE BidConditions ({', '.join(columns)})",
-            )
-            with (
-                self.subTest(dropped=dropped),
-                self.assertLogs("test", "ERROR"),
-            ):
-                self.assertEqual(
-                    RealContractOps(conn).duplicate_conditions_to_bid(
-                        "x.mdb", "1", "2", ["10"]
-                    ),
-                    {},
-                )
 
 
 class ConditionDeleteCascadeContractTests(unittest.TestCase):
@@ -1971,6 +2021,69 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
             (101,),
         )
 
+    def test_takeoffs_and_labor_of_another_bid_keep_every_row_that_refers_to_them(
+        self,
+    ):
+        conn = self._db()
+        conn.executescript(
+            """
+            INSERT INTO BidTakeoffs VALUES (103, 1, 11, 300, 300, 300, 300);
+            INSERT INTO BidTakeoffs VALUES (301, 2, 20, 100, 100, 100, 100);
+            INSERT INTO BidDimensions VALUES (4, 300, 300);
+            INSERT INTO BidALines VALUES (4, 300, 300);
+            INSERT INTO BidArrows VALUES (4, 300, 300);
+            INSERT INTO BidPercents VALUES (4, 300, NULL);
+            INSERT INTO BidPercents VALUES (5, NULL, 3);
+            """
+        )
+        self.assertIs(
+            RealContractOps(conn).delete_conditions("x.mdb", "1", ["10"]), True
+        )
+        self.assertEqual(
+            conn.execute(
+                "SELECT * FROM BidTakeoffs WHERE UID IN (103, 301) ORDER BY UID"
+            ).fetchall(),
+            [(103, 1, 11, 300, 300, 300, 300), (301, 2, 20, 100, 100, 100, 100)],
+        )
+        for table, expected in (
+            ("BidDimensions", [3, 4]),
+            ("BidALines", [3, 4]),
+            ("BidArrows", [3, 4]),
+            ("BidPercents", [3, 4, 5]),
+        ):
+            with self.subTest(table=table):
+                self.assertEqual(self._uids(conn, table), expected)
+
+    def test_a_long_list_is_deleted_in_chunks_with_every_reference_to_its_takeoffs(
+        self,
+    ):
+        conn = _full_db(self._CHILD_DDL[0])
+        _add_conditions(conn, *((uid, 1, uid) for uid in range(1, 122)))
+        conn.executemany(
+            "INSERT INTO BidTakeoffs (UID, BidUID, BidConditionUID, ParentUID) "
+            "VALUES (?, 1, ?, ?)",
+            (
+                *((1000 + uid, uid, None) for uid in range(1, 121)),
+                (2000, 121, 1001),
+                (2001, 121, 1060),
+                (2002, 121, 1120),
+                (2003, 121, 2000),
+            ),
+        )
+        self.assertIs(
+            _ParameterLimitedSqliteOps(conn, _ONE_CHUNK_AND_THE_BID).delete_conditions(
+                "x.mdb", "1", [str(uid) for uid in range(1, 121)]
+            ),
+            True,
+        )
+        self.assertEqual(
+            conn.execute(
+                "SELECT UID, ParentUID FROM BidTakeoffs ORDER BY UID"
+            ).fetchall(),
+            [(2000, None), (2001, None), (2002, None), (2003, 2000)],
+        )
+        self.assertEqual(self._uids(conn, "BidConditions"), [121])
+
     def test_dependent_tables_that_cannot_be_matched_are_left_alone(self):
         for table in (
             "BidTakeoffs",
@@ -2004,6 +2117,139 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
                     self.assertIs(ops.delete_conditions("x.mdb", "1", ["10"]), True)
                     self.assertEqual(self._uids(conn, table), [1])
 
+    def _delete_first_condition(self, *extra):
+        conn = _full_db(*extra)
+        _add_conditions(conn, (10, 1, 1), (11, 1, 2))
+        self.assertIs(
+            RealContractOps(conn).delete_conditions("x.mdb", "1", ["10"]), True
+        )
+        self.assertEqual(self._uids(conn, "BidConditions"), [11])
+        return conn
+
+    def _rows(self, conn, table):
+        return conn.execute(_ROWS_SQL.format(table=table)).fetchall()
+
+    def test_percents_stay_when_one_column_of_the_labor_link_is_missing(self):
+        percents = "UID INTEGER, BidLaborActivityUID INTEGER"
+        for missing, percent_columns, labor_columns, add_labor, labor_left in (
+            (
+                "BidPercents.BidLaborActivityUID",
+                "UID INTEGER, BidTakeoffUID INTEGER",
+                "UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER",
+                "INSERT INTO BidLaborActivity VALUES (5, 1, 10)",
+                [],
+            ),
+            (
+                "BidLaborActivity.UID",
+                percents,
+                "BidUID INTEGER, BidConditionUID INTEGER",
+                "INSERT INTO BidLaborActivity VALUES (1, 10)",
+                [],
+            ),
+            (
+                "BidLaborActivity.BidConditionUID",
+                percents,
+                "UID INTEGER, BidUID INTEGER",
+                "INSERT INTO BidLaborActivity VALUES (5, 1)",
+                [(5, 1)],
+            ),
+        ):
+            with self.subTest(missing=missing):
+                conn = self._delete_first_condition(
+                    self._CHILD_DDL[0],
+                    f"CREATE TABLE BidPercents ({percent_columns})",
+                    f"CREATE TABLE BidLaborActivity ({labor_columns})",
+                    "INSERT INTO BidPercents VALUES (5, 5)",
+                    add_labor,
+                )
+                self.assertEqual(self._rows(conn, "BidPercents"), [(5, 5)])
+                self.assertEqual(self._rows(conn, "BidLaborActivity"), labor_left)
+
+    def test_affected_views_stay_when_one_column_of_the_view_link_is_missing(self):
+        affected = "UID INTEGER, BidTypGroupViewUID INTEGER"
+        for (
+            missing,
+            affected_columns,
+            add_affected,
+            affected_row,
+            view_columns,
+            add_view,
+            left,
+        ) in (
+            (
+                "AffectDPCTypGroupViews.BidTypGroupViewUID",
+                "UID INTEGER",
+                "INSERT INTO AffectDPCTypGroupViews VALUES (5)",
+                (5,),
+                "UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER",
+                "INSERT INTO BidTypGroupViews VALUES (5, 1, 10)",
+                [],
+            ),
+            (
+                "BidTypGroupViews.UID",
+                affected,
+                "INSERT INTO AffectDPCTypGroupViews VALUES (5, 5)",
+                (5, 5),
+                "BidUID INTEGER, BidConditionUID INTEGER",
+                "INSERT INTO BidTypGroupViews VALUES (1, 10)",
+                [],
+            ),
+            (
+                "BidTypGroupViews.BidConditionUID",
+                affected,
+                "INSERT INTO AffectDPCTypGroupViews VALUES (5, 5)",
+                (5, 5),
+                "UID INTEGER, BidUID INTEGER",
+                "INSERT INTO BidTypGroupViews VALUES (5, 1)",
+                [(5, 1)],
+            ),
+            (
+                "BidTypGroupViews.BidUID",
+                affected,
+                "INSERT INTO AffectDPCTypGroupViews VALUES (5, 5)",
+                (5, 5),
+                "UID INTEGER, BidConditionUID INTEGER",
+                "INSERT INTO BidTypGroupViews VALUES (5, 10)",
+                [(5, 10)],
+            ),
+        ):
+            with self.subTest(missing=missing):
+                conn = self._delete_first_condition(
+                    f"CREATE TABLE AffectDPCTypGroupViews ({affected_columns})",
+                    f"CREATE TABLE BidTypGroupViews ({view_columns})",
+                    add_affected,
+                    add_view,
+                )
+                self.assertEqual(
+                    self._rows(conn, "AffectDPCTypGroupViews"), [affected_row]
+                )
+                self.assertEqual(self._rows(conn, "BidTypGroupViews"), left)
+
+    def test_totals_stay_when_the_condition_or_the_bid_column_is_missing(self):
+        for table in ("BidTakeoffTotals", "BidTypicalGroupTotals"):
+            for column, value in (("BidUID", 1), ("BidConditionUID", 10)):
+                with self.subTest(table=table, only=column):
+                    conn = self._delete_first_condition(
+                        f"CREATE TABLE {table} (UID INTEGER, {column} INTEGER)",
+                        _INSERT_4_SQL.format(table=table, value=value),
+                    )
+                    self.assertEqual(self._rows(conn, table), [(5, value)])
+
+    def test_dependents_after_a_missing_table_or_column_are_still_cleaned(self):
+        conn = self._delete_first_condition(
+            "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, "
+            "BidConditionUID INTEGER, TypGroupMarkerUID INTEGER)",
+            "CREATE TABLE BidArrows (UID INTEGER, BidTakeoffToUID INTEGER)",
+            "CREATE TABLE BidTypicalGroupTotals "
+            "(UID INTEGER, BidUID INTEGER, BidConditionUID INTEGER)",
+            "INSERT INTO BidTakeoffs VALUES (100, 1, 10, NULL), (101, 1, 11, 100)",
+            "INSERT INTO BidArrows VALUES (1, 100), (2, 101)",
+            "INSERT INTO BidTypicalGroupTotals VALUES (1, 1, 10), (2, 1, 11)",
+        )
+        self.assertEqual(self._rows(conn, "BidTakeoffs"), [(101, 1, 11, None)])
+        self.assertEqual(self._rows(conn, "BidArrows"), [(2, 101)])
+        self.assertEqual(self._rows(conn, "BidTypicalGroupTotals"), [(2, 1, 11)])
+
     def test_a_schema_with_only_the_condition_table_deletes_the_condition(self):
         conn = _full_db()
         conn.execute(
@@ -2015,6 +2261,41 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
         self.assertEqual(
             conn.execute("SELECT COUNT(*) FROM BidConditions").fetchone(), (0,)
         )
+
+    def test_a_partial_labor_or_takeoff_schema_refuses_the_delete_and_changes_nothing(
+        self,
+    ):
+        for missing, changes, error in (
+            (
+                "BidLaborActivity.BidUID",
+                ("ALTER TABLE BidLaborActivity DROP COLUMN BidUID",),
+                "no such column: BidUID",
+            ),
+            (
+                "BidTakeoffs, still referenced by BidPercents",
+                (
+                    "DROP TABLE BidDimensions",
+                    "DROP TABLE BidALines",
+                    "DROP TABLE BidArrows",
+                    "DROP TABLE BidTakeoffs",
+                ),
+                "no such table: BidTakeoffs",
+            ),
+        ):
+            with self.subTest(missing=missing):
+                conn = self._db()
+                for statement in changes:
+                    conn.execute(statement)
+                conn.commit()
+                before = list(conn.iterdump())
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.assertIs(
+                        RealContractOps(conn).delete_conditions("x.mdb", "1", ["10"]),
+                        False,
+                    )
+                self.assertEqual(str(logs.records[0].exc_info[1]), error)
+                conn.rollback()
+                self.assertEqual(list(conn.iterdump()), before)
 
     def test_a_failing_style_cleanup_is_reported_but_never_stops_the_delete(self):
         conn = self._db()
@@ -2083,6 +2364,11 @@ class _StrictRealOps(RealContractOps):
 
     def _record_caught_mutation_error(self, exc):
         return True
+
+
+class _UnopenedOps(RealContractOps):
+    def _connection(self, _db_path):
+        raise _database_opened()
 
 
 class _TextRowsCursor(ListParamCursor):
@@ -2194,17 +2480,34 @@ class ConditionGuardMessageTests(unittest.TestCase):
                 "x.mdb", "1", "2", ["10"]
             ),
             "delete": lambda ops: ops.delete_conditions("x.mdb", "1", ["10"]),
+            "renumber": lambda ops: ops.renumber_conditions("x.mdb", "1", ["10"]),
         }
         for name, call in calls.items():
             for dropped, columns in (
-                ("UID", "BidUID INTEGER, Name TEXT, Type INTEGER"),
-                ("BidUID", "UID INTEGER, Name TEXT, Type INTEGER"),
+                ("UID", "BidUID INTEGER, Name TEXT, Type INTEGER, RefNo INTEGER"),
+                ("BidUID", "UID INTEGER, Name TEXT, Type INTEGER, RefNo INTEGER"),
             ):
                 with self.subTest(operation=name, dropped=dropped):
                     self.assertEqual(
                         self._strict_message(call, columns),
                         f"Missing BidConditions.{dropped}",
                     )
+
+    def test_a_new_condition_needs_its_name_and_type_columns(self):
+        for dropped, columns in (
+            ("Name", "UID INTEGER, BidUID INTEGER, Type INTEGER"),
+            ("Type", "UID INTEGER, BidUID INTEGER, Name TEXT"),
+        ):
+            with self.subTest(dropped=dropped):
+                self.assertEqual(
+                    self._strict_message(
+                        lambda ops: ops.insert_condition(
+                            "x.mdb", "1", CreateConditionSpec()
+                        ),
+                        columns,
+                    ),
+                    f"Missing BidConditions.{dropped}",
+                )
 
     def test_the_reference_number_column_is_required_for_renumbering_and_for_ref_updates(
         self,
@@ -2246,6 +2549,71 @@ class ConditionEdgeContractTests(unittest.TestCase):
     def _allow_copied_text(self):
         _StrictExecute.allow_copied_text = True
         self.addCleanup(setattr, _StrictExecute, "allow_copied_text", False)
+
+    def test_a_request_with_nothing_to_do_never_opens_the_database(self):
+        ops = _UnopenedOps(_full_db())
+        for name, call, expected in (
+            ("duplicate", lambda: ops.duplicate_conditions("x.mdb", "1", []), []),
+            (
+                "duplicate_to_bid",
+                lambda: ops.duplicate_conditions_to_bid("x.mdb", "1", "2", []),
+                {},
+            ),
+            (
+                "duplicate_to_bid with blank uids",
+                lambda: ops.duplicate_conditions_to_bid("x.mdb", "1", "2", ["", None]),
+                {},
+            ),
+            ("delete", lambda: ops.delete_conditions("x.mdb", "1", []), True),
+            ("renumber", lambda: ops.renumber_conditions("x.mdb", "1", []), True),
+            (
+                "update",
+                lambda: ops.update_condition("x.mdb", "1", "10", UpdateConditionDto()),
+                True,
+            ),
+        ):
+            with (
+                self.subTest(operation=name),
+                self.assertNoLogs("test", level="WARNING"),
+            ):
+                self.assertEqual(call(), expected)
+
+    def test_a_write_the_database_refuses_is_logged_and_leaves_nothing_behind(self):
+        update = _ref_no_update(2)
+        for name, call, expected in (
+            (
+                "insert",
+                lambda ops: ops.insert_condition("x.mdb", "1", CreateConditionSpec()),
+                None,
+            ),
+            (
+                "update",
+                lambda ops: ops.update_condition("x.mdb", "1", "10", update),
+                False,
+            ),
+            (
+                "renumber",
+                lambda ops: ops.renumber_conditions("x.mdb", "1", ["11", "10"]),
+                False,
+            ),
+        ):
+            with self.subTest(operation=name):
+                conn = _full_db()
+                _add_conditions(conn, (10, 1, 1), (11, 1, 2))
+                conn.execute(
+                    "CREATE TRIGGER insert_fails BEFORE INSERT ON BidConditions "
+                    "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+                )
+                conn.execute(
+                    "CREATE TRIGGER second_update_fails BEFORE UPDATE ON BidConditions "
+                    "WHEN NEW.UID = 10 BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+                )
+                conn.commit()
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.assertIs(call(RealContractOps(conn)), expected)
+                self.assertIn("disk full", str(logs.records[0].exc_info[1]))
+                conn.rollback()
+                self.assertEqual(_refs(conn), [(10, 1), (11, 2)])
 
     def test_an_insert_for_a_bid_that_does_not_exist_is_refused_with_the_owner_named(
         self,
@@ -2700,6 +3068,94 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
                 (3, 12, 2147483647),
             ]:
                 raise _renumber_near_the_limit(renumbered, rows())
+
+    @classmethod
+    def _partial_labor_schema_through_real_access(cls):
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            db_path = Path(folder) / "partial.mdb"
+            if not access.DatabaseCreator().create_database(db_path, "Partial"):
+                raise _database_creation_failed()
+            connection = access._connect_mdb(db_path)
+            try:
+                cursor = connection.cursor()
+                for statement in (
+                    "DROP TABLE [BidLaborActivity]",
+                    (
+                        "CREATE TABLE [BidLaborActivity] "
+                        "([UID] INTEGER, [BidConditionUID] INTEGER)"
+                    ),
+                    "INSERT INTO [Bids] ([UID], [JobName]) VALUES (11, 'B')",
+                    (
+                        "INSERT INTO [BidConditions] ([UID], [BidUID], [RefNo], [Name]) "
+                        "VALUES (1, 11, 1, 'kept')"
+                    ),
+                    (
+                        "INSERT INTO [BidTakeoffs] ([UID], [BidUID], [BidConditionUID]) "
+                        "VALUES (100, 11, 1)"
+                    ),
+                    "INSERT INTO [BidPercents] ([UID], [BidTakeoffUID]) VALUES (7, 100)",
+                    "INSERT INTO [BidLaborActivity] VALUES (5, 1)",
+                ):
+                    cursor.execute(statement)
+                connection.commit()
+            finally:
+                connection.close()
+
+            def content():
+                connection = access._connect_mdb(db_path)
+                try:
+                    cursor = connection.cursor()
+                    found = {}
+                    for table in (
+                        "BidConditions",
+                        "BidTakeoffs",
+                        "BidPercents",
+                        "BidLaborActivity",
+                    ):
+                        rows = cursor.execute(_ROWS_SQL.format(table=table)).fetchall()
+                        found[table] = (
+                            [column[0] for column in cursor.description],
+                            [tuple(row) for row in rows],
+                        )
+                    return found
+                finally:
+                    connection.close()
+
+            start = content()
+            manager = MdbConnectionManager()
+            writer = DatabaseProjectWriter(
+                manager,
+                DatabaseDescriptorRegistry(),
+                object(),
+                DatabaseSessionRegistry(),
+            )
+            request = DatabaseMutationRequest(
+                database_id=str(db_path),
+                session_id="",
+                operation_id=str(uuid.uuid4()),
+                mutation_type="project_write",
+                request_hash="0" * 64,
+            )
+            try:
+                writer.execute(
+                    request,
+                    lambda _recorder: writer.delete_conditions(
+                        str(db_path), "11", ["1"]
+                    ),
+                )
+            except pyodbc.Error as exc:
+                if "Too few parameters" not in str(exc):
+                    raise _partial_schema_error(exc) from exc
+            else:
+                raise _partial_schema_was_accepted()
+            finally:
+                manager.close()
+            if content() != start:
+                raise _partial_schema_changed_rows(content())
+
+    def test_a_partial_labor_schema_refuses_the_delete_on_real_access(self):
+        self._run_scenario("_partial_labor_schema_through_real_access")
 
     def test_adding_conditions_at_the_limit_on_real_access(self):
         self._run_scenario("_allocation_limit_through_real_access")

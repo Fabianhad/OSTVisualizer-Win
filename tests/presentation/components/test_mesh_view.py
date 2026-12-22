@@ -1314,6 +1314,15 @@ class TestMeshViewLifecycle(unittest.TestCase):
         self.assertEqual(viewer._latest_scene_generation, 0)
         self.assertFalse(viewer._camera_initialized_for_scene)
 
+    def test_scene_clear_before_the_renderer_exists_keeps_the_camera_reset_pending(
+        self,
+    ):
+        viewer, _renderer = self._make_page_plane_viewer([])
+        viewer._renderer = None
+        viewer._pending_camera_reset = False
+        OpenGLViewer.clear_scene(viewer)
+        self.assertTrue(viewer._pending_camera_reset)
+
     def test_scene_clear_is_ignored_after_viewer_cleanup(self):
         viewer, renderer = self._make_page_plane_viewer([])
         viewer._destroyed = True
@@ -2078,6 +2087,29 @@ class TestMeshViewLifecycle(unittest.TestCase):
         OpenGLViewer.resume_rendering(viewer)
         self.assertEqual(renderer.resume_calls, 1)
         self.assertFalse(viewer._render_suspended)
+
+    def test_plan_texture_arriving_on_a_visible_suspended_view_resumes_rendering(self):
+        for hidden in (True, False):
+            with self.subTest(hidden=hidden):
+                viewer, renderer = self._make_page_plane_viewer(
+                    [self._page_texture("page-1")]
+                )
+                viewer._has_visible_plan_texture = False
+                viewer._render_suspended = True
+                viewer._surface_hidden = hidden
+                OpenGLViewer.update_plan_texture(viewer)
+                self.assertEqual(renderer.resume_calls, 0 if hidden else 1)
+                self.assertEqual(viewer._render_suspended, hidden)
+
+    def test_scene_frame_check_is_scheduled_only_for_a_visible_view(self):
+        self._app()
+        viewer = OpenGLViewer(None, _mesh_support_FakeColorService())
+        self.addCleanup(viewer.cleanup)
+        for hidden in (True, False):
+            with self.subTest(hidden=hidden):
+                viewer._surface_hidden = hidden
+                viewer.check_scene_frame_later()
+                self.assertEqual(viewer._scene_frame_timer.isActive(), not hidden)
 
     def test_hidden_view_stays_suspended_when_same_scene_refresh_fails(self):
         viewer, renderer = self._make_page_plane_viewer([])

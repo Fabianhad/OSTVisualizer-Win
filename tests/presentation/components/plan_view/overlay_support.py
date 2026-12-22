@@ -157,7 +157,8 @@ class FakeCoordinateSystem:
 
 
 class FakeTakeoffRenderer:
-    coordinate_system = FakeCoordinateSystem()
+    def __init__(self):
+        self.coordinate_system = FakeCoordinateSystem()
 
     def create_all_path_items(
         self,
@@ -175,9 +176,8 @@ class FakeTakeoffRenderer:
 
 
 class RecordingPathTakeoffRenderer:
-    coordinate_system = FakeCoordinateSystem()
-
     def __init__(self):
+        self.coordinate_system = FakeCoordinateSystem()
         self.calls = []
 
     def create_all_path_items(
