@@ -603,7 +603,12 @@ installed version.
 | Install record (folder, for upgrades) | `HKLM\Software\OST Visualizer` | `HKCU\Software\OST Visualizer` |
 | PATH entry | System PATH | Your user PATH |
 | Entry in Settings > Apps | For every user | For your account only |
-| Administrator approval (UAC) | Yes, when the installation starts | No |
+| Administrator approval (UAC) | Yes, after you press Install | No |
+
+Setup itself opens without administrator rights. A standard user can choose all
+users too: Windows then asks for an administrator's name and password, and the
+installation stops with a message if they are not given. Upgrading an all-users
+install needs that approval as well; upgrading a per-user install does not.
 
 Silent installs (all users is the default):
 

@@ -19,6 +19,8 @@ from tools import build_msi
 
 HKMU = "-1"
 LUA_NOT_REQUIRED = 8
+MACHINE_ROOTS = ("0", "2", "3")
+SCOPE_DIALOG = "OstvInstallScopeDlg"
 STAGED = ("Visualizer.exe", "ostv-mcp.exe", "PySide6/Qt6Core.dll")
 
 
@@ -76,7 +78,7 @@ class BuiltPackageTests(unittest.TestCase):
         self.assertNotIn("CustomizeDlg", dialogs)
         self.assertNotIn("FeaturesDlg", dialogs)
         self.assertTrue(
-            {"WelcomeDlg", "LicenseAgreementDlg", "InstallScopeDlg", "InstallDirDlg"}
+            {"WelcomeDlg", "LicenseAgreementDlg", SCOPE_DIALOG, "InstallDirDlg"}
             <= dialogs
         )
         opened = {
@@ -87,7 +89,8 @@ class BuiltPackageTests(unittest.TestCase):
             )
         }
         self.assertLessEqual(opened, dialogs)
-        self.assertIn("InstallScopeDlg", opened)
+        self.assertIn(SCOPE_DIALOG, opened)
+        self.assertNotIn("InstallScopeDlg", dialogs)
 
     def test_the_scope_page_shows_the_two_choices(self):
         buttons = dict(
@@ -109,6 +112,80 @@ class BuiltPackageTests(unittest.TestCase):
         self.assertTrue(attributes & disallow_absent)
         self.assertTrue(attributes & disallow_advertise)
         self.assertEqual(features[0][1], "0")
+
+    def test_only_for_me_reaches_the_install_step_as_a_per_user_install(self):
+        interface = {
+            row[0]: (int(row[1]), row[2])
+            for row in self.rows(
+                "SELECT `Action`, `Sequence`, `Condition` FROM `InstallUISequence`"
+            )
+        }
+        dialogs = [
+            interface[name][0]
+            for name in ("WelcomeDlg", "MaintenanceWelcomeDlg", "ResumeDlg")
+        ]
+        only_me, per_user = (
+            interface["OstvInstallOnlyForMe"],
+            interface["OstvInstallPerUser"],
+        )
+        self.assertLess(max(dialogs), only_me[0])
+        self.assertLess(only_me[0], per_user[0])
+        self.assertLess(per_user[0], interface["ExecuteAction"][0])
+        self.assertEqual({only_me[1], per_user[1]}, {"NOT ALLUSERS"})
+        actions = {
+            row[0]: row[1:]
+            for row in self.rows(
+                "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`"
+            )
+        }
+        self.assertEqual(
+            actions["OstvInstallOnlyForMe"], ("51", "MSIINSTALLPERUSER", "1")
+        )
+        self.assertEqual(actions["OstvInstallPerUser"], ("51", "ALLUSERS", "2"))
+        self.assertEqual({row[0] for row in actions.values()}, {"19", "51"})
+
+    def test_nobody_is_kept_from_choosing_all_users(self):
+        conditions = self.rows("SELECT `Dialog_`, `Condition` FROM `ControlCondition`")
+        events = self.rows("SELECT `Dialog_`, `Condition` FROM `ControlEvent`")
+        self.assertEqual(
+            [row for row in conditions + events if "Privileged" in row[1]], []
+        )
+        self.assertNotIn(SCOPE_DIALOG, {row[0] for row in conditions})
+
+    def test_older_versions_are_looked_for_in_the_install_step_only(self):
+        interface = self.rows("SELECT `Action` FROM `InstallUISequence`")
+        execute = self.rows("SELECT `Action` FROM `InstallExecuteSequence`")
+        self.assertNotIn(("FindRelatedProducts",), interface)
+        self.assertIn(("FindRelatedProducts",), execute)
+        self.assertIn(("RemoveExistingProducts",), execute)
+
+    def test_nothing_is_written_to_the_computer_in_a_per_user_install(self):
+        roots = {row[0] for row in self.rows("SELECT `Root` FROM `Registry`")}
+        self.assertTrue(roots.isdisjoint(MACHINE_ROOTS))
+        machine_wide = {
+            row[1]
+            for row in self.rows("SELECT `Name`, `Component_` FROM `Environment`")
+            if "*" in row[0]
+        }
+        conditions = dict(self.rows("SELECT `Component`, `Condition` FROM `Component`"))
+        self.assertEqual(
+            {name: conditions[name] for name in machine_wide},
+            {"OstvPathForAllUsers": "NOT OstvPerUser"},
+        )
+        parents = dict(
+            self.rows("SELECT `Directory`, `Directory_Parent` FROM `Directory`")
+        )
+        tops = set()
+        for name in parents:
+            top = name
+            while parents.get(top) not in (None, "", "TARGETDIR"):
+                top = parents[top]
+            tops.add(top)
+        self.assertEqual(
+            tops - {"TARGETDIR"},
+            {"ProgramFiles64Folder", "ProgramMenuFolder", "DesktopFolder"},
+        )
+        self.assertEqual(parents["INSTALLDIR"], "ProgramFiles64Folder")
 
     def test_the_silent_default_is_all_users_and_per_user_needs_no_elevation(self):
         properties = dict(self.rows("SELECT `Property`, `Value` FROM `Property`"))

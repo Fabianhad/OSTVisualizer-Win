@@ -103,7 +103,9 @@
 - **Install for everyone or only for you.** Setup now asks whether to install
   OST Visualizer for anyone who uses the computer (in Program Files, with
   administrator approval) or only for you (in your local programs folder, with
-  no approval needed). Shortcuts, the `.ost` and `.osp` file associations, the
+  no approval needed). Windows asks for approval only after you choose everyone
+  and press Install, and a standard user can make that choice with an
+  administrator's password. Shortcuts, the `.ost` and `.osp` file associations, the
   PATH entry and the Settings > Apps entry follow the choice. An upgrade keeps
   the scope and folder of the installed version, and setup refuses to add a
   second copy in the other scope. Silent installs stay for all users unless

@@ -1,7 +1,7 @@
 {
   "scope": "Every test module and method; fixture and runtime review recorded separately. Static flags are triage only, never proof of review or weakness.",
   "module_count": 746,
-  "method_count": 21987,
+  "method_count": 21995,
   "second_pass_decisions": [
     {
       "id": "D1",
@@ -199293,11 +199293,11 @@
       "duplicate_method_names": []
     },
     "tests/integration/build/test_msi_package.py": {
-      "sha256": "9f6493872a84c033468c89bfdccf1da050d3d1f7dec7a591edd81a62395e4407",
+      "sha256": "c005169b0bb1f5144aaae23219e0967a6f39048fff204ca9ab6bfccca6bdf5d7",
       "methods": [
         {
           "name": "BuiltPackageTests.test_the_package_was_built_under_its_versioned_name",
-          "line": 70,
+          "line": 72,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue"
@@ -199315,13 +199315,14 @@
         },
         {
           "name": "BuiltPackageTests.test_the_custom_setup_page_is_gone_and_the_scope_page_is_in",
-          "line": 74,
+          "line": 76,
           "assertions": [
             "self.assertNotIn",
             "self.assertNotIn",
             "self.assertTrue",
             "self.assertLessEqual",
-            "self.assertIn"
+            "self.assertIn",
+            "self.assertNotIn"
           ],
           "calls": [
             "self.assertIn",
@@ -199338,7 +199339,7 @@
         },
         {
           "name": "BuiltPackageTests.test_the_scope_page_shows_the_two_choices",
-          "line": 92,
+          "line": 95,
           "assertions": [
             "self.assertIn",
             "self.assertIn"
@@ -199356,7 +199357,7 @@
         },
         {
           "name": "BuiltPackageTests.test_everything_is_one_feature_that_cannot_be_left_out",
-          "line": 104,
+          "line": 107,
           "assertions": [
             "self.assertEqual",
             "self.assertTrue",
@@ -199377,8 +199378,96 @@
           "second_pass_note": ""
         },
         {
+          "name": "BuiltPackageTests.test_only_for_me_reaches_the_install_step_as_a_per_user_install",
+          "line": 116,
+          "assertions": [
+            "self.assertLess",
+            "self.assertLess",
+            "self.assertLess",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "actions.values",
+            "int",
+            "max",
+            "self.assertEqual",
+            "self.assertLess",
+            "self.rows"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: only for me reaches the install step as a per user install. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_nobody_is_kept_from_choosing_all_users",
+          "line": 147,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "self.assertEqual",
+            "self.assertNotIn",
+            "self.rows"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: nobody is kept from choosing all users. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_older_versions_are_looked_for_in_the_install_step_only",
+          "line": 155,
+          "assertions": [
+            "self.assertNotIn",
+            "self.assertIn",
+            "self.assertIn"
+          ],
+          "calls": [
+            "self.assertIn",
+            "self.assertNotIn",
+            "self.rows"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: older versions are looked for in the install step only. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "BuiltPackageTests.test_nothing_is_written_to_the_computer_in_a_per_user_install",
+          "line": 162,
+          "assertions": [
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "dict",
+            "parents.get",
+            "roots.isdisjoint",
+            "self.assertEqual",
+            "self.assertTrue",
+            "self.rows",
+            "set",
+            "tops.add"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: nothing is written to the computer in a per user install. Guards what also held before.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "BuiltPackageTests.test_the_silent_default_is_all_users_and_per_user_needs_no_elevation",
-          "line": 113,
+          "line": 190,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -199406,7 +199495,7 @@
         },
         {
           "name": "BuiltPackageTests.test_registry_values_follow_the_scope",
-          "line": 124,
+          "line": 201,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -199425,7 +199514,7 @@
         },
         {
           "name": "BuiltPackageTests.test_shortcuts_go_to_the_start_menu_and_desktop_of_the_scope",
-          "line": 133,
+          "line": 210,
           "assertions": [
             "self.assertEqual"
           ],
@@ -199442,7 +199531,7 @@
         },
         {
           "name": "BuiltPackageTests.test_the_path_entry_is_machine_wide_only_for_all_users",
-          "line": 139,
+          "line": 216,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -199460,7 +199549,7 @@
         },
         {
           "name": "BuiltPackageTests.test_upgrades_and_cross_scope_refusals_are_in_the_execute_sequence",
-          "line": 163,
+          "line": 240,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -541962,11 +542051,11 @@
       "duplicate_method_names": []
     },
     "tests/tools/test_build_msi.py": {
-      "sha256": "b6cb9a4d8186d5bd8a1a7b63aa05bb92b3d8d1964b9418739daf524c115d63d4",
+      "sha256": "66d61cc0224f881f89ef27433c7e8dd7e6aee5070fd9163dfb0860b4bd9f7465",
       "methods": [
         {
           "name": "InstallerConfigTests.test_every_registry_entry_follows_the_install_scope",
-          "line": 91,
+          "line": 93,
           "assertions": [
             "self.assertEqual"
           ],
@@ -541983,7 +542072,7 @@
         },
         {
           "name": "InstallerConfigTests.test_a_machine_only_registry_root_is_refused",
-          "line": 99,
+          "line": 101,
           "assertions": [
             "self.assertRaisesRegex"
           ],
@@ -542005,7 +542094,7 @@
         },
         {
           "name": "InstallerConfigTests.test_the_license_shown_by_the_installer_is_checked_in",
-          "line": 108,
+          "line": 110,
           "assertions": [
             "self.assertTrue"
           ],
@@ -542023,7 +542112,7 @@
         },
         {
           "name": "FeatureAndDialogTests.test_everything_installs_as_one_feature_that_cannot_be_left_out",
-          "line": 115,
+          "line": 117,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542050,7 +542139,7 @@
         },
         {
           "name": "FeatureAndDialogTests.test_no_feature_tree_dialog_or_dialog_set_is_used",
-          "line": 135,
+          "line": 137,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542070,15 +542159,15 @@
         },
         {
           "name": "FeatureAndDialogTests.test_every_dialog_a_button_opens_is_part_of_the_installer",
-          "line": 143,
+          "line": 145,
           "assertions": [
             "self.assertIn",
             "self.assertIn",
             "self.assertNotIn"
           ],
           "calls": [
+            "element.get",
             "publishes",
-            "ref.get",
             "row.get",
             "self.assertIn",
             "self.assertNotIn",
@@ -542092,7 +542181,7 @@
         },
         {
           "name": "FeatureAndDialogTests.test_a_fresh_install_asks_for_the_scope_then_the_folder",
-          "line": 151,
+          "line": 157,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -542110,7 +542199,7 @@
         },
         {
           "name": "FeatureAndDialogTests.test_the_license_must_be_accepted_before_going_on",
-          "line": 181,
+          "line": 192,
           "assertions": [
             "self.assertIsNone"
           ],
@@ -542127,7 +542216,7 @@
         },
         {
           "name": "FeatureAndDialogTests.test_the_folder_page_browses_and_checks_the_install_folder",
-          "line": 185,
+          "line": 196,
           "assertions": [
             "self.assertIn"
           ],
@@ -542144,7 +542233,7 @@
         },
         {
           "name": "FeatureAndDialogTests.test_repair_and_remove_skip_the_install_pages",
-          "line": 200,
+          "line": 211,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -542164,7 +542253,7 @@
         },
         {
           "name": "ScopeChoiceTests.test_all_users_installs_to_program_files_with_elevation",
-          "line": 235,
+          "line": 246,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -542187,7 +542276,7 @@
         },
         {
           "name": "ScopeChoiceTests.test_only_for_me_installs_to_local_programs_without_elevation",
-          "line": 242,
+          "line": 253,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual",
@@ -542207,27 +542296,88 @@
           "second_pass_note": ""
         },
         {
-          "name": "ScopeChoiceTests.test_a_user_without_admin_rights_can_only_install_for_themselves",
-          "line": 248,
+          "name": "ScopeChoiceTests.test_only_for_me_starts_the_install_with_the_values_that_need_no_approval",
+          "line": 259,
           "assertions": [
             "self.assertEqual",
+            "self.assertTrue",
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "enter_execute",
+            "evaluate",
+            "refusals",
+            "run_set_properties",
+            "self._choose",
+            "self.assertEqual",
+            "self.assertTrue"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: only for me starts the install with the values that need no approval. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_all_users_starts_the_install_for_the_computer",
+          "line": 266,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertNotIn"
+          ],
+          "calls": [
+            "enter_execute",
+            "self._choose",
+            "self.assertEqual",
             "self.assertNotIn",
+            "self.subTest"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: all users starts the install for the computer. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_the_choice_does_not_depend_on_the_rights_of_the_user",
+          "line": 276,
+          "assertions": [
+            "self.assertNotIn",
+            "self.assertEqual",
             "self.assertEqual"
           ],
           "calls": [
             "self._choose",
             "self.assertEqual",
-            "self.assertNotIn"
+            "self.assertNotIn",
+            "self.subTest"
           ],
           "decorators": [],
           "review_status": "reviewed; final fresh pass pending",
-          "review_note": "ADDED 2026-12-21 (author note; not independently reviewed): 2026-12-21 installer scope choice and Custom Setup removal: the old definition and generator fail it (installer JSON roots HKLM; msicreator output has two features, WixUI_FeatureTree, no scope, a system-only PATH) and in-memory mutants of tools/build_msi.py are killed (20 of 20, no-op baseline 0 failures).",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: the choice does not depend on the rights of the user. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
+          "name": "ScopeChoiceTests.test_the_all_users_folder_is_right_when_setup_started_for_one_user",
+          "line": 286,
+          "assertions": [
+            "self.assertEqual"
+          ],
+          "calls": [
+            "self._choose",
+            "self.assertEqual"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: the all users folder is right when setup started for one user. Failed first on the generator before the fix, or covers a mutant of it.",
           "second_pass_status": "not selected or pending",
           "second_pass_note": ""
         },
         {
           "name": "ScopeChoiceTests.test_changing_the_choice_on_the_way_back_changes_the_folder",
-          "line": 254,
+          "line": 293,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -542245,19 +542395,19 @@
         },
         {
           "name": "ScopeChoiceTests.test_the_scope_page_offers_all_users_and_only_for_me",
-          "line": 262,
+          "line": 301,
           "assertions": [
             "self.assertEqual",
             "self.assertIn",
             "self.assertIn",
             "self.assertEqual",
-            "self.assertEqual",
-            "self.assertIn"
+            "self.assertEqual"
           ],
           "calls": [
+            "button.get",
+            "dialog.get",
             "element.get",
             "parse_source",
-            "ref.get",
             "self.assertEqual",
             "self.assertIn",
             "self.elements",
@@ -542271,7 +542421,7 @@
         },
         {
           "name": "ScopeChoiceTests.test_the_silent_default_is_all_users",
-          "line": 283,
+          "line": 325,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -542295,7 +542445,7 @@
         },
         {
           "name": "ScopeChoiceTests.test_the_documented_silent_per_user_switches_install_for_one_user",
-          "line": 290,
+          "line": 332,
           "assertions": [
             "self.assertFalse",
             "self.assertTrue"
@@ -542314,7 +542464,7 @@
         },
         {
           "name": "ExistingInstallTests.test_an_upgrade_of_an_all_users_install_keeps_its_scope_and_folder",
-          "line": 308,
+          "line": 350,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542334,7 +542484,7 @@
         },
         {
           "name": "ExistingInstallTests.test_an_upgrade_of_a_version_before_the_scope_choice_stays_for_all_users",
-          "line": 320,
+          "line": 362,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542352,15 +542502,17 @@
         },
         {
           "name": "ExistingInstallTests.test_an_upgrade_of_a_per_user_install_keeps_its_scope_and_folder",
-          "line": 326,
+          "line": 368,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
             "self.assertEqual",
             "self.assertTrue",
+            "self.assertEqual",
             "self.assertEqual"
           ],
           "calls": [
+            "enter_execute",
             "evaluate",
             "refusals",
             "run_set_properties",
@@ -542376,8 +542528,28 @@
           "second_pass_note": ""
         },
         {
+          "name": "ExistingInstallTests.test_older_versions_are_looked_for_only_once_the_scope_is_known",
+          "line": 379,
+          "assertions": [
+            "self.assertEqual",
+            "self.assertEqual"
+          ],
+          "calls": [
+            "entry.get",
+            "execute.findall",
+            "interface.findall",
+            "self.assertEqual",
+            "self.root.find"
+          ],
+          "decorators": [],
+          "review_status": "reviewed; final fresh pass pending",
+          "review_note": "ADDED 2026-12-22 (author note; not independently reviewed): 2026-12-22 installer asks for approval only for all users: older versions are looked for only once the scope is known. Failed first on the generator before the fix, or covers a mutant of it.",
+          "second_pass_status": "not selected or pending",
+          "second_pass_note": ""
+        },
+        {
           "name": "ExistingInstallTests.test_both_scopes_installed_is_refused_as_soon_as_setup_starts",
-          "line": 335,
+          "line": 386,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542394,7 +542566,7 @@
         },
         {
           "name": "SilentInstallTests.test_a_silent_per_user_install_goes_to_local_programs",
-          "line": 355,
+          "line": 406,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542412,7 +542584,7 @@
         },
         {
           "name": "SilentInstallTests.test_a_silent_all_users_install_keeps_the_program_files_default",
-          "line": 361,
+          "line": 412,
           "assertions": [
             "self.assertEqual",
             "self.assertNotIn",
@@ -542431,7 +542603,7 @@
         },
         {
           "name": "SilentInstallTests.test_a_silent_upgrade_keeps_the_existing_folder",
-          "line": 367,
+          "line": 418,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542450,7 +542622,7 @@
         },
         {
           "name": "SilentInstallTests.test_a_folder_given_on_the_command_line_wins",
-          "line": 379,
+          "line": 430,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542466,7 +542638,7 @@
         },
         {
           "name": "SilentInstallTests.test_a_per_user_install_beside_an_all_users_install_is_refused",
-          "line": 388,
+          "line": 439,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542483,7 +542655,7 @@
         },
         {
           "name": "SilentInstallTests.test_an_all_users_install_beside_a_per_user_install_is_refused",
-          "line": 400,
+          "line": 451,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542499,7 +542671,7 @@
         },
         {
           "name": "SilentInstallTests.test_repair_and_uninstall_are_never_refused",
-          "line": 404,
+          "line": 455,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542515,7 +542687,7 @@
         },
         {
           "name": "SilentInstallTests.test_the_refusals_name_the_way_out",
-          "line": 413,
+          "line": 464,
           "assertions": [
             "self.assertIn",
             "self.assertIn"
@@ -542531,7 +542703,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_every_registry_value_is_written_where_the_scope_says",
-          "line": 427,
+          "line": 478,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542549,7 +542721,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_the_install_folder_is_remembered_for_upgrades_in_both_scopes",
-          "line": 436,
+          "line": 487,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542582,7 +542754,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_the_file_associations_are_registered_for_the_chosen_scope",
-          "line": 481,
+          "line": 532,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542609,7 +542781,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_the_shortcuts_land_in_the_start_menu_and_desktop_of_the_scope",
-          "line": 517,
+          "line": 568,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542633,7 +542805,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_the_path_entry_is_system_wide_only_for_all_users",
-          "line": 528,
+          "line": 579,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542659,7 +542831,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_the_install_folder_defaults_under_program_files",
-          "line": 547,
+          "line": 598,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542679,7 +542851,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_every_staged_file_is_installed_once_in_its_folder",
-          "line": 559,
+          "line": 610,
           "assertions": [
             "self.assertEqual",
             "self.assertLessEqual"
@@ -542705,7 +542877,7 @@
         },
         {
           "name": "ScopeFollowingContentTests.test_upgrades_replace_older_and_same_versions_and_refuse_downgrades",
-          "line": 568,
+          "line": 619,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542725,7 +542897,7 @@
         },
         {
           "name": "GeneratorOutputTests.test_the_generated_source_is_the_same_on_every_run",
-          "line": 583,
+          "line": 634,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542746,7 +542918,7 @@
         },
         {
           "name": "GeneratorOutputTests.test_a_staging_folder_without_the_app_is_refused",
-          "line": 596,
+          "line": 647,
           "assertions": [
             "self.assertRaisesRegex"
           ],
@@ -542767,7 +542939,7 @@
         },
         {
           "name": "GeneratorOutputTests.test_a_default_registry_value_has_no_name_and_a_named_one_keeps_it",
-          "line": 607,
+          "line": 658,
           "assertions": [
             "self.assertNotIn",
             "self.assertEqual"
@@ -542794,7 +542966,7 @@
         },
         {
           "name": "GeneratorOutputTests.test_wix_builds_for_x64_with_the_ui_extension_and_the_scope_texts",
-          "line": 628,
+          "line": 679,
           "assertions": [
             "self.assertEqual"
           ],
@@ -542810,7 +542982,7 @@
         },
         {
           "name": "GeneratorOutputTests.test_source_only_writes_the_source_and_texts_without_running_wix",
-          "line": 651,
+          "line": 702,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual",
@@ -542840,7 +543012,7 @@
         },
         {
           "name": "GeneratorOutputTests.test_the_license_folder_is_the_config_folder",
-          "line": 675,
+          "line": 726,
           "assertions": [
             "self.assertEqual",
             "self.assertEqual"
@@ -553492,7 +553664,7 @@
     }
   },
   "discovery": {
-    "count": 22028,
+    "count": 22036,
     "duplicate_ids": [],
     "defined_but_not_discovered": [
       "tests.integration.docking.test_sidebar_panels.PanelContract.test_a_restart_returns_it_where_it_was",

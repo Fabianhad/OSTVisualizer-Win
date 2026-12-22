@@ -14,6 +14,7 @@ from ost_visualizer.application.dtos.file_import_args import (
 from ost_visualizer.infrastructure.windows.file_associations import ASSOCIATIONS
 from tests.helpers.msi_authoring import (
     WIX,
+    enter_execute,
     evaluate,
     parse_source,
     press,
@@ -50,6 +51,7 @@ def _ui_start(**properties) -> dict:
     state = {
         "ALLUSERS": "1",
         "ProgramFiles64Folder": PROGRAM_FILES,
+        "%ProgramW6432": PROGRAM_FILES.rstrip("\\"),
         "LocalAppDataFolder": LOCAL_APP_DATA,
         "WixAppFolder": "WixPerMachineFolder",
         "WIXUI_INSTALLDIR": "INSTALLDIR",
@@ -141,7 +143,11 @@ class FeatureAndDialogTests(_GeneratedPackage):
         )
 
     def test_every_dialog_a_button_opens_is_part_of_the_installer(self):
-        referenced = {ref.get("Id") for ref in self.elements("DialogRef")}
+        referenced = {
+            element.get("Id")
+            for tag in ("DialogRef", "Dialog")
+            for element in self.elements(tag)
+        }
         for row in publishes(self.root):
             self.assertIn(row["Dialog"], referenced, row)
             if row.get("Event") in ("NewDialog", "SpawnDialog"):
@@ -149,19 +155,19 @@ class FeatureAndDialogTests(_GeneratedPackage):
                 self.assertNotIn(row["Value"], FEATURE_TREE_DIALOGS, row)
 
     def test_a_fresh_install_asks_for_the_scope_then_the_folder(self):
-        state = _ui_start(Privileged="1")
+        state = _ui_start()
         opened = self.walk(
             state,
             ("WelcomeDlg", "Next"),
             ("LicenseAgreementDlg", "Next"),
-            ("InstallScopeDlg", "Next"),
+            ("OstvInstallScopeDlg", "Next"),
             ("InstallDirDlg", "Next"),
         )
         self.assertEqual(
             opened,
             [
                 "LicenseAgreementDlg",
-                "InstallScopeDlg",
+                "OstvInstallScopeDlg",
                 "InstallDirDlg",
                 "VerifyReadyDlg",
             ],
@@ -170,16 +176,21 @@ class FeatureAndDialogTests(_GeneratedPackage):
             state,
             ("VerifyReadyDlg", "Back"),
             ("InstallDirDlg", "Back"),
-            ("InstallScopeDlg", "Back"),
+            ("OstvInstallScopeDlg", "Back"),
             ("LicenseAgreementDlg", "Back"),
         )
         self.assertEqual(
             back,
-            ["InstallDirDlg", "InstallScopeDlg", "LicenseAgreementDlg", "WelcomeDlg"],
+            [
+                "InstallDirDlg",
+                "OstvInstallScopeDlg",
+                "LicenseAgreementDlg",
+                "WelcomeDlg",
+            ],
         )
 
     def test_the_license_must_be_accepted_before_going_on(self):
-        state = _ui_start(Privileged="1", LicenseAccepted="")
+        state = _ui_start(LicenseAccepted="")
         self.assertIsNone(press(self.root, "LicenseAgreementDlg", "Next", state))
 
     def test_the_folder_page_browses_and_checks_the_install_folder(self):
@@ -228,34 +239,62 @@ class ScopeChoiceTests(_GeneratedPackage):
             state,
             ("WelcomeDlg", "Next"),
             ("LicenseAgreementDlg", "Next"),
-            ("InstallScopeDlg", "Next"),
+            ("OstvInstallScopeDlg", "Next"),
         )
         return state
 
     def test_all_users_installs_to_program_files_with_elevation(self):
-        state = self._choose(Privileged="1", WixAppFolder="WixPerMachineFolder")
+        state = self._choose(WixAppFolder="WixPerMachineFolder")
         self.assertEqual(state.get("ALLUSERS"), "1")
         self.assertNotIn("MSIINSTALLPERUSER", state)
         self.assertEqual(state["INSTALLDIR"], MACHINE_DEFAULT)
         self.assertFalse(evaluate(build_msi.PER_USER_CONDITION, state))
 
     def test_only_for_me_installs_to_local_programs_without_elevation(self):
-        state = self._choose(Privileged="1", WixAppFolder="WixPerUserFolder")
+        state = self._choose(WixAppFolder="WixPerUserFolder")
         self.assertNotIn("ALLUSERS", state)
         self.assertEqual(state["INSTALLDIR"], USER_DEFAULT)
         self.assertTrue(evaluate(build_msi.PER_USER_CONDITION, state))
 
-    def test_a_user_without_admin_rights_can_only_install_for_themselves(self):
-        state = self._choose(WixAppFolder="WixPerMachineFolder")
-        self.assertEqual(state["WixAppFolder"], "WixPerUserFolder")
-        self.assertNotIn("ALLUSERS", state)
+    def test_only_for_me_starts_the_install_with_the_values_that_need_no_approval(self):
+        state = enter_execute(self.root, self._choose(WixAppFolder="WixPerUserFolder"))
+        self.assertEqual((state["ALLUSERS"], state["MSIINSTALLPERUSER"]), ("2", "1"))
+        self.assertTrue(evaluate(build_msi.PER_USER_CONDITION, state))
+        self.assertEqual(refusals(self.root, run_set_properties(self.root, state)), [])
         self.assertEqual(state["INSTALLDIR"], USER_DEFAULT)
 
+    def test_all_users_starts_the_install_for_the_computer(self):
+        for before in ({}, {"MSIINSTALLPERUSER": "1", "ALLUSERS": "2"}):
+            with self.subTest(before=before):
+                state = enter_execute(
+                    self.root,
+                    self._choose(WixAppFolder="WixPerMachineFolder", **before),
+                )
+                self.assertEqual(state["ALLUSERS"], "1")
+                self.assertNotIn("MSIINSTALLPERUSER", state)
+
+    def test_the_choice_does_not_depend_on_the_rights_of_the_user(self):
+        for privileged in ("", "1"):
+            with self.subTest(privileged=privileged):
+                state = self._choose(
+                    Privileged=privileged, WixAppFolder="WixPerMachineFolder"
+                )
+                self.assertEqual(state["ALLUSERS"], "1")
+                self.assertEqual(state["INSTALLDIR"], MACHINE_DEFAULT)
+        self.assertNotIn("Privileged", self.source)
+
+    def test_the_all_users_folder_is_right_when_setup_started_for_one_user(self):
+        state = self._choose(
+            WixAppFolder="WixPerMachineFolder",
+            ProgramFiles64Folder=LOCAL_APP_DATA + "Programs\\",
+        )
+        self.assertEqual(state["INSTALLDIR"], MACHINE_DEFAULT)
+
     def test_changing_the_choice_on_the_way_back_changes_the_folder(self):
-        state = self._choose(Privileged="1", WixAppFolder="WixPerUserFolder")
+        state = self._choose(WixAppFolder="WixPerUserFolder")
         self.walk(state, ("InstallDirDlg", "Back"))
         state["WixAppFolder"] = "WixPerMachineFolder"
-        self.walk(state, ("InstallScopeDlg", "Next"))
+        self.walk(state, ("OstvInstallScopeDlg", "Next"))
         self.assertEqual(state["ALLUSERS"], "1")
         self.assertEqual(state["INSTALLDIR"], MACHINE_DEFAULT)
 
@@ -270,14 +309,17 @@ class ScopeChoiceTests(_GeneratedPackage):
             strings["InstallScopeDlgPerMachine"],
         )
         self.assertIn("Only for &me (current user)", strings["InstallScopeDlgPerUser"])
-        variables = {
-            element.get("Id"): element.get("Value")
-            for element in self.elements("WixVariable")
-        }
-        self.assertEqual(variables["WixUISupportPerUser"], "1")
-        self.assertEqual(variables["WixUISupportPerMachine"], "1")
-        self.assertIn(
-            "InstallScopeDlg", {ref.get("Id") for ref in self.elements("DialogRef")}
+        dialogs = [dialog.get("Id") for dialog in self.elements("Dialog")]
+        self.assertEqual(dialogs, ["OstvInstallScopeDlg"])
+        self.assertEqual(
+            [
+                (button.get("Value"), button.get("Text"))
+                for button in self.elements("RadioButton")
+            ],
+            [
+                ("WixPerUserFolder", "!(loc.InstallScopeDlgPerUser)"),
+                ("WixPerMachineFolder", "!(loc.InstallScopeDlgPerMachine)"),
+            ],
         )
 
     def test_the_silent_default_is_all_users(self):
@@ -299,7 +341,7 @@ class ScopeChoiceTests(_GeneratedPackage):
 
 class ExistingInstallTests(_GeneratedPackage):
     def _upgrade_from_ui(self, **found):
-        state = _ui_start(Privileged="1", **found)
+        state = _ui_start(**found)
         opened = self.walk(
             state, ("WelcomeDlg", "Next"), ("LicenseAgreementDlg", "Next")
         )
@@ -330,7 +372,16 @@ class ExistingInstallTests(_GeneratedPackage):
         self.assertNotIn("ALLUSERS", state)
         self.assertEqual(state["INSTALLDIR"], folder)
         self.assertTrue(evaluate(build_msi.PER_USER_CONDITION, state))
+        enter_execute(self.root, state)
+        self.assertEqual((state["ALLUSERS"], state["MSIINSTALLPERUSER"]), ("2", "1"))
         self.assertEqual(refusals(self.root, run_set_properties(self.root, state)), [])
+
+    def test_older_versions_are_looked_for_only_once_the_scope_is_known(self):
+        interface = self.root.find(f".//{WIX}InstallUISequence")
+        suppressed = interface.findall(f"{WIX}FindRelatedProducts")
+        self.assertEqual([entry.get("Suppress") for entry in suppressed], ["yes"])
+        execute = self.root.find(f".//{WIX}InstallExecuteSequence")
+        self.assertEqual(execute.findall(f"{WIX}FindRelatedProducts"), [])
 
     def test_both_scopes_installed_is_refused_as_soon_as_setup_starts(self):
         state = {

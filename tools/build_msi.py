@@ -36,9 +36,12 @@ EXISTING_ANY = f"({MACHINE_FOLDER} OR {MACHINE_CLASSES} OR {USER_FOLDER})"
 LICENSE_ACCEPTED = 'LicenseAccepted = "1"'
 PER_MACHINE_CHOICE = 'WixAppFolder = "WixPerMachineFolder"'
 PER_USER_CHOICE = 'WixAppFolder = "WixPerUserFolder"'
+SCOPE_DIALOG = "OstvInstallScopeDlg"
+MACHINE_PROGRAMS = "[%ProgramW6432]\\"
 
 STOCK_DIALOGS = (
     "BrowseDlg",
+    "CancelDlg",
     "DiskCostDlg",
     "ErrorDlg",
     "FatalError",
@@ -51,7 +54,6 @@ STOCK_DIALOGS = (
     "ExitDialog",
     "WelcomeDlg",
     "LicenseAgreementDlg",
-    "InstallScopeDlg",
     "InstallDirDlg",
     "VerifyReadyDlg",
     "MaintenanceWelcomeDlg",
@@ -206,6 +208,22 @@ def _add_scope_actions(package, config: dict) -> None:
             Condition=f"NOT Installed AND NOT INSTALLDIR AND {condition}",
         )
         previous = action
+    before_execute = "ProgressDlg"
+    for action, prop, value in (
+        ("OstvInstallOnlyForMe", "MSIINSTALLPERUSER", "1"),
+        ("OstvInstallPerUser", "ALLUSERS", "2"),
+    ):
+        _element(
+            package,
+            "SetProperty",
+            Action=action,
+            Id=prop,
+            Value=value,
+            After=before_execute,
+            Sequence="ui",
+            Condition="NOT ALLUSERS",
+        )
+        before_execute = action
     refusals = (
         (
             "OstvRefuseBothScopes",
@@ -241,6 +259,7 @@ def _add_scope_actions(package, config: dict) -> None:
                 Condition=condition,
             )
         previous = action
+    _element(sequences["InstallUISequence"], "FindRelatedProducts", Suppress="yes")
 
 
 def _publish(ui, dialog, control, *, order=None, condition=None, **target):
@@ -253,6 +272,95 @@ def _publish(ui, dialog, control, *, order=None, condition=None, **target):
         Condition=condition,
         **target,
     )
+
+
+def _add_scope_dialog(ui) -> None:
+    dialog = _element(
+        ui,
+        "Dialog",
+        Id=SCOPE_DIALOG,
+        Width="370",
+        Height="270",
+        KeepModeless="yes",
+        Title="!(loc.InstallScopeDlg_Title)",
+    )
+
+    def control(name, kind, x, y, width, height, **attributes):
+        return _element(
+            dialog,
+            "Control",
+            Id=name,
+            Type=kind,
+            X=str(x),
+            Y=str(y),
+            Width=str(width),
+            Height=str(height),
+            **attributes,
+        )
+
+    choice = control(
+        "BothScopes", "RadioButtonGroup", 20, 55, 330, 120, Property="WixAppFolder"
+    )
+    buttons = _element(choice, "RadioButtonGroup", Property="WixAppFolder")
+    for value, y, text in (
+        ("WixPerUserFolder", "0", "InstallScopeDlgPerUser"),
+        ("WixPerMachineFolder", "60", "InstallScopeDlgPerMachine"),
+    ):
+        _element(
+            buttons,
+            "RadioButton",
+            Value=value,
+            X="0",
+            Y=y,
+            Width="295",
+            Height="16",
+            Text=f"!(loc.{text})",
+        )
+    for name, x, text in (
+        ("Back", 180, "WixUIBack"),
+        ("Next", 236, "WixUINext"),
+        ("Cancel", 304, "WixUICancel"),
+    ):
+        control(
+            name,
+            "PushButton",
+            x,
+            243,
+            56,
+            17,
+            Default="yes" if name == "Next" else None,
+            Cancel="yes" if name == "Cancel" else None,
+            Text=f"!(loc.{text})",
+        )
+    control(
+        "BannerBitmap",
+        "Bitmap",
+        0,
+        0,
+        370,
+        44,
+        TabSkip="no",
+        Text="!(loc.InstallScopeDlgBannerBitmap)",
+    )
+    control("BannerLine", "Line", 0, 44, 373, 0)
+    control("BottomLine", "Line", 0, 234, 373, 0)
+    for name, x, y, width, height, transparent in (
+        ("Title", 15, 6, 200, 15, "yes"),
+        ("Description", 25, 23, 280, 20, "yes"),
+        ("PerUserDescription", 33, 70, 300, 36, None),
+        ("PerMachineDescription", 33, 131, 300, 36, None),
+    ):
+        control(
+            name,
+            "Text",
+            x,
+            y,
+            width,
+            height,
+            Transparent=transparent,
+            NoPrefix="yes",
+            Text=f"!(loc.InstallScopeDlg{name})",
+        )
 
 
 def _add_user_interface(package, config: dict) -> None:
@@ -269,8 +377,9 @@ def _add_user_interface(package, config: dict) -> None:
     _element(ui, "Property", Id="DefaultUIFont", Value="WixUI_Font_Normal")
     for dialog in STOCK_DIALOGS:
         _element(ui, "DialogRef", Id=dialog)
+    _add_scope_dialog(ui)
 
-    machine_default = _folder(config, "[ProgramFiles64Folder]")
+    machine_default = _folder(config, MACHINE_PROGRAMS)
     user_default = _folder(config, "[LocalAppDataFolder]Programs\\")
     keep_machine = f"{LICENSE_ACCEPTED} AND {EXISTING_MACHINE}"
     keep_user = f"{LICENSE_ACCEPTED} AND {USER_FOLDER} AND NOT {EXISTING_MACHINE}"
@@ -314,7 +423,7 @@ def _add_user_interface(package, config: dict) -> None:
             ),
             (
                 f"{LICENSE_ACCEPTED} AND NOT {EXISTING_ANY}",
-                {"Event": "NewDialog", "Value": "InstallScopeDlg"},
+                {"Event": "NewDialog", "Value": SCOPE_DIALOG},
             ),
         ),
         start=1,
@@ -328,15 +437,10 @@ def _add_user_interface(package, config: dict) -> None:
             **target,
         )
 
-    _publish(
-        ui, "InstallScopeDlg", "Back", Event="NewDialog", Value="LicenseAgreementDlg"
-    )
+    _publish(ui, SCOPE_DIALOG, "Cancel", Event="SpawnDialog", Value="CancelDlg")
+    _publish(ui, SCOPE_DIALOG, "Back", Event="NewDialog", Value="LicenseAgreementDlg")
     for order, (condition, target) in enumerate(
         (
-            (
-                "NOT Privileged",
-                {"Property": "WixAppFolder", "Value": "WixPerUserFolder"},
-            ),
             (PER_MACHINE_CHOICE, {"Property": "ALLUSERS", "Value": "1"}),
             (PER_USER_CHOICE, {"Property": "ALLUSERS", "Value": "{}"}),
             ("1", {"Property": "MSIINSTALLPERUSER", "Value": "{}"}),
@@ -346,11 +450,9 @@ def _add_user_interface(package, config: dict) -> None:
         ),
         start=1,
     ):
-        _publish(
-            ui, "InstallScopeDlg", "Next", order=order, condition=condition, **target
-        )
+        _publish(ui, SCOPE_DIALOG, "Next", order=order, condition=condition, **target)
 
-    _publish(ui, "InstallDirDlg", "Back", Event="NewDialog", Value="InstallScopeDlg")
+    _publish(ui, "InstallDirDlg", "Back", Event="NewDialog", Value=SCOPE_DIALOG)
     _publish(
         ui,
         "InstallDirDlg",
@@ -492,11 +594,7 @@ def generate_package(
     ):
         _element(package, "Property", Id=prop, Value=value)
     _element(package, "Property", Id="INSTALLDIR", Secure="yes")
-    for variable, value in (
-        ("WixUISupportPerUser", "1"),
-        ("WixUISupportPerMachine", "1"),
-        ("WixUILicenseRtf", str(Path(license_file).resolve())),
-    ):
+    for variable, value in (("WixUILicenseRtf", str(Path(license_file).resolve())),):
         _element(package, "WixVariable", Id=variable, Value=value)
     classes_key = next(
         entry["key"]

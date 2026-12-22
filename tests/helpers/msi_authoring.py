@@ -17,8 +17,9 @@ from ost_visualizer.infrastructure.mdb.xml_documents import parse_xml_text
 
 WIX = "{http://wixtoolset.org/schemas/v4/wxs}"
 _TOKEN = re.compile(r'\s*(?:(\()|(\))|(<>|=)|"([^"]*)"|(\d+)|([A-Za-z_][\w.]*))')
-_PROPERTY_REFERENCE = re.compile(r"\[([A-Za-z_][\w.]*)\]")
+_PROPERTY_REFERENCE = re.compile(r"\[(%?[A-Za-z_][\w.]*)\]")
 _EMPTY = "{}"
+PROGRESS_DIALOG = "ProgressDlg"
 
 
 def _tokens(condition: str) -> list[tuple[str, str]]:
@@ -180,11 +181,40 @@ def press(root, dialog: str, control: str, properties: dict) -> str | None:
     return opened[0] if opened else None
 
 
+def _entering_execute(root) -> list:
+    actions = []
+    previous = PROGRESS_DIALOG
+    while True:
+        following = [
+            action
+            for action in root.iter(f"{WIX}SetProperty")
+            if action.get("After") == previous
+        ]
+        if not following:
+            return actions
+        actions.extend(following)
+        previous = following[-1].get("Action")
+
+
+def _entering_execute_ids(root) -> set:
+    return {action.get("Action") for action in _entering_execute(root)}
+
+
+def enter_execute(root, properties: dict) -> dict:
+    """Apply what the UI sequence sets between its last page and the install."""
+    for action in _entering_execute(root):
+        if evaluate(action.get("Condition"), properties):
+            _set_property(properties, action.get("Id"), action.get("Value"))
+    return properties
+
+
 def _sequenced(root, sequence: str) -> list:
     actions = [
         element
         for element in root.iter(f"{WIX}SetProperty")
         if element.get("Sequence") in (sequence, "both")
+        and element.get("After") != PROGRESS_DIALOG
+        and element.get("After") not in _entering_execute_ids(root)
     ]
     ordered = []
     previous = "AppSearch"
