@@ -55,18 +55,23 @@ PREF_PAGE_SIZES = [
     ("A3", 420.0, 297.0),
     ("A4", 297.0, 210.0),
 ]
+
+
+def format_time(hour: int, minute: int) -> str:
+    label = (
+        COVER_SHEET_COMPONENTS_LABEL_TIME_AM
+        if hour < _NOON_HOUR
+        else COVER_SHEET_COMPONENTS_LABEL_TIME_PM
+    )
+    return label.format(hour=hour % _NOON_HOUR or _NOON_HOUR, minute=minute)
+
+
 TIME_OPTIONS = []
 for _h in range(8, 18):
     for _m in (0, 30):
         if _h == _LAST_TIME_OPTION_HOUR and _m > 0:
             break
-        _label = (
-            COVER_SHEET_COMPONENTS_LABEL_TIME_AM
-            if _h < _NOON_HOUR
-            else COVER_SHEET_COMPONENTS_LABEL_TIME_PM
-        )
-        _h12 = _h if _h <= _NOON_HOUR else _h - 12
-        TIME_OPTIONS.append((_h, _m, _label.format(hour=_h12, minute=_m)))
+        TIME_OPTIONS.append((_h, _m, format_time(_h, _m)))
 
 
 def format_scale(sf1: float, sf2: float) -> str:
@@ -80,6 +85,38 @@ def format_scale(sf1: float, sf2: float) -> str:
     if ratio > 0:
         return f"1:{round(1 / ratio)}"
     return ""
+
+
+class OptionalDateEdit(QtWidgets.QDateEdit):
+    _EMPTY_DATE = QtCore.QDate(1899, 12, 31)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumDate(self._EMPTY_DATE)
+        self.setSpecialValueText(" ")
+
+    def is_empty(self) -> bool:
+        return self.date() == self._EMPTY_DATE
+
+    def clear_date(self) -> None:
+        self.setDate(self._EMPTY_DATE)
+
+    def keyPressEvent(self, event) -> None:
+        if self.is_empty() and event.text().isdigit():
+            self.setDate(QtCore.QDate.currentDate())
+            self.setSelectedSection(self.sectionAt(0))
+        super().keyPressEvent(event)
+
+    def stepBy(self, steps: int) -> None:
+        if self.is_empty():
+            self.setDate(QtCore.QDate.currentDate())
+            return
+        super().stepBy(steps)
+
+    def mousePressEvent(self, event) -> None:
+        super().mousePressEvent(event)
+        if self.is_empty():
+            self.calendarWidget().showToday()
 
 
 class PlanTreeWidget(QtWidgets.QTreeWidget):

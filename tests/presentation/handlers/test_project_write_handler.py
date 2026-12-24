@@ -299,8 +299,8 @@ class BidLockPermissionTests(unittest.TestCase):
         )
         self.assertEqual(
             warnings[0][2],
-            "Some bids were pasted, but the paste did not finish. "
-            "Review the refreshed project tree before retrying.",
+            "Bids pasted: 1 of 2. The paste did not finish. "
+            "Paste only the missing bids again.",
         )
         self.assertEqual(len(criticals), 0)
 
@@ -583,7 +583,8 @@ class BidLockPermissionTests(unittest.TestCase):
             project_write_service=SimpleNamespace(
                 uses_sql_collaboration_mutations=lambda _database_id: False,
                 delete_projects=lambda file_path, project_uids: (
-                    delete_calls.append((file_path, list(project_uids))) or True
+                    delete_calls.append((file_path, list(project_uids)))
+                    or WriteReloadResult(write_success=True, reload_success=True)
                 ),
             ),
             ui_state_manager=SimpleNamespace(),
@@ -706,7 +707,8 @@ class BidLockPermissionTests(unittest.TestCase):
         write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _database_id: False,
             delete_projects=lambda file_path, uids: (
-                delete_calls.append((file_path, list(uids))) or True
+                delete_calls.append((file_path, list(uids)))
+                or WriteReloadResult(write_success=True, reload_success=True)
             ),
         )
         deferred = _DeferredPersistenceRequiringSelectedPageFileCancel(
@@ -2143,24 +2145,38 @@ class _SecondPassHierarchy:
             def _scripted(self, name, args, kwargs, default=True):
                 self._record(name, args, kwargs)
                 outcomes = harness.script.get(name, default)
+                if isinstance(outcomes, BaseException):
+                    raise outcomes
                 if isinstance(outcomes, list):
-                    return outcomes.pop(0) if len(outcomes) > 1 else outcomes[0]
+                    outcome = outcomes.pop(0) if len(outcomes) > 1 else outcomes[0]
+                    if isinstance(outcome, BaseException):
+                        raise outcome
+                    return outcome
                 return outcomes
 
-            def rename_project(self, *args, **kw):
-                return self._scripted("rename_project", args, kw)
+            def _write_result(self, name, args, kwargs):
+                outcome = self._scripted(name, args, kwargs)
+                if isinstance(outcome, WriteReloadResult):
+                    return outcome
+                return WriteReloadResult(write_success=outcome, reload_success=outcome)
 
-            def update_bid_job_status(self, *args, **kw):
-                return self._scripted("update_bid_job_status", args, kw)
+            def rename_project(self, *args, **kw):
+                return self._write_result("rename_project", args, kw)
+
+            def update_bid_job_status_result(self, *args, **kw):
+                return self._write_result("update_bid_job_status_result", args, kw)
 
             def move_bids(self, *args, **kw):
-                return self._scripted("move_bids", args, kw)
+                return self._write_result("move_bids", args, kw)
+
+            def move_bid_groups(self, *args, **kw):
+                return self._write_result("move_bid_groups", args, kw)
 
             def delete_bids(self, *args, **kw):
                 return self._scripted("delete_bids", args, kw)
 
             def delete_projects(self, *args, **kw):
-                return self._scripted("delete_projects", args, kw)
+                return self._write_result("delete_projects", args, kw)
 
             def duplicate_bid(self, *args, **kw):
                 return self._scripted("duplicate_bid", args, kw, default="copy")
@@ -2624,13 +2640,13 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
                         )
                     else:
                         self.assertEqual(
-                            harness.call("update_bid_job_status"),
+                            harness.call("update_bid_job_status_result"),
                             [((harness.DB, "7", "status-3"), {})],
                         )
 
     def test_access_job_status_failure_opens_one_critical_dialog(self):
         harness = _SecondPassHierarchy(sql=False)
-        harness.script["update_bid_job_status"] = False
+        harness.script["update_bid_job_status_result"] = False
         with harness.patched():
             harness.handler.update_bid_job_status(BidRef(harness.DB, "7"), "s")
         harness.critical.assert_called_once_with(
@@ -2653,12 +2669,16 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
                     self.assertIs(harness.handler.move_bids([], "p"), True)
                     self.assertEqual(harness.calls, [])
                     self.assertIs(harness.handler.move_bids(refs, "project-9"), True)
-                name = "queue_bids_move" if sql else "move_bids"
                 self.assertEqual(
-                    harness.call(name),
+                    harness.call("queue_bids_move" if sql else "move_bid_groups"),
                     [
                         ((harness.DB, ["1", "3"], "project-9"), {}),
                         ((other, ["2"], "project-9"), {}),
+                    ]
+                    if sql
+                    else [
+                        ((harness.DB, [(["1", "3"], "project-9", None)]), {}),
+                        ((other, [(["2"], "project-9", None)]), {}),
                     ],
                 )
                 self.assertEqual(harness.flushes, [harness.DB, other])
@@ -2674,9 +2694,9 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
             self.assertIs(harness.handler.move_bids(refs, "p"), False)
             self.assertEqual((harness.flushes, harness.calls), ([harness.DB], []))
             harness.flush_ok = True
-            harness.script["move_bids"] = False
+            harness.script["move_bid_groups"] = False
             self.assertIs(harness.handler.move_bids(refs, "p"), False)
-        self.assertEqual(len(harness.call("move_bids")), 1)
+        self.assertEqual(len(harness.call("move_bid_groups")), 1)
         harness.critical.assert_called_once_with(
             "window",
             PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
@@ -2797,11 +2817,19 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
                     )
                 else:
                     self.assertEqual(
-                        harness.call("move_bids"),
+                        harness.call("move_bid_groups"),
                         [
-                            ((harness.DB, ["1", "3"], "project-2"), {}),
-                            ((harness.DB, ["2"], "project-3"), {}),
-                            ((harness.DB, ["4"], None), {}),
+                            (
+                                (
+                                    harness.DB,
+                                    [
+                                        (["1", "3"], "project-2", None),
+                                        (["2"], "project-3", None),
+                                        (["4"], None, None),
+                                    ],
+                                ),
+                                {},
+                            )
                         ],
                     )
 
@@ -2817,9 +2845,9 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
             harness.handler.restore_bids(refs)
             self.assertEqual(harness.calls, [])
             harness.flush_ok = True
-            harness.script["move_bids"] = False
+            harness.script["move_bid_groups"] = False
             harness.handler.restore_bids(refs)
-        self.assertEqual(len(harness.call("move_bids")), 1)
+        self.assertEqual(len(harness.call("move_bid_groups")), 1)
         harness.critical.assert_called_once_with(
             "window",
             PROJECT_WRITE_HANDLER_TITLE_RESTORE_ERROR,
@@ -3285,57 +3313,158 @@ class ProjectWriteHandlerSecondPassDuplicateAndPasteTests(unittest.TestCase):
         harness.warning.assert_not_called()
 
     def test_access_copy_paste_partial_failure_reloads_and_warns_once(self):
+        error = OSError("could not lock file")
+        for failure in ("", error):
+            for reload_ok, text in (
+                (
+                    True,
+                    (
+                        "Bids pasted: 1 of 3. The paste did not finish. Paste only the "
+                        "missing bids again."
+                    ),
+                ),
+                (
+                    False,
+                    (
+                        "Bids pasted: 1 of 3. The paste did not finish and the project "
+                        "tree could not be refreshed. Reopen the database, then paste "
+                        "only the missing bids."
+                    ),
+                ),
+            ):
+                with self.subTest(failure=failure, reload_ok=reload_ok):
+                    harness = _SecondPassHierarchy(sql=False)
+                    harness.project_of = dict.fromkeys("123", "project-9")
+                    harness.script["duplicate_bid"] = ["copy-1", failure]
+                    harness.script["reload_database"] = reload_ok
+                    refs = [BidRef(harness.DB, uid) for uid in "123"]
+                    with patch(f"{_PWH_MODULE}.logger") as logger:
+                        self.assertIs(self._paste(harness, refs), True)
+                    harness.warning.assert_called_once_with(
+                        "window",
+                        PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
+                        text,
+                    )
+                    harness.critical.assert_not_called()
+                    logger.error.assert_called_once_with(
+                        "Bid paste partially completed before failing"
+                    )
+                    self.assertEqual(
+                        [call.args for call in logger.exception.call_args_list],
+                        [("Failed to paste bid %s in %s", "2", harness.DB)]
+                        if failure
+                        else [],
+                    )
+                    self.assertEqual(
+                        [args[1] for args, _options in harness.call("duplicate_bid")],
+                        ["1", "2"],
+                    )
+                    self.assertEqual(harness.call("move_bids"), [])
+                    self.assertEqual(len(harness.call("reload_database")), 1)
+                    self.assertEqual(
+                        len(harness.call("notify_database_refreshed")), int(reload_ok)
+                    )
+
+    def test_access_copy_paste_failure_still_assigns_the_saved_copies(self):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.project_of = {"1": "project-2", "2": "project-9", "3": "project-2"}
+        harness.script["duplicate_bid"] = ["copy-1", "copy-2", OSError("locked")]
+        refs = [BidRef(harness.DB, uid) for uid in "123"]
+        with patch(f"{_PWH_MODULE}.logger"):
+            self.assertIs(self._paste(harness, refs), True)
+        self.assertEqual(
+            harness.call("move_bids"),
+            [
+                (
+                    (harness.DB, ["copy-1"], "project-9"),
+                    {"publish_database_refreshed_after_write": False},
+                )
+            ],
+        )
+        self.assertEqual(
+            harness.names()[-3:],
+            ["move_bids", "reload_database", "notify_database_refreshed"],
+        )
+        harness.warning.assert_called_once_with(
+            "window",
+            PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
+            "Bids pasted: 2 of 3. The paste did not finish. Paste only the missing "
+            "bids again.",
+        )
+
+    def test_access_copy_paste_failed_assignment_says_where_the_copies_are(self):
         for reload_ok, text in (
             (
                 True,
                 (
-                    "Some bids were pasted, but the paste did not finish. "
-                    "Review the refreshed project tree before retrying."
+                    "Bids copied: 2 of 2. The paste did not finish. Copies still "
+                    "beside the original bid: 1. Move those copies instead of "
+                    "pasting them again."
                 ),
             ),
             (
                 False,
                 (
-                    "Some bids were pasted, but the paste did not finish and the "
-                    "project tree could not be refreshed. Reopen the database before "
-                    "retrying."
+                    "Bids copied: 2 of 2. The paste did not finish and the project "
+                    "tree could not be refreshed. Copies still beside the original "
+                    "bid: 1. Reopen the database, then move those copies instead "
+                    "of pasting them again."
                 ),
             ),
         ):
             with self.subTest(reload_ok=reload_ok):
                 harness = _SecondPassHierarchy(sql=False)
-                harness.script["duplicate_bid"] = ["copy-1", ""]
+                harness.project_of = {"1": "project-2", "2": "project-9"}
+                harness.script["duplicate_bid"] = ["copy-1", "copy-2"]
+                harness.script["move_bids"] = False
                 harness.script["reload_database"] = reload_ok
-                refs = [BidRef(harness.DB, "1"), BidRef(harness.DB, "2")]
-                with patch(f"{_PWH_MODULE}.logger") as logger:
+                refs = [BidRef(harness.DB, uid) for uid in "12"]
+                with patch(f"{_PWH_MODULE}.logger"):
                     self.assertIs(self._paste(harness, refs), True)
+                self.assertEqual(
+                    harness.reports,
+                    [
+                        "Bid 1 of 2",
+                        "Bid 2 of 2",
+                        "Assigning the project",
+                        "Reloading project data",
+                    ],
+                )
                 harness.warning.assert_called_once_with(
                     "window",
                     PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
                     text,
                 )
                 harness.critical.assert_not_called()
-                logger.error.assert_called_once()
-                self.assertEqual(len(harness.call("reload_database")), 1)
-                self.assertEqual(
-                    len(harness.call("notify_database_refreshed")), int(reload_ok)
-                )
 
-    def test_access_copy_paste_failed_assignment_after_duplicates_is_partial(self):
-        harness = _SecondPassHierarchy(sql=False)
-        harness.project_of = {"1": "project-2"}
-        harness.script["duplicate_bid"] = ["copy-1"]
-        harness.script["move_bids"] = False
-        self.assertIs(self._paste(harness, [BidRef(harness.DB, "1")]), True)
-        self.assertEqual(
-            harness.reports,
-            ["Bid 1 of 1", "Assigning the project", "Reloading project data"],
-        )
-        harness.warning.assert_called_once()
-        self.assertEqual(
-            harness.warning.call_args.args[1],
-            PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
-        )
+    def test_an_access_paste_that_fails_before_any_copy_is_a_plain_failure(self):
+        for is_cut, method, failure in (
+            (True, "move_bids", False),
+            (False, "duplicate_bid", OSError("could not lock file")),
+        ):
+            with self.subTest(is_cut=is_cut):
+                harness = _SecondPassHierarchy(sql=False)
+                harness.script[method] = failure
+                committed = []
+                refs = [BidRef(harness.DB, uid) for uid in "12"]
+                with patch(f"{_PWH_MODULE}.logger"):
+                    self.assertIs(
+                        self._paste(
+                            harness,
+                            refs,
+                            is_cut=is_cut,
+                            on_cut_committed=lambda done=committed: done.append(True),
+                        ),
+                        False,
+                    )
+                self.assertEqual(harness.names(), [method])
+                self.assertEqual(committed, [])
+                harness.critical.assert_called_once_with(
+                    "window",
+                    PROJECT_WRITE_HANDLER_TITLE_PASTE_ERROR,
+                    f"Failed to paste bid. {DB_LOCKED_HINT}",
+                )
+                harness.warning.assert_not_called()
 
     def test_access_paste_worker_error_is_logged_and_reported_as_failure(self):
         harness = _SecondPassHierarchy(sql=False)
@@ -3344,6 +3473,9 @@ class ProjectWriteHandlerSecondPassDuplicateAndPasteTests(unittest.TestCase):
         harness.progress_rc = QtWidgets.QDialog.DialogCode.Rejected
         with patch(f"{_PWH_MODULE}.logger") as logger:
             self.assertIs(self._paste(harness, [BidRef(harness.DB, "1")]), False)
+        self.assertEqual(
+            logger.error.call_args.args, ("Bid paste worker raised: %s", error)
+        )
         self.assertIs(logger.error.call_args.kwargs["exc_info"][1], error)
         harness.critical.assert_called_once_with(
             "window",
@@ -3391,10 +3523,10 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
                     )
                 else:
                     self.assertEqual(
-                        harness.call("move_bids"),
+                        harness.call("move_bid_groups"),
                         [
                             (
-                                (harness.DB, ["1"], "1", "project-3"),
+                                (harness.DB, [(["1"], "1", "project-3")]),
                                 {"publish_database_refreshed_after_write": False},
                             )
                         ],
@@ -3425,7 +3557,7 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
                         bid_count=4
                     ),
                 )
-                name = "queue_bids_move" if sql else "move_bids"
+                name = "queue_bids_move" if sql else "move_bid_groups"
                 calls = harness.call(name)
                 if sql:
                     self.assertEqual(
@@ -3447,9 +3579,17 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
                     self.assertEqual(
                         calls,
                         [
-                            ((harness.DB, ["1", "3"], "1", "project-3"), options),
-                            ((harness.DB, ["2"], "1", "project-4"), options),
-                            ((harness.DB, ["4"], "1", None), options),
+                            (
+                                (
+                                    harness.DB,
+                                    [
+                                        (["1", "3"], "1", "project-3"),
+                                        (["2"], "1", "project-4"),
+                                        (["4"], "1", None),
+                                    ],
+                                ),
+                                options,
+                            )
                         ],
                     )
 
@@ -3540,7 +3680,7 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
             ],
         )
         self.assertEqual(harness.names()[0], "delete_bids")
-        self.assertIn("move_bids", harness.names())
+        self.assertIn("move_bid_groups", harness.names())
 
     def test_a_failed_flush_stops_before_any_write(self):
         harness = _SecondPassHierarchy(sql=False, flush_ok=False)
@@ -3555,12 +3695,15 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
 
     def test_an_access_write_failure_opens_one_critical_dialog_and_stops(self):
         harness = _SecondPassHierarchy(sql=False)
-        harness.project_of = {"1": "1", "2": "1"}
+        harness.project_of = {"1": "1", "2": "1", "3": "project-3"}
         harness.script["delete_bids"] = False
-        refs = [BidRef(harness.DB, "1"), BidRef("C:/jobs/b.mdb", "2")]
+        refs = [
+            BidRef(harness.DB, "1"),
+            BidRef("C:/jobs/b.mdb", "2"),
+            BidRef(harness.DB, "3"),
+        ]
         self._delete(harness, refs)
-        self.assertEqual(len(harness.call("delete_bids")), 1)
-        self.assertEqual(harness.call("reload_database"), [])
+        self.assertEqual(harness.names(), ["delete_bids"])
         harness.critical.assert_called_once_with(
             "window",
             PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
@@ -3568,13 +3711,47 @@ class ProjectWriteHandlerSecondPassDeleteBidsTests(unittest.TestCase):
         )
         harness = _SecondPassHierarchy(sql=False)
         harness.project_of = {"1": "project-3"}
-        harness.script["move_bids"] = False
+        harness.script["move_bid_groups"] = False
         self._delete(harness, [BidRef(harness.DB, "1")])
         self.assertEqual(harness.call("reload_database"), [])
         harness.critical.assert_called_once_with(
             "window",
             PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
             f"Failed to move bids to Deleted Bids. {DB_LOCKED_HINT}",
+        )
+
+    def test_an_access_delete_that_raises_opens_one_dialog_and_changes_nothing(self):
+        for error in (OSError("could not lock file"), ValueError("refused")):
+            with self.subTest(error=error):
+                harness = _SecondPassHierarchy(sql=False)
+                harness.project_of = {"1": "1", "2": "1", "3": "project-3"}
+                harness.selected_bid = BidRef(harness.DB, "1")
+                harness.script["delete_bids"] = error
+                refs = [
+                    BidRef(harness.DB, "1"),
+                    BidRef("C:/jobs/b.mdb", "2"),
+                    BidRef(harness.DB, "3"),
+                ]
+                self._delete(harness, refs)
+                self.assertEqual(harness.names(), ["delete_bids"])
+                self.assertEqual(harness.selected_bid, BidRef(harness.DB, "1"))
+                self.assertEqual(harness.cleared, [])
+                harness.critical.assert_called_once_with(
+                    "window",
+                    PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
+                    f"Failed to delete bids. {DB_LOCKED_HINT}",
+                    error,
+                    context=f"Failed to delete bids ['1'] in {harness.DB}",
+                )
+
+    def test_a_sql_move_to_deleted_queues_one_request_for_each_database(self):
+        harness = _SecondPassHierarchy(sql=True)
+        harness.project_of = {"1": "project-3", "2": "project-3"}
+        other = "C:/jobs/b.mdb"
+        self._delete(harness, [BidRef(harness.DB, "1"), BidRef(other, "2")])
+        self.assertEqual(
+            [args[:2] for args, _options in harness.call("queue_bids_move")],
+            [(harness.DB, ["1"]), (other, ["2"])],
         )
 
     def test_an_access_refresh_failure_warns_and_stops_before_the_selection_update(
@@ -4017,36 +4194,22 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
         result, harness = run(
             {"duplicate_bid": ["copy-1", ""], "reload_database": True}
         )
-        self.assertEqual(result, _PasteBidsResult(False, True, partial_success=True))
+        self.assertEqual(result, _PasteBidsResult(False, True, 1))
         self.assertEqual(len(harness.call("reload_database")), 1)
         result, harness = run(
             {"duplicate_bid": ["copy-1", ""], "reload_database": False}
         )
-        self.assertEqual(result, _PasteBidsResult(False, False, partial_success=True))
+        self.assertEqual(result, _PasteBidsResult(False, False, 1))
         result, harness = run(
             {"duplicate_bid": ["copy-1", "copy-2"], "move_bids": False},
             sources={"1": "other", "2": "target"},
         )
-        self.assertEqual(result, _PasteBidsResult(False, True, partial_success=True))
+        self.assertEqual(result, _PasteBidsResult(False, True, 2, 1))
         self.assertEqual(harness.call("move_bids")[0][0][1], ["copy-1"])
         result, harness = run({"move_bids": True}, is_cut=True)
-        self.assertEqual(result, _PasteBidsResult(True, True))
+        self.assertEqual(result, _PasteBidsResult(True, True, 2))
         result, harness = run({"duplicate_bid": ["c1", "c2"], "reload_database": False})
-        self.assertEqual(result, _PasteBidsResult(True, False))
-
-    def test_a_paste_failure_before_any_change_does_not_reload(self):
-        harness = _SecondPassHierarchy(sql=False)
-        reporter = SimpleNamespace(report=lambda _text: None)
-        self.assertEqual(
-            harness.handler._paste_failure(False, harness.DB, reporter),
-            _PasteBidsResult(False, False),
-        )
-        self.assertEqual(harness.calls, [])
-        self.assertEqual(
-            harness.handler._paste_failure(True, harness.DB, reporter),
-            _PasteBidsResult(False, True, partial_success=True),
-        )
-        self.assertEqual(harness.names(), ["reload_database"])
+        self.assertEqual(result, _PasteBidsResult(True, False, 2))
 
     def test_a_worker_error_with_no_result_is_a_plain_paste_failure(self):
         harness = _SecondPassHierarchy(sql=False)
@@ -4156,10 +4319,12 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
         with harness.patched():
             harness.handler.delete_bids(refs)
         self.assertEqual(
-            [args for args, _kwargs in harness.call("move_bids")],
+            [args for args, _kwargs in harness.call("move_bid_groups")],
             [
-                (harness.DB, ["1", "2"], "1", None),
-                (harness.DB, ["3"], "1", "project-3"),
+                (
+                    harness.DB,
+                    [(["1", "2"], "1", None), (["3"], "1", "project-3")],
+                )
             ],
         )
 
@@ -4173,6 +4338,51 @@ class ProjectWriteHandlerSecondPassRemainingTests(unittest.TestCase):
             harness.handler.delete_bids([BidRef(harness.DB, "1")], {"kind": "database"})
         harness.callbacks[0](harness.result())
         self.assertEqual((harness.selection, harness.cleared), ([], []))
+
+    def test_a_sql_purge_commit_keeps_the_selection_of_another_bid(self):
+        harness = _SecondPassHierarchy(sql=True)
+        harness.project_of = {"1": "1"}
+        other = BidRef(harness.DB, "9")
+        harness.selected_bid = other
+        harness.owner = {"1": object(), "9": object()}
+        with harness.patched():
+            harness.handler.delete_bids([BidRef(harness.DB, "1")], {"kind": "database"})
+        harness.owner = {"9": harness.owner["9"]}
+        harness.callbacks[0](harness.result())
+        self.assertEqual((harness.selection, harness.cleared), ([], []))
+        self.assertEqual(harness.selected_bid, other)
+
+    def test_a_sql_move_to_deleted_commit_keeps_the_same_bid_uid_of_another_file(self):
+        harness = _SecondPassHierarchy(sql=True)
+        harness.project_of = {"1": "project-3"}
+        other = BidRef("C:/jobs/b.mdb", "1")
+        harness.selected_bid = other
+        harness.owner = {"1": object()}
+        with harness.patched():
+            harness.handler.delete_bids([BidRef(harness.DB, "1")], {"kind": "database"})
+        self.assertEqual(harness.names(), ["queue_bids_move"])
+        harness.callbacks[0](harness.result())
+        self.assertEqual((harness.selection, harness.cleared), ([], []))
+        self.assertEqual(harness.selected_bid, other)
+
+    def test_a_failed_flush_queues_no_sql_move_or_restore(self):
+        harness = _SecondPassHierarchy(sql=True, flush_ok=False)
+        ref = BidRef(harness.DB, "2")
+        with harness.patched():
+            self.assertIs(harness.handler.move_bids([ref], "p9"), False)
+            harness.handler.restore_bids([ref])
+        self.assertEqual(harness.calls, [])
+
+    def test_a_failed_refresh_after_a_purge_leaves_the_active_bids_alone(self):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.project_of = {"1": "1", "3": "project-3"}
+        harness.script["reload_database"] = False
+        with harness.patched():
+            harness.handler.delete_bids(
+                [BidRef(harness.DB, "1"), BidRef(harness.DB, "3")]
+            )
+        self.assertEqual(harness.names(), ["delete_bids", "reload_database"])
+        harness.warning.assert_called_once()
 
     def test_a_sql_removal_commit_proceeds_when_the_bid_is_already_gone_from_memory(
         self,
@@ -4588,4 +4798,354 @@ class ProjectWriteHandlerSubmitFailureTextTests(unittest.TestCase):
         self.assertEqual(
             warning.call_args.args[2],
             PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_DELETION_WAS_INCOMPLETE,
+        )
+
+
+class ProjectWriteHandlerSavedWithoutRefreshTests(unittest.TestCase):
+    """Access: a stored change is never reported as failed, one failed database does
+    not hide the moves another database stored, and a listener error after the commit
+    leaves neither a pending cut nor a silent partial paste."""
+
+    SAVED = (
+        "The change was saved, but the project tree could not be refreshed. Reopen "
+        "the database to see the change."
+    )
+
+    def test_a_stored_change_whose_refresh_failed_warns_once(self):
+        db = _SecondPassHierarchy.DB
+        ref = BidRef(db, "7")
+        for name, command, expected in (
+            (
+                "rename_project",
+                lambda h: h.rename_project("p9", "New name", db),
+                True,
+            ),
+            ("move_bid_groups", lambda h: h.move_bids([ref], "p9"), True),
+            ("move_bid_groups", lambda h: h.restore_bids([ref]), None),
+            ("delete_projects", lambda h: h.delete_projects(db, ["p9"]), None),
+            (
+                "update_bid_job_status_result",
+                lambda h: h.update_bid_job_status(ref, "2"),
+                None,
+            ),
+        ):
+            with self.subTest(name=name, expected=expected):
+                harness = _SecondPassHierarchy(sql=False)
+                harness.script[name] = WriteReloadResult(write_success=True)
+                with harness.patched():
+                    self.assertIs(command(harness.handler), expected)
+                self.assertEqual(harness.names(), [name])
+                harness.critical.assert_not_called()
+                harness.warning.assert_called_once_with(
+                    "window", "Refresh Error", self.SAVED
+                )
+
+    def _commands(self):
+        return (
+            ("Move Error", "Failed to move bids.", lambda h, r: h.move_bids(r, "p9")),
+            (
+                "Restore Error",
+                "Failed to restore bids.",
+                lambda h, r: h.restore_bids(r),
+            ),
+            (
+                "Move Error",
+                "Failed to move bids to Deleted Bids.",
+                lambda h, r: h.delete_bids(r),
+            ),
+        )
+
+    def test_a_failure_in_a_later_database_says_how_many_bids_were_moved(self):
+        stored = WriteReloadResult(write_success=True, reload_success=True)
+        for title, plain, command in self._commands():
+            for outcomes, text, calls in (
+                (
+                    [stored, WriteReloadResult(failure_reason="locked")],
+                    "Bids moved: 2 of 3. The other bids were not moved.",
+                    2,
+                ),
+                ([WriteReloadResult(failure_reason="locked")], plain, 1),
+            ):
+                with self.subTest(plain=plain, calls=calls):
+                    harness = _SecondPassHierarchy(sql=False)
+                    harness.project_of = {"1": "a", "2": "b", "3": "a"}
+                    harness.script["move_bid_groups"] = list(outcomes)
+                    refs = [
+                        BidRef(harness.DB, "1"),
+                        BidRef(harness.DB, "2"),
+                        BidRef("C:/jobs/b.mdb", "3"),
+                    ]
+                    with harness.patched():
+                        command(harness.handler, refs)
+                    self.assertEqual(len(harness.call("move_bid_groups")), calls)
+                    harness.critical.assert_called_once_with(
+                        "window", title, f"{text} {DB_LOCKED_HINT}"
+                    )
+                    harness.warning.assert_not_called()
+
+    def test_a_failed_refresh_does_not_stop_the_move_in_the_next_database(self):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.script["move_bid_groups"] = [
+            WriteReloadResult(write_success=True),
+            WriteReloadResult(write_success=True, reload_success=True),
+        ]
+        refs = [BidRef(harness.DB, "1"), BidRef("C:/jobs/b.mdb", "2")]
+        with harness.patched():
+            self.assertIs(harness.handler.move_bids(refs, "p"), True)
+        self.assertEqual(len(harness.call("move_bid_groups")), 2)
+        harness.warning.assert_called_once_with("window", "Refresh Error", self.SAVED)
+
+    OTHER = "C:/jobs/b.mdb"
+
+    def _harness_of_two_databases(self, project):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.project_of = {"1": project, "2": project, "3": project}
+        refs = [
+            BidRef(harness.DB, "1"),
+            BidRef(harness.DB, "2"),
+            BidRef(self.OTHER, "3"),
+        ]
+        return harness, refs
+
+    def _removals(self):
+        return (
+            ("1", "delete_bids", "Delete Error", "deleted"),
+            ("a", "move_bid_groups", "Move Error", "moved"),
+        )
+
+    def _notified(self, harness):
+        return [args[0] for args, _options in harness.call("notify_database_refreshed")]
+
+    def test_a_purge_that_fails_in_a_later_database_says_how_many_were_deleted(self):
+        text = (
+            "Bids deleted: 2 of 3. The other bids were not deleted. " + DB_LOCKED_HINT
+        )
+        error = OSError("could not lock file")
+        for outcome, extra, options in (
+            (False, (), {}),
+            (
+                error,
+                (error,),
+                {"context": f"Failed to delete bids ['3'] in {self.OTHER}"},
+            ),
+        ):
+            with self.subTest(outcome=outcome):
+                harness, refs = self._harness_of_two_databases("1")
+                harness.script["delete_bids"] = [True, outcome]
+                with harness.patched():
+                    harness.handler.delete_bids(refs)
+                self.assertEqual(len(harness.call("delete_bids")), 2)
+                self.assertEqual(self._notified(harness), [harness.DB])
+                harness.critical.assert_called_once_with(
+                    "window", "Delete Error", text, *extra, **options
+                )
+                harness.warning.assert_not_called()
+                harness.confirm.assert_called_once()
+
+    def test_a_failed_refresh_does_not_stop_the_removal_in_the_next_database(self):
+        for project, name, _title, _verb in self._removals():
+            with self.subTest(name=name):
+                harness, refs = self._harness_of_two_databases(project)
+                harness.script["reload_database"] = [False, True]
+                with harness.patched():
+                    harness.handler.delete_bids(refs)
+                self.assertEqual(
+                    [args[0] for args, _options in harness.call(name)],
+                    [harness.DB, self.OTHER],
+                )
+                self.assertEqual(self._notified(harness), [self.OTHER])
+                harness.critical.assert_not_called()
+                harness.warning.assert_called_once_with(
+                    "window", "Refresh Error", self.SAVED
+                )
+
+    def test_a_listener_error_after_a_removal_is_a_failed_refresh(self):
+        for project, name, _title, _verb in self._removals():
+            with self.subTest(name=name):
+                harness, refs = self._harness_of_two_databases(project)
+                error = RuntimeError("listener failed")
+                with (
+                    harness.patched(),
+                    patch.object(
+                        harness.handler._write_service,
+                        "notify_database_refreshed",
+                        side_effect=[error, None],
+                    ) as notify,
+                    patch(f"{_PWH_MODULE}.logger") as logger,
+                ):
+                    harness.handler.delete_bids(refs)
+                self.assertEqual(len(harness.call(name)), 2)
+                self.assertEqual(notify.call_count, 2)
+                logger.exception.assert_called_once()
+                message, *values = logger.exception.call_args.args
+                self.assertEqual(
+                    message % tuple(values),
+                    f"Failed to refresh {harness.DB} after bids were removed",
+                )
+                harness.critical.assert_not_called()
+                harness.warning.assert_called_once_with(
+                    "window", "Refresh Error", self.SAVED
+                )
+
+    def test_a_failed_refresh_and_a_failed_write_share_one_dialog(self):
+        for project, name, title, verb in self._removals():
+            with self.subTest(name=name):
+                harness, refs = self._harness_of_two_databases(project)
+                harness.script["reload_database"] = False
+                harness.script[name] = [True, False]
+                with harness.patched():
+                    harness.handler.delete_bids(refs)
+                self.assertEqual(len(harness.call(name)), 2)
+                self._assert_one_dialog_for_both(harness, title, verb)
+        for title, _plain, command in self._commands()[:2]:
+            with self.subTest(title=title):
+                harness, refs = self._harness_of_two_databases("a")
+                harness.script["move_bid_groups"] = [
+                    WriteReloadResult(write_success=True),
+                    WriteReloadResult(),
+                ]
+                with harness.patched():
+                    command(harness.handler, refs)
+                self._assert_one_dialog_for_both(harness, title, "moved")
+
+    def _assert_one_dialog_for_both(self, harness, title, verb):
+        harness.critical.assert_called_once_with(
+            "window",
+            title,
+            f"Bids {verb}: 2 of 3. The other bids were not {verb} and the project "
+            "tree could not be refreshed. Reopen the database to see the change.",
+        )
+        harness.warning.assert_not_called()
+
+    def test_a_failed_flush_in_a_later_database_says_how_many_bids_were_stored(self):
+        move, restore, trash = self._commands()
+        for project, verb, (title, _plain, command) in (
+            ("a", "moved", move),
+            ("a", "moved", restore),
+            ("a", "moved", trash),
+            ("1", "deleted", ("Delete Error", "", trash[2])),
+        ):
+            with self.subTest(title=title, verb=verb):
+                harness, refs = self._harness_of_two_databases(project)
+                with (
+                    harness.patched(),
+                    patch.object(
+                        harness.handler._deferred_persistence,
+                        "flush_for_file",
+                        side_effect=[True, False],
+                    ),
+                ):
+                    command(harness.handler, refs)
+                harness.critical.assert_called_once_with(
+                    "window",
+                    title,
+                    f"Bids {verb}: 2 of 3. The other bids were not {verb}. "
+                    f"{DB_LOCKED_HINT}",
+                )
+
+    def test_a_failed_first_flush_removes_nothing_and_opens_no_dialog(self):
+        for sql in (False, True):
+            for project, _name, _title, _verb in self._removals():
+                with self.subTest(sql=sql, project=project):
+                    harness = _SecondPassHierarchy(sql=sql, flush_ok=False)
+                    harness.project_of = {"1": project, "2": "a"}
+                    refs = [BidRef(harness.DB, "1"), BidRef(harness.DB, "2")]
+                    with harness.patched():
+                        harness.handler.delete_bids(refs)
+                    self.assertEqual(harness.calls, [])
+                    harness.confirm.assert_called_once()
+                    harness.critical.assert_not_called()
+                    harness.warning.assert_not_called()
+
+    def test_a_failed_refresh_after_two_removed_bids_is_not_told_about_one_bid(self):
+        for project, _name, _title, _verb in self._removals():
+            with self.subTest(project=project):
+                harness, refs = self._harness_of_two_databases(project)
+                harness.script["reload_database"] = False
+                with harness.patched():
+                    harness.handler.delete_bids(refs[:2])
+                harness.warning.assert_called_once_with(
+                    "window", "Refresh Error", self.SAVED
+                )
+
+    def test_a_failed_access_purge_does_not_hold_back_the_sql_database(self):
+        harness, refs = self._harness_of_two_databases("1")
+        harness.script["delete_bids"] = False
+        with (
+            harness.patched(),
+            patch.object(
+                harness.handler,
+                "_uses_sql_queue",
+                side_effect=lambda path: path == self.OTHER,
+            ),
+        ):
+            harness.handler.delete_bids(refs)
+        self.assertEqual(harness.names(), ["queue_bids_delete", "delete_bids"])
+        harness.critical.assert_called_once_with(
+            "window", "Delete Error", f"Failed to delete bids. {DB_LOCKED_HINT}"
+        )
+
+    def test_a_trash_of_several_projects_is_one_write_per_database(self):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.project_of = {"1": "a", "2": "b", "3": "a", "4": "a"}
+        harness.selected_bid = BidRef(harness.DB, "2")
+        other = "C:/jobs/b.mdb"
+        refs = [BidRef(harness.DB, uid) for uid in "123"] + [BidRef(other, "4")]
+        with harness.patched():
+            harness.handler.delete_bids(refs)
+        options = {"publish_database_refreshed_after_write": False}
+        self.assertEqual(
+            harness.call("move_bid_groups"),
+            [
+                (
+                    (harness.DB, [(["1", "3"], "1", "a"), (["2"], "1", "b")]),
+                    options,
+                ),
+                ((other, [(["4"], "1", "a")]), options),
+            ],
+        )
+        self.assertEqual(
+            harness.cancelled, [(harness.DB, ["1", "3", "2"]), (other, ["4"])]
+        )
+        self.assertEqual(harness.cleared, [True])
+        self.assertEqual(
+            [args for args, _options in harness.call("notify_database_refreshed")],
+            [(harness.DB,), (other,)],
+        )
+
+    def _paste_with_a_failing_listener(self, harness, **options):
+        error = RuntimeError("listener failed")
+        refs = [BidRef(harness.DB, uid) for uid in "12"]
+        with (
+            harness.patched(),
+            patch.object(
+                harness.handler._write_service,
+                "notify_database_refreshed",
+                side_effect=error,
+            ),
+            patch(f"{_PWH_MODULE}.logger"),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            harness.handler.paste_bids(refs, "project-1", **options)
+        self.assertIs(raised.exception, error)
+        harness.critical.assert_not_called()
+
+    def test_a_listener_error_after_a_stored_cut_still_ends_the_cut(self):
+        harness = _SecondPassHierarchy(sql=False)
+        committed = []
+        self._paste_with_a_failing_listener(
+            harness, is_cut=True, on_cut_committed=lambda: committed.append(True)
+        )
+        self.assertEqual(committed, [True])
+        harness.warning.assert_not_called()
+
+    def test_a_listener_error_after_a_partial_paste_keeps_its_warning(self):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.script["duplicate_bid"] = ["copy-1", ""]
+        self._paste_with_a_failing_listener(harness)
+        harness.warning.assert_called_once_with(
+            "window",
+            PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
+            "Bids pasted: 1 of 2. The paste did not finish. Paste only the missing "
+            "bids again.",
         )

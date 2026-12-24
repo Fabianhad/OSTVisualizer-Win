@@ -1,19 +1,29 @@
+import dataclasses
+import math
 import unittest
 from types import SimpleNamespace
-from unittest.mock import create_autospec, patch
+from unittest.mock import create_autospec, patch, sentinel
 
+from ost_visualizer.application.dtos.mesh_geometry_dto import MeshGeometry
+from ost_visualizer.application.interfaces.i_coordinate_transformer import (
+    ICoordinateTransformer,
+)
 from ost_visualizer.application.interfaces.i_html_renderer import (
     HtmlRenderRequest,
     IHtmlRenderer,
 )
+from ost_visualizer.application.interfaces.i_mesh_generator import MeshData
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.elevation_callout import ElevationCalloutSettings
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.infrastructure import visualization_provider
 from ost_visualizer.infrastructure.visualization_provider import (
+    VisualizationProvider,
     _ExportStrategyAdapter,
     _HtmlExportStrategyAdapter,
     _HtmlRendererAdapter,
+    _MeshGeneratorAdapter,
     _prepare_export_filename,
 )
 from ost_visualizer.presentation.visualization.renderers.threejs.threejs_renderer import (
@@ -116,6 +126,21 @@ class ExportFilenameCompatibilityTests(unittest.TestCase):
         self.assertEqual(
             html.prepare_filename(short_bid, [long_page]),
             "P" * 247 + "....html",
+        )
+
+    def test_page_name_that_fits_beside_the_extension_is_kept_whole(self):
+        self.assertEqual(
+            _prepare_export_filename("obj", "Project", ["P" * 251]), "P" * 251 + ".obj"
+        )
+        self.assertEqual(
+            _prepare_export_filename("obj", "Project", ["P" * 252]),
+            "P" * 248 + "....obj",
+        )
+
+    def test_only_the_project_name_is_shortened_when_the_page_name_repeats_it(self):
+        self.assertEqual(
+            _prepare_export_filename("obj", "B" * 200, ["B" * 200]),
+            "B" * 45 + "... - " + "B" * 200 + ".obj",
         )
 
 
@@ -391,3 +416,248 @@ class ThreejsExportLayerTests(unittest.TestCase):
             False,
         )
         renderer.render.assert_not_called()
+
+    def test_html_renderer_forwards_every_request_field_to_the_scene(self):
+        fields = {
+            field.name: getattr(sentinel, field.name)
+            for field in dataclasses.fields(HtmlRenderRequest)
+        }
+        with patch(self._RENDERER, return_value="out.html") as renderer:
+            self._adapter().render(HtmlRenderRequest(**fields))
+        arguments = renderer.call_args.args
+        self.assertEqual(
+            arguments[:2], (fields.pop("bid_conditions"), fields.pop("bid_takeoffs"))
+        )
+        self.assertEqual(vars(arguments[5]), fields)
+
+    def test_html_strategy_hands_all_options_to_the_renderer(self):
+        renderer = create_autospec(IHtmlRenderer, instance=True)
+        strategy = _HtmlExportStrategyAdapter(renderer)
+        conditions = {"condition-1": Condition(uid="condition-1", condition_type=1)}
+        takeoffs = [Takeoff(uid="takeoff-1", condition_uid="condition-1")]
+        extra = {
+            name: getattr(sentinel, name)
+            for name in (
+                "title",
+                "pages",
+                "active_page_uid",
+                "layers",
+                "areas",
+                "page_image_layer",
+                "subtitle",
+            )
+        }
+        options = strategy.get_export_options(
+            Config(
+                display_mode_3d="Transparent",
+                display_mode_2d="Original",
+                display_modes_synced=False,
+                grayscale_enabled=False,
+                inactive_object_color="#345678",
+                html_elevation_callouts_enabled=True,
+                html_elevation_callout_color="#123456",
+                show_edges=True,
+                show_tower_crane=False,
+            ),
+            {"page-1": "area-1"},
+        )
+        strategy.execute_export(conditions, takeoffs, "out.html", **options, **extra)
+        self.assertEqual(
+            vars(renderer.render.call_args.args[0]),
+            {
+                **extra,
+                "bid_conditions": conditions,
+                "bid_takeoffs": takeoffs,
+                "output_path": "out.html",
+                "auto_open": False,
+                "display_mode_3d": "Transparent",
+                "display_mode_2d": "Original",
+                "display_modes_synced": False,
+                "grayscale_enabled": False,
+                "inactive_object_color": "#345678",
+                "page_area_selections": {"page-1": "area-1"},
+                "include_elevation_callouts": True,
+                "elevation_callout_settings": ElevationCalloutSettings(),
+                "elevation_callout_color": "#123456",
+                "show_edges": True,
+                "show_tower_crane": False,
+            },
+        )
+
+
+class VisualizationProviderTests(unittest.TestCase):
+    def test_mesh_formats_export_with_their_own_exporter_and_display_mode(self):
+        config = Config(
+            display_mode_3d="Transparent",
+            display_mode_2d="Solid",
+            grayscale_enabled=False,
+            inactive_object_color="#345678",
+        )
+        for key, name, exporter_name, display_mode in (
+            ("obj", "OBJ", "OBJExporter", "Transparent"),
+            ("dxf", "DXF", "DXFExporter", "Solid"),
+            ("fbx", "FBX", "FBXExporter", "Transparent"),
+        ):
+            with (
+                self.subTest(format=key),
+                patch.object(
+                    visualization_provider, exporter_name, autospec=True
+                ) as exporter,
+            ):
+                strategy = VisualizationProvider(
+                    sentinel.takeoff_service
+                ).get_export_strategy(key)
+                self.assertEqual((strategy.name, strategy.extension), (name, key))
+                options = strategy.get_export_options(config, {"page-1": "area-1"})
+                self.assertEqual(
+                    options,
+                    {
+                        "display_mode": display_mode,
+                        "grayscale_enabled": False,
+                        "inactive_object_color": "#345678",
+                        "page_area_selections": {"page-1": "area-1"},
+                    },
+                )
+                export = exporter.return_value.export
+                export.return_value = sentinel.exported
+                self.assertIs(
+                    strategy.execute_export(
+                        sentinel.conditions, sentinel.takeoffs, "out", **options
+                    ),
+                    sentinel.exported,
+                )
+                export.assert_called_once_with(
+                    sentinel.conditions, sentinel.takeoffs, "out", **options
+                )
+                coordinates, colors, takeoff_service = exporter.call_args.args
+                self.assertTrue(hasattr(coordinates, "transform_to_3d"))
+                self.assertIsInstance(colors, ColorService)
+                self.assertIs(takeoff_service, sentinel.takeoff_service)
+
+    def test_formats_and_options_without_a_page_area_selection(self):
+        provider = VisualizationProvider(sentinel.takeoff_service)
+        self.assertEqual(
+            provider.get_available_formats(), ["obj", "dxf", "fbx", "html"]
+        )
+        self.assertIsNone(provider.get_export_strategy("pdf"))
+        html = provider.get_export_strategy("html")
+        self.assertEqual((html.name, html.extension), ("HTML", "html"))
+        for key in ("obj", "html"):
+            with self.subTest(format=key):
+                self.assertNotIn(
+                    "page_area_selections",
+                    provider.get_export_strategy(key).get_export_options(Config()),
+                )
+
+    def test_meshes_are_built_with_one_scaled_coordinate_system_for_each_page(self):
+        created = []
+
+        def create():
+            created.append(create_autospec(ICoordinateTransformer, instance=True))
+            return created[-1]
+
+        generator = _MeshGeneratorAdapter(
+            SimpleNamespace(create=create), sentinel.colors, sentinel.takeoff_service
+        )
+        page_infos = {
+            1: {
+                "scale_factor1": 2,
+                "scale_factor2": 4,
+                "width": 10,
+                "height": 5,
+                "rotation": 90,
+            },
+            2: {"width": 0.5, "height": 0.25},
+            3: {"height": 5},
+            4: {"width": 5},
+            5: {"width": -0.5, "height": 5},
+            6: {"width": 5, "height": -0.5},
+            7: {"width": math.nan, "height": 5},
+            8: {"width": 5, "height": math.inf},
+            9: {"width": 3, "height": 4},
+        }
+        built = (sentinel.meshes, sentinel.mesh_colors, sentinel.bounds)
+        with patch.object(
+            visualization_provider, "process_takeoffs_to_meshes", return_value=built
+        ) as process:
+            self.assertEqual(
+                generator.generate_meshes(
+                    sentinel.conditions,
+                    sentinel.takeoffs,
+                    {"page-1": "area-1"},
+                    "Transparent",
+                    False,
+                    inactive_object_color="#345678",
+                    page_infos=page_infos,
+                ),
+                built,
+            )
+            generator.generate_meshes({}, [], inactive_object_color="#345678")
+        first, second = process.call_args_list
+        self.assertEqual(
+            first.args, (sentinel.conditions, sentinel.takeoffs, created[0])
+        )
+        by_page = first.kwargs.pop("coordinate_systems_by_page")
+        self.assertEqual(
+            first.kwargs,
+            {
+                "color_service": sentinel.colors,
+                "takeoff_service": sentinel.takeoff_service,
+                "page_area_selections": {"page-1": "area-1"},
+                "display_mode": "Transparent",
+                "grayscale_enabled": False,
+                "inactive_object_color": "#345678",
+            },
+        )
+        unscaled = {"scale_factor1": 1.0, "scale_factor2": 1.0}
+        self.assertEqual(
+            {
+                page_uid: system.update_page_info.call_args.args[0]
+                for page_uid, system in by_page.items()
+            },
+            {
+                "1": {**unscaled, "width": 20.0, "height": 10.0, "rotation": 90},
+                "2": {**unscaled, "width": 0.5, "height": 0.25},
+                "9": {**unscaled, "width": 3.0, "height": 4.0},
+            },
+        )
+        self.assertEqual(
+            (
+                second.kwargs["coordinate_systems_by_page"],
+                second.kwargs["display_mode"],
+                second.kwargs["grayscale_enabled"],
+            ),
+            ({}, "Solid", True),
+        )
+
+    def test_meshes_become_geometries_with_the_colors_of_their_takeoffs(self):
+        triangle = MeshData([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+        geometries = VisualizationProvider(
+            sentinel.takeoff_service
+        ).convert_meshes_to_geometries(
+            [triangle],
+            {
+                "mesh_0": {
+                    "color": "#345678",
+                    "opacity": 0.5,
+                    "page_uid": "page-1",
+                    "condition_uid": "condition-1",
+                    "takeoff_uid": "takeoff-1",
+                }
+            },
+        )
+        self.assertEqual(
+            geometries,
+            [
+                MeshGeometry(
+                    vertices=[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                    normals=[0.0, 0.0, 1.0] * 3,
+                    indices=[0, 1, 2],
+                    color="#345678",
+                    opacity=0.5,
+                    page_uid="page-1",
+                    condition_uid="condition-1",
+                    takeoff_uid="takeoff-1",
+                )
+            ],
+        )

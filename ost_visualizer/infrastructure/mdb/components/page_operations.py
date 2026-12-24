@@ -17,6 +17,7 @@ from ....shared.texts import (
 )
 from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 from ...database.bid_owned_identity import (
+    BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
     require_existing_bid_scoped_uid_match,
     require_single_bid_scope_for_uids,
 )
@@ -28,12 +29,15 @@ from ...errors import (
     page_name_is_longer_than_characters,
     page_requires_finite_positive_scale_factors,
 )
+from ...parsers.utils.parser import decode_value
+from .bid_data_reader import stored_page_areas, stored_page_settings
 from .constants import PAGE_CONTENT_TABLES
 from .legend_position import (
     require_storable_scaled_values,
     rescale_legend_position,
 )
 from .overlay_rect import (
+    EMPTY_OVERLAY_RECT,
     overlay_path_storage_identity,
     parse_overlay_rect_storage,
     replacement_overlay_storage_values,
@@ -43,6 +47,29 @@ from .serialization import parse_position_storage, serialize_position_for_table
 
 _RESCALE_PAGE_POSITIONS_SELECT_SQL = (
     "SELECT UID, Position FROM {table} WHERE BidPageUID=?"
+)
+_READ_PAGE_SETTINGS_SQL = (
+    "SELECT {columns} FROM [BidPages] WHERE [UID] IN ({placeholders})"
+)
+_READ_PAGE_AREAS_SQL = (
+    "SELECT [BidPageUID], [BidAreaUID] FROM [BidPageSettings] WHERE "
+    "[BidAreaSelected] > 0 AND [BidPageUID] IN ({placeholders}) ORDER BY {order_by}"
+)
+_PAGE_SETTING_COLUMNS = (
+    ("Name", "NULL"),
+    ("ScaleFactor1", "1"),
+    ("ScaleFactor2", "1"),
+    ("Rotation", "0"),
+    ("FlipX", "0"),
+    ("FlipY", "0"),
+    ("Show", "0"),
+    ("OverlayImagePath", "NULL"),
+    ("OverlayRotation", "0"),
+    ("OverlayRect", "NULL"),
+    ("OverlayResized", "0"),
+    ("DeskewRotationOverlay", "0"),
+    ("Invert", "0"),
+    ("Bitonal", "0"),
 )
 _RESCALE_PAGE_POSITIONS_UPDATE_SQL = "UPDATE {table} SET [Position]=? WHERE [UID]=?"
 
@@ -67,6 +94,13 @@ def _require_positive_overlay_size(rect_w: float, rect_h: float) -> None:
         raise overlay_placement_needs_a_positive_size()
 
 
+def _stored_overlay_rect(stored: object) -> tuple[float, float, float, float]:
+    try:
+        return parse_overlay_rect_storage(decode_value(stored))
+    except ValueError:
+        return EMPTY_OVERLAY_RECT
+
+
 def _require_page_settings_table(schema) -> None:
     if schema.optional_table_missing("BidPageSettings"):
         raise RuntimeError(PAGE_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT)
@@ -74,6 +108,59 @@ def _require_page_settings_table(schema) -> None:
 
 class PageOperationsMixin:
     _POSITION_TABLES = (*PAGE_CONTENT_TABLES, "BidTypGroupViews")
+
+    def read_page_settings(
+        self, db_path: str, page_uids: tuple[str, ...]
+    ) -> dict[str, dict[str, object]]:
+        settings: dict[str, dict[str, object]] = {}
+        with self._connection(db_path) as conn:
+            schema = self._schema(conn)
+            columns = ", ".join(
+                (
+                    "[UID]",
+                    *(
+                        schema.optional_column("BidPages", name, default)
+                        for name, default in _PAGE_SETTING_COLUMNS
+                    ),
+                )
+            )
+            order_by = "[BidPageUID], [BidAreaSelected] DESC"
+            if schema.column_exists("BidPageSettings", "UID"):
+                order_by += ", [UID] DESC"
+            has_areas = not schema.optional_table_missing("BidPageSettings")
+            cursor = conn.cursor()
+            for start in range(0, len(page_uids), BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE):
+                chunk = [
+                    int(uid)
+                    for uid in page_uids[
+                        start : start + BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
+                    ]
+                ]
+                placeholders = ", ".join("?" for _uid in chunk)
+                areas = {}
+                if has_areas:
+                    cursor.execute(
+                        _READ_PAGE_AREAS_SQL.format(
+                            placeholders=placeholders, order_by=order_by
+                        ),
+                        *chunk,
+                    )
+                    areas = stored_page_areas(cursor.fetchall())
+                cursor.execute(
+                    _READ_PAGE_SETTINGS_SQL.format(
+                        columns=columns, placeholders=placeholders
+                    ),
+                    *chunk,
+                )
+                for row in cursor.fetchall():
+                    uid = str(row.UID)
+                    settings[uid] = {
+                        **stored_page_settings(
+                            row, _stored_overlay_rect(row.OverlayRect)
+                        ),
+                        "area_uid": areas.get(uid, ""),
+                    }
+        return settings
 
     def save_page_scale(
         self, db_path: str, page_uid: str, sf1: float, sf2: float

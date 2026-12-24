@@ -47,6 +47,10 @@ EXPECTED = {
             "Client-local page setting must not enter the SQL queue: <setting_kind>",
         ),
     ),
+    "condition_type_usage_could_not_be_read": (
+        (),
+        Raised(RuntimeError, "Failed to validate condition type deletion."),
+    ),
     "database_mutation_operation_ids": (
         (),
         Raised(ValueError, "Database mutation operation IDs must be UUIDs"),

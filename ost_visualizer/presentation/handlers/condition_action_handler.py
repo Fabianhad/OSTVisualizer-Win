@@ -30,8 +30,8 @@ from ...domain.entities.layer import Layer
 from ...domain.entities.pattern import TRANSPARENT as PAT_TRANSPARENT
 from ...domain.services.dimension_format_service import mm_to_inches
 from ...shared.texts import (
+    BULK_WRITE_HELPERS_LABEL_CONDITIONS,
     CREATE_CONDITION_SPEC_DTO_LABEL_UNTITLED,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
 )
 from ..dialogs.edit_condition_dialog import (
     TYPE_DEFAULTS,
@@ -39,7 +39,10 @@ from ..dialogs.edit_condition_dialog import (
     EditConditionDialogDependencies,
     EditConditionDialogFlags,
 )
-from ..errors import reassignment_requires_its_captured_plan_context
+from ..errors import (
+    condition_type_usage_could_not_be_read,
+    reassignment_requires_its_captured_plan_context,
+)
 from ..managers.ui_access_manager import Feature
 from ..services.modal_edit_lease_session import ModalEditLeaseSession
 from ..texts import (
@@ -95,6 +98,7 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_TITLE_RENUMBER_CONDITIONS,
     CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION,
     CONDITION_ACTION_HANDLER_TITLE_UPDATE_CONDITIONS,
+    COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
 )
 from ..utils.lock_refusal import notify_values_may_be_stale
 from ..utils.messagebox import (
@@ -113,6 +117,17 @@ logger = logging.getLogger(__name__)
 _SKIPPED_DUPLICATE = SimpleNamespace(
     value=[], refresh_failed=False, write_success=False, user_message=""
 )
+
+
+def blocked_condition_type_delete_uids(
+    write_service, file_path: str, condition_type_uids: list
+) -> set[str]:
+    result = write_service.validate_condition_types_delete(
+        file_path, condition_type_uids
+    )
+    if result.failure_reason == "condition_type_usage_unavailable":
+        raise condition_type_usage_could_not_be_read()
+    return {str(uid) for uid in result.blocked_uids}
 
 
 def _always_current() -> bool:
@@ -562,10 +577,9 @@ class ConditionActionHandler:
     def _blocked_condition_type_delete_uids_from_dialog(
         self, bid_ref, write_service, condition_type_uids: list
     ):
-        result = write_service.validate_condition_types_delete(
-            bid_ref.file_path, condition_type_uids
+        return blocked_condition_type_delete_uids(
+            write_service, bid_ref.file_path, condition_type_uids
         )
-        return {str(uid) for uid in result.blocked_uids}
 
     def _delete_condition_types_from_dialog(
         self, bid_ref, write_service, condition_type_uids: list
@@ -1540,7 +1554,7 @@ class ConditionActionHandler:
             for folder in self._project_data.get_bid_condition_folders().values()
             if (str(folder.parent_uid) if folder.parent_uid else None) == parent
         }
-        name = SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
+        name = COVER_SHEET_DIALOG_LABEL_NEW_FOLDER
         number = 2
         while name.strip().lower() in taken:
             name = CONDITION_ACTION_HANDLER_LABEL_NEW_FOLDER_NUMBERED.format(
@@ -1610,6 +1624,7 @@ class ConditionActionHandler:
                 lambda _result: self._finish_queued_condition_delete(
                     bid_ref,
                     bid_owner,
+                    confirmed_uids,
                     replacement_uid,
                 ),
             )
@@ -1631,27 +1646,34 @@ class ConditionActionHandler:
             )
             return
         if result.refresh_failed:
+            if self._coordinator.placement.uses_any_condition(confirmed_uids):
+                self._coordinator.placement.force_exit()
+                self._coordinator.ensure_select_mode()
             self._warn_condition_refresh_failed(
                 CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DELETED_BUT_THE
                 if single
                 else CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITIONS_WERE_DELETED_BUT_THE
             )
             return
-        self._coordinator.placement.force_exit()
-        self._coordinator.ensure_select_mode()
-        self._coordinator.highlight_sidebar(
-            {replacement_uid} if replacement_uid else set(), reveal=False
-        )
+        self._finish_condition_delete(confirmed_uids, replacement_uid)
 
     def _finish_queued_condition_delete(
         self,
         bid_ref,
         bid_owner,
+        condition_uids: list[str],
         replacement_uid: str | None,
     ) -> None:
-        if not self._bid_owner_is_current(bid_ref, bid_owner):
+        if self._bid_owner_is_current(bid_ref, bid_owner):
+            self._finish_condition_delete(condition_uids, replacement_uid)
+
+    def _finish_condition_delete(
+        self, condition_uids: list[str], replacement_uid: str | None
+    ) -> None:
+        placement = self._coordinator.placement
+        if placement.is_active and not placement.uses_any_condition(condition_uids):
             return
-        self._coordinator.placement.force_exit()
+        placement.force_exit()
         self._coordinator.ensure_select_mode()
         self._coordinator.highlight_sidebar(
             {replacement_uid} if replacement_uid else set(), reveal=False
@@ -1932,6 +1954,7 @@ class ConditionActionHandler:
             CONDITION_ACTION_HANDLER_TITLE_DELETE_FOLDER,
             items,
             set(validation.blocked_uids),
+            used_by=BULK_WRITE_HELPERS_LABEL_CONDITIONS,
         )
         if not to_delete:
             return

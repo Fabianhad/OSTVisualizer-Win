@@ -17,6 +17,7 @@
 #include <cmath>
 #include <ctime>
 #include <exception>
+#include <initializer_list>
 #include <stdexcept>
 #include <utility>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -108,27 +109,6 @@ namespace ost_pdf_writer
             }
         }
         return bb;
-    }
-    static std::array<double, 4> compute_bbox_strokes(
-        const std::vector<std::vector<std::array<double, 2>>> &strokes)
-    {
-        double min_x = strokes[0][0][0], min_y = strokes[0][0][1];
-        double max_x = strokes[0][0][0], max_y = strokes[0][0][1];
-        for (const auto &stroke : strokes)
-        {
-            for (const auto &pt : stroke)
-            {
-                if (pt[0] < min_x)
-                    min_x = pt[0];
-                if (pt[0] > max_x)
-                    max_x = pt[0];
-                if (pt[1] < min_y)
-                    min_y = pt[1];
-                if (pt[1] > max_y)
-                    max_y = pt[1];
-            }
-        }
-        return {min_x, min_y, max_x, max_y};
     }
     static void attach_appearance_stream(
         QPDF &output,
@@ -465,6 +445,8 @@ namespace ost_pdf_writer
             dimension.width = dimension_data.width;
             dimension.content = dimension_data.content;
             dimension.font_size = dimension_data.font_size;
+            dimension.label_angle = dimension_data.label_angle;
+            dimension.is_mirrored = dimension_data.is_mirrored;
             dimension.scale_factor1 = dimension_data.scale_factor1;
             dimension.scale_factor2 = dimension_data.scale_factor2;
             std::string annot_dict_str = generate_bluebeam_dimension_dict(dimension);
@@ -569,9 +551,9 @@ namespace ost_pdf_writer
             QPDFObjectHandle annot_obj = QPDFObjectHandle::parse(&output, annot_dict_str);
             annot_obj.replaceKey("/P", page_dict);
             std::string ap_content = generate_ink_appearance_stream(ink);
-            auto bb = compute_bbox_strokes(ink.strokes);
+            std::array<double, 4> bounds = compute_ink_rect(ink);
             attach_appearance_stream(output, annot_obj, ap_content,
-                                     bb[0] - 7.0, bb[1] - 7.0, bb[2] + 7.0, bb[3] + 7.0);
+                                     bounds[0], bounds[1], bounds[2], bounds[3]);
             QPDFObjectHandle annot = output.makeIndirectObject(annot_obj);
             annots.appendItem(annot);
         }
@@ -600,6 +582,8 @@ namespace ost_pdf_writer
             text.font_size = text_data.font_size;
             text.color = text_data.color;
             text.text_align = text_data.text_align;
+            text.angle = text_data.angle;
+            std::array<double, 4> rect = compute_text_rect(text);
             std::string annot_dict_str = generate_bluebeam_text_dict(text);
             QPDFObjectHandle annot_obj = QPDFObjectHandle::parse(&output, annot_dict_str);
             annot_obj.replaceKey("/P", page_dict);
@@ -609,7 +593,7 @@ namespace ost_pdf_writer
             font_res.replaceKey("/Helv", helv_font_ref);
             extra_res.replaceKey("/Font", font_res);
             attach_appearance_stream(output, annot_obj, ap_content,
-                                     text.min_x, text.min_y, text.max_x, text.max_y,
+                                     rect[0], rect[1], rect[2], rect[3],
                                      extra_res);
             QPDFObjectHandle annot = output.makeIndirectObject(annot_obj);
             annots.appendItem(annot);
@@ -703,6 +687,10 @@ namespace ost_pdf_writer
         }
         return QPDFObjectHandle::newNull();
     }
+    static bool is_valid_user_unit(double user_unit)
+    {
+        return std::isfinite(user_unit) && user_unit >= 1.0 && user_unit <= 75000.0;
+    }
     static double page_user_unit(QPDFPageObjectHelper &page)
     {
         QPDFObjectHandle value = get_inherited_page_value(page, "/UserUnit");
@@ -711,7 +699,7 @@ namespace ost_pdf_writer
         if (!value.isNumber())
             throw std::invalid_argument("PDF page has a non-numeric /UserUnit");
         double user_unit = value.getNumericValue();
-        if (!std::isfinite(user_unit) || user_unit < 1.0 || user_unit > 75000.0)
+        if (!is_valid_user_unit(user_unit))
             throw std::invalid_argument("PDF page has an invalid /UserUnit");
         return user_unit;
     }
@@ -920,7 +908,8 @@ namespace ost_pdf_writer
             transform_copied_annotation_geometry(
                 annotations.getArrayItem(index), transform);
     }
-    static QPDFObjectHandle create_blank_page_object(QPDF &qpdf, double width, double height)
+    static QPDFObjectHandle create_blank_page_object(
+        QPDF &qpdf, double width, double height, double user_unit)
     {
         QPDFObjectHandle page = QPDFObjectHandle::newDictionary();
         page.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
@@ -930,6 +919,8 @@ namespace ost_pdf_writer
         media_box.appendItem(QPDFObjectHandle::newReal(width));
         media_box.appendItem(QPDFObjectHandle::newReal(height));
         page.replaceKey("/MediaBox", media_box);
+        if (user_unit != 1.0)
+            page.replaceKey("/UserUnit", QPDFObjectHandle::newReal(user_unit));
         return qpdf.makeIndirectObject(page);
     }
     static QPDFObjectHandle ensure_dictionary_key(QPDFObjectHandle owner, const char *key)
@@ -1144,7 +1135,7 @@ namespace ost_pdf_writer
         double width = page_data.source_width;
         double height = page_data.source_height;
         QPDFObjectHandle blank_page = create_blank_page_object(
-            output, page_data.page_width, page_data.page_height);
+            output, page_data.page_width, page_data.page_height, page_data.user_unit);
         output_pages.addPage(blank_page, false);
         QPDFPageObjectHelper destination = output_pages.getAllPages().back();
         QPDFObjectHandle page_resources = ensure_dictionary_key(
@@ -1227,7 +1218,7 @@ namespace ost_pdf_writer
         double source_width = page_data.source_width;
         double source_height = page_data.source_height;
         QPDFObjectHandle blank_page = create_blank_page_object(
-            output, output_width, output_height);
+            output, output_width, output_height, page_data.user_unit);
         output_pages.addPage(blank_page, false);
         QPDFPageObjectHelper destination = output_pages.getAllPages().back();
         QPDFObjectHandle resources = destination.getObjectHandle().getKey("/Resources");
@@ -1267,6 +1258,55 @@ namespace ost_pdf_writer
                 base_to_output));
         return true;
     }
+    static bool all_finite(std::initializer_list<double> values)
+    {
+        return std::all_of(values.begin(), values.end(), [](double value)
+                           { return std::isfinite(value); });
+    }
+    static bool all_finite(const std::vector<std::array<double, 2>> &points)
+    {
+        return std::all_of(points.begin(), points.end(), [](const auto &point)
+                           { return all_finite({point[0], point[1]}); });
+    }
+    static bool all_finite(const std::vector<std::vector<std::array<double, 2>>> &paths)
+    {
+        return std::all_of(paths.begin(), paths.end(), [](const auto &path)
+                           { return all_finite(path); });
+    }
+    static const char *find_nonfinite_mark(const PDFWriter::PageExportData &page)
+    {
+        for (const auto &mark : page.takeoffs)
+            if (!all_finite(mark.vertices) || !all_finite(mark.holes) ||
+                !all_finite({mark.fill_opacity, mark.area_sf, mark.scale_factor1,
+                             mark.scale_factor2, mark.depth}) ||
+                (mark.caption.center && !all_finite({(*mark.caption.center)[0],
+                                                     (*mark.caption.center)[1]})))
+                return "takeoff";
+        for (const auto &mark : page.arrows)
+            if (!all_finite({mark.x1, mark.y1, mark.x2, mark.y2, mark.width}))
+                return "arrow";
+        for (const auto &mark : page.rects)
+            if (!all_finite({mark.min_x, mark.min_y, mark.max_x, mark.max_y, mark.width}))
+                return "rectangle";
+        for (const auto &mark : page.lines)
+            if (!all_finite({mark.x1, mark.y1, mark.x2, mark.y2, mark.width}))
+                return "line";
+        for (const auto &mark : page.dimensions)
+            if (!all_finite({mark.x1, mark.y1, mark.x2, mark.y2, mark.width, mark.font_size,
+                             mark.label_angle, mark.scale_factor1, mark.scale_factor2}))
+                return "dimension";
+        for (const auto &mark : page.polygons)
+            if (!all_finite(mark.vertices) || !all_finite({mark.width}))
+                return "polygon";
+        for (const auto &mark : page.inks)
+            if (!all_finite(mark.strokes) || !all_finite({mark.width}))
+                return "ink";
+        for (const auto &mark : page.texts)
+            if (!all_finite({mark.min_x, mark.min_y, mark.max_x, mark.max_y, mark.font_size,
+                             mark.angle}))
+                return "text";
+        return nullptr;
+    }
     bool PDFWriter::merge_pages_with_annotations(const std::vector<PageExportData> &pages,
                                                  const std::string &output_pdf)
     {
@@ -1286,6 +1326,18 @@ namespace ost_pdf_writer
                     page_data.page_width <= 0.0 || page_data.page_height <= 0.0)
                 {
                     set_error(prefix + "canonical dimensions must be finite and positive");
+                    return false;
+                }
+                if (!is_valid_user_unit(page_data.user_unit))
+                {
+                    set_error(prefix + "user unit must be between 1 and 75000");
+                    return false;
+                }
+                const char *invalid_mark = find_nonfinite_mark(page_data);
+                if (invalid_mark != nullptr)
+                {
+                    set_error(prefix + invalid_mark +
+                              " has a value that is not finite");
                     return false;
                 }
                 try
@@ -1403,7 +1455,7 @@ namespace ost_pdf_writer
                 if (page_data.is_blank)
                 {
                     QPDFObjectHandle blank_page = create_blank_page_object(
-                        output, page_data.page_width, page_data.page_height);
+                        output, page_data.page_width, page_data.page_height, page_data.user_unit);
                     output_pages.addPage(blank_page, false);
                 }
                 else if (!page_data.overlay_pdf.empty() || page_data.tint_layers)
@@ -1454,6 +1506,7 @@ namespace ost_pdf_writer
                     source_documents.push_back(std::move(source));
                 }
                 QPDFPageObjectHelper last_page = output_pages.getAllPages().back();
+                add_highlights_to_page(output, last_page, page_data.highlights);
                 add_polygons_to_page(output, last_page, page_data.takeoffs);
                 add_arrows_to_page(output, last_page, page_data.arrows);
                 add_rects_to_page(output, last_page, page_data.rects);
@@ -1463,7 +1516,6 @@ namespace ost_pdf_writer
                 add_polygons_annot_to_page(output, last_page, page_data.polygons);
                 add_inks_to_page(output, last_page, page_data.inks);
                 add_texts_to_page(output, last_page, page_data.texts);
-                add_highlights_to_page(output, last_page, page_data.highlights);
             }
             write_optional_content(output, layers);
             QPDFWriter writer(output, output_pdf.c_str());

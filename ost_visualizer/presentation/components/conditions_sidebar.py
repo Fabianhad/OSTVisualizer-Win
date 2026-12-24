@@ -1069,6 +1069,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
             command = (
                 self._select_objects_command_factory(condition)
                 if self._select_objects_command_factory is not None
+                and condition.layer_visible
                 else None
             )
             self._add_context_action(

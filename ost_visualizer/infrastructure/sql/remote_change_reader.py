@@ -12,6 +12,7 @@ from ...application.dtos.collaboration_dtos import (
     DatabaseChangeBatch,
     HydratedDatabaseChangeBatch,
     ResourceRef,
+    replaced_bid_content_families,
 )
 from ...application.dtos.collaboration_resource_catalog import (
     AREA_RESOURCE_TYPES,
@@ -462,12 +463,11 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
 
     def _hydrate_bid_data(self, connection, hydration_changes, bid_data_bids: set):
         families_by_bid = {
-            bid_uid: {
-                BID_CONTENT_FAMILY_BY_RESOURCE_TYPE[change.resource.resource_type]
+            bid_uid: replaced_bid_content_families(
+                change
                 for change in hydration_changes
                 if change.resource.bid_uid == bid_uid
-                and change.resource.resource_type in BID_CONTENT_FAMILY_BY_RESOURCE_TYPE
-            }
+            )
             for bid_uid in bid_data_bids
         }
         bid_data_by_bid = {}

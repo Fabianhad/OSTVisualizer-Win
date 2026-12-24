@@ -1245,6 +1245,80 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertTrue(coordinator._detached_restore_applied[key])
 
 
+class WorkspaceStateMeshRestoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        cls.app.processEvents()
+
+    def _mesh_restore_coordinator(self, *, pending=True, takeoff_tab=True, opens=True):
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.deleteLater)
+        opened = []
+
+        def set_mesh_window_visible(visible):
+            opened.append(visible)
+            if opens:
+                window.show()
+
+        coordinator = WorkspaceStateCoordinator.__new__(WorkspaceStateCoordinator)
+        QtCore.QObject.__init__(coordinator)
+        self.addCleanup(coordinator.deleteLater)
+        coordinator._cleaned_up = False
+        coordinator._host_window = None
+        coordinator._tracked_toolbars = ()
+        coordinator._tracked_detached_windows = {}
+        coordinator._tracked_detached_destroy_callbacks = {}
+        coordinator._detached_restore_applied = {}
+        coordinator._save_timer = _detached_support_FakeWorkspaceSaveTimer(active=False)
+        coordinator._state = WorkspaceState()
+        coordinator._pending_mesh_restore = pending
+        coordinator._shell = SimpleNamespace(
+            is_takeoff_tab_active=lambda: takeoff_tab,
+            set_mesh_window_visible=set_mesh_window_visible,
+            get_mesh_window=lambda: window if opened and opens else None,
+        )
+        self.addCleanup(coordinator._clear_tracked_detached_windows)
+        return coordinator, window, opened
+
+    def test_restored_mesh_window_saves_its_later_size(self):
+        coordinator, window, opened = self._mesh_restore_coordinator()
+        coordinator._try_restore_mesh_window()
+        coordinator._try_restore_mesh_window()
+        self.assertEqual(opened, [True])
+        self.assertFalse(coordinator._pending_mesh_restore)
+        for _ in range(3):
+            self.app.processEvents()
+        coordinator._save_timer.started = False
+        window.resize(431, 287)
+        self.app.processEvents()
+        self.assertTrue(coordinator._save_timer.started)
+        self.assertEqual(
+            coordinator._state.detached_windows.mesh_view.geometry_b64,
+            coordinator._encode_byte_array(window.saveGeometry()),
+        )
+
+    def test_mesh_window_auto_restore_waits_until_it_can_open(self):
+        for label, options, expected_opened in (
+            ("not pending", {"pending": False}, []),
+            ("other tab", {"takeoff_tab": False}, []),
+            ("window not created", {"opens": False}, [True]),
+        ):
+            with self.subTest(label):
+                coordinator, _window, opened = self._mesh_restore_coordinator(**options)
+                coordinator._try_restore_mesh_window()
+                self.app.processEvents()
+                self.assertEqual(opened, expected_opened)
+                self.assertEqual(
+                    coordinator._pending_mesh_restore, options.get("pending", True)
+                )
+                self.assertEqual(coordinator._tracked_detached_windows, {})
+
+
 class WorkspaceStateDropdownMergeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -79,7 +80,7 @@ class TagLength:
     feet: float
 
 
-TagValue = int | str | TagFraction | TagLength
+TagValue = int | float | str | TagFraction | TagLength
 MessagePair = tuple[str, str]
 
 
@@ -132,11 +133,13 @@ class SectionsOrLength:
 
     def parse(self, text: str) -> TagValue | None:
         if _WHOLE_NUMBER_RE.match(text):
-            return int(text)
-        length = parse_length_ft(text, bare_is_feet=False)
-        if length is None:
-            return None
-        return round((length - (self.reach_base_ft or 0.0)) / self.pitch_ft)
+            count = float(text)
+        else:
+            length = parse_length_ft(text, bare_is_feet=False)
+            if length is None:
+                return None
+            count = (length - (self.reach_base_ft or 0.0)) / self.pitch_ft
+        return round(count) if math.isfinite(count) else count
 
     def magnitude(self, value: TagValue) -> float:
         return float(value)

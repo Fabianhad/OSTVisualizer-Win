@@ -35,6 +35,12 @@ class FirstUnstorableAnnotationCharacterTests(unittest.TestCase):
             ),
             "Ω",
         )
+        self.assertEqual(
+            first_unstorable_character_in_annotations(
+                [("rect", {"Text": "€"}), ("text", {"Text": "Ω"})]
+            ),
+            "Ω",
+        )
 
 
 if __name__ == "__main__":

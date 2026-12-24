@@ -1,8 +1,10 @@
 import logging
 import unittest
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from ost_visualizer.application.builders.service_builder import ServiceBuilder
+from ost_visualizer.application.builders.use_case_builder import UseCaseBuilder
 from ost_visualizer.application.dtos.condition_summary_dtos import (
     ConditionSummaryGrouping,
 )
@@ -635,3 +637,35 @@ class ServiceBuilderArgumentWiringTests(unittest.TestCase):
         )
         for name in ("ost_importer", "osp_importer"):
             self.assertEqual(self.provider.calls[name], (self.connection_manager,))
+
+
+class UseCaseBuilderTests(unittest.TestCase):
+    def test_the_write_service_reads_the_stored_settings_through_the_writer(self):
+        container = MagicMock()
+        writer = MagicMock()
+        UseCaseBuilder(
+            container, logging.getLogger("tests.builder"), MagicMock()
+        ).build(MagicMock(), MagicMock(), MagicMock(), writer, MagicMock(), MagicMock())
+        registered = {
+            call.args[0]: call.args[1]
+            for call in container.register_instance.call_args_list
+        }
+        self.assertEqual(
+            registered["project_write_service"]._stored_setting_readers,
+            {"page": writer.read_page_settings, "layer": writer.read_layer_settings},
+        )
+
+    def test_annotations_are_converted_with_the_scales_the_write_service_reads(self):
+        container = MagicMock()
+        registered = {}
+        container.register_instance.side_effect = registered.__setitem__
+        container.get.side_effect = lambda name: registered.get(name, MagicMock())
+        UseCaseBuilder(
+            container, logging.getLogger("tests.builder"), MagicMock()
+        ).build(
+            MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        )
+        self.assertIs(
+            registered["annotation_write_service"]._stored_scales,
+            registered["project_write_service"],
+        )

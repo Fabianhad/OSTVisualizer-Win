@@ -2,12 +2,15 @@ import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 
 from PySide6 import QtWidgets
 from shiboken6 import isValid
 
+from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_window_icon_provider import IWindowIconProvider
+from ...application.utils.user_text import shared_user_sentence
 from ...domain.entities.config import Config
 from ...domain.entities.cover_sheet import CoverSheetData, CoverSheetPage
 from ...domain.entities.database_descriptor import DatabaseBackend
@@ -58,6 +61,8 @@ from ..interfaces.i_workspace_shell import CurrentAreaSelectionContext
 from ..managers.ui_access_manager import Feature
 from ..texts import (
     COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
+    FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD,
+    FILE_OPERATION_HANDLER_TITLE_ERROR_LOADING_FILE,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MENU_CONTROLLER_ACTION_DELETE_PAGE,
     MENU_CONTROLLER_LABEL_DATABASE_NAME,
@@ -959,6 +964,29 @@ class MenuController:
             if uses_sql_queue
             else None
         )
+
+        def create_before_close(updates: dict) -> bool:
+            selection_moved = require_current_context and (
+                self._resolve_project_tree_file_path() != file_path
+                or self._resolve_target_project_uid() != target_project_uid
+            )
+            if (
+                selection_moved
+                or not self._project_tree_target_identity_is_current(
+                    file_path, target_project_uid, target_identity
+                )
+                or not self.ui_access_manager.can_create_bid(
+                    file_path, target_project_uid
+                )
+                or not self._flush_deferred_for_file(file_path)
+            ):
+                result = WriteReloadResult()
+            else:
+                result = self._project_write_service.create_bid_result(
+                    file_path, target_project_uid, updates
+                )
+            return self._report_created_bid(result, dialog)
+
         dialog = CoverSheetDialog(
             self.icon_provider,
             self.window,
@@ -1060,8 +1088,9 @@ class MenuController:
                 else lambda: self._project_read_service.get_employees_and_pay_classes(
                     file_path
                 ),
+                save_cover_sheet_fn=None if uses_sql_queue else create_before_close,
                 save_cover_sheet_async_fn=(
-                    lambda updates, completed: lease_session.submit_mutation(
+                    lambda updates, completed: lease_session.submit_closing_mutation(
                         lambda handle, lease_completed: (
                             self.handlers.cover_sheet.create_bid_async(
                                 file_path,
@@ -1087,45 +1116,7 @@ class MenuController:
 
         def execute_dialog() -> None:
             try:
-                result = exec_with_ost_blocking(dialog, self._event_bus)
-                if not isValid(self.window) or not isValid(dialog):
-                    return
-                if result != QtWidgets.QDialog.DialogCode.Accepted:
-                    return
-                if uses_sql_queue:
-                    return
-                if require_current_context and (
-                    self._resolve_project_tree_file_path() != file_path
-                    or self._resolve_target_project_uid() != target_project_uid
-                ):
-                    return
-                if not self._project_tree_target_identity_is_current(
-                    file_path, target_project_uid, target_identity
-                ):
-                    return
-                if not self.ui_access_manager.can_create_bid(
-                    file_path, target_project_uid
-                ):
-                    return
-                updates = dialog.get_updates()
-                if not self._flush_deferred_for_file(file_path):
-                    return
-                create_result = self._project_write_service.create_bid_result(
-                    file_path, target_project_uid, updates
-                )
-                if create_result.refresh_failed:
-                    show_warning(
-                        self.window,
-                        MENU_CONTROLLER_TITLE_REFRESH_ERROR,
-                        MENU_CONTROLLER_MESSAGE_THE_BID_WAS_CREATED_BUT_THE,
-                    )
-                    return
-                if not create_result:
-                    show_error(
-                        self.window,
-                        MENU_CONTROLLER_TITLE_NEW_PROJECT,
-                        MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID,
-                    )
+                exec_with_ost_blocking(dialog, self._event_bus)
             finally:
                 if lease_session is not None:
                     lease_session.close()
@@ -1145,6 +1136,23 @@ class MenuController:
                 execute_dialog() if result.granted else release_denied_lease()
             )
         )
+
+    @staticmethod
+    def _report_created_bid(result: WriteReloadResult, parent) -> bool:
+        if result.refresh_failed:
+            show_warning(
+                parent,
+                MENU_CONTROLLER_TITLE_REFRESH_ERROR,
+                MENU_CONTROLLER_MESSAGE_THE_BID_WAS_CREATED_BUT_THE,
+            )
+        elif not result:
+            reason = shared_user_sentence(result.failure_reason or "")
+            show_error(
+                parent,
+                MENU_CONTROLLER_TITLE_NEW_PROJECT,
+                reason or MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID,
+            )
+        return result.write_success
 
     def _resolve_project_tree_file_path(self) -> str | None:
         fp = self.ui_state_manager.selected_file_path
@@ -1277,6 +1285,14 @@ class MenuController:
                 self._event_bus.publish(
                     AppEvents.FILE_OPENED, file_path=result.file_path
                 )
+                return
+            show_warning(
+                self.window,
+                FILE_OPERATION_HANDLER_TITLE_ERROR_LOADING_FILE,
+                FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD.format(
+                    display_name=Path(db_path).stem, reason=result.error_message
+                ),
+            )
         finally:
             delete_later_if_valid(dialog)
 
@@ -1304,6 +1320,7 @@ class MenuController:
             self.window,
             apply_callback=self.config_service.update_app_options,
             reset_callback=self._reset_all_settings,
+            current_config=self.config_service.get_config_snapshot,
         )
         try:
             dialog.exec()
@@ -1311,8 +1328,7 @@ class MenuController:
             delete_later_if_valid(dialog)
 
     def _reset_all_settings(self) -> Config:
-        default_config = Config()
-        self.config_service.update_app_options(default_config)
+        self.config_service.update_app_options(Config().to_dict())
         self.window.reset_workspace_state_to_defaults()
         return self.config_service.get_config_snapshot()
 

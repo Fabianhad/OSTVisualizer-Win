@@ -22,6 +22,7 @@ from ..dtos.collaboration_dtos import (
     lock_holder_message,
     requests_placer_locks,
 )
+from ..dtos.collaboration_resource_catalog import CollaborationResourceType
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
     IDatabaseMutationExecutor,
@@ -55,6 +56,7 @@ class MutationGuards:
     block_bid_child_locks: bool = False
     block_bid_active_editors: bool = False
     captured_versions: tuple[ExpectedResourceVersion, ...] = ()
+    checks_only_captured: bool = False
     required_existing: tuple[ResourceRef, ...] = ()
     own_resources: tuple[ResourceRef, ...] = ()
 
@@ -258,15 +260,32 @@ class DatabaseMutationWriteService(BaseWriteService):
         expected_versions = self._concurrency_tokens.expected_versions(
             database_id, resources
         )
-        if guards.captured_versions:
-            versions = {item.resource: item for item in expected_versions}
-            versions.update(
-                {
-                    item.resource: item
-                    for item in guards.captured_versions
-                    if item.resource in resources
-                }
+        if guards.checks_only_captured:
+            expected_versions = tuple(
+                sorted(guards.captured_versions, key=lambda item: item.resource)
             )
+        elif guards.captured_versions:
+            versions = {item.resource: item for item in expected_versions}
+            captured = tuple(
+                item for item in guards.captured_versions if item.resource in resources
+            )
+            passed = tuple(
+                item
+                for item in captured
+                if item.resource.resource_type
+                == CollaborationResourceType.TAKEOFF.value
+                and versions.get(item.resource, item) != item
+            )
+            versions.update({item.resource: item for item in captured})
+            if passed:
+                versions.update(
+                    {
+                        item.resource: item
+                        for item in self._concurrency_tokens.after_own_saves(
+                            database_id, passed
+                        )
+                    }
+                )
 
             expected_versions = tuple(
                 versions[resource] for resource in sorted(versions)
@@ -314,6 +333,10 @@ class DatabaseMutationWriteService(BaseWriteService):
                 failure_reason=str(exc),
             )
         if result.outcome_status == MutationOutcomeStatus.COMMITTED:
+            if expected_versions and result.resulting_versions:
+                self._concurrency_tokens.record_own_save(
+                    database_id, expected_versions, result.resulting_versions
+                )
             self._concurrency_tokens.apply_result(
                 database_id, result.resulting_versions
             )

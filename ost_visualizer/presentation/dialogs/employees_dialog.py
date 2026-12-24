@@ -5,6 +5,7 @@ from shiboken6 import isValid
 
 from ...application.events.app_events import AppEvents
 from ...domain.entities.employee import Employee, PayClass
+from ...domain.entities.identity_refs import UsedItems
 from ..config import (
     COMPACT_SPACING,
     EMPLOYEES_BUTTON_WIDTH,
@@ -26,6 +27,7 @@ from ..texts import (
     EMPLOYEES_DIALOG_HEADER_HOME_PHONE,
     EMPLOYEES_DIALOG_HEADER_MOBILE_PHONE,
     EMPLOYEES_DIALOG_HEADER_NAME,
+    EMPLOYEES_DIALOG_LABEL_BIDS,
     EMPLOYEES_DIALOG_MESSAGE_FAILED_TO_CREATE_EMPLOYEE,
     EMPLOYEES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_USAGE,
     EMPLOYEES_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
@@ -38,7 +40,11 @@ from ..utils.dialog import (
     save_result_mapping,
     save_result_succeeded,
 )
-from ..utils.messagebox import confirm_multi_delete, show_warning
+from ..utils.messagebox import (
+    confirm_multi_delete,
+    save_failure_message,
+    show_warning,
+)
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.qt_lifecycle import delete_later_if_valid
 from ..utils.tree_widget import set_tree_item_row_height
@@ -107,6 +113,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._pending_authoritative_changes = set()
         self._operation_pending = False
         self._deleted_uids: set[str] = set()
+        self._deleted_employees: list[EmployeeRecord] = []
         self._pay_classes: list[PayClassRecord] = [
             PayClassRecord.from_pay_class(pc) for pc in (pay_classes or [])
         ]
@@ -467,9 +474,13 @@ class EmployeesDialog(QtWidgets.QDialog):
             return current_uid
         if not self._save_fn:
             return current_uid
-        result = self._save_fn(
-            {"new": new_employees, "updated": [], "deleted_uids": []}
-        )
+        try:
+            result = self._save_fn(
+                {"new": new_employees, "updated": [], "deleted_uids": []}
+            )
+        except Exception as exc:
+            self._warn_save_failed(exc)
+            return ""
         if not save_result_succeeded(result):
             show_warning(
                 self,
@@ -509,7 +520,7 @@ class EmployeesDialog(QtWidgets.QDialog):
         ]
         if self._used_uids_fn is not None:
             try:
-                self._used_uids = {str(uid) for uid in self._used_uids_fn()}
+                self._used_uids = UsedItems.of(self._used_uids_fn())
             except Exception as exc:
                 show_warning(
                     self,
@@ -519,7 +530,11 @@ class EmployeesDialog(QtWidgets.QDialog):
                 )
                 return
         to_delete = confirm_multi_delete(
-            self, EMPLOYEES_DIALOG_TITLE_DELETE_EMPLOYEE, pairs, self._used_uids
+            self,
+            EMPLOYEES_DIALOG_TITLE_DELETE_EMPLOYEE,
+            pairs,
+            self._used_uids,
+            used_by=EMPLOYEES_DIALOG_LABEL_BIDS,
         )
         if to_delete is None:
             return
@@ -532,10 +547,17 @@ class EmployeesDialog(QtWidgets.QDialog):
         ]
         if real_deleted and self._save_async_fn is not None:
             self._deleted_uids.update(str(uid) for uid in real_deleted)
-        elif real_deleted and self._save_fn:
-            result = self._save_fn(
-                {"new": [], "updated": [], "deleted_uids": real_deleted}
+            self._deleted_employees.extend(
+                e for e in self._employees if e.uid in real_deleted
             )
+        elif real_deleted and self._save_fn:
+            try:
+                result = self._save_fn(
+                    {"new": [], "updated": [], "deleted_uids": real_deleted}
+                )
+            except Exception as exc:
+                self._warn_save_failed(exc)
+                return
             if not save_result_succeeded(result):
                 return
         for item in selected_items:
@@ -549,6 +571,24 @@ class EmployeesDialog(QtWidgets.QDialog):
             self.tree.takeTopLevelItem(idx)
         self._update_button_states()
 
+    def _restore_deleted_employees(self) -> None:
+        if not self._deleted_employees:
+            return
+        listed = {str(e.uid) for e in self._employees}
+        self._employees.extend(
+            e
+            for e in self._deleted_employees
+            if str(e.uid) in self._employee_baselines.keys() - listed
+        )
+        self._deleted_employees.clear()
+        self._deleted_uids.clear()
+        self._populate()
+
+    def _warn_save_failed(self, error: Exception) -> None:
+        show_warning(
+            self, EMPLOYEES_DIALOG_TITLE_EMPLOYEES, save_failure_message(error), error
+        )
+
     def _save_pending(self) -> bool:
         if self._save_async_fn is not None:
             return True
@@ -557,13 +597,17 @@ class EmployeesDialog(QtWidgets.QDialog):
         new_employees = [e for e in self._employees if e.is_new]
         updated_employees = [e for e in self._employees if not e.is_new]
         if new_employees or updated_employees:
-            result = self._save_fn(
-                {
-                    "new": new_employees,
-                    "updated": updated_employees,
-                    "deleted_uids": [],
-                }
-            )
+            try:
+                result = self._save_fn(
+                    {
+                        "new": new_employees,
+                        "updated": updated_employees,
+                        "deleted_uids": [],
+                    }
+                )
+            except Exception as exc:
+                self._warn_save_failed(exc)
+                return False
             if not save_result_succeeded(result):
                 return False
         self._save_done = True
@@ -609,6 +653,7 @@ class EmployeesDialog(QtWidgets.QDialog):
                     self._operation_pending = False
                     self._apply_interactivity()
                     if not success:
+                        self._restore_deleted_employees()
                         return
                     uid_map = mapping if isinstance(mapping, dict) else {}
                     current = {
@@ -638,6 +683,7 @@ class EmployeesDialog(QtWidgets.QDialog):
                     if self._selected_uid in uid_map:
                         self._selected_uid = str(uid_map[self._selected_uid])
                     self._deleted_uids.clear()
+                    self._deleted_employees.clear()
                     self._save_done = True
                     super(EmployeesDialog, self).done(result)
 
@@ -645,10 +691,12 @@ class EmployeesDialog(QtWidgets.QDialog):
                     started = self._save_async_fn(changes, completed)
                 except Exception:
                     self._operation_pending = False
+                    self._restore_deleted_employees()
                     self._apply_interactivity()
                     raise
                 if not started:
                     self._operation_pending = False
+                    self._restore_deleted_employees()
                     self._apply_interactivity()
                 return
             self._save_done = True
@@ -693,9 +741,10 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._active_detail_dialog = None
         self._employees.clear()
         self._pay_classes.clear()
-        self._used_uids.clear()
+        self._used_uids = UsedItems()
         self._used_uids_fn = None
         self._deleted_uids.clear()
+        self._deleted_employees.clear()
 
     def closeEvent(self, event) -> None:
         if self._operation_pending:

@@ -15,6 +15,8 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.shared.texts import (
     LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE,
 )
@@ -94,6 +96,47 @@ class StartupLoadFileFailureTests(unittest.TestCase):
         self.assertEqual(model.bid_takeoffs, ["takeoff-old"])
         self.assertEqual(model.bid_takeoff_extras, {"x": {"k": 1}})
         self.assertEqual(model.get_selected_pages(), ["page-old"])
+
+    def test_a_loaded_file_replaces_the_previous_file_and_its_open_bid(self):
+        model, _old_hierarchy = self._loaded_model()
+        model.current_bid_ref = BidRef("old.mdb", "b-old")
+        hierarchy = HierarchyData(
+            [
+                HierarchyFileEntry(
+                    file_path="new.mdb",
+                    bid_projects={
+                        "p-new": HierarchyProjectInfo(
+                            name="New", bids=[HierarchyBidInfo(uid="b-new")]
+                        )
+                    },
+                )
+            ]
+        )
+        use_case = LoadFileUseCase(
+            model,
+            ProjectDataService(model),
+            _FileManager(
+                FileLoadResult(
+                    success=True,
+                    hierarchy=hierarchy,
+                    cdn_types={"t-new": CdnType(uid="t-new")},
+                )
+            ),
+            _logger(),
+        )
+        self.assertIs(use_case.execute("new.mdb"), True)
+        self.assertEqual(
+            [entry.file_path for entry in model.get_hierarchy_data().loaded_files],
+            ["new.mdb"],
+        )
+        self.assertIs(model.bid_exists(BidRef("new.mdb", "b-new")), True)
+        self.assertEqual(
+            [(project.uid, project.name) for project in model.projects],
+            [("p-new", "New")],
+        )
+        self.assertEqual(model.cdn_types, {"t-new": CdnType(uid="t-new")})
+        self.assertIsNone(model.current_bid_ref)
+        self.assertEqual(model.get_all_pages(), [])
 
     def test_failed_load_without_message_reports_default_error_and_success_clears_it(
         self,

@@ -13,18 +13,18 @@ from PySide6.QtCore import QDate
 from shiboken6 import isValid
 
 from ....application.events.app_events import AppEvents
-from ....application.utils.path_probe import (
+from ....domain.entities.config import Config
+from ....domain.entities.cover_sheet import CoverSheetData, resolve_bid_status_lock
+from ....domain.entities.file_extensions import is_pdf_suffix
+from ....domain.entities.identity_refs import BidRef
+from ....domain.services.imported_page_names import imported_page_name
+from ....domain.utils.path_probe import (
     PathProbeResult,
     PathProbeState,
     probe_path,
 )
-from ....domain.entities.config import Config
-from ....domain.entities.cover_sheet import CoverSheetData
-from ....domain.entities.file_extensions import is_pdf_suffix
-from ....domain.entities.identity_refs import BidRef
-from ....domain.services.imported_page_names import imported_page_name
 from ....shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME,
 )
 from ...components.progress_dialog import ProgressDialog, ProgressReporter
 from ...config import (
@@ -60,6 +60,7 @@ from ...texts import (
     COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_INCHES,
     COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_METRIC,
     COVER_SHEET_DIALOG_ITEM_UNAVAILABLE,
+    COVER_SHEET_DIALOG_ITEM_UNKNOWN,
     COVER_SHEET_DIALOG_LABEL_BASE_MEASUREMENT,
     COVER_SHEET_DIALOG_LABEL_BID_DATE,
     COVER_SHEET_DIALOG_LABEL_BID_TIME,
@@ -69,6 +70,7 @@ from ...texts import (
     COVER_SHEET_DIALOG_LABEL_JOB_NO,
     COVER_SHEET_DIALOG_LABEL_JOB_STATUS,
     COVER_SHEET_DIALOG_LABEL_MILLIMETERS,
+    COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
     COVER_SHEET_DIALOG_LABEL_NO,
     COVER_SHEET_DIALOG_LABEL_NOTES,
     COVER_SHEET_DIALOG_LABEL_PAGE_SIZE,
@@ -80,6 +82,7 @@ from ...texts import (
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     COVER_SHEET_DIALOG_MESSAGE_THE_COVER_SHEET_COULD_NOT_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_EDIT_LOCK_WAS_LOST_SO,
     COVER_SHEET_DIALOG_NAME_FILES,
     COVER_SHEET_DIALOG_OPTION_INCHES,
     COVER_SHEET_DIALOG_OPTION_MILLIMETERS,
@@ -117,7 +120,12 @@ from ...utils.messagebox import (
 from ...utils.overlay_context_menu import IMAGE_FILE_FILTER
 from ...utils.persistent_header import PersistentHeaderController
 from ...utils.qt_lifecycle import delete_later_if_valid
-from ...utils.scales import ALL_SCALES, ARCH_SCALES, SCALES_BY_STYLE
+from ...utils.scales import (
+    ALL_SCALES,
+    ARCH_SCALES,
+    SCALES_BY_STYLE,
+    format_custom_scale,
+)
 from ...utils.theme import get_app_error_text_color
 from ...utils.windows import PersistentDialogWindowState
 from ..areas_dialog import BidAreasDialog, BidAreasSaveCallbacks
@@ -127,8 +135,10 @@ from .components import (
     PAGE_SIZES,
     PREF_PAGE_SIZES,
     TIME_OPTIONS,
+    OptionalDateEdit,
     PlanTreeWidget,
     format_scale,
+    format_time,
 )
 from .context import CoverSheetContext
 from .delegates import ComboOption, CoverSheetComboDelegate
@@ -155,10 +165,45 @@ _PAGE_SIZE_MATCH_TOLERANCE = 0.1
 _METRIC_SCALE_STYLE = 3
 _BID_DATE_PART_COUNT = 6
 _MIN_VALID_BID_YEAR = 1900
+_DEFAULT_BID_TIME = (8, 0)
+_BID_VALUE_GROUPS = (
+    ("job_status_uid",),
+    ("estimator_uid",),
+    ("notes",),
+    ("bid_date",),
+    ("measure_base",),
+    ("takeoff_increments",),
+    ("scale_style",),
+    ("scale_factor1", "scale_factor2"),
+    ("page_width", "page_height"),
+)
+_PAGE_VALUE_GROUPS = (
+    ("folder_uid",),
+    ("sheet_no",),
+    ("name",),
+    ("width", "height"),
+    ("scale_factor1", "scale_factor2"),
+    ("show_mode",),
+    ("index",),
+    ("image_path",),
+    ("overlay_path",),
+)
+_FOLDER_VALUE_GROUPS = (("name",), ("parent_uid",))
 
 
 logger = logging.getLogger(__name__)
 PdfPageIndexData = tuple[int, float | None, float | None]
+
+
+def _changed_values(values: dict, opened: dict, groups) -> dict:
+    return {
+        key: values[key]
+        for group in groups
+        if any(values[key] != opened[key] for key in group)
+        for key in group
+    }
+
+
 _DIALOG_GENERATIONS = itertools.count(1)
 _DIALOG_WINDOW_STATE_KEY = "cover_sheet"
 
@@ -236,6 +281,7 @@ class CoverSheetDialogSources:
     save_bid_areas_async_fn: object = None
     reload_bid_areas_fn: object = None
     refresh_fn: object = None
+    save_cover_sheet_fn: Callable[[dict], bool] | None = None
     save_cover_sheet_async_fn: object = None
     get_used_area_uids_fn: object = None
     pdf_page_sizes_fn: Callable[[str], list[PdfPageSize]] | None = None
@@ -341,9 +387,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._save_employees_async_fn = sources.save_employees_async_fn
         self._save_pay_classes_async_fn = sources.save_pay_classes_async_fn
         self._save_bid_areas_async_fn = sources.save_bid_areas_async_fn
+        self._save_cover_sheet_fn = sources.save_cover_sheet_fn
         self._save_cover_sheet_async_fn = sources.save_cover_sheet_async_fn
         self._setup_ui()
         self._populate()
+        self._opened_values = self.get_updates()
+        self._opened_texts = self._line_edit_texts()
         self._install_persistent_state()
         if sources.event_bus is not None:
             self._subscribe_master_data_events(sources.event_bus)
@@ -352,6 +401,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._page_rows: dict[str, CoverSheetPageRow] = {}
         self._page_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._folder_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self._unnamed_folder_uids: set[str] = set()
         self._new_page_counter: int = 0
         self._new_folder_counter: int = 0
         self._new_folder_items: dict[str, tuple[QtWidgets.QTreeWidgetItem, object]] = {}
@@ -361,8 +411,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._locked: bool = False
         self._closed = False
         self._operation_pending = False
+        self._interactive_requested = True
         self._save_done = False
         self._active_sub_dialog = None
+        self._holds_lock_notice = False
+        self._lock_notice_waits = False
 
     def _install_persistent_state(self) -> None:
         self._plan_header_controller = PersistentHeaderController(
@@ -419,18 +472,39 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     self._active_sub_dialog.refresh_pay_classes(self.data.pay_classes)
             self._refresh_master_combo(
                 self.combo_estimator,
-                [
-                    (employee.display_name, employee.uid)
-                    for employee in self._all_employees
-                ],
+                self._estimator_items(),
             )
         if "job_statuses" in families and self._reload_job_statuses_fn:
             self.data.job_statuses = self._reload_job_statuses_fn()
             self._refresh_master_combo(
                 self.combo_job_status,
-                [(status.name, status.uid) for status in self.data.job_statuses],
+                self._job_status_items(),
             )
             self._on_job_status_changed()
+
+    def _job_status_items(self) -> list[tuple[str, str]]:
+        return self._with_stored_item(
+            [(status.name, status.uid) for status in self.data.job_statuses],
+            self.data.job_status_uid,
+        )
+
+    def _estimator_items(self) -> list[tuple[str, str]]:
+        return self._with_stored_item(
+            [(employee.display_name, employee.uid) for employee in self._all_employees],
+            self.data.estimator_uid,
+        )
+
+    def _with_stored_item(
+        self, items: list[tuple[str, str]], stored_uid: str
+    ) -> list[tuple[str, str]]:
+        if (
+            self._create_mode
+            or not stored_uid
+            or any(str(uid) == str(stored_uid) for _label, uid in items)
+        ):
+            return items
+        label = COVER_SHEET_DIALOG_ITEM_UNKNOWN.format(uid=stored_uid)
+        return [*items, (label, stored_uid)]
 
     def _refresh_master_combo(self, combo, items) -> None:
         if items == [
@@ -466,10 +540,14 @@ class CoverSheetDialog(QtWidgets.QDialog):
         main_layout.setContentsMargins(*RELAXED_MARGINS)
         main_layout.setSpacing(RELAXED_SPACING)
         main_layout.addLayout(self._setup_top_section())
-        tab_widget = QtWidgets.QTabWidget()
-        tab_widget.addTab(self._setup_plan_tab(), COVER_SHEET_DIALOG_TAB_PLAN_ORGANIZER)
-        tab_widget.addTab(self._setup_pref_tab(), COVER_SHEET_DIALOG_TAB_PREFERENCES)
-        main_layout.addWidget(tab_widget, 1)
+        self._tab_widget = QtWidgets.QTabWidget()
+        self._tab_widget.addTab(
+            self._setup_plan_tab(), COVER_SHEET_DIALOG_TAB_PLAN_ORGANIZER
+        )
+        self._tab_widget.addTab(
+            self._setup_pref_tab(), COVER_SHEET_DIALOG_TAB_PREFERENCES
+        )
+        main_layout.addWidget(self._tab_widget, 1)
 
     def _setup_top_section(self) -> QtWidgets.QHBoxLayout:
         top_section = QtWidgets.QHBoxLayout()
@@ -511,7 +589,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.edit_notes.setFixedHeight(80)
         form_grid.addWidget(self.edit_notes, 3, 1, 1, 3)
         form_grid.addWidget(_flbl(COVER_SHEET_DIALOG_LABEL_BID_DATE), 4, 0)
-        self.date_edit = QtWidgets.QDateEdit()
+        self.date_edit = OptionalDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("MM/dd/yyyy")
         form_grid.addWidget(self.date_edit, 4, 1)
@@ -521,6 +599,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         form_grid.setColumnStretch(1, 3)
         form_grid.setColumnStretch(3, 1)
         self.combo_job_status.currentIndexChanged.connect(self._on_job_status_changed)
+        self.date_edit.dateChanged.connect(self._update_time_state)
         return form_grid
 
     def _build_job_status_row(self) -> QtWidgets.QHBoxLayout:
@@ -967,32 +1046,42 @@ class CoverSheetDialog(QtWidgets.QDialog):
             and abs(current_sf2 - option_sf2) < _SF2_MATCH_TOLERANCE
         )
 
+    def _submit_save(self, completed: Callable[[bool], None]) -> bool:
+        updates = self.get_updates() if self._create_mode else self.get_changes()
+        if not updates:
+            completed(True)
+            return True
+        if self._save_cover_sheet_async_fn is not None:
+            return self._save_cover_sheet_async_fn(updates, completed)
+        completed(self._save_cover_sheet_fn(updates))
+        return True
+
     def done(self, result: int) -> None:
         if self._operation_pending:
             return
         if (
             result == QtWidgets.QDialog.DialogCode.Accepted
-            and self._save_cover_sheet_async_fn is not None
+            and (self._save_cover_sheet_async_fn or self._save_cover_sheet_fn)
             and not self._save_done
         ):
             self._operation_pending = True
-            self.set_interactive(False)
+            self._apply_interactivity()
 
             def completed(success: bool) -> None:
                 if not isValid(self):
                     return
                 self._operation_pending = False
-                self.set_interactive(True)
+                self._apply_interactivity()
                 if success:
                     self._save_done = True
                     self.done(result)
 
             try:
-                started = self._save_cover_sheet_async_fn(self.get_updates(), completed)
+                started = self._submit_save(completed)
             except Exception as exc:
                 logger.exception("Cover Sheet save could not be submitted")
                 self._operation_pending = False
-                self.set_interactive(True)
+                self._apply_interactivity()
                 show_error(
                     self,
                     COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
@@ -1002,7 +1091,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 return
             if not started:
                 self._operation_pending = False
-                self.set_interactive(True)
+                self._apply_interactivity()
             return
         if not self._closed:
             self._closed = True
@@ -1052,16 +1141,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
         defaults_form.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignRight)
         self.combo_pref_page_size = QtWidgets.QComboBox()
         for name, pw, ph in PREF_PAGE_SIZES:
-            lw, lh = max(pw, ph), min(pw, ph)
-            if lw >= _MIN_METRIC_PAGE_DIMENSION:
-                label = COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_METRIC.format(
-                    name=name, lh=lh, lw=lw
-                )
-            else:
-                label = COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_INCHES.format(
-                    name=name, lh=lh, lw=lw
-                )
-            self.combo_pref_page_size.addItem(label, (pw, ph))
+            self.combo_pref_page_size.addItem(
+                self._pref_page_size_label(name, pw, ph), (pw, ph)
+            )
         defaults_form.addRow(
             COVER_SHEET_DIALOG_LABEL_PAGE_SIZE, self.combo_pref_page_size
         )
@@ -1095,8 +1177,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         ]
         for h, m, label in TIME_OPTIONS:
             self.combo_time.addItem(label, (h, m))
-        for js in self.data.job_statuses:
-            self.combo_job_status.addItem(js.name, js.uid)
+        for label, uid in self._job_status_items():
+            self.combo_job_status.addItem(label, uid)
         js_matched = -1
         for i in range(self.combo_job_status.count()):
             if self.combo_job_status.itemData(i) == self.data.job_status_uid:
@@ -1105,8 +1187,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.combo_job_status.setCurrentIndex(js_matched)
         if js_matched == -1:
             self.combo_job_status.lineEdit().clear()
-        for emp in self._all_employees:
-            self.combo_estimator.addItem(emp.display_name, emp.uid)
+        for label, uid in self._estimator_items():
+            self.combo_estimator.addItem(label, uid)
         est_matched = -1
         for i in range(self.combo_estimator.count()):
             if self.combo_estimator.itemData(i) == self.data.estimator_uid:
@@ -1122,9 +1204,14 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self.btn_bid_areas.setEnabled(False)
         self.edit_job_id.setText(self.data.job_id)
         self.edit_notes.setPlainText(self.data.notes)
-        qdate, time_tuple = self._parse_bid_date(self.data.bid_date)
-        self.date_edit.setDate(qdate)
-        self.combo_time.setCurrentIndex(self._closest_time_option_index(time_tuple))
+        qdate, bid_time = self._parse_bid_date(self.data.bid_date)
+        if qdate is not None:
+            self.date_edit.setDate(qdate)
+        elif self._create_mode:
+            self.date_edit.setDate(QDate.currentDate())
+        else:
+            self.date_edit.clear_date()
+        self._select_time(bid_time)
         is_mm = self.data.measure_base == 1
         self.radio_mm.setChecked(is_mm)
         self.radio_inches.setChecked(not is_mm)
@@ -1142,7 +1229,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 self.combo_pref_scale_style.setCurrentIndex(i)
                 break
         self._populate_pref_scale_combo(self.data.scale_style)
-        self._select_pref_scale(self.data.scale_factor1, self.data.scale_factor2)
+        self._show_stored_pref_scale()
         self._select_preferred_page_size()
         for folder in self.data.folders.values():
             self._add_folder_item(None, folder)
@@ -1152,32 +1239,49 @@ class CoverSheetDialog(QtWidgets.QDialog):
         del blockers
         self._on_job_status_changed()
 
-    @staticmethod
-    def _closest_time_option_index(time_tuple) -> int:
-        best_idx = 0
-        if time_tuple:
-            best_diff = float("inf")
-            for i, (h, m, _) in enumerate(TIME_OPTIONS):
-                diff = abs(h * 60 + m - time_tuple[0] * 60 - time_tuple[1])
-                if diff < best_diff:
-                    best_diff = diff
-                    best_idx = i
-        return best_idx
+    def _select_time(self, bid_time: tuple[int, ...]) -> None:
+        hour, minute = bid_time[:2]
+        times = [(h, m) for h, m, _label in TIME_OPTIONS]
+        index = sum(option < (hour, minute) for option in times)
+        if (hour, minute) in times:
+            self.combo_time.setItemData(index, bid_time)
+        else:
+            self.combo_time.insertItem(index, format_time(hour, minute), bid_time)
+        self.combo_time.setCurrentIndex(index)
 
     def _select_preferred_page_size(self) -> None:
+        width, height = self.data.page_width, self.data.page_height
         for i in range(self.combo_pref_page_size.count()):
-            pw, ph = self.combo_pref_page_size.itemData(i)
-            if (
-                abs(pw - self.data.page_width) < 1.0
-                and abs(ph - self.data.page_height) < 1.0
-            ) or (
-                abs(ph - self.data.page_width) < 1.0
-                and abs(pw - self.data.page_height) < 1.0
+            option_width, option_height = self.combo_pref_page_size.itemData(i)
+            if any(
+                abs(option_width - stored_width) < _PAGE_SIZE_MATCH_TOLERANCE
+                and abs(option_height - stored_height) < _PAGE_SIZE_MATCH_TOLERANCE
+                for stored_width, stored_height in ((width, height), (height, width))
             ):
                 self.combo_pref_page_size.setCurrentIndex(i)
-                break
+                return
+        self.combo_pref_page_size.addItem(
+            self._pref_page_size_label(COVER_SHEET_DIALOG_ITEM_CUSTOM, width, height),
+            (width, height),
+        )
+        self.combo_pref_page_size.setCurrentIndex(self.combo_pref_page_size.count() - 1)
+
+    @staticmethod
+    def _pref_page_size_label(name: str, width: float, height: float) -> str:
+        lw, lh = max(width, height), min(width, height)
+        label = (
+            COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_METRIC
+            if lw >= _MIN_METRIC_PAGE_DIMENSION
+            else COVER_SHEET_DIALOG_ITEM_PAGE_SIZE_INCHES
+        )
+        return label.format(name=name, lh=lh, lw=lw)
 
     def set_interactive(self, enabled: bool) -> None:
+        self._interactive_requested = enabled
+        self._apply_interactivity()
+
+    def _apply_interactivity(self) -> None:
+        enabled = self._interactive_requested and not self._operation_pending
         if not enabled:
             self._update_lock_state(True)
         for widget in (
@@ -1197,10 +1301,42 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return
         super().closeEvent(event)
 
+    def report_edit_lock_lost(self) -> None:
+        QtCore.QTimer.singleShot(0, self, self._show_edit_lock_lost)
+
+    def _show_edit_lock_lost(self) -> None:
+        if self._closed:
+            return
+        if self._holds_lock_notice:
+            self._lock_notice_waits = True
+            return
+        show_warning(
+            QtWidgets.QApplication.activeModalWidget() or self,
+            COVER_SHEET_DIALOG_TITLE_NEW_PROJECT
+            if self._create_mode
+            else COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
+            COVER_SHEET_DIALOG_MESSAGE_THE_EDIT_LOCK_WAS_LOST_SO,
+        )
+
+    @contextlib.contextmanager
+    def _hold_lock_notice(self):
+        self._holds_lock_notice = True
+        try:
+            yield
+        finally:
+            self._holds_lock_notice = False
+            if self._lock_notice_waits and isValid(self):
+                self._lock_notice_waits = False
+                self.report_edit_lock_lost()
+
     def _on_job_status_changed(self) -> None:
-        uid = self.combo_job_status.currentData() or ""
-        locked = any(js.locked for js in self.data.job_statuses if js.uid == str(uid))
-        self._update_lock_state(locked)
+        uid = str(self.combo_job_status.currentData() or "")
+        self._update_lock_state(
+            resolve_bid_status_lock(self.data.job_statuses, uid) is not False
+        )
+
+    def _update_time_state(self) -> None:
+        self.combo_time.setEnabled(not self._locked and not self.date_edit.is_empty())
 
     def _update_lock_state(self, locked: bool) -> None:
         self._locked = locked
@@ -1228,6 +1364,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self.combo_pref_scale,
         ):
             widget.setEnabled(editable)
+        self._update_time_state()
         if self._create_mode:
             self.edit_bid_no.setEnabled(False)
             self.btn_bid_areas.setEnabled(False)
@@ -1330,7 +1467,33 @@ class CoverSheetDialog(QtWidgets.QDialog):
             if confirm_not_found(self, est_text):
                 self._open_employees_dialog(initial_first_name=est_text)
             return
+        blank_folder = self._blank_folder_item()
+        if blank_folder is not None:
+            self._tab_widget.setCurrentIndex(0)
+            self.plan_tree.setCurrentItem(blank_folder)
+            self.plan_tree.scrollToItem(blank_folder)
+            show_warning(
+                self,
+                COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
+                SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME,
+                validation=True,
+            )
+            return
         self.accept()
+
+    def _blank_folder_item(self) -> QtWidgets.QTreeWidgetItem | None:
+        folder_items = [
+            *self._folder_items.values(),
+            *(item for item, _parent in self._new_folder_items.values()),
+        ]
+        return next((item for item in folder_items if not item.text(0).strip()), None)
+
+    def _stored_folder_name(
+        self, uid: str, item: QtWidgets.QTreeWidgetItem
+    ) -> str | None:
+        if uid in self._unnamed_folder_uids and item.text(0) == str(uid):
+            return None
+        return item.text(0)
 
     def _open_job_statuses_dialog(self, initial_name: str | None = None) -> None:
         current_uid = self.combo_job_status.currentData() or ""
@@ -1357,12 +1520,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
             selected_uid = str(current_uid)
             if result == QtWidgets.QDialog.DialogCode.Accepted:
                 res = dialog.get_result()
-                selected_uid = str(res.selected_uid or "")
+                selected_uid = str(res.selected_uid or current_uid)
             if self._reload_job_statuses_fn:
                 self.data.job_statuses = self._reload_job_statuses_fn()
             self._replace_combo_items(
                 self.combo_job_status,
-                ((js.name, js.uid) for js in self.data.job_statuses),
+                self._job_status_items(),
             )
             matched = next(
                 (
@@ -1420,12 +1583,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
             selected_uid = str(current_uid)
             if result == QtWidgets.QDialog.DialogCode.Accepted:
                 res = dialog.get_result()
-                selected_uid = str(res.selected_uid or "")
+                selected_uid = str(res.selected_uid or current_uid)
             if self._reload_employees_fn:
                 self._all_employees, self.data.pay_classes = self._reload_employees_fn()
             self._replace_combo_items(
                 self.combo_estimator,
-                ((emp.display_name, emp.uid) for emp in self._all_employees),
+                self._estimator_items(),
             )
             matched = next(
                 (
@@ -1521,7 +1684,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 )
 
     def _add_folder_item(self, parent, folder) -> QtWidgets.QTreeWidgetItem:
-        folder_item = QtWidgets.QTreeWidgetItem([folder.name] + [""] * 7)
+        folder_label = folder.name
+        if not folder.name.strip():
+            self._unnamed_folder_uids.add(folder.uid)
+            folder_label = str(folder.uid)
+        folder_item = QtWidgets.QTreeWidgetItem([folder_label] + [""] * 7)
         self._apply_folder_icon(folder_item)
         folder_item.setData(0, self._ITEM_ROLE, ("folder", folder.uid))
         folder_item.setFlags(folder_item.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
@@ -1573,6 +1740,14 @@ class CoverSheetDialog(QtWidgets.QDialog):
             ),
         )
 
+    def _show_stored_pref_scale(self) -> None:
+        scale = (self.data.scale_factor1, self.data.scale_factor2)
+        if not self._select_pref_scale(*scale):
+            self.combo_pref_scale.addItem(
+                format_custom_scale(*scale) or COVER_SHEET_DIALOG_ITEM_CUSTOM, scale
+            )
+            self.combo_pref_scale.setCurrentIndex(self.combo_pref_scale.count() - 1)
+
     @staticmethod
     def _replace_combo_items(
         combo: QtWidgets.QComboBox, items: Iterable[tuple[str, object]]
@@ -1583,7 +1758,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             combo.addItem(label, value)
         del blocker
 
-    def _select_pref_scale(self, sf1: float, sf2: float) -> None:
+    def _select_pref_scale(self, sf1: float, sf2: float) -> bool:
         for i in range(self.combo_pref_scale.count()):
             val_sf1, val_sf2 = self.combo_pref_scale.itemData(i)
             if (
@@ -1591,7 +1766,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 and abs(val_sf2 - sf2) < _PREF_SCALE_MATCH_TOLERANCE
             ):
                 self.combo_pref_scale.setCurrentIndex(i)
-                return
+                return True
+        return False
 
     def _on_pref_scale_style_changed(self) -> None:
         style = self.combo_pref_scale_style.currentData() or 1
@@ -1882,7 +2058,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         local_uid = f"new_folder_{self._new_folder_counter}"
         self._new_folder_counter += 1
         folder_item = QtWidgets.QTreeWidgetItem(
-            [SETTINGS_OPERATIONS_LABEL_NEW_FOLDER] + [""] * 7
+            [COVER_SHEET_DIALOG_LABEL_NEW_FOLDER] + [""] * 7
         )
         self._apply_folder_icon(folder_item)
         folder_item.setData(
@@ -2014,6 +2190,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self.plan_tree.setCurrentItem(item)
 
     def _import_image_pages(self) -> None:
+        with self._hold_lock_notice():
+            self._pick_and_import_image_pages()
+
+    def _pick_and_import_image_pages(self) -> None:
         files, _ = QtWidgets.QFileDialog.getOpenFileNames(
             self,
             COVER_SHEET_DIALOG_TITLE_SELECT_IMAGE_FILES,
@@ -2271,12 +2451,13 @@ class CoverSheetDialog(QtWidgets.QDialog):
         def _browse() -> None:
             row = self._page_rows[page_uid]
             current = row.image_path if path_key == "image_path" else row.overlay_path
-            path, _ = QtWidgets.QFileDialog.getOpenFileName(
-                self,
-                COVER_SHEET_DIALOG_TITLE_SELECT_IMAGE,
-                current,
-                IMAGE_FILE_FILTER,
-            )
+            with self._hold_lock_notice():
+                path, _ = QtWidgets.QFileDialog.getOpenFileName(
+                    self,
+                    COVER_SHEET_DIALOG_TITLE_SELECT_IMAGE,
+                    current,
+                    IMAGE_FILE_FILTER,
+                )
             if not isValid(self):
                 return
             if path:
@@ -2514,29 +2695,92 @@ class CoverSheetDialog(QtWidgets.QDialog):
     @staticmethod
     def _parse_bid_date(
         bid_date_str: str,
-    ) -> tuple[QDate, tuple[int, int] | None]:
+    ) -> tuple[QDate | None, tuple[int, ...]]:
         try:
             parts = bid_date_str.split()
             if len(parts) == _BID_DATE_PART_COUNT:
                 year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
-                hour, minute = int(parts[3]), int(parts[4])
+                bid_time = tuple(int(part) for part in parts[3:])
+                dt.time(*bid_time)
                 if year >= _MIN_VALID_BID_YEAR and month >= 1 and day >= 1:
                     qdate = QDate(year, month, day)
                     if qdate.isValid():
-                        return qdate, (hour, minute)
+                        return qdate, bid_time
         except (ValueError, IndexError):
             pass
-        return QDate.currentDate(), (8, 0)
+        return None, _DEFAULT_BID_TIME
+
+    def _line_edit_texts(self) -> dict[str, str]:
+        return {
+            "job_name": self.edit_project_name.text(),
+            "bid_no": self.edit_bid_no.text(),
+            "job_id": self.edit_job_id.text(),
+        }
+
+    def get_changes(self) -> dict:
+        values = self.get_updates()
+        opened = self._opened_values
+        changes = _changed_values(values, opened, _BID_VALUE_GROUPS)
+        changes.update(
+            {
+                key: values[key]
+                for key, text in self._line_edit_texts().items()
+                if text != self._opened_texts[key]
+            }
+        )
+        lists = {
+            "pages": self._changed_pages(values["pages"]),
+            "folders": self._changed_folders(values["folders"]),
+            **{
+                key: values[key]
+                for key in ("new_folders", "deleted_page_uids", "deleted_folder_uids")
+            },
+        }
+        changes.update({key: rows for key, rows in lists.items() if rows})
+        return changes
+
+    def _changed_pages(self, pages: list[dict]) -> list[dict]:
+        opened = {page["uid"]: page for page in self._opened_values["pages"]}
+        reordered = [page["uid"] for page in pages] != [
+            uid for uid in opened if uid not in self._deleted_page_uids
+        ]
+        rows = []
+        for page in pages:
+            uid = page["uid"]
+            if uid is None:
+                rows.append(page)
+                continue
+            changed = _changed_values(page, opened[uid], _PAGE_VALUE_GROUPS)
+            if reordered:
+                changed["sequence"] = page["sequence"]
+            if changed:
+                rows.append({"uid": uid, **changed})
+        return rows
+
+    def _changed_folders(self, folders: list[dict]) -> list[dict]:
+        opened = {folder["uid"]: folder for folder in self._opened_values["folders"]}
+        rows = []
+        for folder in folders:
+            changed = _changed_values(
+                folder, opened[folder["uid"]], _FOLDER_VALUE_GROUPS
+            )
+            if changed:
+                rows.append({"uid": folder["uid"], **changed})
+        return rows
 
     def get_updates(self) -> dict:
         js_uid = resolve_editable_combo_uid(self.combo_job_status)
         est_uid = resolve_editable_combo_uid(self.combo_estimator)
         qdate = self.date_edit.date()
         time_data = self.combo_time.currentData()
-        h, m = time_data or (8, 0)
         bid_date: dt.datetime | None = None
         if qdate.isValid() and qdate.year() >= _MIN_VALID_BID_YEAR:
-            bid_date = dt.datetime(qdate.year(), qdate.month(), qdate.day(), h, m, 0)
+            bid_date = dt.datetime(
+                qdate.year(),
+                qdate.month(),
+                qdate.day(),
+                *(time_data or _DEFAULT_BID_TIME),
+            )
         if self._create_mode:
             bid_no = None
         else:
@@ -2592,13 +2836,17 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 }
             )
         folders = [
-            {"uid": uid, "name": item.text(0), "parent_uid": _tree_folder_uid(item)}
+            {
+                "uid": uid,
+                "name": self._stored_folder_name(uid, item),
+                "parent_uid": _tree_folder_uid(item),
+            }
             for uid, item in self._folder_items.items()
         ]
         new_folders = [
             {
                 "local_uid": local_uid,
-                "name": item.text(0) or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+                "name": item.text(0),
                 "parent_uid": _tree_folder_uid(item),
             }
             for local_uid, (item, _stored_parent) in self._new_folder_items.items()

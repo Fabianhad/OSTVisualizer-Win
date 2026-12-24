@@ -87,6 +87,9 @@ class BidKeyTests(unittest.TestCase):
                     ai_takeoff_bid_key(DatabaseBackend.SQL_SERVER, "7", guid)
                 )
 
+    def test_a_missing_bid_uid_has_no_key(self):
+        self.assertIsNone(ai_takeoff_bid_key(DatabaseBackend.ACCESS, None))
+
     def test_blank_bid_uid_has_no_key(self):
         self.assertIsNone(ai_takeoff_bid_key(DatabaseBackend.ACCESS, " "))
 
@@ -271,6 +274,9 @@ class SidecarFieldTypeTests(unittest.TestCase):
             "infinite elevation": _sidecar_dict(
                 levels=[dict(level, top_elev_in=float("inf"))]
             ),
+            "whole number beyond the float range": _sidecar_dict(
+                levels=[dict(level, top_elev_in=10**400)]
+            ),
             "nan in transform": _sidecar_dict(
                 registrations=[
                     dict(registration, transform=[1, 0, 0, 1, 0, float("nan")])
@@ -281,6 +287,30 @@ class SidecarFieldTypeTests(unittest.TestCase):
                 self.subTest(label=label),
                 self.assertRaisesRegex(ValueError, "must be finite$"),
             ):
+                AiTakeoffSidecar.from_dict(data)
+
+    def test_every_stored_choice_is_read_and_wrong_containers_are_refused(self):
+        stored = _sidecar_dict()
+        (assumption,) = stored["assumptions"]
+        (registration,) = stored["registrations"]
+        for impact in ("high", "normal"):
+            for status in ("open", "accepted", "overridden"):
+                data = _sidecar_dict(
+                    assumptions=[dict(assumption, impact=impact, status=status)]
+                )
+                with self.subTest(impact=impact, status=status):
+                    self.assertEqual(AiTakeoffSidecar.from_dict(data).to_dict(), data)
+        for label, data in {
+            "sidecar is a number": 5,
+            "level is a number": _sidecar_dict(levels=[5]),
+            "transform is a number": _sidecar_dict(
+                registrations=[dict(registration, transform=5)]
+            ),
+            "page count is text": _sidecar_dict(
+                fingerprint=dict(stored["fingerprint"], page_count="12")
+            ),
+        }.items():
+            with self.subTest(label=label), self.assertRaises(ValueError):
                 AiTakeoffSidecar.from_dict(data)
 
     def test_identifier_length_and_characters(self):

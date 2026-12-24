@@ -34,3 +34,10 @@ class ITakeoffRenderer(Protocol):
         line_width: float,
         orientation_angle: float | None = None,
     ) -> tuple[QBrush | None, list[QGraphicsPathItem]]: ...
+    def build_negative_marker(
+        self,
+        path: QPainterPath,
+        uid: str,
+        condition_uid: str,
+        center: tuple[float, float] | None = None,
+    ) -> QGraphicsPathItem | None: ...

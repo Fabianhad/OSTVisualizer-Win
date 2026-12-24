@@ -1,7 +1,8 @@
 import math
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage, QPainter, QTransform
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsPixmapItem,
@@ -9,10 +10,223 @@ from PySide6.QtWidgets import (
     QGraphicsTextItem,
 )
 
+from ....visualization.pdf.renderers.annotation_renderer import (
+    text_angle_on_page,
+    upright_label_angle,
+)
+
 _SMOOTHING_SCALE_TOLERANCE = 0.01
 NAMED_VIEW_LABEL_ITEM_KIND = "namedview_label"
 NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND = "namedview_label_bg"
 DIMENSION_LABEL_ITEM_KIND = "dimension_label"
+PAGE_TEXT_LAYOUT_DATA = 4
+_DIRECTION_DECIMALS = 9
+
+
+@dataclass(frozen=True)
+class PageTextLayout:
+    position: QPointF
+    origin: QPointF
+    angle: float
+    line_direction: QPointF | None = None
+    anchor: QRectF | None = None
+    anchor_gap: float = 0.0
+    page_transform: QTransform | None = None
+
+
+def set_text_layout(
+    item: QGraphicsTextItem, line_direction: QPointF | None = None
+) -> None:
+    item.setData(
+        PAGE_TEXT_LAYOUT_DATA,
+        PageTextLayout(
+            item.pos(),
+            item.transformOriginPoint(),
+            item.rotation(),
+            line_direction=line_direction,
+        ),
+    )
+
+
+def set_upright_label_layout(
+    item: QGraphicsTextItem, anchor: QRectF, anchor_gap: float
+) -> None:
+    _place_upright_label(item, anchor, anchor_gap)
+    item.setData(
+        PAGE_TEXT_LAYOUT_DATA,
+        PageTextLayout(
+            item.pos(),
+            item.transformOriginPoint(),
+            item.rotation(),
+            anchor=anchor,
+            anchor_gap=anchor_gap,
+        ),
+    )
+
+
+def center_upright_label(item: QGraphicsTextItem, center: tuple[float, float]) -> None:
+    set_upright_label_layout(
+        item, QRectF(*center, 0.0, 0.0), -item.boundingRect().height() / 2.0
+    )
+
+
+def put_upright_label_below(
+    item: QGraphicsTextItem, upper_item: QGraphicsTextItem, gap: float
+) -> None:
+    upper = upper_item.data(PAGE_TEXT_LAYOUT_DATA)
+    set_upright_label_layout(
+        item,
+        upper.anchor,
+        upper.anchor_gap + upper_item.boundingRect().height() + gap,
+    )
+
+
+def text_layout_position(item: QGraphicsTextItem) -> QPointF:
+    layout = item.data(PAGE_TEXT_LAYOUT_DATA)
+    return item.pos() if layout is None else layout.position
+
+
+def apply_page_transform(item: QGraphicsItem, transform: QTransform) -> None:
+    if isinstance(item, QGraphicsTextItem):
+        place_text_on_page(item, transform)
+    else:
+        item.setTransform(transform)
+
+
+def place_text_on_page(item: QGraphicsTextItem, transform: QTransform | None) -> None:
+    if transform is None:
+        transform = QTransform()
+    if item.data(PAGE_TEXT_LAYOUT_DATA) is None:
+        set_text_layout(item)
+    layout = item.data(PAGE_TEXT_LAYOUT_DATA)
+    if layout.page_transform == transform:
+        return
+    item.setData(
+        PAGE_TEXT_LAYOUT_DATA, replace(layout, page_transform=QTransform(transform))
+    )
+    if layout.anchor is not None:
+        _place_upright_label(item, transform.mapRect(layout.anchor), layout.anchor_gap)
+    elif transform.isIdentity():
+        item.setTransformOriginPoint(layout.origin)
+        item.setRotation(layout.angle)
+        item.setPos(layout.position)
+    else:
+        _place_turned_text(item, layout, transform)
+
+
+def update_text_on_page(item: QGraphicsTextItem) -> None:
+    layout = item.data(PAGE_TEXT_LAYOUT_DATA)
+    if layout is None or layout.page_transform is None:
+        return
+    item.setData(PAGE_TEXT_LAYOUT_DATA, replace(layout, page_transform=None))
+    place_text_on_page(item, layout.page_transform)
+
+
+def is_mirrored(transform: QTransform) -> bool:
+    return transform.determinant() < 0
+
+
+@dataclass(frozen=True)
+class TextTurnPreview:
+    item: QGraphicsTextItem
+    position: QPointF
+    origin: QPointF
+    angle: float
+    center: QPointF
+    layout: PageTextLayout | None
+
+    @classmethod
+    def of(cls, item: QGraphicsTextItem) -> "TextTurnPreview":
+        return cls(
+            item,
+            item.pos(),
+            item.transformOriginPoint(),
+            item.rotation(),
+            item.mapToScene(item.boundingRect().center()),
+            item.data(PAGE_TEXT_LAYOUT_DATA),
+        )
+
+    def turn(self, pivot: QPointF, degrees: float) -> None:
+        if not degrees:
+            self.item.setTransformOriginPoint(self.origin)
+            self.item.setRotation(self.angle)
+            self.item.setPos(self.position)
+            return
+        turned = QTransform().rotate(degrees)
+        angle = self.angle + degrees
+        center = pivot + turned.map(self.center - pivot)
+        layout = self.layout
+        if layout is not None and layout.line_direction is not None:
+            page = layout.page_transform or QTransform()
+            line_direction = _mapped_direction(page, layout.line_direction)
+            angle = _upright_angle(turned.map(line_direction))
+            model_turn = -degrees if is_mirrored(page) else degrees
+            label_turn = (
+                _upright_angle(
+                    QTransform().rotate(model_turn).map(layout.line_direction)
+                )
+                - layout.angle
+                - model_turn
+            )
+            if math.cos(math.radians(label_turn)) < 0.0:
+                center -= 2.0 * turned.map(
+                    _mapped_direction(page, _center_offset(self.item, layout))
+                )
+        _center_text(self.item, center, angle)
+
+
+def _place_upright_label(
+    item: QGraphicsTextItem, anchor: QRectF, anchor_gap: float
+) -> None:
+    item.setPos(
+        anchor.center().x() - item.boundingRect().width() / 2.0,
+        anchor.bottom() + anchor_gap,
+    )
+
+
+def _place_turned_text(
+    item: QGraphicsTextItem, layout: PageTextLayout, transform: QTransform
+) -> None:
+    center = layout.position + layout.origin + _center_offset(item, layout)
+    if layout.line_direction is not None:
+        angle = _upright_angle(_mapped_direction(transform, layout.line_direction))
+    else:
+        mirrored = is_mirrored(transform)
+        side = -1.0 if mirrored else 1.0
+        angle = text_angle_on_page(
+            layout.angle,
+            -math.degrees(math.atan2(side * transform.m12(), side * transform.m11())),
+            flip_x=mirrored,
+            flip_y=False,
+        )
+    _center_text(item, transform.map(center), angle)
+
+
+def _center_offset(item: QGraphicsTextItem, layout: PageTextLayout) -> QPointF:
+    return (
+        QTransform()
+        .rotate(layout.angle)
+        .map(item.boundingRect().center() - layout.origin)
+    )
+
+
+def _center_text(item: QGraphicsTextItem, center: QPointF, angle: float) -> None:
+    local_center = item.boundingRect().center()
+    item.setTransformOriginPoint(local_center)
+    item.setRotation(angle)
+    item.setPos(center - local_center)
+
+
+def _mapped_direction(transform: QTransform, direction: QPointF) -> QPointF:
+    return transform.map(direction) - transform.map(QPointF(0.0, 0.0))
+
+
+def _upright_angle(direction: QPointF) -> float:
+    length = math.hypot(direction.x(), direction.y())
+    return upright_label_angle(
+        round(direction.x() / length, _DIRECTION_DECIMALS),
+        round(direction.y() / length, _DIRECTION_DECIMALS),
+    )
 
 
 class PlanGraphicsScene(QGraphicsScene):

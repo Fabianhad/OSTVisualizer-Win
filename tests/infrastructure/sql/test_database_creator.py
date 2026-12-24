@@ -68,6 +68,7 @@ from tests.helpers.sql.creation_handoff_support import (
     _snapshot,
     _snapshot as _creation_handoff_support__snapshot,
 )
+from tests.helpers.sql.sqlite_server import DATABASE_GUID, SqliteServer
 from tests.helpers.sql.strict_sql_fakes import (
     Reply,
     StrictSqlServer,
@@ -385,35 +386,6 @@ class DatabaseCreatorSqlCleanupTests(unittest.TestCase):
             ),
             1,
         )
-        disable_snapshot.assert_called_once_with(location, "")
-
-    def test_snapshot_verification_driver_failure_restores_owned_setting(self):
-        class _SnapshotVerificationCursor(_cleanup_support__CreationCursor):
-            def __init__(self):
-                super().__init__()
-                self._snapshot_reads = 0
-
-            def fetchone(self):
-                if "snapshot_isolation_state" in self._last_sql:
-                    self._snapshot_reads += 1
-                    if self._snapshot_reads == 1:
-                        return (0,)
-                    msg = "08S01"
-                    raise pyodbc.Error(msg, "verification connection failed")
-                return super().fetchone()
-
-        manager = _cleanup_support__CreationManager()
-        manager.lease.cursor_value = _SnapshotVerificationCursor()
-        creator = SqlDatabaseCreator(strict_manager(manager))
-        location = SqlServerDatabaseLocation(
-            server="localhost", database="OSTV_TEST_AUDIT"
-        )
-        with (
-            patch.object(creator, "_disable_snapshot_isolation") as disable_snapshot,
-            self.assertRaises(SqlInfrastructureError) as raised,
-        ):
-            creator._ensure_snapshot_isolation(location, "")
-        self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
         disable_snapshot.assert_called_once_with(location, "")
 
     def test_exception_note_helper_uses_base_exception_contract(self):
@@ -744,6 +716,12 @@ class DatabaseCreatorSqlCreationHandoffTests(unittest.TestCase):
                 ("client", None, True),
             ],
         )
+        self.assertEqual(result.location.database, "New database]")
+        for request, _autocommit in connections.requests[3:]:
+            self.assertEqual(
+                (request.location.database, request.location.database_guid),
+                ("New database]", _creation_handoff_support__GUID),
+            )
         self.assertEqual(
             connections.leases[2].statements[-1][0], "CREATE DATABASE [New database]]]"
         )
@@ -1674,6 +1652,49 @@ class DatabaseCreatorSweepSurvivorTests(unittest.TestCase):
             creator._ensure_snapshot_isolation(self.LOCATION, "")
         self.assertEqual(server.snapshot_isolation, 0)
 
+    def test_snapshot_verification_driver_failure_restores_owned_setting(self):
+        """The server loses the connection after ALTER ... ON: the real manager
+        reports it as a classified error, and the option goes off again."""
+        for cleanup_fails in (False, True):
+            with self.subTest(cleanup_fails=cleanup_fails):
+                server = _StrictCreationServer()
+                reads = []
+
+                def state(_call, reads=reads):
+                    reads.append(1)
+                    if len(reads) == 1:
+                        return Reply.rows((0,))
+                    msg = "08S01"
+                    raise sql_server_error(msg, "Communication link failure")
+
+                def cleanup(_call):
+                    msg = "42000"
+                    raise sql_server_error(msg, "ALTER permission was denied", 262)
+
+                server.rules.insert(
+                    0, (lambda sql: "SELECT [snapshot_isolation_state]" in sql, state)
+                )
+                if cleanup_fails:
+                    server.rules.insert(
+                        0, (lambda sql: "SNAPSHOT_ISOLATION OFF" in sql, cleanup)
+                    )
+                creator = self._creator(server)
+                with (
+                    server.patched(),
+                    self.assertRaises(SqlInfrastructureError) as raised,
+                ):
+                    creator.initialize_blank_database(
+                        self.LOCATION, application_version="t"
+                    )
+                self.assertEqual(
+                    raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED
+                )
+                self.assertEqual(server.snapshot_isolation, int(cleanup_fails))
+                self.assertIsNone(server.change_tracking)
+                notes = getattr(raised.exception, "__notes__", [])
+                self.assertEqual(len(notes), int(cleanup_fails))
+                server.assert_everything_closed()
+
     def test_initialization_connection_modes_and_actor_attribution(self):
         cases = (
             ("explicit actor", "  Ana  ", "OSTV_CLIENT", "Ana"),
@@ -1756,3 +1777,353 @@ class DatabaseCreatorSweepSurvivorTests(unittest.TestCase):
                 self.assertLess(init[-1], metadata)
                 self.assertLess(metadata, migration)
                 self.assertLess(migration, permissions)
+
+
+_CLEANUP_BATCH = re.compile(
+    r"DECLARE @result int; EXEC @result=sys\.sp_getapplock @Resource=\?, "
+    r"@LockMode=N'Exclusive', @LockOwner=N'Session', @LockTimeout=10000; "
+    r"IF @result (?P<sign>[<>]) (?P<limit>\d+) THROW 51000, '[^']+', 1; BEGIN TRY "
+    r"IF (?P<negated>NOT )?EXISTS \((?P<guard>.*?)\) "
+    r"ALTER DATABASE CURRENT SET (?P<change>[^;]+); "
+    r"(?P<released>EXEC sys\.sp_releaseapplock @Resource=\?, "
+    r"@LockOwner=N'Session'; )?END TRY BEGIN CATCH "
+    r"(?P<released_on_error>EXEC sys\.sp_releaseapplock @Resource=\?, "
+    r"@LockOwner=N'Session'; )?THROW; END CATCH"
+)
+
+
+class _CreationServerOnRows(SqliteServer):
+    """A server on which a database is really created: tables, seed rows and
+    database options are rows that the creator's own statements read and write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        del self.database_ids["New"]
+        self.table("sys.schemas (schema_id, name)", (1, "dbo"), (2, "ostv"), (3, "x"))
+        self.table("sys.tables (schema_id, name)")
+        self.table(
+            "sys.databases (database_id, snapshot_isolation_state)", (4, 1), (5, 0)
+        )
+        self.table(
+            "sys.change_tracking_databases (database_id, retention_period, "
+            "retention_period_units_desc, is_auto_cleanup_on)",
+            (4, 1, "HOURS", 0),
+        )
+        self.held_session_locks = []
+        self.lock_result = 0
+        self.refused_change = ""
+        applock_rules(self)
+        self.on("CREATE DATABASE [New]", self._create_database)
+        self.on("ALTER DATABASE CURRENT", self._change_option)
+        self.on("DECLARE @database_user sysname", Reply())
+        self.on(
+            lambda sql: sql in SQL_SCHEMA_V1.collaboration_initialization_statements,
+            Reply(),
+        )
+
+    def _create_database(self, _call):
+        self.database_ids["New"] = 5
+        return Reply()
+
+    def add_table(self, schema_id: int) -> None:
+        self.rows("INSERT INTO sys.tables VALUES (?, 'x')", schema_id)
+
+    def answer(self, call, sql):
+        if call.sql.startswith("CREATE TABLE"):
+            self.canonical_table(call.sql)
+            self.add_table(1 if call.sql.startswith("CREATE TABLE [dbo]") else 2)
+            return Reply()
+        if call.sql.startswith(("CREATE ", "ALTER TABLE")):
+            return Reply()
+        return super().answer(call, sql)
+
+    def options(self):
+        [(snapshot,)] = self.rows(
+            "SELECT snapshot_isolation_state FROM sys.databases WHERE database_id=5"
+        )
+        tracking = self.rows(
+            "SELECT * FROM sys.change_tracking_databases WHERE database_id=5"
+        )
+        return snapshot, len(tracking)
+
+    def _change_option(self, call):
+        if not call.sql.startswith("DECLARE @result"):
+            self._set(call.sql.removeprefix("ALTER DATABASE CURRENT SET "))
+            return Reply()
+        batch = _CLEANUP_BATCH.fullmatch(call.sql)
+        refused = (
+            self.lock_result < int(batch["limit"])
+            if batch["sign"] == "<"
+            else self.lock_result > int(batch["limit"])
+        )
+        if refused:
+            state = "42000"
+            raise sql_server_error(state, "Could not verify ownership.", 51000)
+        if self.lock_result >= 0:
+            self.held_session_locks.append(call.params[0])
+        try:
+            guard = batch["guard"].replace("N'", "'")
+            if bool(self.rows(guard)) != bool(batch["negated"]):
+                self._set(batch["change"])
+        except pyodbc.Error:
+            if batch["released_on_error"]:
+                self.held_session_locks.remove(call.params[2])
+            raise
+        if batch["released"]:
+            self.held_session_locks.remove(call.params[1])
+        return Reply()
+
+    def _set(self, change: str) -> None:
+        if self.refused_change and self.refused_change in change:
+            state = "42000"
+            raise sql_server_error(state, "ALTER permission was denied", 262)
+        option, value = re.fullmatch(r"(\w+)(?: =)? (ON|OFF)\b.*", change).groups()
+        if option == "ALLOW_SNAPSHOT_ISOLATION":
+            self.rows(
+                "UPDATE sys.databases SET snapshot_isolation_state=? "
+                "WHERE database_id=5",
+                int(value == "ON"),
+            )
+        elif value == "ON":
+            self.rows(
+                "INSERT INTO sys.change_tracking_databases VALUES (5, 7, 'DAYS', 1)"
+            )
+        else:
+            self.rows("DELETE FROM sys.change_tracking_databases WHERE database_id=5")
+
+
+class DatabaseCreatorOnRowsTests(unittest.TestCase):
+    LOCATION = SqlServerDatabaseLocation(
+        server="localhost",
+        database="",
+        authentication_mode=SqlAuthenticationMode.SQL_SERVER,
+        username="boss",
+    )
+    TARGET = replace(LOCATION, database="New")
+
+    def setUp(self):
+        self.server = _CreationServerOnRows()
+        patched = self.server.patched()
+        patched.__enter__()
+        self.addCleanup(patched.__exit__, None, None, None)
+        self.creator = SqlDatabaseCreator(self.server.manager())
+        self.creator._inspector.inspect_connection = lambda _lease: SimpleNamespace(
+            database_guid=DATABASE_GUID
+        )
+        self.creator._validator.validate = lambda _inventory: (
+            SqlSchemaValidationReport()
+        )
+
+    def create(self, name="New"):
+        return self.creator.create_database(
+            self.LOCATION, name, "pw", application_version="9", actor="Carl"
+        )
+
+    def fail_the_first_seed_row(self):
+        def fail(_call):
+            state = "08S01"
+            raise sql_server_error(state, "Communication link failure")
+
+        self.server.on("INSERT INTO [dbo].[Settings]", fail)
+
+    def connected_to(self):
+        """Database and autocommit of every connection, all with the password."""
+        targets = []
+        for call in self.server.connect_calls:
+            self.assertIn("UID={boss};PWD={pw};", call["connection_string"])
+            database = re.search(r"DATABASE=\{(\w+)\}", call["connection_string"])[1]
+            targets.append((database, call["autocommit"]))
+        return targets
+
+    def test_every_step_signs_in_and_works_in_the_new_database(self):
+        result = self.create()
+        self.assertEqual(
+            self.connected_to(),
+            [
+                ("master", True),
+                ("New", True),
+                ("New", True),
+                ("New", True),
+                ("New", False),
+            ],
+        )
+        self.assertEqual(
+            result.location, replace(self.TARGET, database_guid=DATABASE_GUID)
+        )
+        self.assertEqual(self.server.options(), (1, 1))
+
+    def test_a_failure_while_filling_undoes_everything_in_the_new_database(self):
+        self.fail_the_first_seed_row()
+        with self.assertRaises(SqlInfrastructureError) as raised:
+            self.create()
+        self.assertEqual(raised.exception.details.code, SqlErrorCode.CONNECTION_FAILED)
+        self.assertEqual(
+            self.connected_to()[4:], [("New", False)] + [("New", True)] * 2
+        )
+        self.assertEqual(self.server.options(), (0, 0))
+        self.assertEqual(self.server.rows("SELECT * FROM sys.tables"), [])
+        self.assertEqual(self.server.held_session_locks, [])
+
+    def test_the_new_database_holds_its_settings_layers_and_identity(self):
+        self.create()
+        cursor = self.server.database.execute("SELECT * FROM dbo.Settings")
+        names = [column[0] for column in cursor.description]
+        [values] = cursor.fetchall()
+        self.assertEqual(
+            {
+                name: value
+                for name, value in zip(names, values, strict=True)
+                if value is not None
+            },
+            {
+                "Name": "New",
+                "Created": "2026-01-01 12:00:00.000000",
+                "NextBidNo": 1,
+                "LoginRequired": 0,
+                "MeasureBase": 0,
+                "PriceUsing": 0,
+                "QuantitiesInLegend": 1,
+                "HoursPerDay": 8,
+                "StartWeekOn": 0,
+                "GridCountMethod": 0,
+                "TakeoffIncrements": 1.0,
+                "ScaleStyle": 1,
+                "IsCustomScale": 0,
+                "ScaleFactor1": 0.125,
+                "ScaleFactor2": 12.0,
+                "PageScale": 1.0,
+                "PageWidth": 42.0,
+                "PageHeight": 30.0,
+                "LabelHours1": "Regular",
+                "LabelHours2": "Overtime",
+                "LabelHours3": "Time + 1/2",
+                "LabelHours4": "Double",
+                "IgnoreBidAreas": 0,
+                "SendImageFiles": 0,
+                "BackupNo": 2,
+                "BackupPeriod": 2,
+                "CompressPeriod": 2,
+            },
+        )
+        layers = self.server.rows("SELECT BidUID, IsTemplate, Name FROM dbo.BidLayers")
+        self.assertEqual(
+            layers,
+            [(None, 1, name) for name, *_rest in self.creator._default_layers],
+        )
+        self.assertEqual(
+            self.server.rows("SELECT Name FROM dbo.BidProjects"), [("Deleted Bids",)]
+        )
+        self.assertEqual(
+            self.server.rows("SELECT DISTINCT Product FROM dbo.SchemaRegistry"), [(2,)]
+        )
+        self.assertEqual(
+            self.server.rows(
+                "SELECT DatabaseGuid, Product, SchemaVersion, CreatedBy, "
+                "LastMigratedAt, LastMigratedBy FROM ostv.DatabaseMetadata"
+            ),
+            [
+                (
+                    DATABASE_GUID,
+                    "OST Visualizer",
+                    SQL_SCHEMA_V1.version,
+                    "Carl",
+                    "2026-01-01 12:00:00.000000",
+                    "Carl",
+                )
+            ],
+        )
+
+    def test_only_a_name_that_is_not_taken_is_created(self):
+        self.server.database_ids["New"] = 9
+        with self.assertRaisesRegex(SqlInfrastructureError, "already exists"):
+            self.create()
+        self.assertEqual(len(self.server.connect_calls), 1)
+
+    def test_a_table_in_either_schema_makes_a_database_not_blank(self):
+        """Before anything is changed and again inside the lock; the tables of
+        other schemas do not count. The database options stay on when another
+        client has created our own tables meanwhile, because it needs them."""
+        for schema_id, blank, ours in (
+            (1, False, False),
+            (2, False, True),
+            (3, True, False),
+        ):
+            for before_the_lock in (True, False):
+                with self.subTest(schema_id=schema_id, before=before_the_lock):
+                    self.doCleanups()
+                    self.setUp()
+                    if before_the_lock:
+                        self.server.add_table(schema_id)
+                    else:
+                        self.creator._validate_blank_candidate = (
+                            lambda *_args, schema_id=schema_id: self.server.add_table(
+                                schema_id
+                            )
+                        )
+
+                    def initialize():
+                        self.creator.initialize_blank_database(
+                            self.TARGET, "pw", application_version="9"
+                        )
+
+                    if blank:
+                        initialize()
+                        continue
+                    with self.assertRaisesRegex(SqlInfrastructureError, "not blank"):
+                        initialize()
+                    self.assertEqual(
+                        len(self.server.rows("SELECT * FROM sys.tables")), 1
+                    )
+                    kept = ours and not before_the_lock
+                    self.assertEqual(self.server.options(), (1, 1) if kept else (0, 0))
+                    if before_the_lock:
+                        self.assertEqual(len(self.server.connect_calls), 1)
+
+    def test_options_go_off_only_under_the_lock_and_without_our_tables(self):
+        def undo():
+            self.creator._disable_database_change_tracking(self.TARGET, "pw")
+            self.creator._disable_snapshot_isolation(self.TARGET, "pw")
+
+        def options_on():
+            self.creator._ensure_database_change_tracking(self.TARGET, "pw")
+            self.creator._ensure_snapshot_isolation(self.TARGET, "pw")
+
+        options_on()
+        self.server.add_table(1)
+        undo()
+        self.assertEqual(self.server.options(), (0, 0))
+        options_on()
+        self.server.add_table(2)
+        undo()
+        self.assertEqual(self.server.options(), (1, 1))
+        self.assertEqual(self.server.held_session_locks, [])
+        self.server.rows("DELETE FROM sys.tables")
+        for option, disable in (
+            ("CHANGE_TRACKING", self.creator._disable_database_change_tracking),
+            ("SNAPSHOT_ISOLATION", self.creator._disable_snapshot_isolation),
+        ):
+            for lock_result, refused_change in ((-1, ""), (0, option)):
+                self.server.lock_result = lock_result
+                self.server.refused_change = refused_change
+                with (
+                    self.subTest(option=option, lock_result=lock_result),
+                    self.assertRaises(SqlInfrastructureError),
+                ):
+                    disable(self.TARGET, "pw")
+                self.assertEqual(self.server.options(), (1, 1))
+                self.assertEqual(self.server.held_session_locks, [])
+
+    def test_a_failure_outside_sql_names_the_database_that_was_created(self):
+        for error in (OSError("disk"), ValueError("bad value")):
+            with (
+                self.subTest(error=error),
+                patch.object(
+                    self.creator, "initialize_blank_database", side_effect=error
+                ),
+                self.assertRaises(SqlInfrastructureError) as raised,
+            ):
+                self.server.database_ids.pop("New", None)
+                self.create()
+            self.assertIn('"New"', str(raised.exception))
+            self.assertIn("created, but initialization failed", str(raised.exception))
+            self.assertIs(raised.exception.__cause__, error)

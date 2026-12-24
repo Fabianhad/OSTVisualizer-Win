@@ -98,6 +98,10 @@ def pdf_annotation_caption_ids_2() -> TypeError:
     return TypeError("pdf_annotation_caption_ids must be a list")
 
 
+def saved_setting_is_not_readable(key) -> TypeError:
+    return TypeError(f"Saved setting {key} is not readable")
+
+
 def database_descriptor_is_not_for_sql() -> TypeError:
     return TypeError("Database descriptor is not for SQL Server")
 

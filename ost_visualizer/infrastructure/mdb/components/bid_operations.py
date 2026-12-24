@@ -12,7 +12,7 @@ from ....shared.texts import (
     BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY,
     BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE,
     BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+    SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME,
 )
 from ...database.bid_owned_identity import (
     DanglingBidOwnedReferenceError,
@@ -132,11 +132,20 @@ _COPY_PAGE_TABLE_ROWS_SQL = (
     "[BidPages] AS [owner_page] ON [page_child].[BidPageUID] = "
     "[owner_page].[UID] WHERE [owner_page].[BidUID] = ?"
 )
+_COPY_OWNED_PAGE_TABLE_ROWS_SQL = (
+    f"{_COPY_PAGE_TABLE_ROWS_SQL} AND [page_child].[BidUID] = ?"
+)
 _COPY_AREA_COUNT_ROWS_SQL = (
     "SELECT {selected_columns} FROM {table} AS [count_row] INNER JOIN "
     "[BidAreas] AS [owner_area] ON "
     "[count_row].[BidAreaUID]=[owner_area].[UID] WHERE "
     "[owner_area].[BidUID]=?"
+)
+_COPY_CONDITION_SET_STYLE_ROWS_SQL = (
+    "SELECT {selected_columns} FROM [ConditionSetStyles] AS [style_row] INNER "
+    "JOIN [BidConditions] AS [owner_condition] ON "
+    "[style_row].[ConditionStyleUID]=[owner_condition].[UID] WHERE "
+    "[owner_condition].[BidUID]=?"
 )
 _REQUIRE_DUPLICABLE_BID_RELATIONSHIPS_SELECT_SQL = (
     "SELECT [child].[UID], [child].{child_column} FROM {child_table} AS "
@@ -200,6 +209,11 @@ def _references_unavailable_source_bidpages_uid(
     return DanglingBidOwnedReferenceError(
         f"{table} references unavailable source BidPages.UID={old_page_uid}.",
     )
+
+
+def _require_new_folder_names(new_folders) -> None:
+    if any(not str(folder.get("name") or "").strip() for folder in new_folders):
+        raise ValueError(SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME)
 
 
 def _require_new_folder_support(schema, new_folders) -> None:
@@ -571,6 +585,9 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                     relationship_uid_maps=duplicated_uid_maps,
                 )
                 duplicated_uid_maps["BidConditions"] = cond_uid_map
+                self._copy_condition_set_style_rows(
+                    cursor, schema, bid_uid, cond_uid_map
+                )
                 area_uid_map = self._copy_with_uid_map(
                     cursor,
                     "BidAreas",
@@ -705,6 +722,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                         cursor, "BidProjects", (project_uid,)
                     )
                 new_folders = self._require_valid_new_bid_folder_references(updates)
+                _require_new_folder_names(new_folders)
                 _require_new_folder_support(schema, new_folders)
                 job_status_uid, estimator_uid = self._new_bid_master_data_uids(
                     cursor, schema, updates
@@ -785,17 +803,22 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             )
             return None
 
-    @staticmethod
-    def _new_bid_master_data_uids(cursor, schema, updates: dict[str, object]):
+    def _new_bid_master_data_uids(self, cursor, schema, updates: dict[str, object]):
         job_status_uid = updates.get("job_status_uid")
         if schema.column_exists("Bids", "JobStatusUID"):
             job_status_uid = require_optional_existing_unique_master_data_uid(
-                cursor, "JobStatuses", job_status_uid
+                cursor,
+                "JobStatuses",
+                job_status_uid,
+                table_sql=self._held_rows_table_sql("JobStatuses"),
             )
         estimator_uid = updates.get("estimator_uid")
         if schema.column_exists("Bids", "EstimatorUID"):
             estimator_uid = require_optional_existing_unique_master_data_uid(
-                cursor, "Employees", estimator_uid
+                cursor,
+                "Employees",
+                estimator_uid,
+                table_sql=self._held_rows_table_sql("Employees"),
             )
         return job_status_uid, estimator_uid
 
@@ -906,7 +929,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 {
                     "UID": assigned_uid,
                     "BidUID": new_bid_uid,
-                    "Name": nf.get("name") or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+                    "Name": nf["name"],
                     "ParentUID": parent_val,
                 },
                 ("UID", "BidUID", "Name"),
@@ -1097,72 +1120,64 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         uid_map: dict[str, str] = {}
         if schema is None:
             schema = self._schema(cursor.connection)
-        try:
-            if schema.optional_table_missing(table) or not schema.column_exists(
-                table, uid_col
-            ):
-                return uid_map
-            cols = sorted(schema.get_columns(table))
-            cursor.execute(
-                _SELECT_SQL.format(
-                    cols_sql=", ".join(f"[{c}]" for c in cols),
-                    table=bracketed(table),
-                    uid_col=bracketed(uid_col),
-                ),
-                old_uid,
-            )
-            binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
-            rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        if schema.optional_table_missing(table) or not schema.column_exists(
+            table, uid_col
+        ):
+            return uid_map
+        cols = sorted(schema.get_columns(table))
+        cursor.execute(
+            _SELECT_SQL.format(
+                cols_sql=", ".join(f"[{c}]" for c in cols),
+                table=bracketed(table),
+                uid_col=bracketed(uid_col),
+            ),
+            old_uid,
+        )
+        binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
+        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        if not rows:
+            return uid_map
+        if excluded_source_uids and "UID" in cols:
+            rows = [
+                row for row in rows if str(int(row["UID"])) not in excluded_source_uids
+            ]
             if not rows:
                 return uid_map
-            if excluded_source_uids and "UID" in cols:
-                rows = [
-                    row
-                    for row in rows
-                    if str(int(row["UID"])) not in excluded_source_uids
-                ]
-                if not rows:
-                    return uid_map
-            if table == "BidPageSettings":
-                rows = canonicalize_page_area_settings(rows)
-            has_uid = "UID" in cols
+        if table == "BidPageSettings":
+            rows = canonicalize_page_area_settings(rows)
+        has_uid = "UID" in cols
+        if has_uid:
+            require_valid_unique_bid_owned_uids((row["UID"] for row in rows), table)
+            new_row_uids = iter(
+                self._next_uids_preserving_references(cursor, schema, table, len(rows))
+            )
+        insert_cols = cols
+        for row_data in rows:
+            row_data[uid_col] = new_uid
+            if extra_overrides:
+                row_data.update(extra_overrides)
+            if "GUID" in row_data:
+                row_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
             if has_uid:
-                require_valid_unique_bid_owned_uids((row["UID"] for row in rows), table)
-                new_row_uids = iter(
-                    self._next_uids_preserving_references(
-                        cursor, schema, table, len(rows)
-                    )
-                )
-            insert_cols = cols
-            for row_data in rows:
-                row_data[uid_col] = new_uid
-                if extra_overrides:
-                    row_data.update(extra_overrides)
-                if "GUID" in row_data:
-                    row_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
-                if has_uid:
-                    old_row_uid = str(int(row_data["UID"]))
-                    new_row_uid = next(new_row_uids)
-                    row_data["UID"] = new_row_uid
-                values = []
-                for c in insert_cols:
-                    val = row_data[c]
-                    if c in binary_cols and val is not None:
-                        val = coerce_binary_column_value(val)
-                    values.append(val)
-                self._execute_insert_values(
-                    cursor,
-                    schema,
-                    table,
-                    dict(zip(insert_cols, values, strict=False)),
-                    (uid_col,),
-                    f"copy_{table}",
-                )
-                if has_uid:
-                    uid_map[old_row_uid] = str(new_row_uid)
-        except pyodbc.Error as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
+                old_row_uid = str(int(row_data["UID"]))
+                new_row_uid = next(new_row_uids)
+                row_data["UID"] = new_row_uid
+            values = []
+            for c in insert_cols:
+                val = row_data[c]
+                if c in binary_cols and val is not None:
+                    val = coerce_binary_column_value(val)
+                values.append(val)
+            self._execute_insert_values(
+                cursor,
+                schema,
+                table,
+                dict(zip(insert_cols, values, strict=False)),
+                (uid_col,),
+                f"copy_{table}",
+            )
+            if has_uid:
+                uid_map[old_row_uid] = str(new_row_uid)
         return uid_map
 
     def _remap_duplicated_relationships(
@@ -1292,70 +1307,66 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         page_uid_map: dict[str, str],
     ) -> dict[str, str]:
         uid_map: dict[str, str] = {}
-        try:
-            if schema.optional_table_missing(table) or not schema.column_exists(
-                table, "BidPageUID"
-            ):
-                return uid_map
-            cols = sorted(schema.get_columns(table))
-            selected_columns = ", ".join(f"[page_child].[{column}]" for column in cols)
-            cursor.execute(
-                _COPY_PAGE_TABLE_ROWS_SQL.format(
-                    selected_columns=selected_columns, table=bracketed(table)
-                ),
-                source_bid_uid,
+        if schema.optional_table_missing(table) or not schema.column_exists(
+            table, "BidPageUID"
+        ):
+            return uid_map
+        cols = sorted(schema.get_columns(table))
+        selected_columns = ", ".join(f"[page_child].[{column}]" for column in cols)
+        if "BidUID" in cols:
+            query = _COPY_OWNED_PAGE_TABLE_ROWS_SQL
+            owners = (source_bid_uid, source_bid_uid)
+        else:
+            query = _COPY_PAGE_TABLE_ROWS_SQL
+            owners = (source_bid_uid,)
+        cursor.execute(
+            query.format(selected_columns=selected_columns, table=bracketed(table)),
+            *owners,
+        )
+        binary_cols = {
+            description[0]
+            for description in cursor.description
+            if description[1] is bytearray
+        }
+        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        if table == "BidPageSettings":
+            rows = canonicalize_page_area_settings(rows)
+        has_uid = "UID" in cols
+        if has_uid:
+            require_valid_unique_bid_owned_uids((row["UID"] for row in rows), table)
+            new_row_uids = iter(
+                self._next_uids_preserving_references(cursor, schema, table, len(rows))
             )
-            binary_cols = {
-                description[0]
-                for description in cursor.description
-                if description[1] is bytearray
-            }
-            rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
-            if table == "BidPageSettings":
-                rows = canonicalize_page_area_settings(rows)
-            has_uid = "UID" in cols
+        for row_data in rows:
+            old_page_uid = str(int(row_data["BidPageUID"]))
+            new_page_uid = page_uid_map.get(old_page_uid)
+            if new_page_uid is None:
+                raise _references_unavailable_source_bidpages_uid(table, old_page_uid)
+            row_data["BidPageUID"] = new_page_uid
+            if "BidUID" in row_data:
+                row_data["BidUID"] = new_bid_uid
+            if "GUID" in row_data:
+                row_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
             if has_uid:
-                require_valid_unique_bid_owned_uids((row["UID"] for row in rows), table)
-                new_row_uids = iter(
-                    self._next_uids_preserving_references(
-                        cursor, schema, table, len(rows)
-                    )
-                )
-            for row_data in rows:
-                old_page_uid = str(int(row_data["BidPageUID"]))
-                new_page_uid = page_uid_map.get(old_page_uid)
-                if new_page_uid is None:
-                    raise _references_unavailable_source_bidpages_uid(
-                        table, old_page_uid
-                    )
-                row_data["BidPageUID"] = new_page_uid
-                if "BidUID" in row_data:
-                    row_data["BidUID"] = new_bid_uid
-                if "GUID" in row_data:
-                    row_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
-                if has_uid:
-                    old_row_uid = str(int(row_data["UID"]))
-                    new_row_uid = next(new_row_uids)
-                    row_data["UID"] = new_row_uid
-                values = {}
-                for column in cols:
-                    value = row_data[column]
-                    if column in binary_cols and value is not None:
-                        value = coerce_binary_column_value(value)
-                    values[column] = value
-                self._execute_insert_values(
-                    cursor,
-                    schema,
-                    table,
-                    values,
-                    ("BidPageUID",),
-                    f"copy_{table}",
-                )
-                if has_uid:
-                    uid_map[old_row_uid] = str(new_row_uid)
-        except pyodbc.Error as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
+                old_row_uid = str(int(row_data["UID"]))
+                new_row_uid = next(new_row_uids)
+                row_data["UID"] = new_row_uid
+            values = {}
+            for column in cols:
+                value = row_data[column]
+                if column in binary_cols and value is not None:
+                    value = coerce_binary_column_value(value)
+                values[column] = value
+            self._execute_insert_values(
+                cursor,
+                schema,
+                table,
+                values,
+                ("BidPageUID",),
+                f"copy_{table}",
+            )
+            if has_uid:
+                uid_map[old_row_uid] = str(new_row_uid)
         return uid_map
 
     def _copy_area_count_rows(
@@ -1431,6 +1442,45 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
             if has_uid:
                 uid_map[source_row_uid] = str(new_row_uid)
         return uid_map
+
+    def _copy_condition_set_style_rows(
+        self,
+        cursor,
+        schema,
+        source_bid_uid: str,
+        condition_uid_map: dict[str, str],
+    ) -> None:
+        table = "ConditionSetStyles"
+        if (
+            not condition_uid_map
+            or schema.optional_table_missing(table)
+            or not schema.column_exists(table, "ConditionStyleUID")
+        ):
+            return
+        cols = sorted(schema.get_columns(table))
+        cursor.execute(
+            _COPY_CONDITION_SET_STYLE_ROWS_SQL.format(
+                selected_columns=", ".join(f"[style_row].[{column}]" for column in cols)
+            ),
+            source_bid_uid,
+        )
+        rows = [dict(zip(cols, row, strict=False)) for row in cursor.fetchall()]
+        new_row_uids = self._next_uids_preserving_references(
+            cursor, schema, table, len(rows) if "UID" in cols else 0
+        )
+        for index, row_data in enumerate(rows):
+            source_condition_uid = str(int(row_data["ConditionStyleUID"]))
+            row_data["ConditionStyleUID"] = condition_uid_map[source_condition_uid]
+            if "UID" in cols:
+                row_data["UID"] = new_row_uids[index]
+            self._execute_insert_values(
+                cursor,
+                schema,
+                table,
+                row_data,
+                ("ConditionStyleUID",),
+                f"copy_{table}",
+            )
 
     def _require_duplicable_bid_relationships(
         self,
@@ -1723,62 +1773,56 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
         uid_map = {}
         if schema is None:
             schema = self._schema(cursor.connection)
-        try:
-            if schema.optional_table_missing(table) or not schema.column_exists(
-                table, uid_col
-            ):
-                return uid_map
-            cols = sorted(schema.get_columns(table))
-            cursor.execute(
-                _SELECT_SQL.format(
-                    cols_sql=", ".join(f"[{c}]" for c in cols),
-                    table=bracketed(table),
-                    uid_col=bracketed(uid_col),
-                ),
-                old_uid,
-            )
-            binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
-            rows = cursor.fetchall()
-            if not rows:
-                return uid_map
-            require_valid_unique_bid_owned_uids(
-                (row[cols.index("UID")] for row in rows),
+        if schema.optional_table_missing(table) or not schema.column_exists(
+            table, uid_col
+        ):
+            return uid_map
+        cols = sorted(schema.get_columns(table))
+        cursor.execute(
+            _SELECT_SQL.format(
+                cols_sql=", ".join(f"[{c}]" for c in cols),
+                table=bracketed(table),
+                uid_col=bracketed(uid_col),
+            ),
+            old_uid,
+        )
+        binary_cols = {d[0] for d in cursor.description if d[1] is bytearray}
+        rows = cursor.fetchall()
+        if not rows:
+            return uid_map
+        require_valid_unique_bid_owned_uids(
+            (row[cols.index("UID")] for row in rows),
+            table,
+        )
+        new_row_uids = iter(
+            self._next_uids_preserving_references(cursor, schema, table, len(rows))
+        )
+        insert_cols = cols
+        for row in rows:
+            row_data = dict(zip(cols, row, strict=False))
+            old_row_uid = str(int(row_data["UID"]))
+            new_row_uid_int = next(new_row_uids)
+            row_data["UID"] = new_row_uid_int
+            row_data[uid_col] = new_uid
+            if relationship_uid_maps:
+                self._remap_row_relationships(table, row_data, relationship_uid_maps)
+            if "GUID" in row_data:
+                row_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
+            values = []
+            for c in insert_cols:
+                val = row_data[c]
+                if c in binary_cols and val is not None:
+                    val = coerce_binary_column_value(val)
+                values.append(val)
+            self._execute_insert_values(
+                cursor,
+                schema,
                 table,
+                dict(zip(insert_cols, values, strict=False)),
+                ("UID", uid_col),
+                f"copy_with_uid_map_{table}",
             )
-            new_row_uids = iter(
-                self._next_uids_preserving_references(cursor, schema, table, len(rows))
-            )
-            insert_cols = cols
-            for row in rows:
-                row_data = dict(zip(cols, row, strict=False))
-                old_row_uid = str(int(row_data["UID"]))
-                new_row_uid_int = next(new_row_uids)
-                row_data["UID"] = new_row_uid_int
-                row_data[uid_col] = new_uid
-                if relationship_uid_maps:
-                    self._remap_row_relationships(
-                        table, row_data, relationship_uid_maps
-                    )
-                if "GUID" in row_data:
-                    row_data["GUID"] = "{" + str(uuid.uuid4()).upper() + "}"
-                values = []
-                for c in insert_cols:
-                    val = row_data[c]
-                    if c in binary_cols and val is not None:
-                        val = coerce_binary_column_value(val)
-                    values.append(val)
-                self._execute_insert_values(
-                    cursor,
-                    schema,
-                    table,
-                    dict(zip(insert_cols, values, strict=False)),
-                    ("UID", uid_col),
-                    f"copy_with_uid_map_{table}",
-                )
-                uid_map[old_row_uid] = str(new_row_uid_int)
-        except pyodbc.Error as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
+            uid_map[old_row_uid] = str(new_row_uid_int)
         return uid_map
 
     @staticmethod

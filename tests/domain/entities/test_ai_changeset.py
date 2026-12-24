@@ -38,6 +38,7 @@ from ost_visualizer.domain.entities.ai_changeset import (
     apply_block_for,
     apply_blocked_reason,
     assumption_impact,
+    clean_condition_base_name,
     polygon_area,
     quantity_delta,
     resolved_condition_name,
@@ -47,6 +48,7 @@ from ost_visualizer.domain.entities.database_descriptor import (
     SqlServerDatabaseLocation,
 )
 from ost_visualizer.shared.texts import (
+    AI_CHANGESET_MESSAGE_A_POLYGON_CANNOT_TOUCH_ITSELF,
     AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
     AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE,
     AI_CHANGESET_MESSAGE_HIGH_IMPACT_ASSUMPTIONS_MUST_BE_ACCEPTED,
@@ -202,8 +204,13 @@ class ChangesetLifecycleTests(unittest.TestCase):
             conditions=(),
             takeoffs=(ProposedTakeoff("t1", "page-2", "existing:42", SQUARE),),
         )
-        self.assertEqual(reused.touched_resources, ("condition:42", "page:page-2"))
-        self.assertEqual(_changeset().touched_resources, ("page:page-1",))
+        self.assertEqual(
+            reused.touched_resources,
+            ("condition:42", "page:page-2", "page_drawing:page-2"),
+        )
+        self.assertEqual(
+            _changeset().touched_resources, ("page:page-1", "page_drawing:page-1")
+        )
         scale = _changeset(
             kind=KIND_SCALE,
             conditions=(),
@@ -213,6 +220,65 @@ class ChangesetLifecycleTests(unittest.TestCase):
         self.assertEqual(
             scale.touched_resources, ("page:page-3", "page_takeoffs:page-3")
         )
+
+    def test_every_outline_depends_on_its_drawing_file(self):
+        checked = ProposedTakeoff("t1", "page-1", "c1", SQUARE)
+        unchecked = ProposedTakeoff("t2", "page-2", "c1", SQUARE, gaps_checked=False)
+        mixed = _changeset(takeoffs=(checked, unchecked))
+        self.assertEqual(
+            mixed.touched_resources,
+            (
+                "page:page-1",
+                "page:page-2",
+                "page_drawing:page-1",
+                "page_drawing:page-2",
+            ),
+        )
+        self.assertEqual(mixed.unchecked_outlines, (unchecked,))
+        self.assertEqual(_changeset(takeoffs=(checked,)).unchecked_outlines, ())
+
+    def test_conditions_after_an_existing_one_keep_their_overridden_name(self):
+        changeset = _changeset(
+            conditions=(ProposedCondition("c1", "Slab", 8.0, None),),
+            takeoffs=(
+                ProposedTakeoff("t1", "page-1", "existing:42", SQUARE),
+                ProposedTakeoff("t2", "page-1", "c1", SQUARE),
+            ),
+            assumptions=(
+                ChangesetAssumption(
+                    "a1",
+                    "top_elevation",
+                    "c1",
+                    "",
+                    "r",
+                    "",
+                    IMPACT_HIGH,
+                    "overridden",
+                    "120",
+                ),
+            ),
+        )
+        self.assertEqual(
+            [delta.name for delta in quantity_delta(changeset)],
+            ["existing:42", "Slab @T 10' - 0\""],
+        )
+
+    def test_the_area_of_a_takeoff_leaves_out_its_holes(self):
+        hole = (12.0, 12.0, 24.0, 12.0, 24.0, 24.0, 12.0, 24.0)
+        plain = ProposedTakeoff("t1", "page-1", "c1", SQUARE)
+        for polygon in (
+            SQUARE,
+            tuple(v for i in range(len(SQUARE) - 2, -1, -2) for v in SQUARE[i : i + 2]),
+        ):
+            for ring in (
+                hole,
+                tuple(v for i in range(len(hole) - 2, -1, -2) for v in hole[i : i + 2]),
+            ):
+                with self.subTest(polygon=polygon, ring=ring):
+                    self.assertAlmostEqual(
+                        replace(plain, polygon=polygon, holes=(ring,)).area_sf,
+                        plain.area_sf - 1.0,
+                    )
 
 
 class AssumptionGatingTests(unittest.TestCase):
@@ -228,6 +294,19 @@ class AssumptionGatingTests(unittest.TestCase):
             assumption_impact(SUBJECT_CLOSING_SEGMENT, 12.0), IMPACT_NORMAL
         )
         self.assertEqual(assumption_impact(SUBJECT_CLOSING_SEGMENT, 12.01), IMPACT_HIGH)
+
+    def test_a_closing_segment_without_a_length_is_high_impact(self):
+        self.assertEqual(assumption_impact(SUBJECT_CLOSING_SEGMENT), IMPACT_HIGH)
+
+    def test_a_length_that_is_not_positive_and_finite_is_no_length(self):
+        for length in (0.0, -0.0, -60.0, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(length=length):
+                self.assertEqual(
+                    assumption_impact(SUBJECT_CLOSING_SEGMENT, length), IMPACT_HIGH
+                )
+        self.assertEqual(
+            assumption_impact(SUBJECT_CLOSING_SEGMENT, 0.01), IMPACT_NORMAL
+        )
 
     def test_only_open_high_impact_assumptions_block(self):
         blocked = _changeset(
@@ -297,6 +376,31 @@ class QuantityDeltaTests(unittest.TestCase):
         )
         self.assertAlmostEqual(delta.area_sf, 1200.0 - 100.0 + 1200.0)
         self.assertAlmostEqual(delta.volume_cy, 2300.0 * 8.0 / 12.0 / 27.0)
+
+    def test_an_assumption_for_another_condition_changes_nothing(self):
+        changeset = _changeset(
+            assumptions=(
+                replace(
+                    _assumption(),
+                    target_key="c9",
+                    value="99",
+                    status=ASSUMPTION_ACCEPTED,
+                ),
+            )
+        )
+        (condition,) = changeset.resolved_conditions()
+        self.assertEqual(condition.thickness_in, 8.0)
+        self.assertAlmostEqual(
+            quantity_delta(changeset)[0].volume_cy, 1200.0 * 8.0 / 12.0 / 27.0
+        )
+
+    def test_a_base_name_drops_formatting_marks_and_spells_out_the_at_sign(self):
+        for text, expected in (
+            ("\u202e", "AI Slab"),
+            ("#4@12 slab", "#4at12 slab"),
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(clean_condition_base_name(text), expected)
 
     def test_unresolved_thickness_has_no_volume_until_an_assumption_resolves_it(self):
         changeset = _changeset(
@@ -550,6 +654,108 @@ class ConditionBaseNameTests(unittest.TestCase):
                     resolved_condition_name(ProposedCondition("c1", text, 8.0, None)),
                     expected,
                 )
+
+
+TOUCHING_RINGS = {
+    "bow tie": (0, 0, 100, 100, 100, 0, 0, 60),
+    "a corner on another corner": (0, 0, 50, 50, 100, 0, 100, 100, 50, 50, 0, 100),
+    "a corner on another edge": (0, 0, 100, 0, 100, 100, 50, 0, 0, 100),
+    "a later edge over an earlier corner": (0, 0, 50, 50, 0, 100, 50, 100, 50, 0),
+    "an edge back along another edge": (0, 0, 100, 0, 100, 50, 60, 0, 40, 0, 0, 50),
+    "a spike out and back": (0, 0, 100, 0, 100, 100, 100, 150, 100, 100, 0, 100),
+    "a spike that ends short": (0, 0, 100, 0, 100, 100, 160, 100, 0, 100),
+    "a spike that comes back too far": (0, 0, 100, 0, 40, 0, 40, 60, 0, 60),
+    "a spike at the first point": (0, 0, 100, 0, 100, 100, 0, 100, 0, -40),
+}
+PLAIN_RINGS = {
+    "the first point repeated at the end": (*SQUARE, 0.0, 0.0),
+    "the first point repeated twice at the end": (*SQUARE, 0.0, 0.0, 0.0, 0.0),
+    "the first point repeated with a rounding error": (*SQUARE, 1e-8, -1e-8),
+    "a repeated middle point": (0, 0, 100, 0, 100, 0, 100, 0, 100, 100, 0, 100),
+    "corners on a straight side": (0, 0, 40, 0, 60, 0, 100, 0, 100, 100, 0, 100, 0, 50),
+    "a U shape": (0, 0, 100, 0, 100, 100, 60, 100, 60, 20, 40, 20, 40, 100, 0, 100),
+    "a narrow slot": (0, 0, 100, 0, 100, 100, 50.01, 100, 50, 1, 49.99, 100, 0, 100),
+    "a triangle": (0, 0, 100, 0, 0, 100),
+}
+
+
+class RingContactTests(unittest.TestCase):
+    def assert_touching(self, validate):
+        with self.assertRaises(ChangesetError) as raised:
+            validate()
+        self.assertEqual(
+            (raised.exception.code, raised.exception.message),
+            ("invalid_geometry", AI_CHANGESET_MESSAGE_A_POLYGON_CANNOT_TOUCH_ITSELF),
+        )
+
+    def test_a_ring_that_touches_itself_is_refused_from_every_start_point(self):
+        for label, ring in TOUCHING_RINGS.items():
+            points = list(zip(ring[0::2], ring[1::2], strict=True))
+            for start in range(len(points)):
+                turned = points[start:] + points[:start]
+                for order in (turned, turned[::-1]):
+                    flat = tuple(float(value) for point in order for value in point)
+                    with self.subTest(label=label, ring=flat):
+                        self.assert_touching(
+                            ProposedTakeoff("t1", "page-1", "c1", flat).validate
+                        )
+
+    def test_a_contact_within_the_rounding_error_is_found_on_every_side(self):
+        notch = ((100, 0), (100, 100), (50, 100), (50, 20), (20, 20), (20, 60))
+        tip = ((50 - 1e-10, 70), (20, 80), (20, 100), (0, 100), (0, 0))
+        points = [*notch, *tip]
+        for label, turned in {
+            "left": points,
+            "right": [(100 - x, y) for x, y in points],
+            "below": [(y, x) for x, y in points],
+            "above": [(y, 100 - x) for x, y in points],
+        }.items():
+            for start in range(len(points)):
+                ring = turned[start:] + turned[:start]
+                with self.subTest(label=label, start=start):
+                    self.assert_touching(
+                        ProposedTakeoff(
+                            "t1",
+                            "page-1",
+                            "c1",
+                            tuple(value for point in ring for value in point),
+                        ).validate
+                    )
+
+    def test_the_search_for_contacts_covers_the_box_of_each_edge(self):
+        for ring in (
+            (250, 3300, 380, 3340, 310, 3340, 200, 3230, 270, 3470),
+            (200, 3030, 570, 3590, 200, 3360, 70, 3360, 250, 3570, 410, 3410),
+            (3410, 230, 3200, 110, 3190, 560, 3010, 380, 3010, 330),
+            (3520, 190, 3540, 240, 3400, 380, 3250, 20, 3110, 260),
+            (430, 130, 0, 240, 200, 90, 160, 330, 230, 360),
+            (40, 70, 580, 390, 510, 560, 230, 320, 270, 260, 540, 450, 490, 280),
+            (-2540, 460, -2610, 30, -2900, 590, -2690, 410, -2740, 260, -2680, 300),
+        ):
+            with self.subTest(ring=ring):
+                self.assert_touching(
+                    ProposedTakeoff("t1", "page-1", "c1", ring).validate
+                )
+
+    def test_a_hole_that_touches_itself_is_refused(self):
+        outline = (-500.0, -500.0, 900.0, -500.0, 900.0, 900.0, -500.0, 900.0)
+        for label, ring in TOUCHING_RINGS.items():
+            with self.subTest(label=label):
+                self.assert_touching(lambda ring=ring: _validate_hole(outline, ring))
+
+    def test_plain_rings_are_no_contact(self):
+        outline = (-500.0, -500.0, 900.0, -500.0, 900.0, 900.0, -500.0, 900.0)
+        for label, ring in PLAIN_RINGS.items():
+            with self.subTest(label=label):
+                ProposedTakeoff("t1", "page-1", "c1", ring).validate()
+                _validate_hole(outline, ring)
+
+    def test_a_contact_far_along_a_large_ring_is_found(self):
+        ring = list(_circle(1999))
+        ring[1000:1002] = [ring[0], ring[1]]
+        self.assert_touching(
+            ProposedTakeoff("t1", "page-1", "c1", tuple(ring)).validate
+        )
 
 
 class RingValidationTests(unittest.TestCase):

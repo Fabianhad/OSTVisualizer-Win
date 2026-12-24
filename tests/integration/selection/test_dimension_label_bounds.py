@@ -58,11 +58,13 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         text_rect = text_item.mapToScene(text_item.boundingRect()).boundingRect()
         self.assertGreater(text_rect.width(), 0.0)
         self.assertGreater(text_rect.height(), 0.0)
-        border_rect = border.mapToScene(border.path()).boundingRect()
-        self.assertAlmostEqual(border_rect.x(), text_rect.x(), places=4)
-        self.assertAlmostEqual(border_rect.y(), text_rect.y(), places=4)
-        self.assertAlmostEqual(border_rect.width(), text_rect.width(), places=4)
-        self.assertAlmostEqual(border_rect.height(), text_rect.height(), places=4)
+        self.assertTrue(border.transform().isIdentity())
+        shown = list(border.mapToScene(border.polygon()))
+        corners = list(text_item.mapToScene(text_item.boundingRect()))
+        self.assertEqual(len(shown), len(corners))
+        for point, corner in zip(shown, corners, strict=True):
+            self.assertAlmostEqual(point.x(), corner.x(), places=4)
+            self.assertAlmostEqual(point.y(), corner.y(), places=4)
 
     def test_rotated_dimension_multi_selection_highlight_matches_text_bounds(self):
         annotation, text_item = self._dimension_text_item_for_position(
@@ -71,10 +73,6 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         harness = _dimension_support__SelectionHarness(annotation, [text_item])
         borders = harness._create_multi_borders({"d45"})
         self.assertEqual(len(borders), 1)
-        self.assertAlmostEqual(borders[0].rotation(), text_item.rotation())
-        self.assertEqual(
-            borders[0].transformOriginPoint(), text_item.transformOriginPoint()
-        )
         self._assert_multi_selection_border_matches_text_item(
             text_item, borders[0], 45.0
         )
@@ -86,10 +84,6 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         harness = _dimension_support__SelectionHarness(annotation, [text_item])
         borders = harness._create_multi_borders({"d0"})
         self.assertEqual(len(borders), 1)
-        self.assertAlmostEqual(borders[0].rotation(), text_item.rotation())
-        self.assertEqual(
-            borders[0].transformOriginPoint(), text_item.transformOriginPoint()
-        )
         self._assert_multi_selection_border_matches_text_item(
             text_item, borders[0], 0.0
         )
@@ -101,10 +95,6 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         harness = _dimension_support__SelectionHarness(annotation, [text_item])
         borders = harness._create_multi_borders({"d90"})
         self.assertEqual(len(borders), 1)
-        self.assertAlmostEqual(borders[0].rotation(), text_item.rotation())
-        self.assertEqual(
-            borders[0].transformOriginPoint(), text_item.transformOriginPoint()
-        )
         self._assert_multi_selection_border_matches_text_item(
             text_item, borders[0], 90.0
         )

@@ -6,6 +6,7 @@ import threading
 import unittest
 import uuid
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import pyodbc
@@ -322,8 +323,7 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
         manager.close()
         self.assert_all_resources_released()
 
-    def test_repeated_local_write_reloads_reuse_two_physical_connections(self):
-        self.connect.max_opens = 3
+    def test_repeated_local_write_reloads_keep_two_open_connections(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
         repository = FileProjectRepository(_ConnectionCountingParser(manager))
@@ -335,13 +335,16 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
             for _index in range(100):
                 with writer._connection("long-session.mdb"):
                     pass
+                opened = self.connect.connect_attempts
+                self.assertEqual(self.connect.counts.active_connections, 2)
                 result = repository.reload_database(
                     "long-session.mdb",
                     close_connections=False,
                 )
                 self.assertTrue(result.success)
-        self.assertEqual(self.connect.counts.connections_opened, 2)
-        self.assertEqual(self.connect.connect_attempts, 2)
+                self.assertEqual(self.connect.connect_attempts, opened)
+        self.assertEqual(self.connect.counts.connections_opened, 301)
+        self.assertEqual(self.connect.connect_attempts, 301)
         self.assertEqual(self.connect.counts.active_connections, 2)
         manager.close()
         self.assert_all_resources_released()
@@ -371,14 +374,15 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
         path_key = os.path.normcase(os.path.abspath(path))
         old_read = manager._read_conns[path_key]
         old_write = manager._write_conns[path_key]
-        self.assertEqual(self.connect.counts.connections_opened, 2)
+        opened = self.connect.counts.connections_opened
+        self.assertEqual(self.connect.counts.active_connections, 2)
         self.assertTrue(repository.reload_database(path).success)
         self.assertTrue(old_read.closed)
         self.assertTrue(old_write.closed)
-        self.assertEqual(self.connect.counts.connections_opened, 3)
+        self.assertEqual(self.connect.counts.connections_opened, opened + 1)
         with writer._connection(path):
             pass
-        self.assertEqual(self.connect.counts.connections_opened, 4)
+        self.assertEqual(self.connect.counts.connections_opened, opened + 2)
         self.assertIsNot(manager._read_conns[path_key], old_read)
         self.assertIsNot(manager._write_conns[path_key], old_write)
         manager.close()
@@ -523,8 +527,9 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
     """
 
     SCENARIOS = (
-        "scenario_rollback_discards_pending_rows_and_keeps_the_writer_handle",
+        "scenario_rollback_discards_pending_rows_and_the_next_write_commits",
         "scenario_statement_errors_roll_back_the_mutation_and_keep_handles",
+        "scenario_many_writes_do_not_exhaust_the_engine",
         "scenario_database_close_releases_read_and_write_handles",
         "scenario_routed_uid_allocation_is_reference_safe_but_sql_is_deferred",
     )
@@ -548,7 +553,7 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
             cursor.execute("SELECT Name FROM Items ORDER BY UID")
             return [row[0] for row in cursor.fetchall()]
 
-    def scenario_rollback_discards_pending_rows_and_keeps_the_writer_handle(
+    def scenario_rollback_discards_pending_rows_and_the_next_write_commits(
         self,
     ):
         path = self._database()
@@ -558,19 +563,19 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
         key = os.path.normcase(os.path.abspath(path))
         with writer._connection(path) as connection:
             connection.cursor().execute("INSERT INTO Items VALUES (1, 'kept')")
-        write_handle = manager._write_conns[key]
         with (
             self.assertRaisesRegex(ValueError, "validation failed"),
             writer._connection(path) as connection,
         ):
+            write_handle = connection._conn
             connection.cursor().execute("INSERT INTO Items VALUES (2, 'pending')")
             raise _validation_failed()
-        # Successful rollback + passing health probe: the handle is reused.
+        # Successful rollback + passing health probe: reads keep the handle.
         self.assertIs(manager._write_conns[key], write_handle)
         self.assertEqual(self._item_names(manager, path), ["kept"])
         with writer._connection(path) as connection:
             connection.cursor().execute("INSERT INTO Items VALUES (3, 'next')")
-        self.assertIs(manager._write_conns[key], write_handle)
+        self.assertIsNot(manager._write_conns[key], write_handle)
         self.assertEqual(self._item_names(manager, path), ["kept", "next"])
 
     def scenario_statement_errors_roll_back_the_mutation_and_keep_handles(self):
@@ -583,13 +588,13 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
         read_handle = manager._read_conns[key]
         with writer._connection(path) as connection:
             connection.cursor().execute("INSERT INTO Items VALUES (1, 'kept')")
-        write_handle = manager._write_conns[key]
         # Constraint violation (SQLSTATE 23000) on the second statement dooms
         # the whole Access mutation, including the first statement.
         with (
             self.assertRaises(pyodbc.IntegrityError) as constraint,
             writer._connection(path) as connection,
         ):
+            write_handle = connection._conn
             cursor = connection.cursor()
             cursor.execute("INSERT INTO Items VALUES (2, 'doomed')")
             cursor.execute("INSERT INTO Items VALUES (1, 'duplicate')")
@@ -606,9 +611,25 @@ class RealAccessConnectionWorkflowTests(unittest.TestCase):
         self.assertIs(manager._read_conns[key], read_handle)
         with writer._connection(path) as connection:
             connection.cursor().execute("INSERT INTO Items VALUES (4, 'after')")
-        self.assertIs(manager._write_conns[key], write_handle)
+        self.assertIsNot(manager._write_conns[key], write_handle)
         self.assertEqual(self._item_names(manager, path), ["kept", "after"])
         self.assertIs(manager._read_conns[key], read_handle)
+
+    def scenario_many_writes_do_not_exhaust_the_engine(self):
+        path = self._database()
+        manager = MdbConnectionManager()
+        self.addCleanup(manager.close)
+        writer = MdbWriter(conn_manager=manager)
+        self.assertEqual(self._item_names(manager, path), [])
+        for uid in range(1, 101):
+            with writer._connection(path) as connection:
+                connection.cursor().execute(
+                    "INSERT INTO Items VALUES (?, ?)", uid, str(uid)
+                )
+            self.assertEqual(len(self._item_names(manager, path)), uid)
+        self.assertEqual(len(manager._read_conns) + len(manager._write_conns), 2)
+        manager.close()
+        self.assertEqual(list(Path(path).parent.glob("*.ldb")), [])
 
     def scenario_database_close_releases_read_and_write_handles(self):
         path = self._database()

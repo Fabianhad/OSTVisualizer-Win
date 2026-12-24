@@ -1206,6 +1206,19 @@ class WriterRouterBackendBoundaryTests(unittest.TestCase):
         # be reachable from the Access path except through SQL-guarded code.
         self.assertIn("execute", vars(DatabaseProjectWriter))
 
+    def test_only_sql_server_holds_the_rows_that_a_delete_checks(self):
+        registry, descriptor = _sql_descriptor_registry()
+        writer = DatabaseProjectWriter(object(), registry, object(), object())
+        with writer._backend_scope("example.mdb"):
+            self.assertEqual(
+                writer._held_rows_table_sql("JobStatuses"), "[JobStatuses]"
+            )
+        with writer._backend_scope(descriptor.database_id):
+            self.assertEqual(
+                writer._held_rows_table_sql("JobStatuses"),
+                "[dbo].[JobStatuses] WITH (UPDLOCK, HOLDLOCK)",
+            )
+
     def test_active_backend_scope_wins_over_the_current_registry(self):
         registry, descriptor = _sql_descriptor_registry()
         writer = DatabaseProjectWriter(object(), registry, object(), object())

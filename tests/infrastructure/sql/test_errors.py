@@ -360,6 +360,38 @@ class ErrorsNativeNumberAndTextMappingTests(unittest.TestCase):
             (SqlErrorCode.AUTHENTICATION_FAILED, 18456),
         )
 
+    def test_a_database_that_cannot_be_opened_is_not_told_as_a_failed_sign_in(self):
+        """SQL Server reports a deleted, renamed or forbidden database with both
+        numbers; signing in again cannot help."""
+        driver = "[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]"
+        missing = (
+            f'{driver}Cannot open database "X" requested by the login. '
+            "The login failed. (4060) (SQLDriverConnect)"
+        )
+        refused = f"{driver}Login failed for user 'u'. (18456)"
+        cases = (
+            ("28000", (missing, refused), SqlErrorCode.DATABASE_MISSING, 4060),
+            ("28000", (refused, missing), SqlErrorCode.DATABASE_MISSING, 4060),
+            ("42000", (missing, refused), SqlErrorCode.DATABASE_MISSING, 4060),
+            ("42000", (refused, missing), SqlErrorCode.DATABASE_MISSING, 4060),
+            ("28000", (refused,), SqlErrorCode.AUTHENTICATION_FAILED, 18456),
+            ("42000", (refused,), SqlErrorCode.AUTHENTICATION_FAILED, 18456),
+        )
+        for state, records, code, number in cases:
+            with self.subTest(state=state, records=records):
+                text = "; ".join(f"[{state}] {record}" for record in records)
+                error = SqlInfrastructureError(
+                    classify_pyodbc_error(pyodbc.Error(state, text))
+                )
+                self.assertEqual(
+                    (error.details.code, error.details.native_code), (code, number)
+                )
+                self.assertEqual(
+                    error.credential_required,
+                    code is SqlErrorCode.AUTHENTICATION_FAILED,
+                )
+                self.assertFalse(error.retryable)
+
     def test_message_text_alone_decides_when_no_native_number_is_reported(self):
         cases = (
             (

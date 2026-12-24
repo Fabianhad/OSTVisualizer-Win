@@ -4,10 +4,18 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 
 
 class FakeDetachedPlanView:
+    _current_page = None
+    drawn_scale = TakeoffPlanView.drawn_scale
+    drawn_scale_fits = TakeoffPlanView.drawn_scale_fits
+    drawn_position_at_scale = TakeoffPlanView.drawn_position_at_scale
+    redrawn_position = TakeoffPlanView.redrawn_position
+    pasted_items_at_drawn_scale = TakeoffPlanView.pasted_items_at_drawn_scale
+
     def __init__(self, annotations=None):
         self.selection_revision = 0
         self.tool_revision = 0

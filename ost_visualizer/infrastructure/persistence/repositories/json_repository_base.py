@@ -1,11 +1,19 @@
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import threading
+import time
 import uuid
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ...errors import invalid_json, unable_to_read
+
+_FILE_IN_USE_WAITS_SECONDS = (0.02, 0.04, 0.08, 0.1)
+_SHARED_WAITS_PERIOD_SECONDS = 2.0
+_MAX_UNREADABLE_COPIES = 5
 
 
 class JsonRepositoryBase:
@@ -20,15 +28,30 @@ class JsonRepositoryBase:
         self._entity_name = entity_name
 
     def _load_json(self) -> dict:
+        return self._parse_json(self._read_content())
+
+    def _read_content(self) -> bytes:
         try:
-            with self._file_path.open("r", encoding="utf-8") as handle:
-                return json.load(handle)
+            return self._file_path.read_bytes()
         except FileNotFoundError:
             raise
-        except json.JSONDecodeError as exc:
-            raise invalid_json(self._file_path) from exc
         except OSError as exc:
             raise unable_to_read(self._entity_name, self._file_path) from exc
+
+    def _parse_json(self, content: bytes) -> dict:
+        try:
+            return json.loads(content.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            raise invalid_json(self._file_path) from exc
+
+    def _parse_json_object(self, content: bytes) -> dict:
+        try:
+            data = self._parse_json(content)
+        except RecursionError as exc:
+            raise invalid_json(self._file_path) from exc
+        if not isinstance(data, dict):
+            raise invalid_json(self._file_path)
+        return data
 
     def _save_json(self, data: dict) -> None:
         temp_path = self._new_temp_path()
@@ -38,7 +61,7 @@ class JsonRepositoryBase:
                 json.dump(data, handle, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
-            temp_path.replace(self._file_path)
+            self._replace_when_free(temp_path, self._file_path)
         except OSError as exc:
             self._log_save_failure(exc)
             raise
@@ -67,6 +90,62 @@ class JsonRepositoryBase:
             with contextlib.suppress(OSError):
                 temp_path.unlink(missing_ok=True)
 
+    def _keep_unreadable_copy(self, content: bytes) -> str:
+        copy_path = self._unreadable_copy_path(content)
+        temp_path = self._new_temp_path()
+        try:
+            with temp_path.open("wb") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            self._replace_when_free(temp_path, copy_path)
+        finally:
+            with contextlib.suppress(OSError):
+                temp_path.unlink(missing_ok=True)
+        self._remove_oldest_copies(copy_path)
+        return copy_path.name
+
+    def _unreadable_copy_path(self, content: bytes) -> Path:
+        path = self._file_path
+        content_hash = hashlib.sha256(content).hexdigest()[:12]
+        return path.with_name(f"{path.stem}.unreadable-{content_hash}{path.suffix}")
+
+    def _remove_oldest_copies(self, newest: Path) -> None:
+        path = self._file_path
+        with contextlib.suppress(OSError):
+            older = [
+                copy_path
+                for copy_path in path.parent.glob(
+                    f"{path.stem}.unreadable-*{path.suffix}"
+                )
+                if copy_path != newest
+            ]
+            older.sort(key=lambda copy_path: copy_path.stat().st_mtime, reverse=True)
+            for copy_path in older[_MAX_UNREADABLE_COPIES - 1 :]:
+                copy_path.unlink()
+
+    def _replace_when_free(self, source: Path, target: Path) -> None:
+        self._when_free(lambda: source.replace(target))
+
+    def _remove_file(self) -> None:
+        self._when_free(lambda: self._file_path.unlink(missing_ok=True))
+
+    def _when_free(self, change_file: Callable[[], object]) -> None:
+        waits = self._file_in_use_waits()
+        while True:
+            try:
+                change_file()
+            except PermissionError:
+                wait_seconds = next(waits, None)
+                if wait_seconds is None:
+                    raise
+                time.sleep(wait_seconds)
+            else:
+                return
+
+    def _file_in_use_waits(self) -> Iterator[float]:
+        return iter(_FILE_IN_USE_WAITS_SECONDS)
+
     def _log_save_failure(self, error: OSError) -> None:
         self.logger.error(
             "Failed to save %s %s: %s", self._entity_name, self._file_path, error
@@ -84,3 +163,47 @@ class JsonRepositoryBase:
         return self._file_path.with_name(
             f".{self._file_path.name}.{uuid.uuid4().hex}.tmp"
         )
+
+
+class _SharedWaits:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._waits: list[tuple[float, float]] = []
+
+    def limited(self, waits: tuple[float, ...]) -> Iterator[float]:
+        limit = round(sum(waits), 3)
+        for wait_seconds in waits:
+            with self._lock:
+                now = time.monotonic()
+                self._waits = [
+                    (started_at, seconds)
+                    for started_at, seconds in self._waits
+                    if now - started_at < _SHARED_WAITS_PERIOD_SECONDS
+                ]
+                waited = sum(seconds for _started_at, seconds in self._waits)
+                if round(waited + wait_seconds, 3) > limit:
+                    return
+                self._waits.append((now, wait_seconds))
+            yield wait_seconds
+
+
+class JsonLimitedWaitsBase(JsonRepositoryBase):
+    def __init__(
+        self,
+        file_path: Path,
+        entity_name: str,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        super().__init__(file_path, entity_name, logger)
+        self._waits = _SharedWaits()
+
+    def _file_in_use_waits(self) -> Iterator[float]:
+        return self._waits.limited(tuple(super()._file_in_use_waits()))
+
+
+_SQL_JOURNAL_WAITS = _SharedWaits()
+
+
+class JsonSqlJournalBase(JsonRepositoryBase):
+    def _file_in_use_waits(self) -> Iterator[float]:
+        return _SQL_JOURNAL_WAITS.limited(tuple(super()._file_in_use_waits()))

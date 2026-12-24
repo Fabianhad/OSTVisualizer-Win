@@ -23,6 +23,7 @@ from ost_visualizer.presentation.modes.cursor import (
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
 )
+from tests.helpers.on_screen_takeoff import on_screen_takeoff_closed
 from tests.integration.ai_takeoff import test_m1b_golden_end_to_end as m1b
 from tests.integration.ai_takeoff.access_app_support import (
     run_in_access_child,
@@ -47,6 +48,7 @@ class PageSwitchToolTests(unittest.TestCase):
             self.skip_body = True
             return
         self.skip_body = False
+        self.enterContext(on_screen_takeoff_closed())
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         directory = temporary_home()
         self.addCleanup(directory.cleanup)

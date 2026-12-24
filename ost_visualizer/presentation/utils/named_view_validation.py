@@ -2,7 +2,9 @@ from collections.abc import Iterable
 
 from PySide6 import QtWidgets
 
+from ...domain.entities.annotation import ANNOTATION_TYPE_NAMED_VIEW
 from ..texts import (
+    NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_NAME_CANNOT_BE_EMPTY,
     NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_SHOULD_HAVE_A_UNIQUE,
     NAMED_VIEW_VALIDATION_TITLE_NAMED_VIEW,
 )
@@ -33,6 +35,24 @@ def named_view_name_exists(
         if normalize_named_view_name(view_name) == normalized:
             return True
     return False
+
+
+def renames_named_view_to_blank(changes: Iterable[tuple]) -> bool:
+    return any(
+        annotation_type == ANNOTATION_TYPE_NAMED_VIEW
+        and "Text" in new_properties
+        and not normalize_named_view_name(new_properties["Text"])
+        for _uid, annotation_type, _old_properties, new_properties in changes
+    )
+
+
+def show_blank_named_view_name(parent: QtWidgets.QWidget) -> None:
+    show_warning(
+        parent,
+        NAMED_VIEW_VALIDATION_TITLE_NAMED_VIEW,
+        NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_NAME_CANNOT_BE_EMPTY,
+        validation=True,
+    )
 
 
 def show_duplicate_named_view_name(parent: QtWidgets.QWidget) -> None:

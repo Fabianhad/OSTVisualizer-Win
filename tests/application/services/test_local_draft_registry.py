@@ -12,7 +12,10 @@ from ost_visualizer.application.dtos.local_draft_dtos import (
     LocalDraftConflict,
     LocalDraftState,
 )
-from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
+from ost_visualizer.application.services.local_draft_registry import (
+    LocalDraftRegistry,
+    new_draft,
+)
 from ost_visualizer.shared.texts import (
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
 )
@@ -542,10 +545,19 @@ class LocalDraftRegistryOwnershipTests(unittest.TestCase):
         registry._drafts = guard_mapping(registry._lock, registry._drafts)
         resource = ResourceRef("takeoff", "1", 8)
         token = ConcurrencyToken(b"\x00" * 7 + b"\x01")
-        draft = self._begin(registry, (resource,), base_tokens=((resource, token),))
+        draft = registry.begin(
+            draft_type="takeoffs_editor",
+            database_id="database",
+            bid_uid=8,
+            page_uid=3,
+            owning_surface="surface",
+            affected_resources=(resource,),
+            base_tokens=((resource, token),),
+        )
         registry.activate(draft.draft_id, (), runtime_generation=2)
         registry.get(draft.draft_id)
         registry.base_token("database", resource)
+        self.assertTrue(registry.has_unsaved_editor_drafts("database"))
         registry.apply_local_versions("database", {resource: token})
         registry.set_base_tokens(draft.draft_id, ((resource, token),))
         registry.conflicts_for_changes("database", (_change("database", resource, 2),))
@@ -961,3 +973,178 @@ class ReferencedDependencyConflictTests(unittest.TestCase):
                     self._conflicts(registry, resource, ChangeOperation.UPDATE),
                     [draft.draft_id],
                 )
+
+
+class SeveralDraftsTests(unittest.TestCase):
+    FIRST = ResourceRef("takeoff", "1", 8)
+    SECOND = ResourceRef("takeoff", "2", 8)
+    THIRD = ResourceRef("takeoff", "3", 8)
+    OLD = ConcurrencyToken((1).to_bytes(8, "big"))
+    OLDER = ConcurrencyToken((9).to_bytes(8, "big"))
+
+    def _draft(
+        self,
+        registry,
+        affected,
+        *,
+        surface="condition-sidebar",
+        database="database",
+        granted=True,
+        **extra,
+    ):
+        draft = registry.begin(
+            draft_type="takeoffs_editor",
+            database_id=database,
+            bid_uid=8,
+            page_uid=None,
+            owning_surface=surface,
+            affected_resources=affected,
+            **extra,
+        )
+        if granted:
+            registry.activate(draft.draft_id, (), runtime_generation=1)
+        return draft
+
+    def _selection(self, registry, affected, **extra):
+        return self._draft(
+            registry, affected, surface="main-plan", writes_dependencies=False, **extra
+        )
+
+    def test_a_draft_that_does_not_conflict_never_hides_a_later_one(self):
+        own = _change("database", self.SECOND)
+        shared = _change("database", self.FIRST)
+        collection = _change("database", ResourceRef("takeoffs_collection", "8", 8))
+        for label, begin_first, change in (
+            (
+                "another database",
+                lambda r: self._draft(r, (self.FIRST,), database="other"),
+                own,
+            ),
+            (
+                "still waiting for its lock",
+                lambda r: self._draft(r, (self.FIRST,), granted=False),
+                own,
+            ),
+            (
+                "selection that takes the update",
+                lambda r: self._selection(r, (self.FIRST, self.THIRD)),
+                shared,
+            ),
+            (
+                "selection that ignores the collection",
+                lambda r: self._selection(r, (self.FIRST,)),
+                collection,
+            ),
+            ("another item", lambda r: self._draft(r, (self.THIRD,)), own),
+        ):
+            with self.subTest(label):
+                registry = LocalDraftRegistry()
+                first = begin_first(registry)
+                state = registry.get(first.draft_id).state
+                later = self._draft(
+                    registry, (self.SECOND,), dependency_resources=(self.FIRST,)
+                )
+                self.assertEqual(
+                    [
+                        conflict.draft_id
+                        for conflict in registry.conflicts_for_changes(
+                            "database", (change,)
+                        )
+                    ],
+                    [later.draft_id],
+                )
+                self.assertEqual(registry.get(first.draft_id).state, state)
+
+    def test_a_draft_already_in_conflict_does_not_hide_the_next_one(self):
+        registry = LocalDraftRegistry()
+        first = self._draft(registry, (self.FIRST,))
+        second = self._draft(registry, (self.SECOND,))
+        conflicts = registry.conflicts_for_changes(
+            "database",
+            (
+                _change("database", self.FIRST),
+                _change("database", self.SECOND, 2),
+            ),
+        )
+        self.assertEqual(
+            [(conflict.draft_id, conflict.changed_resource) for conflict in conflicts],
+            [(first.draft_id, self.FIRST), (second.draft_id, self.SECOND)],
+        )
+
+    def test_an_update_moves_only_the_base_of_its_own_item_in_a_selection(self):
+        update = _change("database", self.FIRST, 12)
+        for label, change, expected in (
+            ("with a version", update, update.resulting_version),
+            (
+                "without a version",
+                replace(update, resulting_version=None),
+                self.OLDER,
+            ),
+        ):
+            with self.subTest(label):
+                registry = LocalDraftRegistry()
+                draft = self._selection(
+                    registry,
+                    (self.FIRST, self.SECOND),
+                    base_tokens=((self.FIRST, self.OLDER), (self.SECOND, self.OLD)),
+                )
+                self.assertEqual(
+                    registry.conflicts_for_changes("database", (change,)), ()
+                )
+                kept = registry.get(draft.draft_id)
+                self.assertEqual(kept.state, LocalDraftState.ACTIVE)
+                self.assertEqual(
+                    kept.base_tokens,
+                    ((self.FIRST, expected), (self.SECOND, self.OLD)),
+                )
+
+    def test_the_delete_of_an_unrelated_item_keeps_a_selection(self):
+        registry = LocalDraftRegistry()
+        draft = self._selection(
+            registry,
+            (self.FIRST,),
+            dependency_resources=(ResourceRef("condition", "3", 8),),
+        )
+        change = _change("database", self.SECOND, operation=ChangeOperation.DELETE)
+        self.assertEqual(registry.conflicts_for_changes("database", (change,)), ())
+        self.assertEqual(registry.get(draft.draft_id).state, LocalDraftState.ACTIVE)
+
+    def test_a_saved_version_reaches_a_draft_opened_after_one_of_another_database(
+        self,
+    ):
+        registry = LocalDraftRegistry()
+        base = ((self.FIRST, self.OLD),)
+        other = self._draft(registry, (self.FIRST,), database="other", base_tokens=base)
+        draft = self._draft(registry, (self.FIRST,), base_tokens=base)
+        registry.apply_local_versions("database", {self.FIRST: self.OLDER})
+        self.assertEqual(
+            registry.get(draft.draft_id).base_tokens, ((self.FIRST, self.OLDER),)
+        )
+        self.assertEqual(registry.get(other.draft_id).base_tokens, base)
+
+    def _write(self, affected):
+        return new_draft(
+            draft_type="takeoffs_mutation",
+            database_id="database",
+            bid_uid=8,
+            page_uid=None,
+            owning_surface="main-plan",
+            affected_resources=affected,
+        )
+
+    def test_a_write_on_a_shared_item_is_admitted_and_any_other_overlap_refused(self):
+        registry = LocalDraftRegistry()
+        self._selection(registry, (self.FIRST, self.SECOND))
+        shared = frozenset({self.FIRST.lease_identity})
+        write = self._write((self.FIRST,))
+        self.assertIs(registry.add(write, shared_identities=shared), write)
+        self.assertIs(registry.get(write.draft_id), write)
+        refused = self._write((self.FIRST, self.SECOND))
+        with self.assertRaisesRegex(ValueError, "already open for editing"):
+            registry.add(refused, shared_identities=shared)
+        self.assertIsNone(registry.get(refused.draft_id))
+
+    def test_a_queued_write_is_named_by_its_type_and_covers_its_dependencies(self):
+        write = self._write((self.FIRST,))
+        self.assertEqual(write.operation_id, "takeoffs_mutation")
+        self.assertIs(write.writes_dependencies, True)

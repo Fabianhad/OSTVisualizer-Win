@@ -272,9 +272,7 @@ class SavedPaletteThemeStartupTests(unittest.TestCase):
             for record in logs.records
             if "theme" in record.getMessage()
         ]
-        self.assertEqual(
-            warnings, ["Invalid theme 'solarized' in config; using default 'system'"]
-        )
+        self.assertEqual(warnings, ["Invalid theme in config; using default 'system'"])
         self.assertEqual(theme.current_theme_choice(), Config.THEME_SYSTEM)
         self.assertEqual(
             [a.data() for a in real.theme_actions() if a.isChecked()],

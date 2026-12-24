@@ -187,22 +187,7 @@ class TransactionMonitor:
                 logger.warning("Transaction event handle abandoned")
                 self._reset_events()
             elif result == ost_winevent.WAIT_TIMEOUT:
-                if self._pending_callback:
-                    callback = None
-                    with self._debounce_lock:
-                        elapsed = time.time() - self._last_signal_time
-                        if elapsed >= self.DEBOUNCE_SECONDS:
-                            self._pending_callback = False
-                            callback = self._callback
-                    if callback:
-                        try:
-                            callback()
-                        except Exception as e:
-                            logger.error(
-                                "Exception in transaction monitor callback: %s",
-                                e,
-                                exc_info=True,
-                            )
+                self._deliver_due_commit()
             else:
                 logger.warning("Unexpected wait result: %s", result)
                 self._reset_events()
@@ -210,8 +195,26 @@ class TransactionMonitor:
             logger.error("Exception processing events: %s", e, exc_info=True)
             self._reset_events()
 
+    def _deliver_due_commit(self) -> None:
+        if not self._pending_callback:
+            return
+        callback = None
+        with self._debounce_lock:
+            elapsed = time.time() - self._last_signal_time
+            if elapsed >= self.DEBOUNCE_SECONDS:
+                self._pending_callback = False
+                callback = self._callback
+        if callback:
+            try:
+                callback()
+            except Exception as e:
+                logger.error(
+                    "Exception in transaction monitor callback: %s", e, exc_info=True
+                )
+
     def _monitor_loop(self) -> None:
         while not self._stop_flag.is_set():
+            self._deliver_due_commit()
             if not self._connect_to_events():
                 self._stop_flag.wait(timeout=2.0)
                 continue
@@ -255,9 +258,13 @@ class TransactionMonitor:
             self._notifier = None
 
     def _check_status_state(self) -> None:
-        if not self._status_event:
+        if not self._event:
             return
         try:
+            if not self._status_event:
+                self._status_event = self._open_status_event()
+            if not self._status_event:
+                return
             wait_result = self._status_event.wait(0)
             current_status = wait_result == ost_winevent.WAIT_OBJECT_0
             if current_status != self._status_online:

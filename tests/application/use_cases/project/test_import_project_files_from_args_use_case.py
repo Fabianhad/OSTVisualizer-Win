@@ -1685,6 +1685,72 @@ class ImportProjectFilesFromArgsSecondPassTests(unittest.TestCase):
                 [(True, "Stored Project"), (False, None)],
             )
 
+    def test_an_unsupported_file_is_counted_and_named_next_to_an_imported_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_db = Path(tmp) / "target.mdb"
+            good = Path(tmp) / "good.ost"
+            for path in (target_db, good):
+                path.write_text("data")
+            rejected = import_args_use_case.RejectedProjectFileArg(
+                "notes.txt", "Unsupported file type."
+            )
+            result = self._use_case(
+                entries=[FileEntry(str(target_db), is_checked=True)]
+            ).execute(
+                import_args_use_case.ProjectFileArgs(
+                    files=parse_project_file_args([str(good)]).files,
+                    rejected=[rejected],
+                ),
+                lambda _path: True,
+            )
+            self.assertEqual(result.rejected, [rejected])
+            self.assertEqual((result.succeeded, result.failed), (1, 1))
+
+    def test_several_imports_into_a_selected_project_keep_their_own_file_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_db = Path(tmp) / "target.mdb"
+            first = Path(tmp) / "first.ost"
+            second = Path(tmp) / "second.osp"
+            for path in (target_db, first, second):
+                path.write_text("data")
+            result = self._use_case(
+                project_data=_startup_import_FakeProjectData(str(target_db)),
+                entries=[FileEntry(str(target_db), is_checked=True)],
+            ).execute(
+                parse_project_file_args([str(first), str(second)]),
+                lambda _path: True,
+                current_target=import_args_use_case.ProjectImportCurrentTarget(
+                    file_path=str(target_db), project_uid="stored-project"
+                ),
+            )
+            self.assertEqual(result.selected_project_uid, "stored-project")
+            self.assertEqual(
+                [(item.success, item.project_name) for item in result.results],
+                [(True, "first"), (True, "second")],
+            )
+
+    def test_a_failed_file_keeps_its_own_reason_when_the_reload_fails_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_db = Path(tmp) / "target.mdb"
+            good = Path(tmp) / "good.ost"
+            gone = Path(tmp) / "gone.ost"
+            for path in (target_db, good, gone):
+                path.write_text("data")
+            args = parse_project_file_args([str(gone), str(good)])
+            gone.unlink()
+            result = self._use_case(
+                _startup_import_FakeImportService(reload_result=False),
+                entries=[FileEntry(str(target_db), is_checked=True)],
+            ).execute(args, lambda _path: True)
+            self.assertEqual((result.succeeded, result.failed), (0, 2))
+            missing, imported = result.results
+            self.assertEqual(missing.message, "File does not exist.")
+            self.assertEqual(
+                imported.message,
+                "Imported, but the database could not be reloaded. Reopen the "
+                "database to see the imported project.",
+            )
+
     def test_the_selected_node_kind_wins_over_a_stale_bid_uid(self):
         with tempfile.TemporaryDirectory() as tmp:
             target_db = Path(tmp) / "target.mdb"

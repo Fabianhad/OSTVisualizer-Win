@@ -1,5 +1,6 @@
 import unittest
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,11 +10,13 @@ from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    LockHolder,
     MutationOutcomeStatus,
     MutationRejectionReason,
     QueuedMutationResult,
     ResourceRef,
     SynchronizationConflict,
+    SynchronizationConflictKind,
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.utils.non_cryptographic_random import (
@@ -26,6 +29,7 @@ from ost_visualizer.presentation.services.selection_commands import (
 )
 from ost_visualizer.presentation.services.undo_redo_service import (
     AnnotationHistoryTarget,
+    HistoryTargetUnavailableError,
     MutationHistoryState,
     TakeoffHistoryTarget,
     UndoRedoService,
@@ -34,7 +38,9 @@ from ost_visualizer.presentation.services.undo_redo_service import (
 )
 from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
+    UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE_BECAUSE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
+    UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE_BECAUSE,
     UNDO_REDO_SERVICE_TITLE_REDO,
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
@@ -48,6 +54,10 @@ def _write_failed() -> RuntimeError:
 
 def _submit_failed() -> RuntimeError:
     return RuntimeError("submit failed")
+
+
+def _target_gone() -> HistoryTargetUnavailableError:
+    return HistoryTargetUnavailableError("10")
 
 
 class UndoRedoServiceTests(unittest.TestCase):
@@ -246,6 +256,26 @@ class UndoRedoServiceTests(unittest.TestCase):
         self.service.bind_latest_history_to_forward_mutation(token)
         self.service.finish_forward_mutation(token)
         self.assertTrue(self.service.can_undo())
+
+    def test_a_finished_or_missing_token_is_not_current_and_binds_nothing(self):
+        self.service.push_local(lambda: True, lambda: True)
+        finished = self.service.begin_forward_mutation(BidRef("database", "7"))
+        self.service.finish_forward_mutation(finished)
+        for token in (finished, None):
+            with self.subTest(token=token):
+                self.assertIs(self.service.is_forward_mutation_current(token), False)
+                self.service.bind_latest_history_to_forward_mutation(token)
+                self.service.finish_forward_mutation(token)
+                self.assertIsNone(self.service._undo_stack[0].forward_sequence)
+
+    def test_a_newer_step_stays_on_top_when_an_older_undo_is_answered(self):
+        sent = []
+        self.service.push(sent.append, self.fail, label="older")
+        self.service.undo()
+        self.service.push_local(lambda: True, lambda: True, label="newer")
+        sent[0](self._mutation_result(MutationOutcomeStatus.COMMITTED))
+        self.assertEqual(self.service.undo_label(), "newer")
+        self.assertNotIn("newer", [entry.label for entry in self.service._redo_stack])
 
     def test_forward_mutation_for_inactive_bid_is_not_tracked(self):
         self.assertIsNone(self.service.begin_forward_mutation(BidRef("database", "8")))
@@ -489,6 +519,173 @@ class UndoRedoServiceTests(unittest.TestCase):
         self.assertFalse(self.service.can_redo())
 
 
+class UndoRedoServiceWaitingEditTests(unittest.TestCase):
+    """UndoRedoService.set_before_transition."""
+
+    def setUp(self):
+        self.bid_ref = BidRef("database", "7")
+        self.service = UndoRedoService()
+        self.service.set_active_bid(self.bid_ref)
+        self.calls = []
+
+    def _push(self, name):
+        self.service.push_local(
+            lambda: self.calls.append(f"undo {name}") or True,
+            lambda: self.calls.append(f"redo {name}") or True,
+            label=name,
+        )
+
+    def _labels(self):
+        return (
+            [entry.label for entry in self.service._undo_stack],
+            [entry.label for entry in self.service._redo_stack],
+        )
+
+    def _settle_as_newer_edit(self, bid_ref):
+        self.calls.append(bid_ref)
+        self.service.set_before_transition(None)
+        self._push("waiting")
+        return True
+
+    def test_an_edit_that_settles_first_is_the_one_that_is_undone(self):
+        self._push("older")
+        self.service.set_before_transition(self._settle_as_newer_edit)
+        self.assertIs(self.service.undo(), True)
+        self.assertEqual(self.calls, [self.bid_ref, "undo waiting"])
+        self.assertEqual(self._labels(), (["older"], ["waiting"]))
+
+    def test_an_edit_that_settles_before_a_redo_replaces_the_redo_history(self):
+        self._push("older")
+        self.service.undo()
+        self.service.set_before_transition(self._settle_as_newer_edit)
+        self.assertIs(self.service.redo(), False)
+        self.assertEqual(self.calls, ["undo older", self.bid_ref])
+        self.assertEqual(self._labels(), (["waiting"], []))
+
+    def test_nothing_is_undone_or_redone_while_an_edit_still_waits(self):
+        self._push("older")
+        self._push("undone")
+        self.service.undo()
+        self.calls.clear()
+        self.service.set_before_transition(lambda _bid_ref: False)
+        self.assertIs(self.service.undo(), False)
+        self.assertIs(self.service.redo(), False)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self._labels(), (["older"], ["undone"]))
+
+    def test_an_edit_sent_by_the_settling_blocks_the_transition(self):
+        def send(bid_ref):
+            self.service.begin_forward_mutation(bid_ref)
+            return True
+
+        self._push("older")
+        self.service.set_before_transition(send)
+        self.assertIs(self.service.undo(), False)
+        self.assertEqual(self.calls, [])
+
+    def test_waiting_edits_stay_untouched_when_the_transition_cannot_start(self):
+        pending = []
+        self.service.push(pending.append, self.fail)
+        self.service.undo()
+        self.service.set_before_transition(self.fail)
+        self.assertIs(self.service.undo(), False)
+        self.assertIs(self.service.redo(), False)
+        self.assertEqual(len(pending), 1)
+        self.service.clear()
+        self._push("older")
+        self.service.set_write_guard(lambda: False)
+        self.assertIs(self.service.undo(), False)
+
+
+class UndoRedoServiceButtonTests(unittest.TestCase):
+    """What UndoRedoService reports to the Undo and Redo buttons."""
+
+    def setUp(self):
+        self.bid_ref = BidRef("database", "7")
+        self.service = UndoRedoService()
+        self.service.set_active_bid(self.bid_ref)
+        self.reported = []
+
+    def _push(self):
+        self.service.push_local(lambda: True, lambda: True)
+
+    def _watch(self):
+        self.reported.clear()
+        self.service.set_change_callback(
+            lambda: self.reported.append(
+                (self.service.can_undo(), self.service.can_redo())
+            )
+        )
+
+    def test_the_buttons_follow_an_edit_that_waits_and_is_refused(self):
+        self._push()
+        self._watch()
+        token = self.service.begin_forward_mutation(self.bid_ref)
+        self.assertEqual(self.reported, [(False, False)])
+        self.service.finish_forward_mutation(token)
+        self.assertEqual(self.reported, [(False, False), (True, False)])
+
+    def test_the_buttons_follow_an_undo_that_waits_or_cannot_be_sent(self):
+        self.service.push(lambda _done: None, self.fail)
+        self._watch()
+        self.service.undo()
+        self.assertEqual(self.reported, [(False, False)])
+        self.service.clear()
+
+        def refuse(_done):
+            raise _submit_failed()
+
+        self.service.push(refuse, self.fail)
+        self._watch()
+        self.service.undo(user_initiated=False)
+        self.assertEqual(self.reported, [(False, False), (True, False)])
+
+    def test_the_buttons_are_told_when_they_wait_for_a_save(self):
+        def waits():
+            return (
+                self.service.undo_waits_for_save(),
+                self.service.redo_waits_for_save(),
+            )
+
+        self.assertEqual(waits(), (False, False))
+        token = self.service.begin_forward_mutation(self.bid_ref)
+        self.assertEqual(waits(), (True, False))
+        self.service.finish_forward_mutation(token)
+        self.assertEqual(waits(), (False, False))
+        self._push()
+        self._push()
+        self.service.undo()
+        self.assertEqual(waits(), (False, False))
+        token = self.service.begin_forward_mutation(self.bid_ref)
+        self.assertEqual(waits(), (True, True))
+        self.service.finish_forward_mutation(token)
+        self.service.push(lambda _done: None, self.fail)
+        self.service.undo()
+        self.assertEqual(waits(), (True, False))
+
+    def test_clearing_any_kind_of_history_empties_it_and_tells_the_buttons_once(self):
+        def undone():
+            self._push()
+            self.service.undo()
+
+        kinds = {
+            "undo": self._push,
+            "redo": undone,
+            "waiting": lambda: self.service.begin_forward_mutation(self.bid_ref),
+        }
+        for name, record in kinds.items():
+            with self.subTest(name):
+                record()
+                self._watch()
+                self.service.clear()
+                self.assertEqual(self.reported, [(False, False)])
+                self.assertEqual(self.service._undo_stack, [])
+                self.assertEqual(self.service._redo_stack, [])
+                self.service.clear()
+                self.assertEqual(self.reported, [(False, False)])
+                self.service.set_change_callback(None)
+
+
 class UndoRedoServiceLabelTests(unittest.TestCase):
     def setUp(self):
         self.service = UndoRedoService()
@@ -676,6 +873,55 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 history.undo()
                 self.assertFalse(history.can_undo())
                 self.assertTrue(history.can_redo())
+
+
+class DeletedItemHistoryTests(unittest.TestCase):
+    """A deleted item is suspended in every step that names it."""
+
+    BID = BidRef("database", "7")
+
+    def _takeoff(self, uid):
+        return TakeoffHistoryTarget(self.BID, "20", uid)
+
+    def _annotation(self, uid):
+        return AnnotationHistoryTarget(self.BID, "20", "rect", uid)
+
+    def test_deleting_and_restoring_an_item_reaches_every_step(self):
+        kinds = (
+            ("takeoff", self._takeoff, ("20", "10")),
+            ("annotation", self._annotation, ("20", "rect", "10")),
+        )
+        for kind, target, identity in kinds:
+            with self.subTest(kind):
+                service = UndoRedoService()
+                service.set_active_bid(self.BID)
+                suspend = getattr(service, f"suspend_deleted_{kind}s")
+                restore = getattr(service, f"rebind_restored_{kind}s")
+                first, second, other = (target(uid) for uid in ("10", "10", "11"))
+                for step in (first, other, second):
+                    service.push_local(
+                        lambda: True, lambda: True, **{f"{kind}_targets": (step,)}
+                    )
+                service.undo()
+                deleted = target("10")
+                suspended = suspend(self.BID, (deleted,))
+                self.assertEqual(
+                    {id(item) for item in suspended},
+                    {id(item) for item in (deleted, first, second)},
+                )
+                self.assertEqual(
+                    [item.available for item in (first, second, other)],
+                    [False, False, True],
+                )
+                restore(self.BID, {identity: "50"}, suspended)
+                self.assertEqual(
+                    [(item.uid, item.available) for item in (first, second, other)],
+                    [("50", True), ("50", True), ("11", True)],
+                )
+                gone = target("11")
+                gone.available = False
+                self.assertEqual(suspend(self.BID, (gone,)), ())
+                self.assertIs(other.available, True)
 
 
 class AnnotationDeletionScopeTests(unittest.TestCase):
@@ -959,6 +1205,27 @@ class UndoRedoServiceLockedBidRefusalTests(unittest.TestCase):
         )
         self.assertTrue(redo_history.can_redo())
 
+    def test_a_step_whose_target_is_gone_names_the_reason(self):
+        reasons = {
+            "undo": UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE_BECAUSE,
+            "redo": UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE_BECAUSE,
+        }
+
+        def gone():
+            raise _target_gone()
+
+        for name, reason in reasons.items():
+            with self.subTest(name):
+                service = UndoRedoService()
+                service.set_active_bid(BidRef("database", "7"))
+                actions = {"undo": lambda: True, "redo": lambda: True, name: gone}
+                service.push_local(actions["undo"], actions["redo"])
+                if name == "redo":
+                    service.undo()
+                with patch(f"{_UNDO_MODULE}.show_error") as shown:
+                    self.assertIs(getattr(service, name)(), False)
+                self.assertEqual(shown.call_args.args[2], reason)
+
     def test_an_automatic_undo_that_cannot_be_submitted_only_logs_and_returns_false(
         self,
     ):
@@ -1232,6 +1499,19 @@ class RemoteChangeHistoryTests(unittest.TestCase):
         )
         self.assertEqual(self.recorded.undo_all(), ["move:undo"])
 
+    def test_a_local_step_is_dropped_when_what_it_depends_on_changed(self):
+        service = UndoRedoService()
+        service.set_active_bid(_HISTORY_BID)
+        service.push_local(
+            self.fail,
+            self.fail,
+            takeoff_targets=(TakeoffHistoryTarget(_HISTORY_BID, "20", "10"),),
+            dependencies=(("page", "20"),),
+        )
+        changed = (("page", "20"),)
+        self.assertEqual(service.invalidate_remote_changes(_HISTORY_BID, changed), 1)
+        self.assertIs(service.can_undo(), False)
+
     def test_an_unknown_change_of_a_type_drops_every_entry_of_that_type(self):
         self.recorded.push("a", takeoffs=("10",))
         self.recorded.push("b", annotations=(("dimension", "51"),))
@@ -1347,6 +1627,203 @@ class RefusedHistoryTransitionTests(unittest.TestCase):
         self.assertEqual(self.recorded.undo_all(), ["a:undo"])
 
 
+class LostHistoryTransitionNoticeTests(unittest.TestCase):
+    """An undo or redo the person asked for that was not stored is told once in
+    the status bar."""
+
+    UNDONE = UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE
+    REDONE = UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE
+    HELD = "This item is being edited by Alice on PC-7."
+
+    def setUp(self):
+        self.recorded = _RecordingHistory(self)
+        self.history = self.recorded.history
+        self.published = []
+        self.history._event_bus = SimpleNamespace(
+            publish=lambda event, **values: self.published.append((event, values))
+        )
+
+    def _lose(self, result, *, redo=False, **options):
+        self.recorded.push("a", takeoffs=("10",))
+        self.history.undo(**({} if redo else options))
+        if redo:
+            self.recorded.complete_last(
+                _history_result(MutationOutcomeStatus.COMMITTED)
+            )
+            self.history.redo(**options)
+        with patch(f"{_UNDO_MODULE}.show_error") as dialog:
+            self.recorded.complete_last(result)
+            self.recorded.complete_last(result)
+        dialog.assert_not_called()
+
+    @staticmethod
+    def _result(status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT, **fields):
+        return replace(_history_result(status), **{"message": "secret-7", **fields})
+
+    @staticmethod
+    def _notice(message, event=AppEvents.STATUS_NOTICE):
+        return [(event, {"message": message, "unsaved_change": True})]
+
+    def test_a_lost_undo_or_redo_is_told_once_and_can_be_tried_again(self):
+        for status, reason in (
+            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, "secret-7"),
+            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, ""),
+            (MutationOutcomeStatus.CANCELLED_BEFORE_START, "secret-7"),
+            (MutationOutcomeStatus.REJECTED, "secret-7"),
+        ):
+            for redo, message in ((False, self.UNDONE), (True, self.REDONE)):
+                with self.subTest(status=status.value, reason=reason, redo=redo):
+                    self.setUp()
+                    with self.assertLogs("ost_visualizer", "INFO") as logs:
+                        self._lose(self._result(status, message=reason), redo=redo)
+                    self.assertEqual(self.published, self._notice(message))
+                    self.assertEqual(len(logs.records), 1)
+                    self.assertNotIn("secret-7", logs.output[0])
+                    self.assertEqual(self.history.can_redo(), redo)
+                    self.assertEqual(self.history.can_undo(), not redo)
+
+    def test_an_undo_or_redo_of_a_held_item_names_the_holder_and_keeps_the_step(self):
+        conflict = SynchronizationConflict(
+            "database",
+            ResourceRef("takeoff", "10", 7),
+            "locked",
+            kind=SynchronizationConflictKind.LEASE,
+        )
+        for status, record in (
+            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, None),
+            (MutationOutcomeStatus.CONFLICT, conflict),
+        ):
+            for redo in (False, True):
+                with self.subTest(status=status.value, redo=redo):
+                    self.setUp()
+                    self._lose(
+                        self._result(
+                            status,
+                            message=self.HELD,
+                            conflict=record,
+                            lock_holder=LockHolder("Alice", "PC-7"),
+                        ),
+                        redo=redo,
+                    )
+                    self.assertEqual(
+                        self.published,
+                        self._notice(self.HELD, AppEvents.LOCK_REFUSAL_NOTICE),
+                    )
+                    self.assertEqual(self.history.can_redo(), redo)
+                    self.assertEqual(self.history.can_undo(), not redo)
+                    again = self.history.redo if redo else self.history.undo
+                    self.assertTrue(again())
+                    self.recorded.complete_last(
+                        _history_result(MutationOutcomeStatus.COMMITTED)
+                    )
+                    self.assertEqual(self.history.can_redo(), not redo)
+                    self.assertEqual(self.history.can_undo(), redo)
+                    self.assertEqual(len(self.published), 1)
+
+    def test_a_held_item_without_a_known_holder_keeps_the_step_it_says_it_keeps(self):
+        held = SynchronizationConflict(
+            "database",
+            ResourceRef("takeoff", "10", 7),
+            "locked",
+            kind=SynchronizationConflictKind.LEASE,
+        )
+        for redo, message in ((False, self.UNDONE), (True, self.REDONE)):
+            with self.subTest(redo=redo):
+                self.setUp()
+                self._lose(
+                    self._result(MutationOutcomeStatus.CONFLICT, conflict=held),
+                    redo=redo,
+                )
+                self.assertEqual(self.published, self._notice(message))
+                self.assertEqual(self.history.can_redo(), redo)
+                self.assertEqual(self.history.can_undo(), not redo)
+
+    def test_an_item_changed_elsewhere_drops_the_step_in_both_directions(self):
+        unnamed = _history_result(MutationOutcomeStatus.CONFLICT)
+        for name, result, expected in (
+            ("conflict", _refused(), []),
+            (
+                "conflict without a record",
+                replace(unnamed, message="A rule refused it."),
+                self._notice("Your change was not saved. A rule refused it."),
+            ),
+        ):
+            for redo in (False, True):
+                with self.subTest(name, redo=redo):
+                    self.setUp()
+                    self._lose(result, redo=redo)
+                    self.assertFalse(self.history.can_undo())
+                    self.assertFalse(self.history.can_redo())
+                    self.assertEqual(self.published, expected)
+
+    def test_an_undo_lost_after_the_history_was_cleared_is_told_without_the_history(
+        self,
+    ):
+        self.recorded.push("a", takeoffs=("10",))
+        self.history.undo()
+        self.history.clear()
+        for _delivery in range(2):
+            self.recorded.complete_last(self._result(message="A rule refused it."))
+        self.assertEqual(
+            self.published,
+            self._notice("Your change was not saved. A rule refused it."),
+        )
+
+    def test_an_undo_told_elsewhere_or_not_lost_says_nothing(self):
+        rejected = MutationOutcomeStatus.REJECTED
+        for name, result, options in (
+            ("changed elsewhere", _refused(), {}),
+            ("committed", _history_result(MutationOutcomeStatus.COMMITTED), {}),
+            (
+                "locked bid",
+                self._result(
+                    rejected, rejection_reason=MutationRejectionReason.BID_LOCKED
+                ),
+                {},
+            ),
+            ("told by the close", self._result(outlasted_a_close=True), {}),
+            ("refused by the action itself", self._result(rejected, message=""), {}),
+            ("not asked by the person", self._result(), {"user_initiated": False}),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self._lose(result, **options)
+                self.assertEqual(self.published, [])
+
+    def test_an_entry_that_tells_its_refusals_itself_is_not_told_again(self):
+        for options, expected in (
+            ({"tells_refusals": True}, []),
+            ({}, self._notice(self.UNDONE)),
+        ):
+            with self.subTest(options):
+                self.published.clear()
+                submitted = []
+                self.history.push_for_bid(
+                    _HISTORY_BID, submitted.append, submitted.append, **options
+                )
+                self.history.undo()
+                submitted[-1](self._result(MutationOutcomeStatus.REJECTED))
+                self.assertEqual(self.published, expected)
+
+    def test_an_entry_that_tells_its_refusals_itself_gives_its_reason_on_redo(self):
+        submitted = []
+        self.history.push_for_bid(
+            _HISTORY_BID, submitted.append, submitted.append, tells_refusals=True
+        )
+        self.history.undo()
+        submitted[-1](_history_result(MutationOutcomeStatus.COMMITTED))
+        self.history.redo(user_initiated=False)
+        refusal = self._result(MutationOutcomeStatus.REJECTED, message="Ask again.")
+        submitted[-1](refusal)
+        self.assertEqual(self.published, [])
+        self.history.redo()
+        for _delivery in range(2):
+            submitted[-1](refusal)
+        self.assertEqual(
+            self.published, [(AppEvents.STATUS_NOTICE, {"message": "Ask again."})]
+        )
+
+
 class RemoteChangeMappingTests(unittest.TestCase):
     def test_changed_items_map_to_history_identities(self):
         self.assertEqual(
@@ -1358,6 +1835,17 @@ class RemoteChangeMappingTests(unittest.TestCase):
                 (("annotation", "text/50"), ("page", "20"), ("takeoff", "10")),
                 (),
             ),
+        )
+
+    def test_condition_and_area_families_name_their_items(self):
+        self.assertEqual(
+            remote_content_history_changes(
+                ["conditions", "areas"], {"conditions": ["5"], "areas": ["6"]}
+            ),
+            ((("area", "6"), ("condition", "5")), ()),
+        )
+        self.assertEqual(
+            remote_content_history_changes(["pages"], None), ((), ("page",))
         )
 
     def test_a_family_without_item_uids_is_an_unknown_kind(self):

@@ -1,6 +1,7 @@
 import logging
 import unittest
 import uuid
+from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
@@ -23,6 +24,10 @@ from ost_visualizer.application.services.base_write_service import (
     DatabaseMutationWriteService,
     MutationGuards,
 )
+from ost_visualizer.application.services.database_concurrency_token_service import (
+    DatabaseConcurrencyTokenService,
+)
+from ost_visualizer.application.services.local_draft_registry import LocalDraftRegistry
 from tests.application.services.write_access_support import (
     OPERATION_ID,
     SESSION_ID,
@@ -185,6 +190,38 @@ class BaseWriteServiceCollaborationTests(_BoundaryFixture):
         self.assertEqual(self.events.published, [])
 
 
+class ConflictDependencyTests(_BoundaryFixture):
+    def test_a_conflict_names_a_dependency_only_outside_the_own_resources(self):
+        written = ResourceRef("takeoff", "10", 8)
+        used = ResourceRef("condition", "42", 8)
+        token = ConcurrencyToken(b"\x01" * 8)
+        for resource, own, actual, dependency in (
+            (used, (), token, "changed"),
+            (used, (), None, "deleted"),
+            (used, (used,), token, None),
+            (written, (), token, None),
+            (written, (used,), token, "changed"),
+        ):
+            with self.subTest(resource=resource, own=own, actual=actual):
+                self.events.published.clear()
+                self.executor = _MutationExecutor(
+                    status=MutationOutcomeStatus.CONFLICT,
+                    conflict=SynchronizationConflict(
+                        "database", resource, "stale", actual=actual
+                    ),
+                )
+                self.service()._execute_database_mutation(
+                    "database",
+                    (written,),
+                    self.forbidden_operation,
+                    guards=MutationGuards(own_resources=own),
+                )
+                ((event, payload),) = self.events.published
+                self.assertEqual(event, AppEvents.SYNCHRONIZATION_CONFLICT)
+                self.assertEqual(payload["resource_id"], resource.resource_id)
+                self.assertEqual(payload.get("dependency"), dependency)
+
+
 class LocalLockRefusalTests(_BoundaryFixture):
     RESOURCE = ResourceRef("takeoff", "10", 8)
     OTHER = ResourceRef("page", "3", 8)
@@ -342,6 +379,94 @@ class UIAccessPlanEditingTests(_BoundaryFixture):
         self.assertTrue(request.block_bid_child_locks)
         self.assertTrue(request.block_bid_active_editors)
         self.assertEqual(self.tokens.expected, (latest, other))
+
+    def sent_version(self, resource, captured, cached, **guards):
+        """The version the write checks when `cached` is the newest one known."""
+        self.real_tokens.apply_result("sql-db", {resource: self.version(cached)})
+        self.service()._execute_database_mutation(
+            "sql-db",
+            (resource,),
+            lambda _recorder: True,
+            guards=MutationGuards(
+                captured_versions=(
+                    ExpectedResourceVersion(resource, self.version(captured)),
+                ),
+                **guards,
+            ),
+        )
+        (item,) = self.executor.requests[-1].expected_versions
+        return int.from_bytes(item.expected.value, "big")
+
+    @staticmethod
+    def version(number):
+        return ConcurrencyToken(number.to_bytes(8, "big"))
+
+    def use_real_tokens(self):
+        reader = SimpleNamespace(read_bid_versions=lambda *_args: {})
+        self.real_tokens = DatabaseConcurrencyTokenService(reader, LocalDraftRegistry())
+        self.real_tokens.load_bid("sql-db", "7")
+        self.tokens = self.real_tokens
+
+    def save(self, resource, before, after, status=MutationOutcomeStatus.COMMITTED):
+        self.executor.status = status
+        self.executor.resulting_versions = {resource: self.version(after)}
+        self.assertEqual(self.sent_version(resource, before, before), before)
+        self.executor.status = MutationOutcomeStatus.COMMITTED
+        self.executor.resulting_versions = {}
+
+    def test_a_captured_takeoff_version_follows_own_saves_and_no_others(self):
+        self.use_real_tokens()
+        takeoff = ResourceRef("takeoff", "41", 7)
+        self.save(takeoff, 1, 2)
+        self.save(takeoff, 2, 3)
+        self.assertEqual(self.sent_version(takeoff, 1, 3), 3)
+        self.assertEqual(self.sent_version(takeoff, 1, 4), 3)
+        self.save(takeoff, 4, 5)
+        self.assertEqual(self.sent_version(takeoff, 1, 5), 3)
+        self.assertEqual(self.sent_version(takeoff, 4, 5), 5)
+
+    def test_a_save_without_a_confirmed_commit_is_not_followed(self):
+        for status in (
+            MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+            MutationOutcomeStatus.CONFLICT,
+            MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+        ):
+            with self.subTest(status=status):
+                self.use_real_tokens()
+                takeoff = ResourceRef("takeoff", "41", 7)
+                self.save(takeoff, 1, 2, status)
+                self.assertEqual(self.sent_version(takeoff, 1, 2), 1)
+
+    def test_only_a_version_captured_for_a_takeoff_follows_own_saves(self):
+        self.use_real_tokens()
+        bid = ResourceRef("bid", "7", 7)
+        self.save(bid, 1, 2)
+        self.assertEqual(self.sent_version(bid, 1, 2), 1)
+        takeoff = ResourceRef("takeoff", "41", 7)
+        self.save(takeoff, 1, 2)
+        self.assertEqual(self.sent_version(takeoff, 1, 2, checks_only_captured=True), 1)
+
+    def test_a_compared_write_checks_only_the_versions_it_was_given(self):
+        collection = ResourceRef("layers_collection", "7", 7)
+        layers = [ResourceRef("layer", uid, 7) for uid in ("41", "42")]
+        self.tokens.expected = (
+            ExpectedResourceVersion(collection, ConcurrencyToken(b"\x02" * 8)),
+        )
+        given = [
+            ExpectedResourceVersion(layer, ConcurrencyToken(b"\x01" * 8))
+            for layer in layers
+        ]
+        self.service()._execute_database_mutation(
+            "sql-db",
+            (collection,),
+            lambda _recorder: True,
+            guards=MutationGuards(
+                captured_versions=tuple(reversed(given)), checks_only_captured=True
+            ),
+        )
+        (request,) = self.executor.requests
+        self.assertEqual(request.resources, (collection,))
+        self.assertEqual(request.expected_versions, tuple(given))
 
     def test_a_placement_or_paste_sends_no_version_for_the_lists_it_adds_to(self):
         """2026-12-18: the second of two quick placements in one bid was
@@ -630,10 +755,18 @@ class MutationRequestConstructionTests(_BoundaryFixture):
     ):
         first = ResourceRef("condition", "41", 7)
         second = ResourceRef("condition", "42", 7)
-        self._submit((first, second))
+        self.sessions.tokens = ("held",)
+        self.sessions.retained_tokens = ("kept-1", "kept-2")
+        request = self._submit((first, second))
+        self.assertEqual(request.required_lock_tokens, ("held",))
+        self.assertEqual(request.retained_lock_tokens, ("kept-1", "kept-2"))
         self.assertEqual(self.tokens.loaded, [("sql-db", (first, second))])
         self.assertEqual(self.tokens.expected_requests, [("sql-db", (first, second))])
         self.assertEqual(
             self.sessions.requests,
-            [("session", "sql-db"), ("locks", "sql-db", (first, second))],
+            [
+                ("session", "sql-db"),
+                ("locks", "sql-db", (first, second)),
+                ("retained", "sql-db", (first, second)),
+            ],
         )

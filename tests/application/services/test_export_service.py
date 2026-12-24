@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, create_autospec
 
 from ost_visualizer.application.dtos.export_dialog_dto import ExportDialogDto
 from ost_visualizer.application.dtos.export_dto import (
@@ -84,6 +84,8 @@ class _ProjectData:
 
     def __init__(self):
         self.visible_only_calls = []
+        self.area_snapshot_takeoffs = []
+        self.page_area_selections = {}
         self.conditions = {
             "visible": Condition(uid="visible"),
             "hidden": Condition(uid="hidden", layer_visible=False),
@@ -159,12 +161,13 @@ class _ProjectData:
         return self.bid
 
     def get_page_area_selections(self):
-        return {}
+        return dict(self.page_area_selections)
 
     def get_bid_layer_snapshot(self):
         return list(self.layers)
 
-    def get_bid_area_snapshot(self, _takeoffs=None):
+    def get_bid_area_snapshot(self, takeoffs=None):
+        self.area_snapshot_takeoffs.append(takeoffs)
         return list(self.areas)
 
     def get_page(self, page_uid):
@@ -362,6 +365,81 @@ class ExportServiceFailureBoundaryTests(unittest.TestCase):
                     self.project_data.collect_takeoffs_for_pages.return_value.takeoffs,
                     "out.obj",
                 )
+
+
+class ExportStrategyInputTests(unittest.TestCase):
+    def setUp(self):
+        self.strategy = create_autospec(IExportStrategy, instance=True)
+        self.strategy.name = "HTML"
+        self.strategy.extension = "html"
+        self.strategy.get_dialog_title.return_value = "Export 2 pages"
+        self.strategy.prepare_filename.return_value = "Tower.html"
+        self.strategy.prepare_title.return_value = "Tower - two pages"
+        self.strategy.get_export_options.return_value = {"projection": "iso"}
+        self.strategy.execute_export.return_value = True
+        self.project_data = _ProjectData()
+        self.project_data.bid = Bid(uid="bid", name="Tower")
+        self.project_data.page_area_selections = {"page-1": "area-1"}
+        self.service = ExportService(
+            _Provider(self.strategy),
+            self.project_data,
+            PageVisualizationMetadataService(self.project_data),
+        )
+
+    def _export(self):
+        result = self.service.export(
+            Config(), ExportRequestDto(["page-1", "page-2"], "html", "out.html")
+        )
+        self.assertEqual(
+            result, ExportResultDto(True, page_count=2, format_name="HTML")
+        )
+        return self.strategy.execute_export.call_args.kwargs
+
+    def test_the_suggested_file_name_is_made_from_the_bid_and_page_names(self):
+        for bid, expected_name in (
+            (Bid(uid="bid", name="Tower"), "Tower"),
+            (None, "Bid"),
+        ):
+            with self.subTest(expected_name=expected_name):
+                self.project_data.bid = bid
+                info = self.service.get_export_dialog_info(["page-1", "page-2"], "html")
+                self.strategy.prepare_filename.assert_called_with(
+                    expected_name, ["First Page", "Second Page"]
+                )
+                self.assertEqual(info.default_filename, "Tower.html")
+                self.assertEqual(info.bid_name, expected_name)
+
+    def test_the_title_and_the_area_choices_reach_the_exported_file(self):
+        config = Config()
+        self.service.export(
+            config, ExportRequestDto(["page-1", "page-2"], "html", "out.html")
+        )
+        self.strategy.prepare_title.assert_called_once_with(
+            "Tower", ["First Page", "Second Page"]
+        )
+        self.strategy.get_export_options.assert_called_once_with(
+            config, {"page-1": "area-1"}
+        )
+        options = self.strategy.execute_export.call_args.kwargs
+        self.assertEqual(options["title"], "Tower - two pages")
+        self.assertEqual(options["projection"], "iso")
+
+    def test_the_area_list_is_built_from_the_exported_takeoffs(self):
+        options = self._export()
+        self.assertEqual(
+            [
+                [takeoff.uid for takeoff in takeoffs]
+                for takeoffs in self.project_data.area_snapshot_takeoffs
+            ],
+            [["takeoff-visible", "takeoff-hidden", "takeoff-page-2"]],
+        )
+        self.assertEqual(options["areas"], self.project_data.areas)
+
+    def test_an_export_without_a_title_is_called_3d_view(self):
+        for title in ("", None):
+            with self.subTest(title=title):
+                self.strategy.prepare_title.return_value = title
+                self.assertEqual(self._export()["title"], "3D View")
 
 
 class ThreejsExportLayerTests(unittest.TestCase):

@@ -16,6 +16,7 @@ from ost_visualizer.mcp_server.internal_server import OstMcpServer
 from ost_visualizer.mcp_server.output_artifacts import McpOutputFormatter
 from ost_visualizer.mcp_server.registry import DatabaseRegistry
 from ost_visualizer.mcp_server.server import build_mcp_server
+from ost_visualizer.shared.texts import SERVER_MESSAGE_THE_READ_FAILED
 
 
 class McpInternalServerProtocolTests(unittest.TestCase):
@@ -344,10 +345,16 @@ class OstMcpServerUnitTests(unittest.TestCase):
                 )
 
     def test_tool_failures_map_to_json_rpc_error_codes(self):
-        self.assertEqual(
-            self.error_of(self.request("tools/call", {"name": "explode"})),
-            (-32603, "kaboom"),
-        )
+        with self.assertLogs(
+            "ost_visualizer.mcp_server.internal_server", "ERROR"
+        ) as logged:
+            self.assertEqual(
+                self.error_of(self.request("tools/call", {"name": "explode"})),
+                (-32603, SERVER_MESSAGE_THE_READ_FAILED),
+            )
+        (record,) = logged.records
+        self.assertEqual(record.getMessage(), "MCP request failed")
+        self.assertEqual(str(record.exc_info[1]), "kaboom")
         code, message = self.error_of(
             self.request("tools/call", {"name": "type_error_inside"})
         )
@@ -360,6 +367,10 @@ class OstMcpServerUnitTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": None}
         )
         self.assertEqual(null_params["result"], {})
+        initialized = self.server._handle_request(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": None}
+        )
+        self.assertEqual(initialized["result"]["protocolVersion"], "2025-06-18")
         for params in ([], "x", 3):
             with self.subTest(params=params):
                 self.assertEqual(

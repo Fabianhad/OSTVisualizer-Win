@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Mapping
 
 from ...application.dtos.ai_takeoff_dtos import (
     COMMAND_APPLY_CHANGESET,
@@ -12,6 +13,7 @@ from ...application.dtos.ai_takeoff_dtos import (
     ERROR_BID_NOT_OPEN,
     ERROR_INVALID_ARGUMENT,
     ERROR_NOT_FOUND,
+    ERROR_UNEXPECTED,
     AiTakeoffRequestError,
     ElementOptions,
     RegionSearchOptions,
@@ -24,7 +26,9 @@ from ...domain.entities.ai_changeset import (
     STATUS_UNDONE,
     ChangesetError,
 )
+from ..texts import AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED
 
+logger = logging.getLogger(__name__)
 UNDO_STATUS_UNDONE = "undone"
 UNDO_STATUS_ALREADY_UNDONE = "already_undone"
 
@@ -59,6 +63,7 @@ class AiTakeoffWriteCommands:
         undo: Callable,
         top_view,
         apply_requested: Callable[[str], None],
+        check_drawings: Callable[..., None] | None = None,
     ):
         self._read = read_service
         self._proposal = proposal_service
@@ -66,6 +71,7 @@ class AiTakeoffWriteCommands:
         self._undo = undo
         self._top_view = top_view
         self._apply_requested = apply_requested
+        self._check_drawings = check_drawings
         self._undoing: dict[str, list[DeferredReply]] = {}
 
     def handlers(self) -> dict[str, Callable[[dict], object]]:
@@ -130,8 +136,29 @@ class AiTakeoffWriteCommands:
             ),
         )
 
-    def _apply_changeset(self, arguments: dict) -> dict:
-        result = self._proposal.apply_changeset(arguments.get("changeset_id"))
+    def _apply_changeset(self, arguments: dict) -> dict | DeferredReply:
+        uid = arguments.get("changeset_id")
+        if self._check_drawings is None:
+            return self._request_apply(uid, None)
+        reply = DeferredReply()
+
+        def checked(drawings: Mapping[str, str]) -> None:
+            try:
+                result = self._request_apply(uid, drawings)
+            except AiTakeoffRequestError as exc:
+                result = error_result(exc.code, exc.message)
+            except Exception as exc:
+                logger.exception("AI apply request failed: %s", type(exc).__name__)
+                result = error_result(
+                    ERROR_UNEXPECTED, AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED
+                )
+            reply.resolve(result)
+
+        self._check_drawings(uid, checked)
+        return reply
+
+    def _request_apply(self, uid, drawings: Mapping[str, str] | None) -> dict:
+        result = self._proposal.apply_changeset(uid, drawings)
         if result.get("status") == STATUS_PENDING_APPROVAL:
             self._apply_requested(result["data"]["changeset_id"])
         return result

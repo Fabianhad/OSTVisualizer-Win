@@ -10,7 +10,9 @@ from copy import deepcopy
 from dataclasses import asdict, replace
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+import pyodbc
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
@@ -24,16 +26,19 @@ from ost_visualizer.application.dtos.ai_changeset_write_dtos import (
     AiTakeoffWrite,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
     ChangeOperation,
     CollaborationMutationType,
     ConcurrencyToken,
     DatabaseMutationResult,
     EditLeaseHandle,
     ExpectedResourceVersion,
+    LockHolder,
     MutationExecutionResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
     MutationRejectionReason as _B2MutationRejectionReason,
+    PageSettingsPayload,
     PlanItemsPastePayload,
     PlanPropertyPayload,
     ProjectImportPayload,
@@ -84,6 +89,7 @@ from ost_visualizer.application.services.active_bid_write_guard import (
 from ost_visualizer.application.services.base_write_service import (
     DatabaseMutationWriteService as _B1DatabaseMutationWriteService,
 )
+from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
     DeleteValidationResult,
@@ -92,6 +98,7 @@ from ost_visualizer.application.services.project_write_service import (
 from ost_visualizer.application.use_cases.project.save_page_scale_use_case import (
     SavePageScaleUseCase,
 )
+from ost_visualizer.application.utils.user_text import user_error_message
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
 from ost_visualizer.domain.entities.bid import Bid
@@ -103,9 +110,11 @@ from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.sql.errors import (
     SqlInfrastructureError as _B1SqlInfrastructureError,
 )
+from ost_visualizer.infrastructure.sql.reader import SqlProjectReader
 from ost_visualizer.infrastructure.sql.writer import (
     SqlProjectWriter as _B1SqlProjectWriter,
 )
@@ -118,11 +127,17 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_REASSIGNMENT_REQUIRES_EXACTLY_THE_ORIGINAL_CONDITION,
     PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_DUPLICATING_AND_REASSIGNING,
     PROJECT_WRITE_SERVICE_MESSAGE_RELOAD_THE_BID_BEFORE_EDITING_TAKEOFF,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFF_INSERTION_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_AREA_UPDATE_RETURNED_AN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_RETURNED_AN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_UPDATE_COULD_NOT_BE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_PASTE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_GEOMETRY_UPDATE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PAGE_SETTING,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROJECT_UPDATE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROPERTY_UPDATE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DUPLICATED_BID_ASSIGNMENT_WAS_INCOMPLETE,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_MASTER_DATA_UPDATE_RETURNED_AN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PAGE_SETTING_UPDATE_WAS_INCOMPLETE,
@@ -134,6 +149,8 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROPERTY_MUTATION_NO_LONGER_OWNS,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_SQL_MUTATION_RETURNED_AN_INCOMPLETE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT as NOT_SENT_AFTER_RESTART,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED as CANCELLED_BY_THE_PERSON,
+    WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER,
 )
 from tests.application.services.write_access_support import (
     _CapabilityService as _access__CapabilityService,
@@ -236,6 +253,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
                 return 7
 
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._stored_setting_readers = {}
         service._sql_collaboration_provider = _MutationQueue
         insert_calls = []
         service._insert_takeoffs_mutation = lambda *_args, **kwargs: (
@@ -432,6 +450,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
         executor = MutationExecutor()
         save_calls = []
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._stored_setting_readers = {}
 
         def call_MutationQueue():
             return MutationQueue()
@@ -486,6 +505,7 @@ class ProjectWriteServiceCollaborationTests(unittest.TestCase):
 
     def test_takeoff_insert_rejects_incomplete_identities_before_commit(self):
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._stored_setting_readers = {}
         service._bid_write_guard = SimpleNamespace(
             blocks_active_locked_bid_write=lambda _database_id, _bid_uid: False
         )
@@ -616,6 +636,11 @@ class ProjectWriteDeferredBoundaryTests(unittest.TestCase):
         )
         self.assertTrue(service.is_expected_deferred_write_blocked("a.mdb"))
         self.assertFalse(service.is_expected_deferred_write_blocked("other.mdb"))
+        refusal = service.locked_bid_refusal("a.mdb")
+        self.assertEqual(refusal.database_id, "a.mdb")
+        self.assertEqual(refusal.rejection_reason, MutationRejectionReason.BID_LOCKED)
+        self.assertIsNone(service.locked_bid_refusal("other.mdb"))
+        self.assertIsNone(service.locked_bid_refusal("a.mdb", "8"))
 
     def test_page_area_write_can_skip_database_refresh(self):
         data = _permissions__ProjectData()
@@ -1729,12 +1754,21 @@ class BidLockPermissionTests(unittest.TestCase):
         )
 
     def test_condition_type_delete_fails_closed_when_usage_is_unavailable(self):
+        def failed_read(backend_reader):
+            reader = backend_reader.__new__(backend_reader)
+            reader.logger = logging.getLogger("test.condition_type_usage")
+            reader._connection = Mock(
+                side_effect=pyodbc.Error("HY000", "generated read failure")
+            )
+            return ProjectReadService(reader).get_condition_type_uids_in_use
+
         project_data = _permissions__ProjectData()
-        for provider in (
-            None,
-            lambda _file_path: (_ for _ in ()).throw(RuntimeError("read failed")),
+        for source, provider in (
+            ("no provider", None),
+            ("Access", failed_read(MdbReader)),
+            ("SQL Server", failed_read(SqlProjectReader)),
         ):
-            with self.subTest(provider=provider):
+            with self.subTest(source=source):
                 service, *_ = _permissions__write_service(project_data)
                 service._condition_type_uids_in_use_provider = provider
                 save_use_case = _permissions__SequenceUseCase([{}])
@@ -2127,6 +2161,7 @@ class TakeoffLifecycleRequestTests(unittest.TestCase):
         queued = []
         written = []
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._stored_setting_readers = {}
         service._sql_collaboration_provider = lambda: SimpleNamespace(
             queue_request=lambda *args, **kwargs: queued.append(args) or 1
         )
@@ -2172,6 +2207,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
     @staticmethod
     def _local_composite_service():
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._stored_setting_readers = {}
         service.uses_sql_collaboration_mutations = lambda _database_id: False
         # A real guard over an unlocked Bid: the composite Access commands consult it
         # (decision D8), so a bare __new__ service needs one.
@@ -2709,6 +2745,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
         service = ProjectWriteService.__new__(ProjectWriteService)
         provider = _CapturedQueueProvider()
         service._sql_collaboration_provider = lambda: provider
+        service._stored_setting_readers = {}
         # Decision F2: the queued condition-folder commands consult the guard, so this
         # bare service needs a real one over an unlocked Bid.
         service._bid_write_guard = ActiveBidWriteGuard(
@@ -5863,7 +5900,8 @@ _LOCAL_EXPECTED = {
     ),
     "delete_bids empty": ("result=True\n"),
     "delete_projects": (
-        "result=True\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call delete_projects.execute('C:/jobs/test.mdb', ['3', '4'])\n"
         "request project:3@None,project:4@None,bid:31@31,bid:41@41,projects_col"
         "lection:database@None child=True editors=True type=project_write\n"
@@ -5888,7 +5926,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "rename_project": (
-        "result=True\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call rename_project.execute('C:/jobs/test.mdb', '3', 'Renamed')\n"
         "request project:3@None child=False editors=False type=project_write\n"
         "value True\n"
@@ -5897,7 +5936,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "move_bids": (
-        "result=True\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call move_bids.execute('C:/jobs/test.mdb', ['7', '8'], '4', '3')\n"
         "request bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@None child=False editors=False type=project_write\n"
         "value True\n"
@@ -5909,7 +5949,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "move_bids to orphan": (
-        "result=True\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call move_bids.execute('C:/jobs/test.mdb', ['7'], None, None)\n"
         "request bid:7@7,project_bids:orphan@None child=False editors=False type=project_write\n"
         "value True\n"
@@ -6525,8 +6566,14 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "insert_takeoffs empty": ("result=[]\n"),
-    "delete_projects empty": ("result=True\n"),
-    "move_bids empty": ("result=True\n"),
+    "delete_projects empty": (
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+    ),
+    "move_bids empty": (
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+    ),
     "delete_conditions_result empty": (
         "result=WriteReloadResult(value=None, write_success=True, "
         "reload_success=True, failure_reason=None, blocked_uids=[])\n"
@@ -8823,46 +8870,55 @@ _LOCAL_SCENARIO_EXPECTED = {
         "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects|failure": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=0 values=[False] verify=0 "
         "reloads=0 events=[]"
     ),
     "delete_projects|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects|locked": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=5 values=[True] verify=0 "
         "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_projects|conflict": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=0 values=[None] verify=0 "
         "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "delete_projects|unknown": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=5 values=[None] verify=0 "
         "reloads=0 events=[]"
     ),
     "delete_projects|reload_failed": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=5 values=[True] verify=0 "
         "reloads=1 events=[]"
     ),
     "delete_projects|other_database": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=5 values=[True] verify=0 "
         "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_projects|equivalent_path": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None,project:4@None,bid:31@31,bid:41@41,p"
         "rojects_collection:database@None'] records=5 values=[True] verify=0 "
         "reloads=1 events=['DatabaseRefreshedEvent']"
@@ -8910,109 +8966,138 @@ _LOCAL_SCENARIO_EXPECTED = {
         "values=['9'] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "rename_project|failure": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "rename_project|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "rename_project|locked": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 "
         "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "rename_project|conflict": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['project:3@None'] records=0 values=[None] verify=0 "
         "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "rename_project|unknown": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "rename_project|reload_failed": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "rename_project|other_database": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 "
         "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "rename_project|equivalent_path": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['project:3@None'] records=1 values=[True] verify=0 "
         "reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "move_bids|failure": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='The bid move was incomplete.', blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
-        "None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "None'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids|locked": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids|conflict": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
         "None'] records=0 values=[None] verify=0 reloads=0 "
         "events=['SynchronizationConflictEvent']"
     ),
     "move_bids|unknown": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
         "None'] records=4 values=[None] verify=0 reloads=0 events=[]"
     ),
     "move_bids|reload_failed": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
         "None'] records=4 values=[True] verify=0 reloads=1 events=[]"
     ),
     "move_bids|other_database": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
         "None'] records=4 values=[True] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "move_bids|equivalent_path": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,bid:8@8,project_bids:3@None,project_bids:4@"
         "None'] records=4 values=[True] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "move_bids to orphan|failure": (
-        "False | "
-        "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=0 values=[False] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason='The bid move was incomplete.', blocked_uids=[]) | "
+        "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|locked": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|conflict": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['bid:7@7,project_bids:orphan@None'] records=0 "
         "values=[None] verify=0 reloads=0 "
         "events=['SynchronizationConflictEvent']"
     ),
     "move_bids to orphan|unknown": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|reload_failed": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|other_database": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "move_bids to orphan|equivalent_path": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['bid:7@7,project_bids:orphan@None'] records=2 values=[True] verify=0 reloads=0 events=[]"
     ),
     "duplicate_bid_result|failure": (
@@ -11270,47 +11355,75 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "delete_projects empty|failure": ("no use case is reached"),
     "delete_projects empty|denied": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|locked": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|conflict": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|unknown": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|reload_failed": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|other_database": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_projects empty|equivalent_path": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|failure": ("no use case is reached"),
     "move_bids empty|denied": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|locked": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|conflict": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|unknown": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|reload_failed": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|other_database": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "move_bids empty|equivalent_path": (
-        "True | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_conditions_result empty|failure": ("no use case is reached"),
     "delete_conditions_result empty|denied": (
@@ -15328,7 +15441,9 @@ class ProjectWritePlanContractTests(unittest.TestCase):
                     "test.project_write_harness", level="WARNING"
                 ) as logged:
                     callback(failed)
-                self.assertIn("blocked", logged.output[0])
+                self.assertIn(kind, logged.output[0])
+                self.assertIn("rejected", logged.output[0])
+                self.assertNotIn("blocked", logged.output[0])
                 self.assertEqual(completed, [failed])
         # Not routed: Access databases, inactive Bid, a foreign bulk-visibility Bid.
         access = _Harness(sql=False)
@@ -15352,6 +15467,51 @@ class ProjectWritePlanContractTests(unittest.TestCase):
             _Harness().service.queue_page_setting_if_sql(
                 _Harness.DATABASE, "7", "all_layers_show", [True]
             )
+
+    def test_a_page_setting_with_its_own_bid_ignores_the_open_bid(self):
+        situations = {
+            "another bid open": (BidRef(_Harness.DATABASE, "7"), False),
+            "another bid open and locked": (BidRef(_Harness.DATABASE, "7"), True),
+            "another database open": (BidRef("other.mdb", "9"), False),
+            "no bid open": (None, False),
+        }
+        cases = (
+            ("20", "invert", [True], ("page", "20", 3)),
+            ("5", "layer_show", [False], ("layer", "5", 3)),
+            (
+                "3",
+                "all_layers_show",
+                [False, ["5"]],
+                ("layers_collection", "3", 3),
+            ),
+        )
+        for name, (open_bid, locked) in situations.items():
+            for uid, kind, values, expected in cases:
+                with self.subTest(name, kind=kind):
+                    harness = _Harness()
+                    harness.data.bid_ref = open_bid
+                    harness.data.locked = locked
+                    self.assertIs(
+                        harness.service.queue_page_setting_if_sql(
+                            _Harness.DATABASE, uid, kind, values, bid_uid="3"
+                        ),
+                        True,
+                    )
+                    ((request, execute, _callback),) = harness.provider.requests
+                    self.assertEqual(request.bid_uid, 3)
+                    self.assertEqual(
+                        [
+                            (item.resource_type, item.resource_id, item.bid_uid)
+                            for item in request.resources
+                        ],
+                        [expected],
+                    )
+                    self.assertEqual(
+                        execute().outcome_status, MutationOutcomeStatus.COMMITTED
+                    )
+                    self.assertEqual(
+                        harness.executor.requests[0].resources, request.resources
+                    )
 
 
 class ProjectWriteImportContractTests(unittest.TestCase):
@@ -15918,7 +16078,9 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
             execute()
         self.assertEqual(harness.calls, [])
         harness.service._condition_type_uids_in_use_provider = None
-        with self.assertRaisesRegex(RuntimeError, "still referenced"):
+        with self.assertRaisesRegex(
+            RuntimeError, "Failed to validate condition type deletion"
+        ):
             execute()
         self.assertEqual(harness.calls, [])
 
@@ -16026,7 +16188,8 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                         "test.project_write_harness", level="WARNING"
                     ) as out:
                         callback(result)
-                    self.assertIn("why", out.output[0])
+                    self.assertIn(status.value, out.output[0])
+                    self.assertNotIn("why", out.output[0])
                     self.assertIn("20", out.output[0])
                 else:
                     with self.assertNoLogs(
@@ -16034,6 +16197,28 @@ class ProjectWriteBranchContractTests(unittest.TestCase):
                     ):
                         callback(result)
                 self.assertIs(completed[-1], result)
+
+    def test_a_page_setting_queued_without_a_callback_takes_its_answer(self):
+        harness = _Harness()
+        self.assertIs(
+            harness.service.queue_page_setting_if_sql(
+                _Harness.DATABASE,
+                "20",
+                "image_adjustments",
+                [90, False, False, False, False],
+            ),
+            True,
+        )
+        _request, _execute, callback = harness.provider.requests[0]
+        with self.assertNoLogs("test.project_write_harness", level="WARNING"):
+            callback(
+                QueuedMutationResult(
+                    database_id=_Harness.DATABASE,
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=MutationOutcomeStatus.COMMITTED,
+                )
+            )
 
 
 class ProjectWriteExecutorContractTests(unittest.TestCase):
@@ -17106,7 +17291,7 @@ class ProjectTreeCommandsLockedBidGuardTests(unittest.TestCase):
                     harness = self._harness(sql=False, locked=locked)
                     result = self._access_commands(harness.service)[name]()
                     if locked and name in self._ACCESS_REJECTED:
-                        self.assertIs(result, False)
+                        self.assertEqual(result, WriteReloadResult())
                         self.assertEqual(harness.calls, [])
                     else:
                         self.assertTrue(result)
@@ -17265,7 +17450,7 @@ class ProjectTreeActiveBidMoveParityTests(unittest.TestCase):
                             self.assertIsInstance(command(), int)
                             self.assertEqual(len(harness.provider.requests), 1)
                         elif refused:
-                            self.assertIs(command(), False)
+                            self.assertEqual(command(), WriteReloadResult())
                             self.assertEqual(harness.calls, [])
                             self.assertEqual(harness.executor.requests, [])
                         else:
@@ -17297,7 +17482,9 @@ class ProjectTreeActiveBidMoveParityTests(unittest.TestCase):
                     )
                     self.assertEqual(len(harness.provider.requests), 1)
         harness = self._harness(sql=False, locked=True, active_database=database)
-        self.assertIs(harness.service.move_bids(database, ["8", "7"], "4"), False)
+        self.assertEqual(
+            harness.service.move_bids(database, ["8", "7"], "4"), WriteReloadResult()
+        )
         self.assertEqual(harness.calls, [])
 
     def test_sql_project_delete_is_refused_only_for_the_project_of_the_active_bid(
@@ -18202,7 +18389,8 @@ class BidLockRejectionPropagationTests(unittest.TestCase):
 class BidLockExemptionContractTests(unittest.TestCase):
     """Decision B1 exemption: only the cleanup of a cancelled takeoff placement may
     delete on a locked Bid, through the dedicated
-    queue_cancelled_placement_cleanup_delete. The flag lives on the
+    queue_cancelled_placement_cleanup_delete, and a Cover Sheet save may carry the
+    status that opens the Bid (the writer checks that status). The flag lives on the
     DatabaseMutationRequest, outside the request hash, and no payload can forge it."""
 
     def _cleanup(self, harness, callback=None):
@@ -18282,6 +18470,58 @@ class BidLockExemptionContractTests(unittest.TestCase):
         generic_request = other.provider.requests[-1][0]
         self.assertEqual(cleanup_request.request_hash, generic_request.request_hash)
         self.assertEqual(cleanup_request.payload, generic_request.payload)
+
+    def test_a_cover_sheet_save_that_opens_the_locked_bid_is_exempt(self):
+        updates = {"job_status_uid": 5, "notes": "x"}
+        harness = _Harness({"save_cover_sheet": True})
+        harness.data.locked = True
+        harness.service.queue_cover_sheet_save(
+            _Harness.DATABASE, "7", updates, lambda _result: None, opens_locked_bid=True
+        )
+        queued, execute, _callback = harness.provider.requests[-1]
+        self.assertEqual(execute().outcome_status, MutationOutcomeStatus.COMMITTED)
+        request = harness.executor.requests[-1]
+        self.assertIs(request.bid_lock_exempt, True)
+        self.assertEqual(harness.calls[-1][2], (_Harness.DATABASE, "7", updates))
+        harness.data.locked = False
+        harness.service.queue_cover_sheet_save(
+            _Harness.DATABASE, "7", updates, lambda _result: None
+        )
+        plain, _execute, _callback = harness.provider.requests[-1]
+        self.assertEqual(plain.resources, queued.resources)
+        self.assertEqual(plain.dependency_resources, queued.dependency_resources)
+
+    def test_a_cover_sheet_save_without_a_status_never_opens_a_locked_bid(self):
+        updates = {"notes": "x"}
+        harness = _Harness({"save_cover_sheet": True})
+        harness.data.locked = True
+        with self.assertRaises(ActiveBidLockedError):
+            harness.service.queue_cover_sheet_save(
+                _Harness.DATABASE,
+                "7",
+                updates,
+                lambda _result: None,
+                opens_locked_bid=True,
+            )
+        self.assertEqual(harness.provider.requests, [])
+        for changes, stored in ((updates, 0), ({"job_status_uid": 5, **updates}, 1)):
+            with self.subTest(changes):
+                access = _Harness({"save_cover_sheet": True}, sql=False)
+                access.data.locked = True
+                result = access.service.save_cover_sheet_result(
+                    _Harness.DATABASE, "7", changes, opens_locked_bid=True
+                )
+                self.assertIs(result.write_success, bool(stored))
+                self.assertEqual(len(access.calls), stored)
+
+    def test_a_refused_bid_areas_save_says_that_the_bid_is_locked(self):
+        harness = _Harness(sql=False)
+        harness.data.locked = True
+        self.assertEqual(
+            harness.service.save_bid_areas_result(_Harness.DATABASE, "7", object()),
+            WriteReloadResult(user_message="The bid is locked."),
+        )
+        self.assertEqual(harness.calls, [])
 
     def test_a_payload_cannot_forge_the_exemption(self):
         harness = _Harness()
@@ -19959,6 +20199,49 @@ class ProjectWriteQueuedSaveSweepTests(unittest.TestCase):
             },
         )
         self.assertEqual(harness.executor.requests[-1].required_existing, (page,))
+
+    def test_a_cover_sheet_save_sends_the_versions_its_sheet_was_opened_with(self):
+        bid = ResourceRef("bid", "7", 7)
+        sheet = {
+            ResourceRef(name, "7", 7)
+            for name in (
+                "cover_sheet",
+                "bid",
+                "pages_collection",
+                "conditions_collection",
+                "takeoffs_collection",
+                "annotations_collection",
+            )
+        }
+        for method, value, checked in (
+            ("queue_cover_sheet_save", {"notes": "x"}, sheet),
+            ("queue_bid_job_status_update", "3", {bid}),
+        ):
+            for sends_opened in (True, False):
+                with self.subTest(method, sends_opened=sends_opened):
+                    harness = _Harness()
+                    tokens = self._tokens(harness)
+                    opened = harness.service.edit_versions(
+                        self.DATABASE, tuple(sorted(checked))
+                    )
+                    tokens.token = b"\x02" * 8
+                    getattr(harness.service, method)(
+                        self.DATABASE,
+                        "7",
+                        value,
+                        lambda _r: None,
+                        **({"opened_versions": opened} if sends_opened else {}),
+                    )
+                    harness.provider.requests[-1][1]()
+                    self.assertEqual(
+                        {
+                            item.resource: item.expected.value
+                            for item in harness.executor.requests[-1].expected_versions
+                        },
+                        dict.fromkeys(
+                            checked, (b"\x01" if sends_opened else b"\x02") * 8
+                        ),
+                    )
 
     def test_a_duplicate_without_reassignment_takes_its_versions_at_execution(self):
         harness = _Harness({"duplicate_conditions": ["c9"]})
@@ -21911,6 +22194,31 @@ class ProjectWriteWorkErrorMessageContractTests(unittest.TestCase):
         )
         self.assertEqual(harness.calls, [])
 
+    def test_the_queued_work_deletes_no_condition_type_when_usage_cannot_be_read(self):
+        harness = _Harness()
+
+        def failing(_database_id):
+            raise _usage_query_failed()
+
+        harness.service._condition_type_uids_in_use_provider = failing
+        harness.service.queue_condition_types_save(
+            self.DATABASE, {"deleted_uids": ["free"]}, lambda _result: None
+        )
+        _request, execute, _callback = harness.provider.requests[0]
+        with (
+            self.assertLogs("test.project_write_harness", level="WARNING"),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            execute()
+        self.assertEqual(
+            str(raised.exception), "Failed to validate condition type deletion."
+        )
+        self.assertEqual(
+            user_error_message(raised.exception, "fallback"),
+            "Failed to validate condition type deletion.",
+        )
+        self.assertEqual(harness.calls, [])
+
     def test_a_project_import_without_identities_is_reported(self):
         harness = _Harness()
         harness.service.queue_project_import(
@@ -22694,35 +23002,1860 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
         self.assertEqual(not_sent, (change.operation_id,))
         self.assertEqual(harness.provider.requests, [])
 
+    def _told(self, status, **options):
+        _original, restarted, _not_sent = self._replayed(
+            lambda s, cb: s.queue_plan_items_delete(
+                _Harness.DATABASE, "8", ["10"], [], cb
+            )
+        )
+        request, _execute, callback = restarted.provider.requests[-1]
+        callback(
+            QueuedMutationResult(
+                database_id=_Harness.DATABASE,
+                runtime_generation=1,
+                operation_id=request.operation_id,
+                outcome_status=status,
+                **{"message": "refused", **options},
+            )
+        )
+        return [
+            payload
+            for event, payload in restarted.events.published
+            if event is AppEvents.STATUS_NOTICE
+        ]
+
+    @staticmethod
+    def _notice(*, unsaved_change):
+        return {
+            "message": NOT_SENT_AFTER_RESTART.format(kinds="delete"),
+            "unsaved_change": unsaved_change,
+        }
+
     def test_only_a_replay_that_was_not_saved_says_so_once(self):
-        notice = [{"message": NOT_SENT_AFTER_RESTART.format(kinds="delete")}]
         refused = {
             MutationOutcomeStatus.REJECTED,
             MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
             MutationOutcomeStatus.CONFLICT,
+            MutationOutcomeStatus.CANCELLED_BEFORE_START,
         }
         for status in MutationOutcomeStatus:
             with self.subTest(status=status.value):
-                _original, restarted, _not_sent = self._replayed(
-                    lambda s, cb: s.queue_plan_items_delete(
-                        _Harness.DATABASE, "8", ["10"], [], cb
-                    )
+                self.assertEqual(
+                    self._told(status),
+                    [self._notice(unsaved_change=True)] if status in refused else [],
                 )
-                request, _execute, callback = restarted.provider.requests[-1]
-                callback(
-                    QueuedMutationResult(
-                        database_id=_Harness.DATABASE,
-                        runtime_generation=1,
-                        operation_id=request.operation_id,
-                        outcome_status=status,
-                        message="refused",
+
+    def test_a_replay_the_person_cancelled_or_the_close_told_says_nothing(self):
+        cancelled = MutationOutcomeStatus.CANCELLED_BEFORE_START
+        for name, options in (
+            ("cancelled by the person", {"message": CANCELLED_BY_THE_PERSON}),
+            ("told by the close", {"outlasted_a_close": True}),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self._told(cancelled, **options), [])
+
+    def test_a_held_item_is_a_lasting_notice_and_a_changed_item_a_short_one(self):
+        for kind, lasting in (
+            (SynchronizationConflictKind.LEASE, True),
+            (SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY, False),
+        ):
+            with self.subTest(kind=kind.value):
+                conflict = SynchronizationConflict(
+                    _Harness.DATABASE, ResourceRef("takeoff", "10", 8), "", kind=kind
+                )
+                self.assertEqual(
+                    self._told(MutationOutcomeStatus.CONFLICT, conflict=conflict),
+                    [self._notice(unsaved_change=lasting)],
+                )
+
+
+class ProjectWriteRaisedWriteErrorTests(unittest.TestCase):
+    """An Access write leaves the executor as an exception; the tree commands turn it
+    into a failed result so the caller can tell the user, and log it once."""
+
+    COMMANDS = (
+        ("create_bid", "create_bid_result", ("3", {"name": "n"}), "13"),
+        ("create_project", "create_project_result", ("New",), "9"),
+        ("rename_project", "rename_project", ("3", "New"), True),
+        ("move_bids", "move_bids", (["8"], "4", "3"), True),
+        ("move_bids", "move_bids", (["8"], None, "3"), True),
+        ("update_bid_job_status", "update_bid_job_status_result", ("7", "2"), True),
+        ("delete_projects", "delete_projects", (["3"],), True),
+    )
+
+    def _run(self, harness, method, args):
+        return getattr(harness.service, method)(harness.DATABASE, *args)
+
+    def test_a_raised_write_error_is_a_failed_result_logged_once(self):
+        for use_case, method, args, _value in self.COMMANDS:
+            for sql in (False, True):
+                for error in (OSError("could not lock file"), KeyError("bug")):
+                    with self.subTest(method=method, args=args, sql=sql, error=error):
+                        harness = _Harness({use_case: error}, sql=sql)
+                        with self.assertLogs(
+                            "test.project_write_harness", "ERROR"
+                        ) as logs:
+                            result = self._run(harness, method, args)
+                        self.assertEqual(
+                            result, WriteReloadResult(failure_reason=str(error))
+                        )
+                        self.assertFalse(result.refresh_failed)
+                        self.assertEqual(len(harness.calls), 1)
+                        self.assertEqual(harness.executor.recorder.changes, [])
+                        self.assertEqual(harness.reloads, [])
+                        self.assertEqual(harness.events.published, [])
+                        self.assertEqual(len(logs.records), 1)
+                        self.assertIs(logs.records[0].exc_info[1], error)
+                        self.assertIn(harness.DATABASE, logs.output[0])
+                        self.assertTrue(
+                            logs.records[0].getMessage().startswith("Failed to ")
+                        )
+
+    def test_an_interrupt_is_not_turned_into_a_failed_result(self):
+        for use_case, method, args, _value in self.COMMANDS:
+            with self.subTest(method=method, args=args):
+                harness = _Harness({use_case: KeyboardInterrupt()}, sql=False)
+                with self.assertRaises(KeyboardInterrupt):
+                    self._run(harness, method, args)
+
+    COVER_SHEET = (
+        "save_cover_sheet",
+        "save_cover_sheet_result",
+        ("7", {"job_name": "N"}),
+        True,
+    )
+
+    @staticmethod
+    def _failing_listener(harness, error):
+        def publish(_event, **_payload):
+            raise error
+
+        harness.events.publish = publish
+
+    def test_a_listener_error_after_the_commit_is_a_failed_refresh(self):
+        groups = [(["8"], "4", "3")]
+        for use_case, method, args, value in (
+            *self.COMMANDS,
+            self.COVER_SHEET,
+            ("update_bid_job_status", "save_bid_job_status_result", ("7", "2"), True),
+            ("move_bids", "move_bid_groups", (groups,), True),
+        ):
+            for sql in (False, True):
+                with self.subTest(method=method, args=args, sql=sql):
+                    harness = _Harness({use_case: value}, sql=sql)
+                    error = RuntimeError("listener failed")
+                    self._failing_listener(harness, error)
+                    with self.assertLogs("test.project_write_harness", "ERROR") as logs:
+                        result = self._run(harness, method, args)
+                    self.assertEqual(
+                        result,
+                        WriteReloadResult(
+                            value if method.startswith("create_") else None,
+                            write_success=True,
+                        ),
                     )
+                    self.assertTrue(result.refresh_failed)
+                    self.assertEqual(len(harness.calls), 1)
+                    self.assertEqual(harness.reloads, [harness.DATABASE])
+                    self.assertEqual(len(logs.records), 1)
+                    self.assertIs(logs.records[0].exc_info[1], error)
+                    self.assertIn(harness.DATABASE, logs.output[0])
+
+    def test_an_interrupt_in_a_listener_is_not_a_failed_refresh(self):
+        harness = _Harness({"rename_project": True}, sql=False)
+        self._failing_listener(harness, KeyboardInterrupt())
+        with self.assertRaises(KeyboardInterrupt):
+            harness.service.rename_project(harness.DATABASE, "3", "New")
+
+    def test_a_listener_error_still_leaves_the_methods_without_a_result(self):
+        for use_case, args, value in (
+            ("create_bid", ("3", {"name": "n"}), "13"),
+            ("create_project", ("New",), "9"),
+            ("update_bid_job_status", ("7", "2"), True),
+            ("save_cover_sheet", ("7", {"job_name": "N"}), True),
+        ):
+            with self.subTest(method=use_case):
+                harness = _Harness({use_case: value}, sql=False)
+                error = RuntimeError("listener failed")
+                self._failing_listener(harness, error)
+                with (
+                    self.assertNoLogs("test.project_write_harness", "ERROR"),
+                    self.assertRaises(RuntimeError) as raised,
+                ):
+                    self._run(harness, use_case, args)
+                self.assertIs(raised.exception, error)
+                self.assertEqual(harness.reloads, [harness.DATABASE])
+
+    def test_a_sql_conflict_is_published_once_and_adds_no_second_reason(self):
+        for use_case, method, args, value in self.COMMANDS:
+            with self.subTest(method=method, args=args):
+                harness = _Harness({use_case: value}, sql=True)
+                harness.executor.status = MutationOutcomeStatus.CONFLICT
+                harness.executor.conflict = _synchronization_conflict()
+                with self.assertNoLogs("test.project_write_harness", "ERROR"):
+                    result = self._run(harness, method, args)
+                self.assertFalse(result)
+                self.assertIsNone(getattr(result, "failure_reason", None))
+                self.assertEqual(
+                    [event.__name__ for event, _payload in harness.events.published],
+                    ["SynchronizationConflictEvent"],
+                )
+                self.assertEqual(harness.reloads, [])
+
+    def test_a_lost_connection_keeps_its_own_refusal(self):
+        for use_case, method, args, value in self.COMMANDS:
+            with self.subTest(method=method, args=args):
+                harness = _Harness({use_case: value}, sql=True)
+
+                error = DatabaseConnectionUnavailableError("offline")
+
+                def execute(_request, _operation, error=error):
+                    raise error
+
+                harness.executor.execute = execute
+                with self.assertLogs("test.project_write_harness", "WARNING") as logs:
+                    self.assertFalse(self._run(harness, method, args))
+                self.assertEqual(
+                    [record.levelname for record in logs.records], ["WARNING"]
+                )
+                self.assertEqual(harness.calls, [])
+                self.assertEqual(harness.events.published, [])
+
+    def test_the_job_status_result_tells_the_write_from_the_refresh(self):
+        for value, reload_ok, expected in (
+            (True, True, WriteReloadResult(None, True, True)),
+            (True, False, WriteReloadResult(None, True, False)),
+            (False, True, WriteReloadResult(None, False, False)),
+        ):
+            for method in (
+                "update_bid_job_status_result",
+                "save_bid_job_status_result",
+            ):
+                with self.subTest(method=method, value=value, reload_ok=reload_ok):
+                    harness = _Harness(
+                        {"update_bid_job_status": value},
+                        reload_result=reload_ok,
+                        sql=False,
+                    )
+                    self.assertEqual(
+                        self._run(harness, method, ("7", "2")),
+                        expected,
+                    )
+                    self.assertEqual(
+                        [call[1:3] for call in harness.calls],
+                        [("execute", (harness.DATABASE, "7", "2"))],
+                    )
+
+    def test_the_cover_sheet_job_status_save_still_raises_its_reason(self):
+        error = OSError("could not lock file")
+        for method in ("save_bid_job_status_result", "update_bid_job_status"):
+            with self.subTest(method=method):
+                harness = _Harness({"update_bid_job_status": error}, sql=False)
+                with (
+                    self.assertNoLogs("test.project_write_harness", "ERROR"),
+                    self.assertRaises(OSError) as raised,
+                ):
+                    self._run(harness, method, ("7", "2"))
+                self.assertIs(raised.exception, error)
+                self.assertEqual(harness.reloads, [])
+
+    def test_the_cover_sheet_result_tells_the_write_from_the_refresh(self):
+        updates = {"job_name": "N", "bid_no": "2"}
+        for value, reload_ok, locked, expected in (
+            (True, True, False, WriteReloadResult(None, True, True)),
+            (True, False, False, WriteReloadResult(None, True, False)),
+            (False, True, False, WriteReloadResult()),
+            (True, True, True, WriteReloadResult()),
+        ):
+            with self.subTest(value=value, reload_ok=reload_ok, locked=locked):
+                requests = []
+                for method in ("save_cover_sheet_result", "save_cover_sheet"):
+                    harness = _Harness(
+                        {"save_cover_sheet": value},
+                        reload_result=reload_ok,
+                        sql=False,
+                    )
+                    harness.data.locked = locked
+                    result = getattr(harness.service, method)(
+                        harness.DATABASE, "7", updates
+                    )
+                    if method == "save_cover_sheet":
+                        self.assertIs(result, value and reload_ok and not locked)
+                    else:
+                        self.assertEqual(result, expected)
+                        self.assertIs(
+                            result.refresh_failed,
+                            value and not reload_ok and not locked,
+                        )
+                    self.assertEqual(
+                        [call[1:3] for call in harness.calls],
+                        []
+                        if locked
+                        else [("execute", (harness.DATABASE, "7", updates))],
+                    )
+                    self.assertEqual(
+                        harness.reloads,
+                        [harness.DATABASE] if value and not locked else [],
+                    )
+                    requests.append(
+                        [
+                            harness.resource_text(item)
+                            for request in harness.executor.requests
+                            for item in request.resources
+                        ]
+                    )
+                expected_resources = [] if locked else ["cover_sheet:7@7"]
+                self.assertEqual(requests, [expected_resources, expected_resources])
+
+    def test_a_cover_sheet_write_error_keeps_its_own_reason(self):
+        error = ValueError("Every page folder needs a name.")
+        for method in ("save_cover_sheet_result", "save_cover_sheet"):
+            with self.subTest(method=method):
+                harness = _Harness({"save_cover_sheet": error}, sql=False)
+                with self.assertRaises(ValueError) as raised:
+                    getattr(harness.service, method)(
+                        harness.DATABASE, "7", {"job_name": "N"}
+                    )
+                self.assertIs(raised.exception, error)
+                self.assertEqual(harness.reloads, [])
+
+    def test_bid_groups_move_in_one_transaction_with_one_refresh(self):
+        groups = [(["7", "8"], "1", "3"), (["9"], "1", None)]
+        harness = _Harness(sql=False)
+        self.assertEqual(
+            harness.service.move_bid_groups(harness.DATABASE, groups),
+            WriteReloadResult(write_success=True, reload_success=True),
+        )
+        self.assertEqual(
+            [call[2] for call in harness.calls],
+            [
+                (harness.DATABASE, ["7", "8"], "1", "3"),
+                (harness.DATABASE, ["9"], "1", None),
+            ],
+        )
+        self.assertEqual(
+            [
+                [harness.resource_text(item) for item in request.resources]
+                for request in harness.executor.requests
+            ],
+            [
+                [
+                    "bid:7@7",
+                    "bid:8@8",
+                    "bid:9@9",
+                    "project_bids:1@None",
+                    "project_bids:3@None",
+                    "project_bids:orphan@None",
+                ]
+            ],
+        )
+        self.assertEqual(harness.reloads, [harness.DATABASE])
+
+    def test_a_group_that_fails_ends_the_whole_move(self):
+        groups = [(["7"], "1", "3"), (["8"], "1", "4"), (["9"], "1", None)]
+        for failure, reason in (
+            (False, "The bid move was incomplete."),
+            (OSError("locked"), "locked"),
+        ):
+            with self.subTest(failure=failure):
+                harness = _Harness({"move_bids": _Seq(True, failure)}, sql=False)
+                with self.assertLogs("test.project_write_harness", "ERROR") as logs:
+                    result = harness.service.move_bid_groups(harness.DATABASE, groups)
+                self.assertEqual(result, WriteReloadResult(failure_reason=reason))
+                self.assertEqual(len(harness.calls), 2)
+                self.assertEqual(harness.executor.recorder.changes, [])
+                self.assertEqual(harness.reloads, [])
+                self.assertIn("['7', '8', '9']", logs.output[0])
+
+    def test_a_locked_bid_in_any_group_refuses_the_whole_move(self):
+        harness = _Harness(sql=False)
+        harness.data.locked = True
+        self.assertEqual(
+            harness.service.move_bid_groups(
+                harness.DATABASE, [(["8"], "1", "3"), (["7"], "1", "4")]
+            ),
+            WriteReloadResult(),
+        )
+        self.assertEqual((harness.calls, harness.executor.requests), ([], []))
+
+
+class SettingBasesTests(unittest.TestCase):
+    PAGE = ResourceRef("page", "20", 7)
+    OPERATION = "8f7c1a52-6f0e-4c1b-9a51-0d5f7f0f3a11"
+
+    def setUp(self):
+        self.bases = project_write_service.SettingBases()
+
+    @staticmethod
+    def token(number):
+        return ConcurrencyToken(bytes([number]) * 8)
+
+    def capture(self, version=1, resource=None, database="db", **values):
+        return self.bases.capture(
+            database,
+            resource or self.PAGE,
+            values,
+            self.token(version) if version else None,
+        )
+
+    def write(self, *bases, database="db"):
+        return project_write_service._SettingWrite(
+            SimpleNamespace(database_id=database, operation_id=self.OPERATION),
+            bases,
+            None,
+            None,
+            "",
+        )
+
+    def written(self, before, after, *, sent=1, resulting=5, status=None):
+        self.bases.written(
+            self.write(),
+            project_write_service._SettingAttempt(
+                {self.PAGE: self.token(sent)},
+                False,
+                (self.PAGE,),
+                {"20": before},
+                {"20": after},
+            ),
+            DatabaseMutationResult(
+                operation_id=self.OPERATION,
+                outcome_status=status or MutationOutcomeStatus.COMMITTED,
+                resulting_versions={self.PAGE: self.token(resulting)},
+            ),
+        )
+
+    def test_every_setting_the_payload_accepts_has_a_group(self):
+        groups = project_write_service._SETTING_GROUPS
+        for kind in groups:
+            PageSettingsPayload.from_updates(kind, [["1", 0]])
+        overlay = (
+            "overlay_image_path",
+            "overlay_rect",
+            "overlay_rotation",
+            "overlay_resized",
+            "deskew_rotation_overlay",
+        )
+        self.assertEqual(
+            groups,
+            {
+                "show_mode": ("image_show_mode", "overlay_image_path"),
+                "overlay_image": (*overlay, "image_show_mode"),
+                "overlay_rect": overlay,
+                "overlay_placement": overlay,
+                "invert": ("invert",),
+                "bitonal": ("bitonal",),
+                "name": ("name",),
+                "scale": ("scale_factor1", "scale_factor2"),
+                "image_adjustments": (
+                    "rotation",
+                    "flip_x",
+                    "flip_y",
+                    "invert",
+                    "bitonal",
+                ),
+                "area": ("area_uid",),
+            },
+        )
+
+    def test_stored_and_shown_values_are_compared_by_meaning(self):
+        same = project_write_service._same_setting
+        for first, second, expected in (
+            (0.125, 0.1250000001, True),
+            (12.0, 12.01, False),
+            (0.0, 1e-9, True),
+            (0.0, 1e-3, False),
+            (1e9, 1e9 + 100, True),
+            (True, 1, True),
+            (0, None, True),
+            (None, 0, True),
+            (1.0, "1.0", False),
+            (None, "", True),
+            ("", None, True),
+            ((1.0, 2.0), None, False),
+            (None, (1.0, 2.0), False),
+            ("a", "b", False),
+            ("0", "", False),
+            ((1.0, 2.0), [1.0, 2.0000000001], True),
+            ((1.0, 2.0), (1.0, 3.0), False),
+            ((1.0, 2.0), (1.0,), False),
+        ):
+            with self.subTest(first=first, second=second):
+                self.assertIs(same(first, second), expected)
+
+    def test_a_deleted_row_never_matches_and_a_group_needs_every_value(self):
+        base = self.capture(scale_factor1=1.0, scale_factor2=12.0)
+        self.assertFalse(base.matches(None))
+        self.assertTrue(base.matches({"scale_factor1": 1.0, "scale_factor2": 12.0}))
+        self.assertFalse(base.matches({"scale_factor1": 1.0, "scale_factor2": 24.0}))
+        self.assertFalse(base.matches({"scale_factor1": 2.0, "scale_factor2": 12.0}))
+
+    def test_a_later_edit_keeps_the_base_of_an_unanswered_edit_of_the_same_value(self):
+        first = self.capture(1, invert=False)
+        second = self.capture(2, rotation=90, invert=True)
+        self.assertEqual(second.values, {"rotation": 90, "invert": False})
+        self.assertEqual(second.version, self.token(1))
+        for other in (
+            self.capture(3, bitonal=True),
+            self.capture(3, ResourceRef("page", "21", 7), invert=True),
+            self.capture(3, database="other", invert=True),
+        ):
+            self.assertEqual(other.version, self.token(3))
+            self.assertIn(True, other.values.values())
+        self.bases.answered((first, second), self.OPERATION)
+        third = self.capture(4, invert=True)
+        self.assertEqual(
+            (third.values, third.version), ({"invert": True}, self.token(4))
+        )
+
+    def test_an_own_write_moves_the_waiting_bases_it_started_from(self):
+        same = self.capture(1, invert=False)
+        older = self.capture(2, bitonal=False)
+        changed = self.capture(1, name="A")
+        self.written(
+            {"invert": False, "bitonal": False, "name": "B"},
+            {"invert": True, "bitonal": False, "name": "C"},
+        )
+        self.assertEqual((same.values, same.version), ({"invert": True}, self.token(5)))
+        self.assertEqual(older.version, self.token(2))
+        self.assertEqual(changed.values, {"name": "A"})
+
+    def test_an_own_write_moves_each_value_of_a_base_on_its_own(self):
+        mixed = self.capture(5, rotation=0, flip_x=False)
+        self.written(
+            {"rotation": 90, "flip_x": False}, {"rotation": 90, "flip_x": True}, sent=5
+        )
+        self.assertEqual(mixed.values, {"rotation": 0, "flip_x": True})
+
+    def test_an_unknown_answer_accepts_the_value_before_and_after_the_write(self):
+        waiting = self.capture(1, scale=1.0, unit=2.0)
+        self.written(
+            {"scale": 1.0, "unit": 2.0},
+            {"scale": 3.0, "unit": 2.0},
+            status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+        )
+        self.assertEqual(waiting.version, self.token(1))
+        later = self.capture(2, scale=9.0)
+        for base, unit in ((waiting, {"unit": 2.0}), (later, {})):
+            self.assertTrue(base.matches({"scale": 1.0, **unit}))
+            self.assertTrue(base.matches({"scale": 3.0, **unit}))
+            self.assertFalse(base.matches({"scale": 4.0, **unit}))
+
+    def test_an_edit_made_before_a_compared_write_is_answered_is_compared(self):
+        base = self.capture(1, invert=False)
+        self.bases.comparing(self.write(base))
+        self.assertIsNone(self.capture(2, bitonal=False).version)
+        self.assertEqual(
+            self.capture(2, ResourceRef("page", "21", 7), bitonal=False).version,
+            self.token(2),
+        )
+        self.bases.answered((base,), "another operation")
+        self.assertIsNone(self.capture(2, name="A").version)
+        self.bases.answered((base,), self.OPERATION)
+        self.assertEqual(self.capture(2, rotation=0).version, self.token(2))
+
+
+class SettingComparisonTests(unittest.TestCase):
+    DATABASE = "sql-db"
+    PAGES = (ResourceRef("page", "20", 7), ResourceRef("page", "21", 7))
+
+    def setUp(self):
+        self.service = ProjectWriteService.__new__(ProjectWriteService)
+        self.stored = {
+            resource.resource_id: {"invert": False} for resource in self.PAGES
+        }
+        self.service._stored_setting_readers = {
+            "page": lambda _database, uids: {
+                uid: dict(self.stored[uid]) for uid in uids if uid in self.stored
+            }
+        }
+        self.states = []
+        self.service._concurrency_tokens = SimpleNamespace(
+            read_server_state=lambda _database, resources: self.states.pop(0)(resources)
+        )
+        self.answers = []
+        self.attempts = []
+        self.service._execute_database_mutation = self._execute
+
+    @staticmethod
+    def token(number):
+        return ConcurrencyToken(bytes([number]) * 8)
+
+    def _execute(self, _database, resources, save, *, guards, **_options):
+        self.attempts.append(
+            {
+                item.resource.resource_id: item.expected
+                for item in guards.captured_versions
+            }
+        )
+        self.assertEqual(resources, self.PAGES)
+        self.assertTrue(guards.checks_only_captured)
+        answer = self.answers.pop(0)
+        if answer == "rolled back":
+            save(None)
+            answer = DatabaseMutationResult(
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            )
+        if answer is None:
+            save(None)
+            answer = DatabaseMutationResult(
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+                commit_attempted=True,
+            )
+        return answer
+
+    def conflict(self, index=0, **changes):
+        values = {"expected": self.token(1), "actual": self.token(2), **changes}
+        return DatabaseMutationResult(
+            operation_id=str(uuid.uuid4()),
+            outcome_status=MutationOutcomeStatus.CONFLICT,
+            conflict=SynchronizationConflict(
+                self.DATABASE, self.PAGES[index], "refused", **values
+            ),
+        )
+
+    def held(self, index=0, **changes):
+        return self.conflict(
+            index,
+            expected=None,
+            actual=None,
+            kind=SynchronizationConflictKind.LEASE,
+            **changes,
+        )
+
+    def state(self, number, deleted=(), missing=()):
+        return lambda resources: (
+            tuple(
+                (resource, self.token(number))
+                for resource in resources
+                if resource not in missing
+            ),
+            frozenset(deleted),
+        )
+
+    def send(self, *, leaves_out=False, version=1):
+        self.service._setting_bases = project_write_service.SettingBases()
+        bases = tuple(
+            self.service._setting_bases.capture(
+                self.DATABASE,
+                resource,
+                {"invert": False},
+                self.token(version) if version else None,
+            )
+            for resource in self.PAGES
+        )
+        saved = []
+        self.write = project_write_service._SettingWrite(
+            QueuedMutationRequest(
+                database_id=self.DATABASE,
+                operation_id=str(uuid.uuid4()),
+                mutation_type=CollaborationMutationType.PAGE_SETTINGS,
+                owning_surface="main-plan",
+                resources=self.PAGES,
+                bid_uid=7,
+                payload=PageSettingsPayload.from_updates("invert", [["20", True]]),
+            ),
+            bases,
+            lambda _recorder, kept: saved.append(kept),
+            lambda left_out: AuthoritativeMutationResult(left_out_resources=left_out),
+            "rejected",
+            leaves_out_changed=leaves_out,
+        )
+        return self.service._send_settings(self.write), saved
+
+    def test_an_unchanged_version_is_sent_at_once(self):
+        self.answers = [None]
+        result, saved = self.send()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.authoritative_result.left_out_resources, ())
+        self.assertEqual(saved, [self.PAGES])
+        self.assertEqual(self.attempts, [dict.fromkeys(("20", "21"), self.token(1))])
+
+    def test_a_value_is_only_compared_when_the_version_changed(self):
+        self.stored["20"]["invert"] = True
+        self.answers = [None]
+        result, saved = self.send()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(saved, [self.PAGES])
+
+    def test_a_write_that_was_rolled_back_leaves_the_waiting_base_alone(self):
+        self.answers = ["rolled back"]
+        with patch.object(project_write_service.SettingBases, "written") as written:
+            result, _saved = self.send()
+        self.assertEqual(
+            result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+        written.assert_not_called()
+
+    def test_an_unknown_version_is_compared_before_the_first_write(self):
+        self.answers, self.states = [None], [self.state(3)]
+        result, saved = self.send(version=None)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(self.attempts, [dict.fromkeys(("20", "21"), self.token(3))])
+        self.assertEqual(saved, [self.PAGES])
+
+    def test_a_refusal_that_is_no_version_conflict_is_not_repeated(self):
+        for changes in (
+            {"kind": SynchronizationConflictKind.LEASE},
+            {"expected": None, "actual": None},
+        ):
+            with self.subTest(changes):
+                self.answers, self.attempts = [self.conflict(**changes)], []
+                result, saved = self.send()
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+                self.assertEqual(result.message, "refused")
+                self.assertIsNone(result.authoritative_result)
+                self.assertEqual((len(self.attempts), saved), (1, []))
+                self.assertEqual(self.write.locked, {})
+
+    def test_a_rejection_keeps_the_message_of_the_write(self):
+        self.answers = [
+            DatabaseMutationResult(
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.REJECTED,
+            )
+        ]
+        result, _saved = self.send()
+        self.assertEqual(
+            (result.outcome_status, result.message, result.conflict),
+            (MutationOutcomeStatus.REJECTED, "rejected", None),
+        )
+
+    def test_the_comparison_is_repeated_once(self):
+        for refusals, outcome in ((1, "committed"), (2, "conflict")):
+            with self.subTest(refusals=refusals):
+                self.attempts = []
+                self.answers = [self.conflict() for _ in range(refusals + 1)] + [None]
+                self.states = [self.state(3), self.state(4), self.state(5)]
+                result, _saved = self.send()
+                self.assertEqual(result.outcome_status.value, outcome)
+                self.assertEqual(
+                    [attempt["20"] for attempt in self.attempts],
+                    [self.token(1), self.token(3), self.token(4)],
+                )
+                self.assertEqual(len(self.states), 1)
+
+    def test_one_changed_page_drops_the_write_of_several_pages(self):
+        self.answers, self.states = [self.conflict(1), None], [self.state(3)]
+        self.stored["21"]["invert"] = True
+        result, saved = self.send()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(result.conflict.resource, self.PAGES[1])
+        self.assertEqual(result.message, result.conflict.reason)
+        self.assertEqual(
+            result.message, WRITER_MESSAGE_THIS_SQL_ITEM_CHANGED_IN_ANOTHER
+        )
+        self.assertEqual(saved, [])
+
+    def test_a_deleted_page_or_one_without_a_version_is_never_sent(self):
+        for name in ("deleted", "missing"):
+            with self.subTest(name):
+                self.answers, self.attempts = [self.conflict()], []
+                self.states = [self.state(3, **{name: (self.PAGES[1],)})]
+                result, saved = self.send()
+                self.assertEqual(result.conflict.resource, self.PAGES[1])
+                self.assertEqual((len(self.attempts), saved), (1, []))
+
+    def test_a_write_that_may_leave_items_out_saves_the_others(self):
+        self.stored["21"]["invert"] = True
+        cases = {
+            "changed": ([self.conflict(1), None], [self.state(3)]),
+            "deleted": (
+                [self.conflict(1), None],
+                [self.state(3, deleted=(self.PAGES[1],))],
+            ),
+            "refused twice": (
+                [self.conflict(1), self.conflict(1), self.conflict(1), None],
+                [self.state(number) for number in (3, 4, 5)],
+            ),
+        }
+        for name, (answers, states) in cases.items():
+            with self.subTest(name):
+                self.answers, self.states = list(answers), list(states)
+                result, saved = self.send(leaves_out=True)
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+                self.assertEqual(
+                    result.authoritative_result.left_out_resources, self.PAGES[1:]
+                )
+                self.assertEqual(saved, [self.PAGES[:1]])
+                self.assertEqual((self.answers, self.states), ([], []))
+
+    def test_a_held_item_is_left_out_and_the_rest_sent_without_a_comparison(self):
+        for index, (held, kept) in enumerate((self.PAGES, self.PAGES[::-1])):
+            with self.subTest(held=held.resource_id):
+                self.attempts = []
+                self.answers = [self.held(index), None]
+                result, saved = self.send(leaves_out=True)
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+                self.assertEqual(
+                    result.authoritative_result.left_out_resources, (held,)
+                )
+                self.assertEqual(saved, [(kept,)])
+                self.assertEqual(list(self.write.locked), [held])
+                self.assertEqual(self.attempts[1:], [{kept.resource_id: self.token(1)}])
+
+    def test_a_write_with_every_item_held_is_refused_as_locked(self):
+        first = self.held(0)
+        self.answers = [self.held(1), first]
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertIs(result.conflict, first.conflict)
+        self.assertEqual(result.message, "refused")
+        self.assertEqual(set(self.write.locked), set(self.PAGES))
+        self.assertEqual((saved, self.answers), ([], []))
+
+    def test_held_and_changed_items_are_told_apart(self):
+        deleted = self.state(3, deleted=(self.PAGES[0],))
+        self.stored["20"]["invert"] = True
+        for name, answers, state in (
+            ("changed", [self.held(1), self.conflict(), None], self.state(3)),
+            ("deleted", [self.held(1), self.conflict()], deleted),
+        ):
+            with self.subTest(name):
+                self.answers, self.states = answers, [state]
+                result, saved = self.send(leaves_out=True)
+                self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+                self.assertEqual(result.conflict.resource, self.PAGES[0])
+                self.assertEqual(
+                    result.conflict.kind,
+                    SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
+                )
+                self.assertEqual(list(self.write.locked), [self.PAGES[1]])
+                self.assertEqual((saved, self.answers), ([], []))
+
+    def test_a_lock_on_anything_but_a_waiting_item_refuses_the_whole_write(self):
+        bid = ResourceRef("layers_collection", "7", 7)
+        refused = replace(
+            self.held(), conflict=replace(self.held().conflict, resource=bid)
+        )
+        self.answers = [self.held(1), refused]
+        result, saved = self.send(leaves_out=True)
+        self.assertIs(result.conflict, refused.conflict)
+        self.assertEqual(self.write.locked, {})
+        self.assertEqual((len(self.attempts), saved), (2, []))
+
+    def test_a_write_sent_again_forgets_the_locks_of_the_earlier_try(self):
+        self.answers = [self.held(1), None]
+        self.send(leaves_out=True)
+        self.answers, self.states = [None], [self.state(1)]
+        result = self.service._send_settings(self.write)
+        self.assertEqual(result.authoritative_result.left_out_resources, ())
+        self.assertEqual(self.write.locked, {})
+
+    def test_a_write_with_every_item_changed_is_dropped(self):
+        for uid in ("20", "21"):
+            self.stored[uid]["invert"] = True
+        self.answers, self.states = [self.conflict(), None], [self.state(3)]
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(result.conflict.resource, self.PAGES[0])
+        self.assertEqual(saved, [])
+        self.answers = [self.conflict()]
+        self.states = [self.state(3, deleted=self.PAGES)]
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(result.conflict.resource, self.PAGES[0])
+        self.assertEqual((saved, self.answers), ([], []))
+
+    def test_a_write_found_committed_by_an_earlier_try_leaves_nothing_out(self):
+        self.answers = [
+            DatabaseMutationResult(
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+            )
+        ]
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(result.authoritative_result.left_out_resources, ())
+        self.assertEqual(saved, [])
+
+
+class _ShownSettingsFixture(unittest.TestCase):
+    def setUp(self):
+        self.editable = True
+        self.current = BidRef("sql-db", "7")
+        page = Page(
+            uid="20",
+            name="A-1",
+            image_path="",
+            scale_factor1=1.0,
+            scale_factor2=12.0,
+            rotation=90,
+            flip_x=True,
+            overlay_image_path="over.pdf",
+            overlay_rect=(1.0, 2.0, 3.0, 4.0),
+            overlay_rotation=0.5,
+            overlay_resized=True,
+            deskew_rotation_overlay=-0.25,
+            image_show_mode=2,
+            invert=True,
+        )
+        self.service = ProjectWriteService.__new__(ProjectWriteService)
+        self.service.logger = logging.getLogger("test.project_write_service")
+        self.service._stored_setting_readers = {"page": None, "layer": None}
+        self.service._setting_bases = project_write_service.SettingBases()
+        self.service._project_data = SimpleNamespace(
+            get_current_bid_ref=lambda: self.current,
+            get_page=lambda uid: page if uid in {"20", "21"} else None,
+            get_page_area_selections=lambda: {"20": "5"},
+            get_bid_layer_snapshot=lambda: [
+                SimpleNamespace(uid=uid, show=uid == 1, name="") for uid in (1, 2)
+            ],
+        )
+        self.service._sql_collaboration_provider = lambda: SimpleNamespace(
+            uses_sql_collaboration=lambda database: database == "sql-db"
+        )
+        self.service._database_capability_service = SimpleNamespace(
+            is_editable=lambda _database: self.editable
+        )
+        self.token = ConcurrencyToken(b"\x01" * 8)
+        self.service._concurrency_tokens = SimpleNamespace(
+            tokens_for_resources=lambda _database, resources: tuple(
+                (resource, self.token)
+                for resource in resources
+                if resource.resource_id != "21"
+            )
+        )
+
+
+class CaptureSettingBasesTests(_ShownSettingsFixture):
+    def capture(self, kind, *uids, database="sql-db", bid_uid="7"):
+        return [
+            (base.resource, base.values, base.version)
+            for base in self.service.capture_setting_bases(
+                database, bid_uid, kind, uids
+            )
+        ]
+
+    def test_the_shown_values_and_the_known_version_are_the_base(self):
+        page, layer = (
+            (lambda uid, kind=kind: ResourceRef(kind, uid, 7))
+            for kind in ("page", "layer")
+        )
+        for kind, uids, expected in (
+            (
+                "scale",
+                ("20",),
+                [
+                    (
+                        page("20"),
+                        {"scale_factor1": 1.0, "scale_factor2": 12.0},
+                        self.token,
+                    )
+                ],
+            ),
+            (
+                "area",
+                ("20", "21"),
+                [
+                    (page("20"), {"area_uid": "5"}, self.token),
+                    (page("21"), {"area_uid": None}, None),
+                ],
+            ),
+            (
+                "overlay_rect",
+                ("20",),
+                [
+                    (
+                        page("20"),
+                        {
+                            "overlay_image_path": "over.pdf",
+                            "overlay_rect": (1.0, 2.0, 3.0, 4.0),
+                            "overlay_rotation": 0.5,
+                            "overlay_resized": True,
+                            "deskew_rotation_overlay": -0.25,
+                        },
+                        self.token,
+                    )
+                ],
+            ),
+            (
+                "image_adjustments",
+                ("20",),
+                [
+                    (
+                        page("20"),
+                        {
+                            "rotation": 90,
+                            "flip_x": True,
+                            "flip_y": False,
+                            "invert": True,
+                            "bitonal": False,
+                        },
+                        self.token,
+                    )
+                ],
+            ),
+            (
+                "show_mode",
+                ("20",),
+                [
+                    (
+                        page("20"),
+                        {"image_show_mode": 2, "overlay_image_path": "over.pdf"},
+                        self.token,
+                    )
+                ],
+            ),
+            ("name", ("20",), [(page("20"), {"name": "A-1"}, self.token)]),
+            ("layer_show", ("2",), [(layer("2"), {"show": False}, self.token)]),
+            (
+                "all_layers_show",
+                ("1", "2"),
+                [
+                    (layer("1"), {"show": True}, self.token),
+                    (layer("2"), {"show": False}, self.token),
+                ],
+            ),
+        ):
+            with self.subTest(kind):
+                self.service._setting_bases = project_write_service.SettingBases()
+                self.assertEqual(self.capture(kind, *uids), expected)
+
+    def test_the_version_is_not_trusted_while_the_database_is_not_editable(self):
+        self.editable = False
+        ((_resource, _values, version),) = self.capture("invert", "20")
+        self.assertIsNone(version)
+
+    def test_nothing_is_captured_for_what_is_not_on_screen(self):
+        self.assertEqual(self.capture("invert", "20", "22"), [])
+        self.assertEqual(self.capture("layer_show", "3"), [])
+        self.assertEqual(self.capture("invert"), [])
+        self.assertEqual(self.capture("invert", "20", bid_uid="8"), [])
+        self.assertEqual(self.capture("invert", "20", bid_uid=None), [])
+        self.current = BidRef("access.mdb", "7")
+        self.assertEqual(self.capture("invert", "20", database="access.mdb"), [])
+        self.current = BidRef("sql-db", "7")
+        self.service._stored_setting_readers = {}
+        self.assertEqual(self.capture("invert", "20"), [])
+
+
+class QueuedSettingWriteTests(_ShownSettingsFixture):
+    def setUp(self):
+        super().setUp()
+        self.queued = []
+        provider = SimpleNamespace(
+            uses_sql_collaboration=lambda _database: True,
+            queue_request=lambda *queued: self.queued.append(queued) or 1,
+        )
+        self.service._sql_collaboration_provider = lambda: provider
+        self.service._require_unlocked_active_bid = lambda *_args: None
+        self.published = []
+        self.service._event_bus = SimpleNamespace(
+            publish=lambda event, **values: self.published.append((event, values))
+        )
+
+    def answer(self, status, left_out=None, conflict=None):
+        request, _execute, answer = self.queued[-1]
+        answer(
+            QueuedMutationResult(
+                database_id="sql-db",
+                runtime_generation=1,
+                operation_id=request.operation_id,
+                outcome_status=status,
+                authoritative_result=(
+                    None
+                    if left_out is None
+                    else AuthoritativeMutationResult(left_out_resources=left_out)
+                ),
+                conflict=conflict,
+                message=conflict.reason if conflict else "",
+            )
+        )
+
+    def send_all_layers(self, results=None):
+        self.service.queue_all_layers_show(
+            "sql-db",
+            "7",
+            True,
+            ["1", "2"],
+            (results if results is not None else []).append,
+        )
+
+    def lock_layers(self, *uids):
+        """The write of all layers found these layers held when it was sent."""
+        with patch.object(self.service, "_send_settings") as send:
+            self.queued[-1][1]()
+        locked = {
+            ResourceRef("layer", uid, 7): SynchronizationConflict(
+                "sql-db",
+                ResourceRef("layer", uid, 7),
+                "held",
+                kind=SynchronizationConflictKind.LEASE,
+                lock_holder=LockHolder("Ana", "PC-A"),
+            )
+            for uid in uids
+        }
+        send.call_args.args[0].locked.update(locked)
+        return tuple(locked), tuple(locked.values())
+
+    def test_a_base_ends_with_the_answer_unless_the_outcome_is_not_known(self):
+        for status, kept in (
+            (MutationOutcomeStatus.COMMITTED, False),
+            (MutationOutcomeStatus.REJECTED, False),
+            (MutationOutcomeStatus.CONFLICT, False),
+            (MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN, True),
+            (MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED, True),
+        ):
+            with self.subTest(status):
+                self.service._setting_bases = project_write_service.SettingBases()
+                results = []
+                self.service.queue_page_settings(
+                    "sql-db", "7", "invert", [["20", False]], results.append
+                )
+                self.answer(status)
+                self.assertEqual([item.outcome_status for item in results], [status])
+                waiting = self.service._setting_bases._of(
+                    "sql-db", ResourceRef("page", "20", 7)
+                )
+                self.assertEqual(len(waiting), int(kept))
+
+    def test_each_layer_left_out_of_a_saved_write_is_reported(self):
+        layers = tuple(ResourceRef("layer", uid, 7) for uid in ("1", "2"))
+        for status, left_out, reported in (
+            (MutationOutcomeStatus.COMMITTED, layers, ["1", "2"]),
+            (MutationOutcomeStatus.COMMITTED, (), []),
+            (MutationOutcomeStatus.COMMITTED, None, []),
+            (MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED, layers, []),
+            (MutationOutcomeStatus.CONFLICT, None, []),
+        ):
+            with self.subTest(status=status, left_out=left_out):
+                self.published.clear()
+                self.send_all_layers()
+                self.answer(status, left_out)
+                self.assertEqual(
+                    [
+                        (event, values["resource_id"], "dependency" in values)
+                        for event, values in self.published
+                    ],
+                    [
+                        (AppEvents.SYNCHRONIZATION_CONFLICT, uid, False)
+                        for uid in reported
+                    ],
+                )
+
+    def test_held_layers_are_named_in_one_notice(self):
+        one, several, unnamed = (
+            'The layer "{}" was not changed because another user is editing it.',
+            "These layers were not changed because another user is editing them: {}.",
+            "Some layers were not changed because another user is editing them.",
+        )
+        other_bid, other_database = BidRef("sql-db", "8"), BidRef("other", "7")
+        for uids, names, current, expected in (
+            (("2",), {1: "Walls", 2: "Doors"}, self.current, one.format("Doors")),
+            (
+                ("2", "1"),
+                {1: "Walls", 2: "Doors"},
+                self.current,
+                several.format("Walls, Doors"),
+            ),
+            (("2",), {1: "Walls", 2: ""}, self.current, unnamed),
+            (("1", "2"), {1: "Walls"}, self.current, unnamed),
+            (("2",), {1: "Walls", 2: "Doors"}, other_bid, unnamed),
+            (("2",), {1: "Walls", 2: "Doors"}, other_database, unnamed),
+        ):
+            with self.subTest(uids=uids, names=names, current=current):
+                self.setUp()
+                self.send_all_layers()
+                left_out, _conflicts = self.lock_layers(*uids)
+                self.current = current
+                self.service._project_data.get_bid_layer_snapshot = lambda names=names: [
+                    SimpleNamespace(uid=uid, name=name) for uid, name in names.items()
+                ]
+                with self.assertLogs(self.service.logger, "INFO") as logs:
+                    self.answer(MutationOutcomeStatus.COMMITTED, left_out)
+                self.assertEqual(
+                    self.published,
+                    [
+                        (
+                            AppEvents.LOCK_REFUSAL_NOTICE,
+                            {"message": expected, "unsaved_change": True},
+                        )
+                    ],
+                )
+                [entry] = logs.output
+                self.assertIn(", ".join(sorted(uids)), entry)
+                self.assertNotIn("Doors", entry)
+
+    def test_held_and_changed_layers_get_their_own_notices(self):
+        for held_uid, changed_uid in (("1", "2"), ("2", "1")):
+            with self.subTest(held=held_uid):
+                self.published.clear()
+                self.send_all_layers()
+                (held,), _conflicts = self.lock_layers(held_uid)
+                changed = ResourceRef("layer", changed_uid, 7)
+                self.answer(
+                    MutationOutcomeStatus.COMMITTED, tuple(sorted((held, changed)))
                 )
                 self.assertEqual(
                     [
-                        payload
-                        for event, payload in restarted.events.published
-                        if event is AppEvents.STATUS_NOTICE
+                        (event, item.get("resource_id"))
+                        for event, item in self.published
                     ],
-                    notice if status in refused else [],
+                    [
+                        (AppEvents.SYNCHRONIZATION_CONFLICT, changed_uid),
+                        (AppEvents.LOCK_REFUSAL_NOTICE, None),
+                    ],
                 )
+
+    def test_a_refused_layer_change_logs_no_layer_name(self):
+        self.service._project_data.get_bid_layer_snapshot = lambda: [
+            SimpleNamespace(uid=uid, show=False, name="Secret " + uid)
+            for uid in ("1", "2")
+        ]
+        self.current = BidRef("sql-db", "7")
+        results = []
+        with patch.object(
+            self.service, "uses_sql_collaboration_mutations", return_value=True
+        ):
+            self.service.queue_page_setting_if_sql(
+                "sql-db",
+                "7",
+                "all_layers_show",
+                [True, ["1", "2"]],
+                bid_uid="7",
+                callback=results.append,
+            )
+        _held, [held, _other] = self.lock_layers("1", "2")
+        with self.assertLogs(self.service.logger, "INFO") as logs:
+            self.answer(MutationOutcomeStatus.CONFLICT, conflict=held)
+        self.assertIn("Secret 1", results[0].message)
+        self.assertNotIn("Secret", "".join(logs.output))
+        self.assertIn(
+            "Queued page setting all_layers_show failed for 7: conflict",
+            [record.getMessage() for record in logs.records],
+        )
+
+    def test_a_write_refused_with_held_layers_says_which(self):
+        unnamed = "Some layers were not changed because another user is editing them."
+        other = SynchronizationConflict(
+            "sql-db", ResourceRef("layer", "1", 7), "changed"
+        )
+        for name, status, conflict, message, notices in (
+            ("every layer held", MutationOutcomeStatus.CONFLICT, None, unnamed, 0),
+            ("the rest changed", MutationOutcomeStatus.CONFLICT, other, "changed", 1),
+            ("not saved", MutationOutcomeStatus.REJECTED, None, "", 0),
+        ):
+            with self.subTest(name):
+                self.published.clear()
+                results = []
+                self.send_all_layers(results)
+                _held, [held] = self.lock_layers("2")
+                self.answer(status, conflict=held if message == unnamed else conflict)
+                [result] = results
+                self.assertEqual(result.message, message)
+                self.assertEqual(
+                    self.published,
+                    [
+                        (
+                            AppEvents.LOCK_REFUSAL_NOTICE,
+                            {"message": unnamed, "unsaved_change": True},
+                        )
+                    ]
+                    * notices,
+                )
+
+    def test_all_layers_is_one_request_that_compares_every_layer(self):
+        writes = []
+        self.service._send_settings = writes.append
+        self.send_all_layers()
+        ((request, execute, _answer),) = self.queued
+        execute()
+        collection = ResourceRef("layers_collection", "7", 7)
+        self.assertEqual(request.resources, (collection,))
+        self.assertEqual(request.bid_uid, 7)
+        self.assertEqual(
+            request.payload,
+            ProjectWritePayload.from_values(
+                "update_all_layers_show", {"show": True, "layer_uids": ["1", "2"]}
+            ),
+        )
+        self.assertTrue(request.compares_settings)
+        (write,) = writes
+        self.assertTrue(write.leaves_out_changed)
+        self.assertEqual(
+            [(base.resource.resource_id, base.values) for base in write.bases],
+            [("1", {"show": True}), ("2", {"show": False})],
+        )
+        left_out = (ResourceRef("layer", "2", 7),)
+        self.assertEqual(
+            write.authoritative_result(left_out),
+            AuthoritativeMutationResult(
+                updated_resources=(collection,),
+                affected_families=("layers",),
+                left_out_resources=left_out,
+            ),
+        )
+
+    def test_bases_captured_earlier_are_used_as_given(self):
+        writes = []
+        self.service._send_settings = writes.append
+        for kind, uid, queue in (
+            (
+                "all_layers_show",
+                "2",
+                lambda bases: self.service.queue_all_layers_show(
+                    "sql-db", "7", True, ["1", "2"], None, bases=bases
+                ),
+            ),
+            (
+                "invert",
+                "20",
+                lambda bases: self.service.queue_page_settings(
+                    "sql-db", "7", "invert", [["20", False]], None, bases=bases
+                ),
+            ),
+        ):
+            with self.subTest(kind):
+                bases = self.service.capture_setting_bases("sql-db", "7", kind, (uid,))
+                queue(bases)
+                self.queued[-1][1]()
+                self.assertIs(writes[-1].bases, bases)
+
+    def test_only_an_overlay_position_carries_the_page_scale(self):
+        rect = [2.0, 3.0, 4.0, 5.0]
+        for kind, update, expected in (
+            ("overlay_rect", ["20", rect], (("20", 1.0, 12.0, ()),)),
+            (
+                "overlay_placement",
+                ["20", rect, 0.0, True, 0.0],
+                (("20", 1.0, 12.0, ()),),
+            ),
+            ("scale", ["20", 1.0, 24.0], ()),
+            ("invert", ["20", False], ()),
+        ):
+            with self.subTest(kind):
+                self.service.queue_page_settings("sql-db", "7", kind, [update], None)
+                self.assertEqual(self.queued[-1][0].payload.page_scales, expected)
+
+    def test_a_page_write_never_saves_only_some_of_its_pages(self):
+        writes = []
+        self.service._send_settings = writes.append
+        self.service.queue_page_settings(
+            "sql-db", "7", "invert", [["20", False], ["21", False]], None
+        )
+        self.queued[-1][1]()
+        self.assertFalse(writes[0].leaves_out_changed)
+
+    def test_a_replayed_write_checks_the_versions_it_was_stored_with(self):
+        operation_id = str(uuid.uuid4())
+        self.service.queue_page_settings(
+            "sql-db",
+            "7",
+            "invert",
+            [["20", False]],
+            None,
+            replay=project_write_service._ReplayedWrite(operation_id),
+        )
+        request = self.queued[-1][0]
+        self.assertEqual(request.operation_id, operation_id)
+        self.assertFalse(request.compares_settings)
+
+
+class PositionsAtTheStoredScaleTests(unittest.TestCase):
+    """2026-12-24 (question 54): positions are written at the page scale that is
+    stored when they are saved, not at the scale they were drawn with."""
+
+    DATABASE = "database.mdb"
+    NAN = float("nan")
+
+    def setUp(self):
+        self.pages = {
+            uid: Page(uid=uid, name=uid, scale_factor1=1.0, scale_factor2=48.0)
+            for uid in ("p1", "p2")
+        }
+        self.stored = {"p1": (1.0, 96.0), "p2": (1.0, 48.0)}
+        self.reads = []
+        self.service = MdbSqlBehaviorParityTests._local_composite_service()
+        self.service._stored_setting_readers = {"page": self._read}
+        self.service._project_data = SimpleNamespace(
+            get_current_bid_ref=lambda: BidRef(self.DATABASE, "7"),
+            get_page=self.pages.get,
+            get_all_takeoffs=lambda: [
+                SimpleNamespace(
+                    uid=uid,
+                    page_uid=page,
+                    condition_uid="c1",
+                    area_uid="0",
+                    parent_uid="0",
+                )
+                for uid, page in (("t1", "p1"), ("t2", "p2"))
+            ],
+            get_all_annotations=lambda: [
+                SimpleNamespace(uid="t1", annotation_type="text", page_uid="p2"),
+                SimpleNamespace(uid="a1", annotation_type="text", page_uid="p1"),
+            ],
+        )
+
+    def _read(self, database_id, page_uids):
+        self.reads.append((database_id, tuple(page_uids)))
+        return {
+            uid: dict(
+                zip(("scale_factor1", "scale_factor2"), self.stored[uid], strict=True)
+            )
+            for uid in page_uids
+            if uid in self.stored
+        }
+
+    def move(self, takeoffs=(), annotations=(), rotations=(), pages=()):
+        return self.service.execute_plan_geometry_local(
+            self.DATABASE,
+            "7",
+            takeoff_positions=list(takeoffs),
+            takeoff_rotations=list(rotations),
+            annotation_positions=list(annotations),
+            page_uids=pages,
+        )
+
+    def curve(self):
+        return self.service.execute_plan_properties_local(
+            self.DATABASE,
+            "7",
+            "takeoff_curve",
+            [("t1", [1.0, 2.0, 3.0, 4.0], 5)],
+            page_uids=("p1",),
+        )
+
+    def place(self):
+        return self.service.insert_takeoffs(
+            self.DATABASE,
+            "7",
+            [InsertTakeoffSpec("c1", page, "0", [1.0, 2.0]) for page in ("p1", "p2")],
+        )
+
+    def paste(self):
+        return self.service.execute_plan_items_paste_local(
+            self.DATABASE, MdbSqlBehaviorParityTests._mixed_paste_payload()
+        )
+
+    def overlay(self, *, placement=False):
+        self.service._save_page_overlay_rect = _SequenceUseCase(True)
+        self.service._save_page_overlay_placement = _SequenceUseCase(True)
+        self.service.reload_and_notify = lambda *_args, **_options: True
+        rect = (1.0, 2.0, 3.0, 4.0)
+        if placement:
+            return self.service.save_page_overlay_placement_result(
+                self.DATABASE, "p1", rect, 0.5, True, -0.25
+            )
+        return self.service.save_page_overlay_rect_result(self.DATABASE, "p1", rect)
+
+    def refusal(self, write):
+        try:
+            return write().message
+        except RuntimeError as error:
+            return str(error)
+
+    def test_moved_items_follow_the_stored_scale_of_their_own_page(self):
+        self.move(
+            [("t1", [1.0, 2.0]), ("t2", [3.0, 4.0])],
+            [("a1", "text", [1.0, 2.0, 3.0, 4.0, 0.5, 12.0])],
+        )
+        self.assertEqual(
+            self.service._save_takeoff_positions.calls,
+            [(self.DATABASE, [("t1", [2.0, 4.0]), ("t2", [3.0, 4.0])])],
+        )
+        self.assertEqual(
+            self.service._save_annotation_positions.calls,
+            [(self.DATABASE, [("a1", "text", [2.0, 4.0, 6.0, 8.0, 0.5, 12.0])])],
+        )
+        self.assertEqual(self.reads, [(self.DATABASE, ("p1", "p2"))])
+
+    def test_a_note_and_a_takeoff_with_the_same_number_keep_their_own_pages(self):
+        self.move([("t1", [1.0, 2.0])], [("t1", "text", [1.0, 2.0, 3.0, 4.0])])
+        self.assertEqual(
+            self.service._save_takeoff_positions.calls[0][1], [("t1", [2.0, 4.0])]
+        )
+        self.assertEqual(
+            self.service._save_annotation_positions.calls[0][1],
+            [("t1", "text", [1.0, 2.0, 3.0, 4.0])],
+        )
+
+    def test_takeoff_positions_saved_alone_follow_the_stored_scale(self):
+        self.service._bid_write_guard = SimpleNamespace(
+            blocks_active_locked_bid_write=lambda *_args: False
+        )
+        self.service.save_takeoff_positions(
+            self.DATABASE, [("t1", [1.0, 2.0]), ("t2", [3.0, 4.0])]
+        )
+        self.assertEqual(
+            self.service._save_takeoff_positions.calls,
+            [(self.DATABASE, [("t1", [2.0, 4.0]), ("t2", [3.0, 4.0])])],
+        )
+
+    def test_a_curve_follows_the_stored_scale(self):
+        self.curve()
+        self.assertEqual(
+            self.service._set_takeoff_curve.calls,
+            [(self.DATABASE, "t1", [2.0, 4.0, 6.0, 8.0], 5)],
+        )
+
+    def test_placed_and_pasted_items_follow_the_stored_scale(self):
+        self.service._insert_takeoffs = _SequenceUseCase(["n1", "n2"])
+        self.place()
+        ((_database, _bid, specs),) = self.service._insert_takeoffs.calls
+        self.assertEqual(
+            [(spec.page_uid, spec.position) for spec in specs],
+            [("p1", [2.0, 4.0]), ("p2", [1.0, 2.0])],
+        )
+        self.service._insert_takeoffs = _SequenceUseCase(["parent-new"], ["hole-new"])
+        self.paste()
+        self.assertEqual(
+            [
+                list(spec.position)
+                for call in self.service._insert_takeoffs.calls
+                for spec in call[2]
+            ],
+            [[0.0, 0.0, 20.0, 0.0], [4.0, 4.0, 8.0, 4.0]],
+        )
+        self.assertEqual(
+            [
+                list(spec.position)
+                for call in self.service._insert_annotations.calls
+                for spec in call[2]
+            ],
+            [[0.0, 0.0, 2.0, 2.0], [2.0, 2.0, 4.0, 4.0]],
+        )
+
+    def ai_takeoffs(self):
+        self.service.reload_and_notify = lambda *_args, **_options: True
+        self.service.logger = SimpleNamespace(warning=lambda *_args, **_options: None)
+        return self.service.execute_ai_changeset_local(
+            self.DATABASE,
+            "7",
+            AiChangesetWritePlan(
+                folder_name="AI",
+                existing_folder_uid=None,
+                conditions=(),
+                takeoffs=(
+                    AiTakeoffWrite(
+                        "c1", "p1", (0.0, 0.0, 9.0, 9.0), holes=((1.0, 2.0, 3.0, 4.0),)
+                    ),
+                    AiTakeoffWrite("c1", "p2", (0.0, 0.0, 5.0, 5.0)),
+                ),
+                existing_condition_uids=("c1",),
+            ),
+        )
+
+    def test_an_accepted_ai_takeoff_follows_the_stored_scale(self):
+        self.service._insert_takeoffs = _SequenceUseCase(["n1", "n2"], ["h1"])
+        self.assertTrue(self.ai_takeoffs().committed)
+        self.assertEqual(
+            [
+                [list(spec.position) for spec in call[2]]
+                for call in self.service._insert_takeoffs.calls
+            ],
+            [
+                [[0.0, 0.0, 18.0, 18.0], [0.0, 0.0, 5.0, 5.0]],
+                [[2.0, 4.0, 6.0, 8.0]],
+            ],
+        )
+
+    def test_an_ai_takeoff_without_a_usable_stored_scale_is_refused(self):
+        self.stored["p2"] = (0.0, 0.0)
+        self.service._insert_takeoffs = _SequenceUseCase(["n1", "n2"])
+        commit = self.ai_takeoffs()
+        self.assertEqual(
+            (commit.committed, commit.message),
+            (
+                False,
+                PROJECT_WRITE_SERVICE_MESSAGE_THE_AI_TAKEOFF_INSERTION_WAS_INCOMPLETE,
+            ),
+        )
+        self.assertEqual(self.service._insert_takeoffs.calls, [])
+
+    def test_an_overlay_rectangle_follows_the_stored_scale(self):
+        self.assertTrue(self.overlay().write_success)
+        self.assertEqual(
+            self.service._save_page_overlay_rect.calls,
+            [(self.DATABASE, "p1", (2.0, 4.0, 6.0, 8.0))],
+        )
+        self.assertTrue(self.overlay(placement=True).write_success)
+        self.assertEqual(
+            self.service._save_page_overlay_placement.calls,
+            [(self.DATABASE, "p1", (2.0, 4.0, 6.0, 8.0), 0.5, True, -0.25)],
+        )
+
+    def test_the_stored_scale_is_not_asked_for_a_rotation(self):
+        self.move(rotations=[("t1", 45.0)], pages=("p1",))
+        self.assertEqual(self.reads, [])
+        self.assertEqual(
+            self.service._save_takeoff_rotations.calls,
+            [(self.DATABASE, [("t1", 45.0)])],
+        )
+
+    def test_an_equal_scale_leaves_positions_alone_even_without_a_factor(self):
+        for scale in ((1.0, 48.0), (0.0, 0.0)):
+            with self.subTest(scale):
+                self.setUp()
+                page = self.pages["p1"]
+                page.scale_factor1, page.scale_factor2 = self.stored["p1"] = scale
+                self.move([("t1", [0.1, 0.2])])
+                self.assertEqual(
+                    self.service._save_takeoff_positions.calls[0][1],
+                    [("t1", [0.1, 0.2])],
+                )
+
+    def test_an_unusable_scale_refuses_the_write_with_the_known_sentence(self):
+        usable = (1.0, 96.0)
+        shown = (1.0, 48.0)
+        for label, drawn, stored in (
+            ("stored zero", shown, (0.0, 0.0)),
+            ("stored first zero", shown, (0.0, 48.0)),
+            ("stored negative", shown, (-1.0, 48.0)),
+            ("stored not finite", shown, (1.0, self.NAN)),
+            ("stored infinite", shown, (1.0, float("inf"))),
+            ("stored empty", shown, (None, None)),
+            ("page gone", shown, None),
+            ("drawn zero", (0.0, 0.0), usable),
+            ("drawn not finite", (self.NAN, 48.0), usable),
+            ("page not shown", None, usable),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                if drawn is None:
+                    del self.pages["p1"]
+                else:
+                    page = self.pages["p1"]
+                    page.scale_factor1, page.scale_factor2 = drawn
+                if stored is None:
+                    del self.stored["p1"]
+                else:
+                    self.stored["p1"] = stored
+                self.assertEqual(
+                    self.refusal(lambda: self.move([("t1", [1.0, 2.0])])),
+                    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_GEOMETRY_UPDATE,
+                )
+                self.assertEqual(self.service._save_takeoff_positions.calls, [])
+
+    def test_each_kind_of_write_refuses_with_its_own_sentence(self):
+        self.stored["p1"] = (0.0, 0.0)
+        self.service._insert_takeoffs = _SequenceUseCase(["n1", "n2"])
+        for write, sentence in (
+            (
+                self.curve,
+                PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROPERTY_UPDATE,
+            ),
+            (
+                self.place,
+                PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+            ),
+            (self.paste, PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_PASTE),
+            (
+                self.overlay,
+                PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PAGE_SETTING,
+            ),
+        ):
+            with self.subTest(sentence):
+                self.assertEqual(self.refusal(write), sentence)
+        self.assertEqual(self.service._set_takeoff_curve.calls, [])
+        self.assertEqual(self.service._insert_takeoffs.calls, [])
+        self.assertEqual(self.service._save_page_overlay_rect.calls, [])
+
+    def test_a_position_that_leaves_the_number_range_is_refused(self):
+        self.assertEqual(
+            self.refusal(lambda: self.move([("t1", [1e308, 2.0])])),
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_GEOMETRY_UPDATE,
+        )
+        self.assertEqual(self.service._save_takeoff_positions.calls, [])
+
+    def test_an_item_that_is_not_loaded_uses_the_only_page_of_the_write(self):
+        self.move([("new", [1.0, 2.0])], pages=("p1",))
+        self.assertEqual(
+            self.service._save_takeoff_positions.calls[0][1], [("new", [2.0, 4.0])]
+        )
+        for pages in ((), ("p1", "p2")):
+            with self.subTest(pages):
+                self.assertNotEqual(
+                    self.move([("new", [1.0, 2.0])], pages=pages).outcome_status,
+                    MutationOutcomeStatus.COMMITTED,
+                )
+        self.assertEqual(len(self.service._save_takeoff_positions.calls), 1)
+        self.assertEqual(self.reads, [(self.DATABASE, ("p1",))])
+
+    def test_an_item_without_its_own_scale_is_refused_among_several_pages(self):
+        scales = project_write_service._StoredPositionScales(
+            "refused", {"p1": None, "p2": None}, {"takeoff/t1": "p1"}
+        )
+        self.assertEqual(scales.takeoff("t1", (1.0, 2.0)), [1.0, 2.0])
+        with self.assertRaisesRegex(RuntimeError, "^refused$"):
+            scales.takeoff("t2", (1.0, 2.0))
+
+    def test_an_inactive_bid_has_no_known_drawn_scale(self):
+        self.service._project_data.get_current_bid_ref = lambda: BidRef(
+            self.DATABASE, "8"
+        )
+        self.assertNotEqual(
+            self.move([("t1", [1.0, 2.0])]).outcome_status,
+            MutationOutcomeStatus.COMMITTED,
+        )
+        self.assertEqual(self.service._save_takeoff_positions.calls, [])
+
+
+class QueuedPositionScaleTests(unittest.TestCase):
+    """2026-12-24 (question 54): a queued position carries the page scale it was
+    drawn with, also through the journal of waiting changes."""
+
+    def setUp(self):
+        self.harness = self._new_harness()
+
+    def _new_harness(self):
+        harness = _Harness()
+        harness.service._stored_setting_readers = {
+            "page": lambda _database, page_uids: {
+                uid: {"scale_factor1": 1.0, "scale_factor2": 96.0} for uid in page_uids
+            }
+        }
+        page = Page(uid="20", name="A", scale_factor1=1.0, scale_factor2=48.0)
+        self.page = page
+        data = harness.service._project_data
+        for name, value in (
+            ("get_current_bid_ref", lambda: BidRef(_Harness.DATABASE, "7")),
+            ("get_page", {"20": page}.get),
+            (
+                "get_all_takeoffs",
+                lambda: [
+                    SimpleNamespace(
+                        uid="10",
+                        page_uid="20",
+                        condition_uid="c",
+                        area_uid="0",
+                        parent_uid="0",
+                    )
+                ],
+            ),
+            ("get_all_annotations", list),
+        ):
+            setattr(data, name, value)
+        return harness
+
+    def _queue(self, **values):
+        self.harness.service.queue_plan_geometry(
+            _Harness.DATABASE, "7", lambda _result: None, **values
+        )
+        return self.harness.provider.requests[-1][0]
+
+    def test_a_move_carries_its_scale_and_depends_on_the_page(self):
+        request = self._queue(takeoff_positions=[("10", [1.0, 2.0])])
+        self.assertEqual(request.payload.page_scales, (("20", 1.0, 48.0, ()),))
+        self.assertEqual(request.dependency_resources, (ResourceRef("page", "20", 7),))
+
+    def test_a_rotation_carries_no_scale(self):
+        request = self._queue(takeoff_rotations=[("10", 45.0)], page_uids=("20",))
+        self.assertEqual(request.payload.page_scales, ())
+        self.assertNotIn("page_scales", canonical_mutation_payload(request.payload))
+
+    def test_an_unreadable_drawn_scale_is_carried_as_unknown(self):
+        self.page.scale_factor2 = float("nan")
+        request = self._queue(takeoff_positions=[("10", [1.0, 2.0])])
+        self.assertEqual(request.payload.page_scales, (("20", -1.0, -1.0, ()),))
+
+    def test_a_curve_carries_its_scale_and_depends_on_the_page(self):
+        self.harness.tokens.guard = True
+        self.harness.service.queue_plan_properties(
+            _Harness.DATABASE,
+            "7",
+            "takeoff_curve",
+            [("10", [1.0, 2.0], 5)],
+            lambda _result: None,
+        )
+        request = self.harness.provider.requests[-1][0]
+        self.assertEqual(request.payload.page_scales, (("20", 1.0, 48.0, ()),))
+        self.assertIn(ResourceRef("page", "20", 7), request.dependency_resources)
+
+    def _change(self, mutation_type, payload, resource):
+        return WaitingSqlChange(
+            operation_id=str(uuid.uuid4()),
+            mutation_type=mutation_type.value,
+            owning_surface="main-plan",
+            bid_uid=7,
+            page_uid="20",
+            resources=(resource,),
+            dependency_resources=(),
+            payload=payload,
+            base_versions=(),
+            saved_at=0.0,
+        )
+
+    def test_a_kept_position_without_a_scale_is_not_sent(self):
+        takeoff = ResourceRef("takeoff", "10", 7)
+        page = ResourceRef("page", "20", 7)
+        geometry = {
+            "takeoff_positions": [],
+            "takeoff_rotations": [],
+            "annotation_positions": [],
+        }
+        rect = json.dumps([["20", [1.0, 2.0, 3.0, 4.0]]])
+        overlay = {"setting_kind": "overlay_rect", "updates_json": rect}
+        curve = {
+            "property_kind": "takeoff_curve",
+            "updates_json": json.dumps([["10", [1.0, 2.0], 5]]),
+        }
+        name = {"setting_kind": "name", "updates_json": '[["20", "N"]]'}
+        scales = [["20", 1.0, 48.0, []]]
+        kinds = CollaborationMutationType
+        versions = ((page, "0909090909090909"),)
+        for label, kind, payload, resource, expected, sent in (
+            (
+                "move",
+                kinds.PLAN_GEOMETRY,
+                {**geometry, "takeoff_positions": [["10", [1.0, 2.0]]]},
+                takeoff,
+                (),
+                False,
+            ),
+            (
+                "note move",
+                kinds.PLAN_GEOMETRY,
+                {**geometry, "annotation_positions": [["a", "text", [1.0, 2.0]]]},
+                ResourceRef("annotation", "text/a", 7),
+                (),
+                False,
+            ),
+            (
+                "move with its scale",
+                kinds.PLAN_GEOMETRY,
+                {
+                    **geometry,
+                    "takeoff_positions": [["10", [1.0, 2.0]]],
+                    "page_scales": scales,
+                },
+                takeoff,
+                (),
+                True,
+            ),
+            (
+                "rotation",
+                kinds.PLAN_GEOMETRY,
+                {**geometry, "takeoff_rotations": [["10", 45.0]]},
+                takeoff,
+                (),
+                True,
+            ),
+            ("curve", kinds.TAKEOFF_PROPERTIES, curve, takeoff, (), False),
+            ("overlay", kinds.PAGE_SETTINGS, overlay, page, (), False),
+            (
+                "overlay with its version",
+                kinds.PAGE_SETTINGS,
+                overlay,
+                page,
+                versions,
+                True,
+            ),
+            ("name", kinds.PAGE_SETTINGS, name, page, (), True),
+        ):
+            with self.subTest(label):
+                harness = self._new_harness()
+                change = self._change(kind, payload, resource)
+                not_sent = harness.service.replay_waiting_changes(
+                    _Harness.DATABASE,
+                    (
+                        WaitingSqlChangeReplay(
+                            change=change, expected_versions=expected
+                        ),
+                    ),
+                )
+                self.assertEqual(not_sent, () if sent else (change.operation_id,))
+                self.assertEqual(len(harness.provider.requests), int(sent))
+                if "page_scales" in payload:
+                    self.assertEqual(
+                        harness.provider.requests[0][0].payload.page_scales,
+                        (("20", 1.0, 48.0, ()),),
+                    )

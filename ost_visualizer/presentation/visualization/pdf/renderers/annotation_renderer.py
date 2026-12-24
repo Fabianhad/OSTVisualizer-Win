@@ -32,6 +32,9 @@ _QUAD_POSITION_LENGTH = 8
 _POINT_COORDINATE_COUNT = 2
 _MIN_POLYGON_POINTS = 3
 _MIN_PERIMETER_POINTS = 2
+_MAX_UPRIGHT_TEXT_ANGLE = 90.0
+_HALF_TURN_DEGREES = 180.0
+_FULL_TURN_DEGREES = 360.0
 
 
 Point = tuple[float, float]
@@ -240,6 +243,23 @@ def calculate_dimension_segments(
             y2 + ny * half_tick,
         ),
     ]
+
+
+def upright_label_angle(dx: float, dy: float) -> float:
+    angle = math.degrees(math.atan2(dy, dx))
+    if abs(angle) > _MAX_UPRIGHT_TEXT_ANGLE:
+        angle += _HALF_TURN_DEGREES
+    return angle
+
+
+def text_angle_on_page(
+    angle: float, page_rotation: float, *, flip_x: bool, flip_y: bool
+) -> float:
+    if flip_x != flip_y:
+        angle = -angle
+    if flip_y:
+        angle += _HALF_TURN_DEGREES
+    return (angle - page_rotation) % _FULL_TURN_DEGREES
 
 
 def calculate_dimension_geometry(

@@ -1,14 +1,24 @@
 """Atomic replacement, first-writer ownership, and read failures."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ost_visualizer.infrastructure.persistence.repositories import (
+    json_repository_base,
+)
 from ost_visualizer.infrastructure.persistence.repositories.json_repository_base import (
     JsonRepositoryBase,
 )
+
+
+def _in_use(winerror):
+    error = PermissionError(13, "in use")
+    error.winerror = winerror
+    return error
 
 
 class JsonRepositoryBaseTests(unittest.TestCase):
@@ -24,10 +34,32 @@ class JsonRepositoryBaseTests(unittest.TestCase):
         self.assertEqual(self.repository._load_json(), {"new": "café"})
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_text_written_as_utf_8_is_read_as_the_same_text(self):
+        self.path.parent.mkdir()
+        self.path.write_bytes(b'{"name": "caf\xc3\xa9 \xe6\xbc\xa2"}')
+        self.assertEqual(self.repository._load_json(), {"name": "caf\u00e9 \u6f22"})
+
+    def test_the_complete_record_reaches_the_disk_before_it_gets_its_name(self):
+        flush_to_disk = os.fsync
+        for save in ("_save_json", "_save_json_if_absent"):
+            with self.subTest(save=save):
+                path = self.path.parent / save / "deeper" / "state.json"
+                flushed = []
+
+                def fsync(handle, path=path, flushed=flushed):
+                    flushed.append((os.fstat(handle).st_size, path.exists()))
+                    flush_to_disk(handle)
+
+                with patch("os.fsync", fsync):
+                    getattr(JsonRepositoryBase(path, "test state"), save)({"a": 12345})
+                self.assertEqual(path.read_text(encoding="utf-8"), '{\n  "a": 12345\n}')
+                self.assertEqual(flushed, [(path.stat().st_size, False)])
+
     def test_failed_replace_preserves_prior_record_and_removes_temporary_file(self):
         self.repository._save_json({"committed": True})
         with (
             patch.object(Path, "replace", side_effect=PermissionError("locked")),
+            patch.object(json_repository_base.time, "sleep"),
             self.assertLogs(self.repository.logger, level="ERROR") as logs,
             self.assertRaises(PermissionError),
         ):
@@ -36,6 +68,65 @@ class JsonRepositoryBaseTests(unittest.TestCase):
         self.assertIn("Failed to save test state", logs.records[0].getMessage())
         self.assertEqual(self.repository._load_json(), {"committed": True})
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_a_file_in_use_for_a_moment_is_saved_after_a_short_wait(self):
+        for error in (13, 32, 33):
+            with self.subTest(winerror=error):
+                self.repository._save_json({"committed": False})
+                refusals = [_in_use(error), _in_use(error)]
+                replace = Path.replace
+
+                def busy(path, target, refusals=refusals, replace=replace):
+                    if refusals:
+                        raise refusals.pop()
+                    return replace(path, target)
+
+                with (
+                    patch.object(Path, "replace", busy),
+                    patch.object(json_repository_base.time, "sleep") as sleep,
+                    self.assertNoLogs(self.repository.logger),
+                ):
+                    self.repository._save_json({"committed": True})
+                self.assertEqual(sleep.call_count, 2)
+                self.assertEqual(self.repository._load_json(), {"committed": True})
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_a_file_that_stays_in_use_fails_with_its_own_error_in_under_half_a_second(
+        self,
+    ):
+        self.repository._save_json({"committed": True})
+        error = _in_use(32)
+        with (
+            patch.object(Path, "replace", side_effect=error) as replace,
+            patch.object(json_repository_base.time, "sleep") as sleep,
+            self.assertLogs(self.repository.logger, level="ERROR") as logs,
+            self.assertRaises(PermissionError) as raised,
+        ):
+            self.repository._save_json({"committed": False})
+        self.assertIs(raised.exception, error)
+        self.assertEqual(len(logs.records), 1)
+        waits = [entry.args[0] for entry in sleep.call_args_list]
+        self.assertEqual(waits, [0.02, 0.04, 0.08, 0.1])
+        self.assertEqual(replace.call_count, 5)
+        self.assertEqual(self.repository._load_json(), {"committed": True})
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_a_save_that_fails_for_another_reason_does_not_wait(self):
+        for name, error in (
+            ("replace", OSError(28, "disk full")),
+            ("open", PermissionError(13, "folder denied")),
+        ):
+            with (
+                self.subTest(name),
+                patch.object(Path, name, side_effect=error) as failing,
+                patch.object(json_repository_base.time, "sleep") as sleep,
+                self.assertLogs(self.repository.logger, level="ERROR"),
+                self.assertRaises(OSError) as raised,
+            ):
+                self.repository._save_json({"a": 1})
+            self.assertIs(raised.exception, error)
+            sleep.assert_not_called()
+            failing.assert_called_once()
 
     def test_create_if_absent_preserves_first_writer(self):
         self.assertTrue(self.repository._save_json_if_absent({"owner": "first"}))

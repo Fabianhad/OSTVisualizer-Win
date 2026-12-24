@@ -2,12 +2,16 @@ import logging
 import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_annotation_view_manager import (
+    IAnnotationViewManager,
+)
 from ost_visualizer.application.use_cases.annotation_view.open_annotation_view_use_case import (
     OpenAnnotationViewUseCase,
 )
@@ -161,6 +165,58 @@ class OpenAnnotationViewUseCaseHotlinkTests(unittest.TestCase):
         self.assertEqual(annotation_calls, [])
         self.assertEqual(view_calls, [])
         self.assertEqual(main_calls, [("front",), ("page-2", "view-1")])
+
+    def test_each_hotlink_setting_opens_the_target_view_in_its_own_window(self):
+        bid_ref = BidRef(file_path="job.ost", bid_uid="bid-1")
+        project_data = SimpleNamespace(
+            get_current_bid_ref=lambda: bid_ref,
+            get_all_annotations=lambda: [
+                BidAnnotation(
+                    uid=uid,
+                    annotation_type=ANNOTATION_TYPE_NAMED_VIEW,
+                    page_uid=page_uid,
+                    position=[0.0, 0.0, 10.0, 0.0, 10.0, 5.0, 0.0, 5.0],
+                )
+                for uid, page_uid in (("view-1", "page-2"), ("view-2", "page-3"))
+            ],
+        )
+        for hotlink_target, expected_window in (
+            (Config.HOTLINK_TARGET_ANNOTATION, "annotation"),
+            (Config.HOTLINK_TARGET_VIEW, "view"),
+            (Config.HOTLINK_TARGET_MAIN, "main"),
+        ):
+            with self.subTest(hotlink_target=hotlink_target):
+                managers = {}
+                for window in ("annotation", "view", "main"):
+                    managers[window] = create_autospec(
+                        IAnnotationViewManager, instance=True
+                    )
+                    managers[window].is_view_open.return_value = False
+                    managers[window].open_view.return_value = window
+                use_case = OpenAnnotationViewUseCase(
+                    managers["annotation"],
+                    project_data,
+                    config_model=Config(hotlink_target=hotlink_target),
+                    view_window_manager=managers["view"],
+                    main_view_manager=managers["main"],
+                )
+                result = use_case.execute_from_hotlink(
+                    AppEvents.HOTLINK_CLICKED(
+                        hotlink_uid="hotlink-1",
+                        bid_page_uid="page-1",
+                        target_view_uid="view-2",
+                    )
+                )
+                self.assertEqual(result, expected_window)
+                managers[expected_window].open_view.assert_called_once_with(
+                    bid_ref=bid_ref,
+                    target_page_uid="page-3",
+                    target_named_view_uid="view-2",
+                    navigation_source=DetachedViewNavigationSource.HOTLINK,
+                )
+                for window, manager in managers.items():
+                    if window != expected_window:
+                        manager.open_view.assert_not_called()
 
     def test_hotlink_without_current_bid_opens_nothing(self):
         calls = []

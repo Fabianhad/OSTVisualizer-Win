@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from ost_visualizer.infrastructure.windows import file_associations
 from ost_visualizer.infrastructure.windows.file_associations import (
     ASSOCIATIONS,
     FileAssociationRegistrar,
@@ -37,20 +39,24 @@ class FakeWinreg:
         self.deleted = []
         self.opened = []
         self.closed_keys = []
+        self.calls = []
 
     def _add(self, path, children):
         self.tree[path] = list(children)
         for child, grandchildren in children.items():
             self._add(f"{path}\\{child}", grandchildren)
 
-    def CreateKeyEx(self, root, key_path, _reserved, _access):
+    def CreateKeyEx(self, root, key_path, reserved, access):
+        self.calls.append(("CreateKeyEx", root, key_path, reserved, access))
         self.tree.setdefault(key_path, [])
         return key_path
 
-    def SetValueEx(self, key, name, _reserved, value_type, value):
+    def SetValueEx(self, key, name, reserved, value_type, value):
+        self.calls.append(("SetValueEx", key, name, reserved, value_type, value))
         self.values.add((key, name, value, value_type))
 
-    def OpenKey(self, root, key_path, _reserved, _access):
+    def OpenKey(self, root, key_path, reserved, access):
+        self.calls.append(("OpenKey", root, key_path, reserved, access))
         if key_path not in self.tree:
             raise FileNotFoundError(key_path)
         self.opened.append(key_path)
@@ -70,6 +76,7 @@ class FakeWinreg:
         self.closed_keys.append(key)
 
     def DeleteKey(self, root, key_path):
+        self.calls.append(("DeleteKey", root, key_path))
         if key_path not in self.tree:
             raise FileNotFoundError(key_path)
         del self.tree[key_path]
@@ -176,3 +183,47 @@ class FileAssociationRegistryTests(unittest.TestCase):
         self.assertEqual(sorted(winreg.opened), sorted(winreg.closed_keys))
         registry.delete_tree("Software\\Classes\\Prog")
         self.assertEqual(len(winreg.deleted), 4)
+
+    def test_winreg_registry_asks_for_the_current_user_and_the_needed_rights(self):
+        winreg = FakeWinreg({"Software\\Classes\\Prog": {}})
+        imported = []
+
+        def import_module(name):
+            imported.append(name)
+            return winreg
+
+        registry = WinRegRegistry(import_module=import_module)
+        registry.set_value("Software\\Classes\\Prog", "Name", "Text")
+        registry.delete_tree("Software\\Classes\\Prog")
+        self.assertEqual(imported, ["winreg"])
+        self.assertEqual(
+            winreg.calls,
+            [
+                ("CreateKeyEx", "HKCU", "Software\\Classes\\Prog", 0, 2),
+                (
+                    "SetValueEx",
+                    "Software\\Classes\\Prog",
+                    "Name",
+                    0,
+                    "REG_SZ",
+                    "Text",
+                ),
+                ("OpenKey", "HKCU", "Software\\Classes\\Prog", 0, 3),
+                ("DeleteKey", "HKCU", "Software\\Classes\\Prog"),
+            ],
+        )
+
+    def test_the_windows_registry_is_used_when_no_registry_is_given(self):
+        registry = _startup_import_FakeRegistry()
+        with patch.object(
+            file_associations, "WinRegRegistry", return_value=registry
+        ) as registry_type:
+            registrar = FileAssociationRegistrar(executable_path=self.EXE)
+            registrar.register()
+            self.assertEqual(
+                registry.values["Software\\Classes\\.ost", ""], "OSTVisualizer.ost"
+            )
+            self.assertEqual(registry.deleted, [])
+            registrar.unregister()
+        self.assertEqual(registry.deleted[0], "Software\\Classes\\.ost")
+        self.assertEqual(registry_type.call_count, 2)

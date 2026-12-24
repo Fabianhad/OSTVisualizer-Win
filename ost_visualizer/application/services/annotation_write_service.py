@@ -1,4 +1,6 @@
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from ...domain.entities.file_state import normalize_path
 from ..dtos.collaboration_dtos import (
@@ -38,11 +40,28 @@ class AnnotationWriteUseCases:
     delete_annotations: DeleteAnnotationsUseCase
 
 
+class IStoredAnnotationScales(Protocol):
+    def annotation_moves_at_stored_scale(
+        self,
+        database_id: str,
+        bid_uid: str | int | None,
+        positions: list[tuple[str, str, list[float]]],
+    ) -> Callable[[], list[tuple[str, str, list[float]]]]: ...
+
+    def annotation_specs_at_stored_scale(
+        self,
+        database_id: str,
+        bid_uid: str | int | None,
+        specs: list[InsertAnnotationSpec],
+    ) -> Callable[[], list[InsertAnnotationSpec]]: ...
+
+
 class AnnotationWriteService(DatabaseMutationWriteService):
     def __init__(
         self,
         use_cases: AnnotationWriteUseCases,
         dependencies: WriteServiceDependencies,
+        stored_scales: IStoredAnnotationScales,
     ) -> None:
         if dependencies.bid_write_guard is None:
             raise annotationwriteservice_requires_bid_write_guard()
@@ -72,6 +91,16 @@ class AnnotationWriteService(DatabaseMutationWriteService):
         self._insert_annotations = use_cases.insert_annotations
         self._delete_annotations = use_cases.delete_annotations
         self._project_data = dependencies.project_data_service
+        self._stored_scales = stored_scales
+
+    def _converted(self, convert: Callable[[], list]) -> list:
+        try:
+            return convert()
+        except RuntimeError:
+            self.logger.warning(
+                "The stored page scale refused an annotation write", exc_info=True
+            )
+            return []
 
     def _bid_uid(self, db_path: str) -> int | None:
         bid_ref = self._project_data.get_current_bid_ref()
@@ -119,11 +148,17 @@ class AnnotationWriteService(DatabaseMutationWriteService):
     ) -> bool:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
             return False
-        success = self._update_resources(
-            db_path,
-            positions,
-            lambda: self._save_annotation_positions.execute(db_path, positions),
+        moves = self._stored_scales.annotation_moves_at_stored_scale(
+            db_path, self._bid_uid(db_path), positions
         )
+
+        def save() -> bool:
+            stored = self._converted(moves)
+            return bool(stored) and self._save_annotation_positions.execute(
+                db_path, stored
+            )
+
+        success = self._update_resources(db_path, positions, save)
         if success and publish_database_refreshed_after_write:
             self.reload_and_notify(db_path)
         return success
@@ -173,10 +208,16 @@ class AnnotationWriteService(DatabaseMutationWriteService):
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path, bid_uid):
             return []
         collection = ResourceRef("annotations_collection", bid_uid, int(bid_uid))
+        placed = self._stored_scales.annotation_specs_at_stored_scale(
+            db_path, bid_uid, specs
+        )
 
         def insert(recorder):
+            stored = self._converted(placed)
+            if not stored:
+                return []
             new_uids = self._insert_annotations.execute(
-                db_path, bid_uid, specs, ref_remap=ref_remap
+                db_path, bid_uid, stored, ref_remap=ref_remap
             )
             for spec, new_uid in zip(specs, new_uids, strict=False):
                 recorder.record(

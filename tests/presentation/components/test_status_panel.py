@@ -1,13 +1,15 @@
 import os
 import unittest
+from datetime import datetime
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtCore, QtTest, QtWidgets
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
 from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.config import LOCK_REFUSAL_NOTICE_MS
 from ost_visualizer.presentation.texts import (
+    STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
     STATUS_PANEL_STATUS_SQL_CHANGES_WAITING,
@@ -19,7 +21,14 @@ from ost_visualizer.presentation.texts import (
     STATUS_PANEL_STATUS_SQL_RECOVERING,
     STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED,
     STATUS_PANEL_STATUS_SQL_SAVING,
+    STATUS_PANEL_STATUS_WAITING_FOR_A_SAVE_TO_FINISH,
 )
+
+
+def _plain(tooltip):
+    document = QtGui.QTextDocument()
+    document.setHtml(tooltip)
+    return document.toPlainText()
 
 
 class _CountingLabel(QtWidgets.QLabel):
@@ -311,6 +320,14 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         label = panel.plan_edit_notice_label
         return "" if label.isHidden() else label.text()
 
+    def _unsaved(self, panel):
+        label = panel.unsaved_change_label
+        return "" if label.isHidden() else label.text()
+
+    @staticmethod
+    def _click(panel, button=QtCore.Qt.MouseButton.LeftButton):
+        QtTest.QTest.mouseClick(panel.unsaved_change_label, button)
+
     def _wait_for_shown(self, panel, expected):
         deadline = QtCore.QDeadlineTimer(5000)
         while self._shown(panel) != expected and not deadline.hasExpired():
@@ -397,6 +414,219 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         self.assertEqual(self._shown(panel), "")
         self.assertFalse(panel._lock_refusal_notice_timer.isActive())
 
+    def test_a_notice_about_an_unsaved_change_outlasts_a_more_important_status(self):
+        for state in ("read_only", "credential_required", "stopped"):
+            for state_first in (True, False):
+                with self.subTest(state=state, state_first=state_first):
+                    panel = self._panel()
+                    if state_first:
+                        panel.set_collaboration_state(state, "Lost")
+                    panel.show_unsaved_change_notice(self.HELD)
+                    if not state_first:
+                        panel.set_collaboration_state(state, "Lost")
+                    self.assertEqual(self._unsaved(panel), self.HELD)
+
+    def test_a_notice_about_an_unsaved_change_stays_until_it_is_clicked(self):
+        panel = self._panel()
+        panel.resize(900, 24)
+        panel.show()
+        panel._lock_refusal_notice_timer.setInterval(5)
+        panel.show_unsaved_change_notice(self.HELD)
+        panel.show_lock_refusal_notice(self.OTHER)
+        self._wait_for_shown(panel, "")
+        QtTest.QTest.qWait(30)
+        self.assertEqual(self._unsaved(panel), self.HELD)
+        self._click(panel, QtCore.Qt.MouseButton.RightButton)
+        QtTest.QTest.mouseClick(
+            panel.plan_edit_notice_label, QtCore.Qt.MouseButton.LeftButton
+        )
+        self.assertEqual(self._unsaved(panel), self.HELD)
+        self.assertTrue(
+            _plain(panel.unsaved_change_label.toolTip()).endswith(
+                "Click to hide this message."
+            )
+        )
+        label = panel.unsaved_change_label
+        self.assertEqual(
+            label.cursor().shape(), QtCore.Qt.CursorShape.PointingHandCursor
+        )
+        self._click(panel)
+        self.assertTrue(label.isHidden())
+        self.assertEqual((label.text(), label.toolTip()), ("", ""))
+
+    def test_a_click_let_go_outside_the_notice_keeps_it(self):
+        panel = self._panel()
+        panel.show_unsaved_change_notice(self.HELD)
+        label = panel.unsaved_change_label
+        left = QtCore.Qt.MouseButton.LeftButton
+        QtTest.QTest.mousePress(label, left)
+        QtTest.QTest.mouseRelease(label, left, pos=QtCore.QPoint(label.width() + 20, 2))
+        self.assertEqual(self._unsaved(panel), self.HELD)
+
+    def test_a_shown_notice_stays_through_an_ordinary_status_change(self):
+        panel = self._panel()
+        panel.show_lock_refusal_notice(self.HELD)
+        panel.set_collaboration_mutation_state("queued", 1)
+        self.assertEqual(self._shown(panel), self.HELD)
+
+    def test_an_unsaved_change_outlasts_a_later_ordinary_notice(self):
+        for state in ("read_only", "reconciliation_required"):
+            for later in (self.OTHER, self.HELD):
+                with self.subTest(state=state, later=later):
+                    panel = self._panel()
+                    panel.show_unsaved_change_notice(self.HELD)
+                    panel.show_lock_refusal_notice(later)
+                    self.assertEqual(self._unsaved(panel), self.HELD)
+                    self.assertEqual(self._shown(panel), later)
+                    panel.set_collaboration_state(state, "Lost")
+                    self.assertEqual(self._unsaved(panel), self.HELD)
+                    self.assertEqual(self._shown(panel), "")
+
+    def test_a_dropped_change_is_told_beside_any_more_important_status(self):
+        for state, pending, before in (
+            ("reconciliation_required", 0, True),
+            ("read_only", 0, True),
+            ("read_only", 0, False),
+            ("healthy", 1, True),
+        ):
+            with self.subTest(state=state, pending=pending, before=before):
+                panel = self._panel()
+                if before:
+                    panel.set_collaboration_state(state, "Lost")
+                    panel.set_collaboration_mutation_state("uncertain", pending, "?")
+                panel.show_dropped_change_notice(self.OTHER)
+                panel.set_collaboration_state(state, "Lost")
+                label = panel.collaboration_label
+                self.assertFalse(label.isHidden())
+                self.assertNotEqual(label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED)
+                self.assertEqual(self._shown(panel), self.OTHER)
+                panel.show_lock_refusal_notice(self.HELD)
+                self.assertEqual(self._shown(panel), self.OTHER)
+                panel._lock_refusal_notice_timer.timeout.emit()
+                self.assertEqual(self._shown(panel), "")
+
+    def test_every_dropped_change_gets_its_own_turn(self):
+        panel = self._panel()
+        dropped = [f"Your change to item {number} was not applied." for number in "123"]
+        panel.show_lock_refusal_notice(self.HELD)
+        for message in (dropped[0], dropped[0], dropped[1], dropped[2], dropped[1]):
+            panel.show_dropped_change_notice(message)
+        panel.show_lock_refusal_notice(self.HELD)
+        panel.show_lock_refusal_notice(self.OTHER)
+        seen = []
+        while self._shown(panel):
+            seen.append(self._shown(panel))
+            self.assertTrue(panel._lock_refusal_notice_timer.isActive())
+            panel._lock_refusal_notice_timer.timeout.emit()
+        self.assertEqual(seen, [*dropped, self.OTHER])
+        self.assertFalse(panel._lock_refusal_notice_timer.isActive())
+
+    def test_an_unsaved_change_leaves_the_reload_offer_visible_and_clickable(self):
+        panel = self._panel()
+        reloads = []
+        panel.reload_requested.connect(lambda: reloads.append(True))
+        panel.set_collaboration_state("reconciliation_required", "Lost")
+        label = panel.collaboration_label
+        before = (label.text(), label.toolTip(), label.cursor().shape())
+        panel.show_unsaved_change_notice(self.HELD)
+        self.assertEqual(self._unsaved(panel), self.HELD)
+        self.assertFalse(label.isHidden())
+        self.assertEqual(
+            (label.text(), label.toolTip(), label.cursor().shape()), before
+        )
+        QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(reloads, [True])
+
+    def test_several_unsaved_changes_share_one_notice(self):
+        more = STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED.format(
+            message=self.HELD
+        )
+        self.assertEqual(
+            more, f"{self.HELD} At least one other change was also not saved."
+        )
+        for second in (self.HELD, self.OTHER):
+            with self.subTest(second=second):
+                panel = self._panel()
+                panel.show_unsaved_change_notice(self.HELD)
+                panel.show_unsaved_change_notice(second)
+                self.assertEqual(self._unsaved(panel), more)
+                panel.show_unsaved_change_notice(self.OTHER)
+                self.assertEqual(self._unsaved(panel), more)
+                self.assertEqual(
+                    _plain(panel.unsaved_change_label.toolTip()),
+                    f"{more}\n{self.OTHER}\nClick to hide this message.",
+                )
+
+    def test_the_same_change_refused_again_is_not_another_change(self):
+        panel = self._panel()
+        for _attempt in range(3):
+            panel.show_unsaved_change_notice(self.HELD, repeated=True)
+        self.assertEqual(self._unsaved(panel), self.HELD)
+        panel.show_unsaved_change_notice(self.OTHER, repeated=True)
+        self.assertIn(self.OTHER, panel.unsaved_change_label.toolTip())
+        self.assertIn("At least one other change", self._unsaved(panel))
+
+    def test_another_change_lost_for_the_same_reason_is_counted(self):
+        panel = self._panel()
+        for _change in range(2):
+            panel.show_unsaved_change_notice(self.HELD)
+        self.assertEqual(
+            self._unsaved(panel),
+            f"{self.HELD} At least one other change was also not saved.",
+        )
+        self.assertEqual(panel.unsaved_change_label.toolTip().count(self.HELD), 1)
+
+    def test_a_third_lost_change_does_not_write_the_same_notice_again(self):
+        panel = self._panel()
+        label = panel.unsaved_change_label
+        written = []
+        set_text = label.setText
+        label.setText = lambda text: (written.append(text), set_text(text))
+        for _change in range(3):
+            panel.show_unsaved_change_notice(self.HELD)
+        self.assertEqual(
+            written,
+            [self.HELD, f"{self.HELD} At least one other change was also not saved."],
+        )
+
+    def test_two_long_notices_share_a_narrow_bar_and_one_alone_uses_it(self):
+        panel = self._panel()
+        panel.set_collaboration_state("reconciliation_required", "Reload.")
+        long, other = "Your change was not saved. " * 9, "Another long notice. " * 8
+        panel.show_unsaved_change_notice(long)
+        panel.show_dropped_change_notice(other)
+        panel.resize(900, 24)
+        panel.show()
+        QtWidgets.QApplication.processEvents()
+        lasting, short = panel.unsaved_change_label, panel.plan_edit_notice_label
+        both = lasting.width() + short.width()
+        self.assertGreater(short.width(), both * 0.4)
+        self.assertGreater(lasting.width(), both * 0.4)
+        panel._lock_refusal_notice_timer.timeout.emit()
+        QtWidgets.QApplication.processEvents()
+        self.assertGreaterEqual(lasting.width(), both * 0.95)
+        panel.unsaved_change_label.clear_notice()
+        panel.show_unsaved_change_notice("Short.")
+        QtWidgets.QApplication.processEvents()
+        self.assertLess(lasting.width(), both * 0.4)
+
+    def test_an_ended_unsaved_change_notice_leaves_nothing_behind(self):
+        panel = self._panel()
+        panel.show_unsaved_change_notice(self.HELD)
+        self._click(panel)
+        self.assertEqual(self._unsaved(panel), "")
+        panel.show_unsaved_change_notice(self.OTHER)
+        self.assertEqual(self._unsaved(panel), self.OTHER)
+        self.assertNotIn(self.HELD, panel.unsaved_change_label.toolTip())
+
+    def test_an_ordinary_notice_shown_again_as_unsaved_change_stays(self):
+        panel = self._panel()
+        panel.show_lock_refusal_notice(self.HELD)
+        panel.show_unsaved_change_notice(self.HELD)
+        panel.set_collaboration_state("read_only", "Lost")
+        self.assertEqual(self._shown(panel), "")
+        self.assertEqual(self._unsaved(panel), self.HELD)
+
     def test_a_write_refusal_returns_once_the_short_notice_clears(self):
         panel = self._panel()
         written = "This bid contains an item being edited by Bob on PC-9."
@@ -405,6 +635,204 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
         panel.show_lock_refusal_notice(self.HELD)
         self.assertEqual(self._shown(panel), self.HELD)
         self._wait_for_shown(panel, written)
+
+
+class StatusPanelNoticeWidthTests(unittest.TestCase):
+    LONG = (
+        "Your change was not saved because the connection to the database was "
+        "interrupted. At least one other change was also not saved. <b>Level 1</b>"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.window = QtWidgets.QMainWindow()
+        self.addCleanup(self.window.deleteLater)
+        self.panel = StatusPanel()
+        self.window.setCentralWidget(self.panel)
+        self.panel.set_page_info("Page 1")
+        self.panel.set_collaboration_state("healthy", "Connected")
+
+    def _painted(self, label):
+        image = (
+            label.grab()
+            .toImage()
+            .convertToFormat(QtGui.QImage.Format.Format_Grayscale8)
+        )
+        background = image.pixelColor(0, 0)
+        return {
+            x
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y) != background
+        }
+
+    def _notices(self):
+        return {
+            "plan": (
+                self.panel.plan_edit_notice_label,
+                self.panel.set_plan_edit_notice,
+            ),
+            "lock": (
+                self.panel.plan_edit_notice_label,
+                self.panel.show_lock_refusal_notice,
+            ),
+            "dropped": (
+                self.panel.plan_edit_notice_label,
+                self.panel.show_dropped_change_notice,
+            ),
+            "unsaved": (
+                self.panel.unsaved_change_label,
+                self.panel.show_unsaved_change_notice,
+            ),
+        }
+
+    def test_long_notices_never_widen_the_window(self):
+        for width in (700, 900, 1300):
+            with self.subTest(width=width):
+                self.setUp()
+                self.window.resize(width, 60)
+                self.window.show()
+                self.app.processEvents()
+                height = self.panel.sizeHint().height()
+                for name, (label, show) in self._notices().items():
+                    show(self.LONG)
+                    self.app.processEvents()
+                    self.assertEqual(self.window.width(), width, name)
+                    self.assertLess(self.window.minimumSizeHint().width(), 640, name)
+                    self.assertEqual(self.panel.sizeHint().height(), height, name)
+                    self.assertGreater(label.width(), 60, name)
+                labels = [
+                    label
+                    for label in self.panel.findChildren(QtWidgets.QLabel)
+                    if label.isVisible()
+                ]
+                for first in labels:
+                    self.assertTrue(self.panel.rect().contains(first.geometry()))
+                    for second in labels:
+                        if first is not second:
+                            self.assertFalse(
+                                first.geometry().intersects(second.geometry())
+                            )
+
+    def test_a_shortened_notice_ends_in_an_ellipsis_and_tells_all_in_its_tooltip(self):
+        self.window.resize(600, 60)
+        self.window.show()
+        for name, (label, show) in self._notices().items():
+            with self.subTest(name):
+                show(self.LONG)
+                self.app.processEvents()
+                metrics = label.fontMetrics()
+                self.assertLess(label.width(), metrics.horizontalAdvance(self.LONG))
+                shortened = metrics.elidedText(
+                    self.LONG,
+                    QtCore.Qt.TextElideMode.ElideRight,
+                    label.contentsRect().width(),
+                )
+                expected = QtWidgets.QLabel(shortened)
+                expected.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                expected.setPalette(label.palette())
+                expected.setFont(label.font())
+                expected.setContentsMargins(label.contentsMargins())
+                expected.setFixedSize(label.size())
+                self.addCleanup(expected.deleteLater)
+                self.assertEqual(self._painted(label), self._painted(expected))
+                self.assertIn(self.LONG, _plain(label.toolTip()))
+                self.assertEqual(label.text(), self.LONG)
+
+    def test_a_long_notice_asks_for_part_of_the_bar_and_gives_way(self):
+        for name, (label, show) in self._notices().items():
+            with self.subTest(name):
+                show(self.LONG)
+                metrics = label.fontMetrics()
+                margins = label.contentsMargins()
+                self.assertGreater(min(margins.left(), margins.right()), 0)
+                self.assertEqual((margins.top(), margins.bottom()), (0, 0))
+                self.assertEqual(
+                    label.sizeHint().width(), metrics.averageCharWidth() * 60
+                )
+                self.assertEqual(
+                    label.minimumSizeHint().width(),
+                    metrics.horizontalAdvance(" \N{HORIZONTAL ELLIPSIS} "),
+                )
+                self.assertEqual(
+                    label.sizeHint().height(),
+                    self.panel.license_label.sizeHint().height(),
+                )
+
+    def test_a_notice_with_room_is_painted_in_full(self):
+        self.window.resize(1600, 60)
+        self.window.show()
+        for name, (label, show) in self._notices().items():
+            with self.subTest(name):
+                short = f"{name} notice"
+                show(short)
+                self.app.processEvents()
+                self.assertGreaterEqual(
+                    label.contentsRect().width(),
+                    label.fontMetrics().horizontalAdvance(short),
+                )
+                self.panel.unsaved_change_label.clear_notice()
+                self.panel._lock_refusal_notice_timer.timeout.emit()
+
+    def test_a_cleared_notice_leaves_no_tooltip(self):
+        self.panel.set_plan_edit_notice(self.LONG)
+        self.assertTrue(self.panel.plan_edit_notice_label.toolTip())
+        self.panel.set_plan_edit_notice("")
+        self.assertEqual(self.panel.plan_edit_notice_label.toolTip(), "")
+
+
+class StatusPanelLabelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.panel = StatusPanel()
+        self.addCleanup(self.panel.deleteLater)
+
+    def test_every_label_is_in_the_bar(self):
+        for name in (
+            "date_label",
+            "page_info_label",
+            "unsaved_change_label",
+            "plan_edit_notice_label",
+            "slow_save_label",
+            "collaboration_label",
+            "license_label",
+        ):
+            with self.subTest(name):
+                label = getattr(self.panel, name)
+                self.assertGreaterEqual(self.panel.layout().indexOf(label), 0)
+                self.assertIs(label.parentWidget(), self.panel)
+
+    def test_the_bar_shows_the_date_of_today(self):
+        before = datetime.now().date()
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        shown = datetime.strptime(panel.date_label.text(), "%m/%d/%Y").date()
+        self.assertIn(shown, (before, datetime.now().date()))
+
+    def test_connecting_is_shown_while_other_users_are_known(self):
+        self.panel.set_collaboration_state("healthy", "Connected")
+        self.panel.set_collaboration_presence(
+            [
+                SimpleNamespace(
+                    mode=SimpleNamespace(value="viewing"),
+                    display_name="Viewer",
+                    application_version="1",
+                )
+            ]
+        )
+        self.assertNotEqual(
+            self.panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED
+        )
+        self.panel.set_collaboration_state("connecting", "Reconnecting")
+        self.assertEqual(
+            self.panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTING
+        )
 
 
 class StatusPanelWaitingChangesTests(unittest.TestCase):
@@ -485,6 +913,28 @@ class StatusPanelWaitingChangesTests(unittest.TestCase):
         self.assertEqual(
             panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_DISCONNECTED
         )
+
+    def test_a_slow_save_has_its_own_line_beside_the_other_messages(self):
+        panel = self._panel()
+        self.assertTrue(panel.slow_save_label.isHidden())
+        self.assertGreaterEqual(panel.layout().indexOf(panel.slow_save_label), 0)
+        panel.show_unsaved_change_notice("another message")
+        panel.set_slow_save_running(True)
+        self.assertFalse(panel.slow_save_label.isHidden())
+        self.assertEqual(panel.slow_save_label.text(), "Waiting for a save to finish")
+        self.assertEqual(
+            STATUS_PANEL_STATUS_WAITING_FOR_A_SAVE_TO_FINISH,
+            "Waiting for a save to finish",
+        )
+        for running in (True, False):
+            panel.set_slow_save_running(running)
+            self.assertEqual(panel.slow_save_label.isHidden(), not running)
+            self.assertEqual(panel.unsaved_change_label.text(), "another message")
+            self.assertFalse(panel.unsaved_change_label.isHidden())
+            self.assertEqual(
+                panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED
+            )
+            self.assertFalse(panel.collaboration_label.isHidden())
 
 
 if __name__ == "__main__":

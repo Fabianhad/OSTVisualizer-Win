@@ -168,6 +168,10 @@ def _test_draft_creation_was_not_released() -> RuntimeError:
     return RuntimeError("test draft creation was not released")
 
 
+def _ui_callback_would_deadlock(name) -> AssertionError:
+    return AssertionError(f"{name} was dispatched while its owner's lock is held")
+
+
 def _ui_dispatcher_must_be_pumped() -> AssertionError:
     return AssertionError("The UI dispatcher must be pumped on its own thread")
 
@@ -1159,11 +1163,14 @@ class _ServerBackedStore(_CollaborationStore):
 
 
 class _UiThreadDispatcher:
-    """IThreadCallbackBridge model: dispatch() only queues the callback.
-    Callbacks run exclusively when the thread that created the dispatcher (the
-    test thread, standing in for the Qt UI thread) calls pump_until(), so a
-    callback that production runs directly on a worker thread instead of
-    crossing the bridge is observable through `executed_on`.
+    """IThreadCallbackBridge model: like the real bridge, dispatch() from the
+    thread that created the dispatcher (the test thread, standing in for the Qt
+    UI thread) runs the callback at once; from any other thread it only queues
+    it. Queued callbacks run exclusively when the UI thread calls pump_until(),
+    so a callback that production runs directly on a worker thread instead of
+    crossing the bridge is observable through `executed_on`. A callback run at
+    once for an owner whose lock the caller still holds would deadlock the
+    application; here it fails.
     """
 
     def __init__(self):
@@ -1173,8 +1180,23 @@ class _UiThreadDispatcher:
         self.executed_on = []
 
     def dispatch(self, callback, payload=()):
-        self.dispatched_from.append(threading.get_ident())
+        caller = threading.get_ident()
+        self.dispatched_from.append(caller)
+        if caller == self.ui_thread:
+            self._require_free_lock(callback)
+            self.executed_on.append((callback.__name__, caller))
+            callback(payload)
+            return
         self._queue.put((callback, payload))
+
+    @staticmethod
+    def _require_free_lock(callback):
+        lock = getattr(getattr(callback, "__self__", None), "_lock", None)
+        if lock is None:
+            return
+        if not lock.acquire(timeout=5):
+            raise _ui_callback_would_deadlock(callback.__name__)
+        lock.release()
 
     def pump_until(self, predicate, timeout=5.0):
         if threading.get_ident() != self.ui_thread:

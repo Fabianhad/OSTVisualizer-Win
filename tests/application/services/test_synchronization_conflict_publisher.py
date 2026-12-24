@@ -176,6 +176,17 @@ class ConflictDependencyTests(unittest.TestCase):
         self.assertEqual(received[0]["resource_type"], "condition")
         self.assertEqual(received[0]["dependency"], ConflictDependency.CHANGED.value)
 
+    def test_a_dependency_with_one_known_version_is_published_as_changed(self):
+        for expected, actual in ((None, NEW), (OLD, None)):
+            with self.subTest(expected=expected, actual=actual):
+                conflict = SynchronizationConflict(
+                    "db", CONDITION, "stale", expected=expected, actual=actual
+                )
+                received = self._received(conflict, (PLACEMENT,))
+                self.assertEqual(
+                    received[0]["dependency"], ConflictDependency.CHANGED.value
+                )
+
     def test_a_deleted_dependency_is_published_as_deleted(self):
         conflict = SynchronizationConflict("db", PAGE, "An item was deleted.")
         received = self._received(conflict, (PLACEMENT,))

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
-from tests.helpers import skips
+from tests.helpers import native_build
 from tests.helpers.child_environment import isolated_child_environment
 from tests.integration.rendering.pdf_geometry_support import (
     _write_pdf as _pdf_geometry_support__write_pdf,
@@ -45,12 +45,16 @@ def _write_labelled_pdf(path: Path, label_utf16: bytes) -> Path:
     return _write_objects(path, bodies)
 
 
-def _write_mapped_text_pdf(path: Path, first_utf16: bytes, second_utf16: bytes) -> Path:
-    content = "BT /F1 12 Tf 10 10 Td (AB) Tj ET"
+def _write_mapped_text_pdf(
+    path: Path, first_utf16: bytes, second_utf16: bytes, glyphs: str = "AB"
+) -> Path:
+    content = f"BT /F1 12 Tf 10 10 Td ({glyphs}) Tj ET"
+    first_code, second_code = glyphs.encode("ascii")
     unicode_map = (
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap "
         "/CMapName /X def 1 begincodespacerange <00> <FF> endcodespacerange "
-        f"2 beginbfchar <41> <{first_utf16.hex()}> <42> <{second_utf16.hex()}> "
+        f"2 beginbfchar <{first_code:02X}> <{first_utf16.hex()}> "
+        f"<{second_code:02X}> <{second_utf16.hex()}> "
         "endbfchar endcmap end end"
     )
     bodies = (
@@ -67,12 +71,27 @@ def _write_mapped_text_pdf(path: Path, first_utf16: bytes, second_utf16: bytes) 
     return _write_objects(path, bodies)
 
 
+def _write_page_pdf(path: Path, page_entries: str, *more_objects: str) -> Path:
+    bodies = (
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Page /Parent 2 0 R {page_entries} >>",
+        *more_objects,
+    )
+    return _write_objects(path, bodies)
+
+
 def _pixel(image, x, y):
     offset = y * image.stride + 4 * x
     return tuple(image.to_bytes()[offset : offset + 4])
 
 
 class PdfRendererPageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf)
+        native_build.require_current_build(ost_pdf_writer)
+
     def setUp(self):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
@@ -102,7 +121,20 @@ class PdfRendererPageTests(unittest.TestCase):
             ("half a pair", b"\xd8\x3d\x00A", "?A"),
             ("half a pair at the end", b"\x00A\xd8\x3d", "A?"),
             ("second half alone", b"\xde\x00\x00A", "?A"),
+            ("two second halves", b"\xde\x00\xde\x00", "??"),
+            ("two lowest second halves", b"\xdc\x00\xdc\x00", "??"),
+            ("last second half alone", b"\xdf\xff\x00B", "?B"),
+            ("first half before a wide letter", b"\xd8\x3d\xff\x21", "?\uff21"),
+            ("first half before U+E000", b"\xd8\x3d\xe0\x00", "?\ue000"),
+            (
+                "ends of the UTF-8 lengths",
+                "\u0080\u07ff\u0800\uffff".encode("utf-16-be"),
+                "\u0080\u07ff\u0800\uffff",
+            ),
             ("control character", b"\x00A\x00\x01\x00B", "A?B"),
+            ("last control character", b"\x00A\x00\x1f\x00B", "A?B"),
+            ("delete character", b"\x00A\x00\x7f\x00B", "A?B"),
+            ("space", b"\x00A\x00\x20\x00B", "A B"),
         ):
             with self.subTest(name=name):
                 path = _write_labelled_pdf(self.directory / "label.pdf", label_utf16)
@@ -117,9 +149,9 @@ class PdfRendererPageTests(unittest.TestCase):
                     renderer.close()
         self.assertEqual(self.renderer.page_label(0), "")
 
-    def _text_run(self, first_utf16: bytes, second_utf16: bytes):
+    def _text_run(self, first_utf16: bytes, second_utf16: bytes, glyphs: str = "AB"):
         path = _write_mapped_text_pdf(
-            self.directory / "text.pdf", first_utf16, second_utf16
+            self.directory / "text.pdf", first_utf16, second_utf16, glyphs
         )
         renderer = ost_pdf.PDFRenderer()
         self.assertTrue(renderer.open(str(path)))
@@ -150,6 +182,13 @@ class PdfRendererPageTests(unittest.TestCase):
             ("high half at the end", b"\x00A", b"\xd8\x3d", ("A", "?")),
             ("low half alone", b"\xde\x00", b"\x00B", ("?", "B")),
             ("halves in the wrong order", b"\xde\x00", b"\xd8\x3d", ("?", "?")),
+            ("two low halves", b"\xde\x00", b"\xde\x00", ("?", "?")),
+            ("two lowest low halves", b"\xdc\x00", b"\xdc\x00", ("?", "?")),
+            ("last low half alone", b"\xdf\xff", b"\x00B", ("?", "B")),
+            ("high half and a letter", b"\xd8\x3d", b"\xff\x21", ("?", "\uff21")),
+            ("high half and U+E000", b"\xd8\x3d", b"\xe0\x00", ("?", "\ue000")),
+            ("last one-byte character", b"\x00\x7f", b"\x00B", ("\x7f", "B")),
+            ("first two-byte character", b"\x00\x80", b"\x00B", ("\x80", "B")),
         ):
             with self.subTest(name=name):
                 run = self._text_run(first, second)
@@ -165,6 +204,93 @@ class PdfRendererPageTests(unittest.TestCase):
             self.assertEqual([char.text for char in run.chars], ["\U0001f600"])
             self.assertEqual(box(run.chars[0]), box(plain))
             self.assertEqual(box(run), box(plain))
+
+    def test_a_text_box_covers_glyphs_of_different_heights(self):
+        run = self._text_run(b"\x00A", b"\x00g", glyphs="Ag")
+        tall, descending = run.chars
+        self.assertLess(descending.bottom, tall.bottom)
+        self.assertLess(descending.top, tall.top)
+        expected = (tall.left, descending.right, descending.bottom, tall.top)
+        self.assertEqual((run.left, run.right, run.bottom, run.top), expected)
+        pair_run = self._text_run(b"\xd8\x3d", b"\xde\x00", glyphs="Ag")
+        (pair,) = pair_run.chars
+        self.assertEqual(pair.text, "\U0001f600")
+        for item in (pair, pair_run):
+            self.assertEqual((item.left, item.right, item.bottom, item.top), expected)
+
+    def test_a_frame_with_a_live_cancel_token_shows_that_part_of_the_page(self):
+        frame = (0, 2.0, 5.0, 3.0, 20.0, 12.0, 0)
+        image = self.renderer.render_page_frame_cancellable(
+            *frame, ost_pdf.RenderCancelToken()
+        )
+        self.assertEqual((image.width, image.height, image.stride), (40, 24, 160))
+        red, white = (0, 0, 255, 255), (255, 255, 255, 255)
+        for x, y, color in (
+            (0, 0, red),
+            (9, 13, red),
+            (10, 13, white),
+            (9, 14, white),
+            (39, 23, white),
+        ):
+            with self.subTest(x=x, y=y):
+                self.assertEqual(_pixel(image, x, y), color)
+        self.assertEqual(
+            image.to_bytes(), self.renderer.render_page_frame(*frame).to_bytes()
+        )
+
+    def test_a_cropped_page_reports_its_rotation_and_turned_size(self):
+        for rotation, effective_size in (
+            (0, (140.0, 70.0)),
+            (90, (70.0, 140.0)),
+            (180, (140.0, 70.0)),
+            (270, (70.0, 140.0)),
+        ):
+            with self.subTest(rotation=rotation):
+                path = _write_page_pdf(
+                    self.directory / "cropped.pdf",
+                    "/MediaBox [0 0 200 100] /CropBox [10 20 150 90] "
+                    f"/Rotate {rotation}",
+                )
+                renderer = ost_pdf.PDFRenderer()
+                self.assertTrue(renderer.open(str(path)))
+                try:
+                    info = renderer.page_info(0)
+                finally:
+                    renderer.close()
+                self.assertEqual(info.intrinsic_rotation, rotation)
+                self.assertEqual(
+                    (info.crop_width_pts, info.crop_height_pts), (140.0, 70.0)
+                )
+                self.assertEqual(
+                    (info.effective_width_pts, info.effective_height_pts),
+                    effective_size,
+                )
+
+    def test_pages_and_frames_show_the_annotations_of_the_file(self):
+        appearance = "1 0 0 rg 0 0 20 20 re f"
+        path = _write_page_pdf(
+            self.directory / "annotated.pdf",
+            "/MediaBox [0 0 100 50] /Annots [4 0 R]",
+            "<< /Type /Annot /Subtype /Square /F 4 /Rect [30 10 50 30] "
+            "/AP << /N 5 0 R >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] "
+            f"/Length {len(appearance)} >>\nstream\n{appearance}\nendstream",
+        )
+        renderer = ost_pdf.PDFRenderer()
+        self.assertTrue(renderer.open(str(path)))
+        try:
+            page = renderer.render_page(0, 1.0, 0)
+            frame = renderer.render_page_frame(0, 1.0, 20.0, 10.0, 40.0, 40.0, 0)
+        finally:
+            renderer.close()
+        red, white = (0, 0, 255, 255), (255, 255, 255, 255)
+        for name, image, inside, outside in (
+            ("page", page, (40, 30), (25, 30)),
+            ("frame", frame, (20, 20), (5, 20)),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(_pixel(image, *inside), red)
+                self.assertEqual(_pixel(image, *outside), white)
 
     def test_frames_outside_the_page_or_not_finite_are_refused(self):
         for frame in (
@@ -237,6 +363,66 @@ class PdfRendererPageTests(unittest.TestCase):
                     closed.render_page_frame(0, 1.0, 0.0, 0.0, 10.0, 10.0, 0)
                 )
 
+    def test_the_last_error_says_why_a_call_failed_without_the_path(self):
+        damaged = self.directory / "damaged.pdf"
+        damaged.write_bytes(b"not a pdf")
+        renderer = ost_pdf.PDFRenderer()
+        self.assertEqual(renderer.get_last_error(), "")
+        for path, message in (
+            (self.directory / "missing.pdf", "not found or could not be opened"),
+            (damaged, "not a PDF or is damaged"),
+        ):
+            with self.subTest(path=path.name):
+                self.assertFalse(renderer.open(str(path)))
+                self.assertIn(message, renderer.get_last_error())
+                self.assertNotIn(path.name, renderer.get_last_error())
+        renderer.render_page(0, 1.0, 0)
+        self.assertEqual(renderer.get_last_error(), "no PDF is open")
+        cancelled = ost_pdf.RenderCancelToken()
+        cancelled.cancel()
+        count = self.renderer.page_count()
+        out_of_range = f"page index {count} is out of range ({count} pages)"
+        frame = (0.0, 0.0, 10.0, 10.0, 0)
+        for name, call, message in (
+            ("page size", lambda r: r.page_size(count), out_of_range),
+            ("page info", lambda r: r.page_info(count), out_of_range),
+            ("text", lambda r: r.extract_text_runs(count), out_of_range),
+            ("segments", lambda r: r.extract_path_segments(count), out_of_range),
+            ("items", lambda r: r.extract_path_items(count, 5), out_of_range),
+            ("render", lambda r: r.render_page(count, 1.0, 0), out_of_range),
+            ("frame", lambda r: r.render_page_frame(count, 1.0, *frame), out_of_range),
+            (
+                "scale",
+                lambda r: r.render_page(0, 0.0, 0),
+                "the render scale must be finite and positive",
+            ),
+            (
+                "size",
+                lambda r: r.render_page(0, 1.0e30, 0),
+                "the rendered page would have an invalid size",
+            ),
+            (
+                "frame values",
+                lambda r: r.render_page_frame(0, 1.0, 0.0, 0.0, 0.0, 10.0, 0),
+                "the render frame must be finite and positive",
+            ),
+            (
+                "frame outside",
+                lambda r: r.render_page_frame(0, 1.0, 1e6, 0.0, 10.0, 10.0, 0),
+                "the render frame is outside the page",
+            ),
+            (
+                "cancelled",
+                lambda r: r.render_page_cancellable(0, 1.0, 0, cancelled),
+                "the render was cancelled",
+            ),
+        ):
+            with self.subTest(call=name):
+                call(self.renderer)
+                self.assertEqual(self.renderer.get_last_error(), message)
+                self.assertIsNotNone(self.renderer.render_page(0, 1.0, 0))
+                self.assertEqual(self.renderer.get_last_error(), "")
+
     def test_a_reset_cancel_token_lets_the_next_render_finish(self):
         token = ost_pdf.RenderCancelToken()
         token.cancel()
@@ -251,11 +437,9 @@ class PdfRendererPageTests(unittest.TestCase):
 
 
 class PdfRendererNativeValidationTests(unittest.TestCase):
-    def setUp(self):
-        source_path = REPO_ROOT / "cpp_extensions" / "src" / "pdf" / "pdf_renderer.cpp"
-        binary_path = Path(ost_pdf.__file__)
-        if source_path.stat().st_mtime > binary_path.stat().st_mtime:
-            skips.skip_now(skips.NATIVE_BUILD_CURRENT)
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf)
 
     def _create_blank_pdf(self, directory: str) -> Path:
         pdf_path = Path(directory) / "blank.pdf"

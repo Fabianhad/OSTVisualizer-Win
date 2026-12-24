@@ -18,6 +18,7 @@ from ost_visualizer.infrastructure.mdb.raw_bid_integrity import (
     clear_missing_annotation_takeoff_references,
     clear_missing_selected_page_references,
     clone_raw_bid_data,
+    count_rows_left_out_of_export,
     format_integrity_issues,
     prepare_raw_bid_data_for_export,
     raw_bid_table_rows,
@@ -743,6 +744,10 @@ class IssueFormattingTests(unittest.TestCase):
         self.assertEqual(
             RawBidTakeoffPageMismatch("BidTakeoffs", "8").format(),
             "BidTakeoffs.UID=8 has a parent on another Page",
+        )
+        self.assertEqual(
+            RawBidTakeoffPageMismatch("BidTakeoffs", "").format(),
+            "BidTakeoffs.UID=<no UID> has a parent on another Page",
         )
         self.assertEqual(
             RawBidCardinalityIssue("BidSettings", "Bids", "1", 3, 1).format(),
@@ -2269,6 +2274,51 @@ class PrepareExportTests(unittest.TestCase):
             [row["UID"] for row in prepared.bid_tables["BidLayers"]], ["2", "4"]
         )
 
+    def test_left_out_rows_are_counted_per_table_with_everything_that_depended_on_them(
+        self,
+    ):
+        raw_data = RawBidData(
+            bid_row={"UID": "1"},
+            bid_tables={
+                "BidConditions": [{"UID": "5", "BidUID": "1"}],
+                "BidPages": [
+                    {"UID": "3", "BidUID": "1"},
+                    {"UID": "4", "BidUID": "1", "BidPageFolderUID": "99"},
+                ],
+                "BidSettings": [
+                    {"UID": "10", "BidUID": "1", "BidPageSelectedUID": "4"}
+                ],
+                "BidTakeoffTotals": [{"UID": "9", "BidUID": "1", "BidPageUID": "99"}],
+            },
+            page_tables={
+                "BidTakeoffs": [
+                    _takeoff("20"),
+                    _takeoff("21", parent="77"),
+                    _takeoff("22", parent="21"),
+                ],
+                "BidTexts": [
+                    {"UID": "30", "BidUID": "1", "BidPageUID": "3"},
+                    {"UID": "31", "BidUID": "1", "BidPageUID": "4"},
+                    {"UID": "32", "BidUID": "1", "BidPageUID": "NULL"},
+                    {"UID": "33", "BidUID": "1"},
+                ],
+                "Custom": [{"UID": "1"}],
+            },
+            global_tables={"Employees": [{"UID": "1", "PayClassUID": "88"}]},
+        )
+        prepared = prepare_raw_bid_data_for_export(raw_data)
+        self.assertEqual(
+            count_rows_left_out_of_export(raw_data, prepared),
+            {"BidPages": 1, "BidTakeoffs": 2, "BidTexts": 3},
+        )
+
+    def test_a_complete_bundle_leaves_no_row_out(self):
+        raw_data = _takeoff_raw_data(
+            _takeoff("7"), _takeoff("8", parent="7"), pages=("3",)
+        )
+        prepared = prepare_raw_bid_data_for_export(raw_data)
+        self.assertEqual(count_rows_left_out_of_export(raw_data, prepared), {})
+
     def test_input_bundle_is_not_mutated_by_any_phase(self):
         raw_data = _takeoff_raw_data(
             _takeoff("7", parent="99"), _takeoff("8", parent="7"), pages=("3",)
@@ -2453,7 +2503,7 @@ class MissingKeyDefaultTests(unittest.TestCase):
         )
         self.assertEqual(
             [issue.format() for issue in validate_raw_bid_integrity(other_page)],
-            ["BidTakeoffs.UID= has a parent on another Page"],
+            ["BidTakeoffs.UID=<no UID> has a parent on another Page"],
         )
 
     def test_takeoff_without_parent_column_is_a_root_even_if_a_takeoff_uid_is_xx(self):

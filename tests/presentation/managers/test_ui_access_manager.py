@@ -1,5 +1,5 @@
 import unittest
-from dataclasses import replace
+from dataclasses import astuple, replace
 from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -913,6 +913,27 @@ class PlanSurfaceAccessTests(unittest.TestCase):
         self.assertTrue(state.can_edit_annotation_text)
         self.assertFalse(state.can_edit_page_settings)
 
+    def test_typing_or_placing_on_any_surface_is_reported_to_every_surface(self):
+        def reported():
+            return (
+                self.manager.is_plan_interaction_active(),
+                self.manager.get_plan_surface_access(
+                    self._context("page-a", surface_id=MAIN_PLAN_SURFACE_ID)
+                ).interaction_active,
+            )
+
+        self.assertEqual(reported(), (False, False))
+        for name, change in (
+            ("typing", self.manager.set_text_annotation_edit_active),
+            ("placing", self.manager.set_area_placement_active),
+        ):
+            for surface_id in (MAIN_PLAN_SURFACE_ID, "detached-plan"):
+                with self.subTest(name, surface_id=surface_id):
+                    change(True, surface_id=surface_id)
+                    self.assertEqual(reported(), (True, True))
+                    change(False, surface_id=surface_id)
+                    self.assertEqual(reported(), (False, False))
+
     def test_access_sources_notify_listeners_once_per_logical_change(self):
         calls = []
         self.manager.subscribe_access_state_changed(lambda: calls.append("refresh"))
@@ -1136,6 +1157,333 @@ class ExplicitTargetAccessTests(unittest.TestCase):
         self.license.valid = False
         self.assertTrue(self.manager.can_close_database("project.mdb"))
         self.assertFalse(self.manager.can_edit_project("project.mdb", "3"))
+
+
+class _RefusingCapabilities(_surface_access_support__Capabilities):
+    """Every database and resource is editable, except the refused ones."""
+
+    def __init__(self):
+        super().__init__()
+        self.refused = set()
+
+    def is_editable(self, database_id, resource=None):
+        self.requests.append((database_id, resource))
+        return not {database_id, resource} & self.refused
+
+
+class RequestedResourceTests(unittest.TestCase):
+    """Each action asks for the right database and resource, and obeys the answer."""
+
+    BID_REF = BidRef("project.mdb", "7")
+
+    def setUp(self):
+        self.transaction = _surface_access_support__TransactionMonitor()
+        self.project = _surface_access_support__ProjectData(self.BID_REF)
+        self.ui_state = _surface_access_support__UiState(self.BID_REF, "9")
+        self.capabilities = _RefusingCapabilities()
+        self.manager = UIAccessManager(
+            _surface_access_support__EventBus(),
+            _surface_access_support__License(),
+            self.transaction,
+            self.project,
+            self.ui_state,
+            self.capabilities,
+        )
+        self.addCleanup(self.manager.cleanup)
+
+    def _select_nothing(self):
+        self.ui_state.bid_ref = None
+        self.ui_state.selected_file_path = None
+        self.ui_state.selected_project_uid = None
+
+    def _requested(self, ask):
+        self.capabilities.requests.clear()
+        self.assertIs(ask(), True)
+        return list(self.capabilities.requests)
+
+    def _assert_each_refusal_counts(self, ask, *refusals):
+        for refused in refusals:
+            with self.subTest(refused=refused):
+                self.capabilities.refused = {refused}
+                self.assertIs(ask(), False)
+        self.capabilities.refused = set()
+
+    def test_each_bid_feature_asks_for_its_own_resource(self):
+        self.ui_state.highlighted_condition_uids = {"5"}
+        for feature, resource in (
+            (Feature.COVER_SHEET, ResourceRef("cover_sheet", "7", 7)),
+            (Feature.DELETE_BID, ResourceRef("bid", "7", 7)),
+            (Feature.EDIT_PAGE_SETTINGS, ResourceRef("page", "9", 7)),
+            (Feature.EDIT_CONDITION, ResourceRef("condition", "5", 7)),
+            (Feature.DELETE_CONDITION, ResourceRef("condition", "5", 7)),
+            (Feature.DUPLICATE_CONDITION, ResourceRef("condition", "5", 7)),
+            (
+                Feature.EDIT_CONDITION_STRUCTURE,
+                ResourceRef("conditions_collection", "7", 7),
+            ),
+        ):
+            with self.subTest(feature):
+
+                def ask(feature=feature):
+                    return self.manager.is_allowed(feature)
+
+                self.assertEqual(self._requested(ask), [("project.mdb", resource)])
+                self._assert_each_refusal_counts(ask, resource)
+
+    def test_an_action_without_one_clear_target_asks_for_the_database_only(self):
+        self.ui_state.highlighted_condition_uids = {"5", "6"}
+        self.ui_state.active_page_uid = ""
+        for feature in (
+            Feature.EDIT_CONDITION,
+            Feature.EDIT_PAGE_SETTINGS,
+            Feature.IMPORT,
+        ):
+            with self.subTest(feature):
+                self.assertEqual(
+                    self._requested(lambda f=feature: self.manager.is_allowed(f)),
+                    [("project.mdb", None)],
+                )
+
+    def test_a_selected_project_is_the_resource_of_tree_edits_only(self):
+        self.ui_state.bid_ref = None
+        self.ui_state.selected_project_uid = "3"
+        for feature, resource in (
+            (Feature.EDIT_PROJECT_TREE_STRUCTURE, ResourceRef("project", "3")),
+            (Feature.IMPORT, None),
+        ):
+            with self.subTest(feature):
+                self.assertEqual(
+                    self._requested(lambda f=feature: self.manager.is_allowed(f)),
+                    [("project.mdb", resource)],
+                )
+        self.ui_state.selected_project_uid = None
+        self.assertEqual(
+            self._requested(
+                lambda: self.manager.is_allowed(Feature.EDIT_PROJECT_TREE_STRUCTURE)
+            ),
+            [("project.mdb", None)],
+        )
+
+    def test_a_placement_cannot_go_on_without_a_bid(self):
+        self.assertIs(
+            self.manager.is_allowed_for_active_placement(Feature.PLACE_PLAN_ITEMS), True
+        )
+        self.ui_state.bid_ref = None
+        self.assertIs(
+            self.manager.is_allowed_for_active_placement(Feature.PLACE_PLAN_ITEMS),
+            False,
+        )
+
+    def test_a_condition_may_be_edited_when_its_own_resource_is_editable(self):
+        held = ResourceRef("condition", "5", 7)
+        self.assertEqual(
+            self._requested(lambda: self.manager.is_condition_edit_allowed("5")),
+            [("project.mdb", held)],
+        )
+        self.capabilities.refused = {held}
+        self.assertIs(self.manager.is_condition_edit_allowed("5"), False)
+        self.assertIs(self.manager.is_condition_edit_allowed("6"), True)
+
+    def test_no_condition_may_be_edited_without_a_condition_or_a_bid(self):
+        self.assertIs(self.manager.is_condition_edit_allowed(""), False)
+        self.ui_state.bid_ref = None
+        self.assertIs(self.manager.is_condition_edit_allowed("5"), False)
+
+    def test_a_non_numeric_bid_has_no_storage_uid_in_any_resource(self):
+        bid_ref = BidRef("project.mdb", "draft")
+        self.ui_state.bid_ref = bid_ref
+        for name, ask, resource in (
+            (
+                "cover sheet",
+                lambda: self.manager.is_allowed(Feature.COVER_SHEET),
+                ResourceRef("cover_sheet", "draft", None),
+            ),
+            (
+                "condition",
+                lambda: self.manager.is_condition_edit_allowed("5"),
+                ResourceRef("condition", "5", None),
+            ),
+            (
+                "bid structure",
+                lambda: self.manager.can_edit_bid_structure([bid_ref]),
+                ResourceRef("bid", "draft", None),
+            ),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self._requested(ask), [("project.mdb", resource)])
+        self.project.bid_ref = bid_ref
+        self.manager.get_plan_surface_access(
+            PlanSurfaceAccessContext("detached", "project.mdb", bid_ref, "9", True)
+        )
+        self.assertIn(
+            ("project.mdb", ResourceRef("page", "9", None)), self.capabilities.requests
+        )
+
+    def test_an_import_asks_for_the_target_project_and_its_bid_list(self):
+        self._select_nothing()
+        project = ResourceRef("project", "4")
+        bid_list = ResourceRef("project_bids", "4")
+
+        def ask():
+            return self.manager.can_import_project_file("target.mdb", "4")
+
+        self.assertEqual(
+            self._requested(ask), [("target.mdb", project), ("target.mdb", bid_list)]
+        )
+        self._assert_each_refusal_counts(ask, project, bid_list)
+        self.assertEqual(
+            self._requested(
+                lambda: self.manager.can_import_project_file("target.mdb", None)
+            ),
+            [("target.mdb", ResourceRef("project_bids", "orphan"))],
+        )
+        self.assertIs(self.manager.can_import_project_file("", None), False)
+
+    def test_deleting_projects_asks_for_each_project_and_the_project_list(self):
+        self._select_nothing()
+        projects = [ResourceRef("project", uid) for uid in ("4", "5")]
+        project_list = ResourceRef("projects_collection", "database")
+
+        def ask():
+            return self.manager.can_delete_projects("target.mdb", ["4", "5"])
+
+        self.assertEqual(
+            self._requested(ask),
+            [("target.mdb", resource) for resource in (*projects, project_list)],
+        )
+        self._assert_each_refusal_counts(ask, *projects, project_list)
+        self.assertIs(self.manager.can_delete_projects("", ["4"]), False)
+        self.assertIs(self.manager.can_delete_projects("target.mdb", []), False)
+
+    def test_database_actions_need_a_target_but_no_selection(self):
+        self._select_nothing()
+        self.assertEqual(
+            self._requested(lambda: self.manager.can_maintain_database("target.mdb")),
+            [("target.mdb", None)],
+        )
+        self.assertIs(self.manager.can_maintain_database(""), False)
+        self.assertIs(self.manager.can_edit_project("target.mdb", "4"), True)
+        self.assertIs(self.manager.can_create_bid("", None), False)
+        self.assertIs(self.manager.can_create_project_tree_items(False), False)
+
+    def test_typing_on_a_plan_keeps_the_database_open(self):
+        self.assertIs(self.manager.can_close_database("project.mdb"), True)
+        self.manager.set_text_annotation_edit_active(True, surface_id="main-plan")
+        self.assertIs(self.manager.can_close_database("project.mdb"), False)
+
+    def test_pasted_bids_ask_for_every_bid_and_the_target_bid_list(self):
+        bid_refs = [BidRef("project.mdb", "7"), BidRef("project.mdb", "draft")]
+        bids = [ResourceRef("bid", "7", 7), ResourceRef("bid", "draft", None)]
+        for target, bid_list in ((None, "orphan"), ("4", "4")):
+            with self.subTest(target=target):
+
+                def ask(target=target):
+                    return self.manager.is_project_bid_clipboard_allowed(
+                        Feature.DUPLICATE_BID, "project.mdb", bid_refs, target
+                    )
+
+                resources = [*bids, ResourceRef("project_bids", bid_list)]
+                self.assertEqual(
+                    self._requested(ask),
+                    [("project.mdb", resource) for resource in resources],
+                )
+                self._assert_each_refusal_counts(ask, *resources)
+
+    def test_a_surface_uses_its_own_database_instead_of_the_main_selection(self):
+        self._select_nothing()
+        self.ui_state.selected_file_path = "other.mdb"
+        self.capabilities.refused = {"other.mdb"}
+        context = PlanSurfaceAccessContext(
+            "detached", "project.mdb", self.BID_REF, "9", True
+        )
+        allowed = PlanSurfaceAccessState(True, True, True, True, True, True, True, True)
+        self.assertEqual(self.manager.get_plan_surface_access(context), allowed)
+        self.capabilities.refused = {"project.mdb"}
+        self.assertIs(
+            self.manager.get_plan_surface_access(context).can_edit_plan_items, False
+        )
+
+    def test_a_context_without_a_database_allows_nothing(self):
+        context = PlanSurfaceAccessContext("detached", "", self.BID_REF, "9", True)
+        self.assertEqual(
+            astuple(self.manager.get_plan_surface_access(context)), (False,) * 9
+        )
+
+    def test_what_works_with_nothing_selected(self):
+        self._select_nothing()
+        for feature, allowed in (
+            (Feature.VIEW_3D, True),
+            (Feature.EXPORT, True),
+            (Feature.EXPORT_BID_FILE, False),
+            (Feature.UNLOAD_FILE, False),
+        ):
+            with self.subTest(feature):
+                self.assertIs(self.manager.is_allowed(feature), allowed)
+        self.ui_state.selected_file_path = "project.mdb"
+        self.assertIs(self.manager.is_allowed(Feature.UNLOAD_FILE), True)
+
+    def test_ost_activity_and_a_placement_block_only_what_they_must(self):
+        def allowed():
+            return tuple(
+                self.manager.is_allowed(feature)
+                for feature in (Feature.VIEW_3D, Feature.EXPORT, Feature.IMPORT)
+            )
+
+        self.assertEqual(allowed(), (True, True, True))
+        self.transaction.active = True
+        self.manager.refresh()
+        self.assertEqual(allowed(), (True, True, False))
+        self.transaction.active = False
+        self.manager.refresh()
+        self.manager.set_area_placement_active(True, surface_id="main-plan")
+        self.assertEqual(allowed(), (True, False, False))
+
+    def test_a_refresh_ends_a_placement_only_when_it_became_blocked(self):
+        exits = []
+        self.ui_state.place_condition_uid = "5"
+        self.manager.refresh()
+        self.manager.set_placement_coordinator(
+            SimpleNamespace(force_exit=lambda: exits.append("exit"))
+        )
+        self.manager.refresh()
+        self.assertEqual(exits, [])
+        self.transaction.active = True
+        self.manager.refresh()
+        self.assertEqual(exits, ["exit"])
+
+    def test_a_blocked_placement_without_a_coordinator_is_harmless(self):
+        self.ui_state.place_condition_uid = "5"
+        self.transaction.active = True
+        self.manager.refresh()
+        self.assertIs(self.manager.is_allowed(Feature.PLACE_PLAN_ITEMS), False)
+
+    def test_typing_and_placing_on_one_surface_end_separately(self):
+        def blocked():
+            return (
+                not self.manager.is_allowed(Feature.COPY_BID),
+                not self.manager.is_allowed(Feature.PLACE_PLAN_ITEMS),
+            )
+
+        def place(active):
+            self.manager.set_area_placement_active(active, surface_id="main-plan")
+
+        def type_text(active):
+            self.manager.set_text_annotation_edit_active(active, surface_id="main-plan")
+
+        place(True)
+        type_text(True)
+        self.assertEqual(blocked(), (True, True))
+        type_text(False)
+        self.assertEqual(blocked(), (True, False))
+        type_text(True)
+        place(False)
+        self.assertEqual(blocked(), (False, True))
+        self.assertIs(self.manager.is_plan_interaction_active(), True)
+
+    def test_the_bid_lock_is_reported(self):
+        self.assertIs(self.manager.is_bid_locked(), False)
+        self.project.locked = True
+        self.assertIs(self.manager.is_bid_locked(), True)
 
 
 class LockHolderLookupTests(unittest.TestCase):

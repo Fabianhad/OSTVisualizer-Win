@@ -2,14 +2,19 @@
 
 import json
 import logging
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
     WorkspaceStateAggregate,
 )
 from ost_visualizer.domain.entities.workspace_state import WorkspaceState
+from ost_visualizer.infrastructure.persistence.repositories import (
+    json_workspace_state_repository,
+)
 from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
     JsonWorkspaceStateRepository,
 )
@@ -39,6 +44,7 @@ class WorkspaceStateQuarantineTests(unittest.TestCase):
             "empty": b"",
             "not text": b"\xff\xfe\x00{",
             "a list": b"[1, 2]\r\n",
+            "too deep": b"[" * 100_000,
         }.items():
             with self.subTest(name):
                 self.path.write_bytes(damaged)
@@ -53,11 +59,36 @@ class WorkspaceStateQuarantineTests(unittest.TestCase):
                 aggregate.update_state(WorkspaceState())
                 self.assertEqual(kept.read_bytes(), damaged)
 
+    def test_the_same_damaged_file_is_kept_once_and_only_five_copies_stay(self):
+        for number in (0, 0, 1, 2, 3, 4, 5, 5):
+            self.path.write_bytes(f"broken {number}".encode())
+            with self.assertLogs(LOGGER, "WARNING") as logs:
+                self.aggregate()
+            (kept,) = [path for path in self.kept() if path.name in logs.output[0]]
+            os.utime(kept, (1000 + number, 1000 + number))
+        self.assertEqual(
+            sorted(path.read_bytes() for path in self.kept()),
+            [f"broken {number}".encode() for number in range(1, 6)],
+        )
+
     def test_a_missing_or_valid_file_sets_nothing_aside(self):
         with self.assertNoLogs(LOGGER, "DEBUG"):
             self.aggregate().update_state(WorkspaceState())
             self.aggregate()
         self.assertEqual(self.kept(), [])
+
+    def test_the_state_is_saved_in_the_settings_folder_and_read_again(self):
+        folder = self.path.parent
+        with patch.object(
+            json_workspace_state_repository, "get_app_data_dir", return_value=folder
+        ):
+            aggregate = WorkspaceStateAggregate(JsonWorkspaceStateRepository())
+            state = aggregate.state
+            state.dialog_sizes = {"areas": [300, 200]}
+            aggregate.update_state(state)
+            self.assertEqual([path.name for path in folder.iterdir()], [self.path.name])
+            again = WorkspaceStateAggregate(JsonWorkspaceStateRepository())
+        self.assertEqual(again.state, state)
 
     def test_a_reported_part_keeps_the_file_as_it_was_loaded(self):
         text = json.dumps({"dock_layouts": {"takeoff": "broken"}}, indent=7)

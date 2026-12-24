@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainterPath, QPen
@@ -15,6 +15,12 @@ from .....domain.services.uom_service import (
     ConditionQuantityRequest,
     calculate_condition_quantities,
     get_uom_label,
+)
+from ....components.plan_view.components.geometry_utils import visible_area_anchor
+from ....components.plan_view.components.graphics_items import (
+    center_upright_label,
+    put_upright_label_below,
+    set_upright_label_layout,
 )
 from ...core.geometry.ost_linear_geom import (
     gen_curve_pts,
@@ -42,6 +48,14 @@ _MIN_AREA_POSITION_LENGTH = 6
 _CURVED_POSITION_LENGTH = 6
 
 
+class _Backouts(NamedTuple):
+    positions: list[list[float]] | None = None
+    visible_center: tuple[float, float] | None = None
+
+
+_NO_BACKOUTS = _Backouts()
+
+
 class TakeoffRenderer:
     def __init__(
         self, coord_system: ICoordinateTransformer, color_service: ColorService
@@ -67,7 +81,7 @@ class TakeoffRenderer:
         condition_uid: str,
         *,
         takeoff: Takeoff | None = None,
-        hole_positions: list[list[float]] | None = None,
+        backouts: _Backouts = _NO_BACKOUTS,
         attachments: Sequence[Condition] = (),
     ) -> QGraphicsItem | list[QGraphicsItem]:
         pattern_type = condition.pattern or 1
@@ -115,14 +129,13 @@ class TakeoffRenderer:
                     pitem.setData(1, condition_uid)
                 items.extend(pattern_items)
         if takeoff is not None and takeoff.is_negative:
-            neg_indicator = self._create_negative_indicator(path)
+            neg_indicator = self.build_negative_marker(
+                path, uid, condition_uid, backouts.visible_center
+            )
             if neg_indicator is not None:
-                for ind_item in (neg_indicator, *neg_indicator.childItems()):
-                    ind_item.setData(0, uid)
-                    ind_item.setData(1, condition_uid)
                 items.append(neg_indicator)
         label_items = self._create_condition_label_items(
-            path, condition, qcolor, uid, takeoff, hole_positions, attachments
+            path, condition, qcolor, uid, takeoff, backouts, attachments
         )
         items.extend(label_items)
         return items if len(items) > 1 else items[0]
@@ -152,14 +165,14 @@ class TakeoffRenderer:
         color: QColor,
         uid: str,
         takeoff: Takeoff | None,
-        hole_positions: list[list[float]] | None,
+        backouts: _Backouts,
         attachments: Sequence[Condition],
     ) -> list[QGraphicsTextItem]:
         labels: list[QGraphicsTextItem] = []
         dimension_label: QGraphicsTextItem | None = None
         if condition.is_area and condition.display_dimension:
             text = self._dimension_label_text(
-                condition, takeoff, hole_positions, attachments
+                condition, takeoff, backouts.positions, attachments
             )
             if text:
                 dimension_label = self._create_centered_condition_text_item(
@@ -170,6 +183,7 @@ class TakeoffRenderer:
                     condition.uid,
                     "display_dimension",
                     takeoff,
+                    backouts.visible_center,
                 )
                 labels.append(dimension_label)
         if condition.display_name and condition.name:
@@ -197,6 +211,7 @@ class TakeoffRenderer:
                             condition.uid,
                             "display_name",
                             takeoff,
+                            backouts.visible_center,
                         )
                     )
             else:
@@ -285,12 +300,7 @@ class TakeoffRenderer:
         item = self._make_condition_text_item(
             text, color, uid, condition_uid, label_kind, takeoff
         )
-        bounds = path.boundingRect()
-        text_bounds = item.boundingRect()
-        item.setPos(
-            bounds.center().x() - text_bounds.width() / 2.0,
-            bounds.bottom() + y_offset,
-        )
+        set_upright_label_layout(item, path.boundingRect(), y_offset)
         return item
 
     def _create_centered_condition_text_item(
@@ -302,19 +312,16 @@ class TakeoffRenderer:
         condition_uid: str,
         label_kind: str,
         takeoff: Takeoff | None,
+        center: tuple[float, float] | None = None,
     ) -> QGraphicsTextItem:
         item = self._make_condition_text_item(
             text, color, uid, condition_uid, label_kind, takeoff
         )
-        center = self._path_centroid(path)
+        center = center or self._path_centroid(path)
         if center is None:
             bounds_center = path.boundingRect().center()
             center = bounds_center.x(), bounds_center.y()
-        text_bounds = item.boundingRect()
-        item.setPos(
-            center[0] - text_bounds.width() / 2.0,
-            center[1] - text_bounds.height() / 2.0,
-        )
+        center_upright_label(item, center)
         return item
 
     def _create_condition_text_item_below_item(
@@ -331,13 +338,7 @@ class TakeoffRenderer:
         item = self._make_condition_text_item(
             text, color, uid, condition_uid, label_kind, takeoff
         )
-        anchor_bounds = anchor_item.boundingRect()
-        anchor_center_x = anchor_item.pos().x() + anchor_bounds.width() / 2.0
-        text_bounds = item.boundingRect()
-        item.setPos(
-            anchor_center_x - text_bounds.width() / 2.0,
-            anchor_item.pos().y() + anchor_bounds.height() + y_offset,
-        )
+        put_upright_label_below(item, anchor_item, y_offset)
         return item
 
     def _dimension_label_text(
@@ -380,8 +381,12 @@ class TakeoffRenderer:
                 round_up=condition.round_up,
             )
         )
+        sign = -1.0 if takeoff.is_negative else 1.0
         values = ((q1, condition.uom1), (q2, condition.uom2), (q3, condition.uom3))
-        return "\n".join(f"{value:.2f} {get_uom_label(uom)}" for value, uom in values)
+        return "\n".join(
+            f"{round(sign * value, 2) + 0.0:.2f} {get_uom_label(uom)}"
+            for value, uom in values
+        )
 
     def build_pattern_fill(
         self,
@@ -407,10 +412,14 @@ class TakeoffRenderer:
             )
         return fill_brush, pattern_items
 
-    def _create_negative_indicator(
-        self, path: QPainterPath
+    def build_negative_marker(
+        self,
+        path: QPainterPath,
+        uid: str,
+        condition_uid: str,
+        center: tuple[float, float] | None = None,
     ) -> QGraphicsPathItem | None:
-        center = self._path_centroid(path)
+        center = center or self._path_centroid(path)
         if center is None:
             return None
         cx, cy = center
@@ -438,6 +447,9 @@ class TakeoffRenderer:
         minus_item.setFlag(
             QGraphicsPathItem.GraphicsItemFlag.ItemIgnoresTransformations
         )
+        for item in (anchor, rect_item, minus_item):
+            item.setData(0, uid)
+            item.setData(1, condition_uid)
         return anchor
 
     def _path_centroid(self, path: QPainterPath) -> tuple[float, float] | None:
@@ -530,7 +542,6 @@ class TakeoffRenderer:
             takeoff.uid,
             takeoff.condition_uid,
             takeoff=takeoff,
-            hole_positions=None,
             attachments=attachments,
         )
 
@@ -767,6 +778,7 @@ class TakeoffRenderer:
         parent_path = self._create_area_path(tx_position, takeoff)
         if parent_path is None or parent_path.isEmpty():
             return None
+        backed_out = False
         for hole_takeoff in holes:
             hole_position = self._cs.parse_position(hole_takeoff.position)
             if (
@@ -779,8 +791,14 @@ class TakeoffRenderer:
             hole_path = self._create_area_path(tx_hole_position, hole_takeoff)
             if hole_path and not hole_path.isEmpty():
                 parent_path = parent_path.subtracted(hole_path)
+                backed_out = True
         if parent_path.isEmpty():
             return None
+        center = None
+        if backed_out and (
+            takeoff.is_negative or condition.display_dimension or condition.display_name
+        ):
+            center = visible_area_anchor(parent_path)
         return self._build_item(
             parent_path,
             condition,
@@ -790,6 +808,8 @@ class TakeoffRenderer:
             takeoff.uid,
             takeoff.condition_uid,
             takeoff=takeoff,
-            hole_positions=[hole.position for hole in holes if hole.position],
+            backouts=_Backouts(
+                [hole.position for hole in holes if hole.position], center
+            ),
             attachments=attachments,
         )

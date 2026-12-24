@@ -25,6 +25,7 @@ from ..errors import (
     annotation_restore_did_not_return,
     copied_annotation_sources_and_specs,
 )
+from ..utils.plan_edit_saves import PlanItem, no_plan_items, plan_items
 from .annotation_history import (
     AnnotationHistoryBinding,
     capture_annotation_page_scales,
@@ -42,6 +43,11 @@ class AnnotationWriteCoordinator:
 
     def capture_page_scales(self, page_uids):
         return capture_annotation_page_scales(self._data_svc, page_uids)
+
+    def plan_items(self, bid_ref, plan_view, keys) -> dict[tuple, PlanItem]:
+        if self._data_svc.get_current_bid_ref() != bid_ref:
+            return no_plan_items(keys)
+        return plan_items(self._data_svc, plan_view, keys)
 
     def capture_history(
         self, bid_ref, updates, undo, *, captured_scales=None, specs=()

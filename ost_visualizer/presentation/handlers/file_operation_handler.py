@@ -451,7 +451,7 @@ class FileOperationHandler:
         failures: dict[str, str] = {}
         pending = set(sql_unloads)
         for database_id, entry in sql_unloads.items():
-            if not self._deferred_persistence.flush_for_file(entry.runtime_locator):
+            if not self._submit_delayed_saves(entry.runtime_locator):
                 failures[database_id] = (
                     FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD
                 )
@@ -848,6 +848,16 @@ class FileOperationHandler:
                 ),
             )
 
+    def _submit_delayed_saves(self, locator: str) -> bool:
+        if not self._deferred_persistence.flush_for_file(locator):
+            return False
+        if self._deferred_persistence.has_held_settings(locator):
+            if self._sql_collaboration.keeps_writes_for_reconnect(locator):
+                return False
+            self._deferred_persistence.forget_after_hold(locator)
+            self._deferred_persistence.give_up_held_saves(locator)
+        return True
+
     def _restart_sql_connection(self, database_id: str) -> None:
         entry = next(
             (
@@ -860,7 +870,12 @@ class FileOperationHandler:
         if entry is not None and self._file_loading_service.is_loaded(
             entry.runtime_locator
         ):
-            if not self._deferred_persistence.flush_for_file(entry.runtime_locator):
+            if not self._submit_delayed_saves(entry.runtime_locator):
+                if self._deferred_persistence.has_held_settings(entry.runtime_locator):
+                    self._deferred_persistence.run_after_hold(
+                        entry.runtime_locator,
+                        lambda: self._restart_sql_connection(database_id),
+                    )
                 show_warning(
                     self.window,
                     FILE_OPERATION_HANDLER_TITLE_RECONNECT_SQL_SERVER_DATABASE,
@@ -989,7 +1004,13 @@ class FileOperationHandler:
             if is_sql and not self._file_loading_service.is_loaded(file_path):
                 self._complete_file_unload(file_path, selected_entry, original_entries)
                 return
-            if not self._deferred_persistence.flush_for_file(file_path):
+            if not self._submit_delayed_saves(file_path):
+                if is_sql:
+                    show_warning(
+                        self.window,
+                        FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
+                        FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD,
+                    )
                 return
             if is_sql:
                 operation_token = self._begin_pending_file_operation()

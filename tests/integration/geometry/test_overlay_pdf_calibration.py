@@ -24,6 +24,7 @@ class OverlayCoordinateContractTests(unittest.TestCase):
                 renderer.close()
         self.assertEqual(info["media_width_pts"], 80.0)
         self.assertEqual(info["media_height_pts"], 180.0)
+        self.assertEqual((info["pdf_width"], info["pdf_height"]), (80.0, 180.0))
         self.assertEqual(info["crop_width_pts"], 180.0)
         self.assertEqual(info["crop_height_pts"], 80.0)
         self.assertEqual(info["intrinsic_rotation"], 90)

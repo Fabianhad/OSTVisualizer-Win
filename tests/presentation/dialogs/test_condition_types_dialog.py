@@ -1,6 +1,6 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
@@ -14,12 +14,15 @@ from ost_visualizer.presentation.dialogs.condition_types_dialog import (
 )
 from ost_visualizer.presentation.texts import (
     CONDITION_TYPES_DIALOG_MESSAGE_CONDITION_TYPE_ALREADY_EXISTS,
+    CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE,
-    CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
     CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
     CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
+)
+from ost_visualizer.shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
 )
 from tests.helpers.raised import Raised
 from tests.presentation.dialogs.master_data_support import (
@@ -27,6 +30,8 @@ from tests.presentation.dialogs.master_data_support import (
     MasterConditionTypesDialog as _master_data_support_MasterConditionTypesDialog,
     _app as _master_data_support__app,
 )
+
+_MODULE = "ost_visualizer.presentation.dialogs.condition_types_dialog"
 
 
 def _write_unavailable() -> RuntimeError:
@@ -37,6 +42,14 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = _master_data_support__app()
+
+    def setUp(self):
+        warning = patch(
+            "ost_visualizer.presentation.dialogs.condition_types_dialog.show_warning"
+        )
+        unexpected = warning.start()
+        self.addCleanup(warning.stop)
+        self.addCleanup(unexpected.assert_not_called)
 
     def tearDown(self):
         self.app.processEvents()
@@ -179,6 +192,248 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                     dialog.close()
                     dialog.cleanup()
                     dialog.deleteLater()
+
+    def test_a_rename_of_a_type_that_no_longer_exists_says_so_and_restores_the_name(
+        self,
+    ):
+        module = "ost_visualizer.presentation.dialogs.condition_types_dialog"
+        missing = (
+            'Nothing was saved because "New" no longer exists. Delete it from the list '
+            "and save again."
+        )
+        for text, message in (
+            (missing, missing),
+            (
+                "driver text",
+                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE,
+            ),
+        ):
+            with self.subTest(message=message):
+                error = RuntimeError(text)
+                dialog = _master_data_support_MasterConditionTypesDialog(
+                    _master_data_support_FakeIconProvider(),
+                    condition_types=[CdnType(uid="a", name="Alpha")],
+                    callbacks=ConditionTypesDialogCallbacks(
+                        save_fn=Mock(side_effect=error)
+                    ),
+                )
+                try:
+                    item = dialog.tree.topLevelItem(0)
+                    with patch(f"{module}.show_warning") as warning:
+                        dialog._save_renamed_item(item, "a", "Alpha", "New")
+                    warning.assert_called_once_with(
+                        dialog,
+                        CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
+                        message,
+                        error,
+                    )
+                    self.assertEqual(item.text(0), "Alpha")
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def _direct_dialog(self, save_fn, **callbacks):
+        stored = [CdnType(uid="type-1", name="Concrete")]
+        return _master_data_support_MasterConditionTypesDialog(
+            _master_data_support_FakeIconProvider(),
+            condition_types=stored,
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=save_fn,
+                reload_fn=callbacks.pop("reload_fn", lambda: stored),
+                **callbacks,
+            ),
+            menu_mode=True,
+        )
+
+    @staticmethod
+    def _type_new_name(dialog, name):
+        dialog._on_new()
+        item = dialog._pending_new_item
+        dialog._set_item_text(item, name)
+        dialog._on_item_changed(item, 0)
+        return item
+
+    def test_a_direct_create_saves_the_name_and_selects_the_created_row(self):
+        saved = Mock(return_value={"new_condition_type": "type-9"})
+        dialog = self._direct_dialog(
+            saved,
+            reload_fn=lambda: [
+                CdnType(uid="type-1", name="Concrete"),
+                CdnType(uid="type-8", name="Asphalt"),
+                CdnType(uid="type-9", name="Asphalt"),
+            ],
+        )
+        try:
+            self._type_new_name(dialog, " Asphalt ")
+            saved.assert_called_once_with(
+                {
+                    "new": [{"uid": "new_condition_type", "name": "Asphalt"}],
+                    "updated": [],
+                    "deleted_uids": [],
+                }
+            )
+            self.assertIsNone(dialog._pending_new_item)
+            self.assertEqual(dialog.tree.topLevelItemCount(), 3)
+            self.assertEqual(
+                dialog.tree.currentItem().data(0, dialog._UID_ROLE), "type-9"
+            )
+            self.assertIs(dialog.create_condition_type("Asphalt"), True)
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_a_failed_direct_create_shows_the_reason_and_keeps_the_typed_row(self):
+        missing = (
+            'Nothing was saved because "Concrete" no longer exists. Delete it from the '
+            "list and save again."
+        )
+        fallback = CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE
+        for outcome, message in (
+            (RuntimeError(missing), missing),
+            (RuntimeError("driver text"), fallback),
+            (None, fallback),
+            ({}, fallback),
+        ):
+            with self.subTest(outcome=outcome):
+                raised = [outcome] if isinstance(outcome, Exception) else []
+                dialog = self._direct_dialog(
+                    Mock(side_effect=raised or None, return_value=outcome)
+                )
+                shown = (
+                    dialog,
+                    CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
+                    message,
+                    *raised,
+                )
+                try:
+                    with patch(f"{_MODULE}.show_warning") as warning:
+                        item = self._type_new_name(dialog, "Asphalt")
+                    warning.assert_called_once_with(*shown)
+                    self.assertIs(dialog._pending_new_item, item)
+                    self.assertEqual(item.text(0), "Asphalt")
+                    self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+                    dialog._save_fn.side_effect = raised or None
+                    with patch(f"{_MODULE}.show_warning") as warning:
+                        self.assertIs(dialog.create_condition_type("Asphalt"), False)
+                    warning.assert_called_once_with(*shown)
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_raised_delete_error_shows_the_reason_and_keeps_the_row(self):
+        missing = (
+            'Nothing was saved because "Concrete" no longer exists. Delete it from the '
+            "list and save again."
+        )
+        for text, message in (
+            (missing, missing),
+            (
+                "driver text",
+                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
+            ),
+        ):
+            with self.subTest(message=message):
+                error = RuntimeError(text)
+                dialog = self._direct_dialog(
+                    lambda _changes: self.fail("the delete callback must be used"),
+                    delete_fn=Mock(side_effect=error),
+                )
+                try:
+                    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+                    with (
+                        patch(
+                            f"{_MODULE}.confirm_multi_delete",
+                            return_value=[("Concrete", "type-1")],
+                        ) as confirm,
+                        patch(f"{_MODULE}.show_warning") as warning,
+                    ):
+                        dialog._on_delete()
+                    confirm.assert_called_once_with(
+                        dialog,
+                        CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
+                        [("Concrete", "type-1")],
+                        set(),
+                        used_by="conditions",
+                    )
+                    warning.assert_called_once_with(
+                        dialog,
+                        CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
+                        message,
+                        error,
+                    )
+                    self.assertEqual(dialog.tree.topLevelItemCount(), 1)
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_queued_rename_waits_for_the_answer(self):
+        for accepted, shown in ((False, "Concrete"), (True, "Bitumen")):
+            with self.subTest(accepted=accepted):
+                queue = Mock(return_value=True)
+                dialog = self._direct_dialog(
+                    lambda _changes: self.fail("sync save must not run"),
+                    save_async_fn=queue,
+                    reload_fn=lambda: [
+                        CdnType(uid="type-0", name="Asphalt"),
+                        CdnType(uid="type-1", name="Bitumen"),
+                    ],
+                )
+                try:
+                    item = dialog.tree.topLevelItem(0)
+                    dialog.tree.setCurrentItem(None)
+                    dialog._set_item_text(item, "Bitumen")
+                    dialog._on_item_changed(item, 0)
+                    ((changes, completed), _options) = queue.call_args
+                    self.assertEqual(
+                        changes,
+                        {
+                            "new": [],
+                            "updated": [{"uid": "type-1", "name": "Bitumen"}],
+                            "deleted_uids": [],
+                        },
+                    )
+                    completed(accepted, {})
+                    if accepted:
+                        item = dialog.tree.currentItem()
+                        self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+                    self.assertEqual(item.data(0, dialog._UID_ROLE), "type-1")
+                    self.assertEqual(item.text(0), shown)
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_an_accepted_rename_reloads_the_list_and_selects_the_row(self):
+        dialog = self._direct_dialog(
+            Mock(return_value={}),
+            reload_fn=lambda: [
+                CdnType(uid="type-0", name="Asphalt"),
+                CdnType(uid="type-1", name="Bitumen"),
+            ],
+        )
+        try:
+            item = dialog.tree.topLevelItem(0)
+            dialog._set_item_text(item, "Bitumen")
+            dialog._on_item_changed(item, 0)
+            dialog._save_fn.assert_called_once_with(
+                {
+                    "new": [],
+                    "updated": [{"uid": "type-1", "name": "Bitumen"}],
+                    "deleted_uids": [],
+                }
+            )
+            self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+            self.assertEqual(
+                dialog.tree.currentItem().data(0, dialog._UID_ROLE), "type-1"
+            )
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
 
     def test_condition_type_delete_last_filter_match_does_not_select_hidden_row(self):
         for asynchronous in (False, True):
@@ -547,6 +802,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
                 CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
                 [("Concrete", "type-1")],
                 {"type-1"},
+                used_by="conditions",
             )
             self.assertEqual(delete_calls, [])
             self.assertEqual(dialog.tree.topLevelItemCount(), 1)
@@ -630,7 +886,7 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             warning.assert_called_once_with(
                 dialog,
                 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
-                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
+                PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
                 Raised("RuntimeError", "validation unavailable"),
             )
             self.assertEqual(delete_calls, [])

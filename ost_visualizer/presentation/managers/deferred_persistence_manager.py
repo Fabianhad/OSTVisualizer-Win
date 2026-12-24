@@ -1,12 +1,13 @@
 import logging
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from PySide6 import QtCore
 
 from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
+    ResourceRef,
 )
 
 _MIN_RESOURCE_KEY_LENGTH = 3
@@ -35,6 +36,20 @@ SILENT_BEST_EFFORT_UI_STATE_KINDS = {PAGE_VIEW_STATE_KIND}
 
 
 @dataclass
+class _SaveEnd:
+    callbacks: tuple[Callable[[bool], None], ...] = ()
+
+    def settle(self, committed: bool) -> None:
+        callbacks, self.callbacks = self.callbacks, ()
+        for callback in callbacks:
+            callback(committed)
+
+    def take_over(self, earlier: "_SaveEnd") -> None:
+        self.callbacks = (*earlier.callbacks, *self.callbacks)
+        earlier.callbacks = ()
+
+
+@dataclass
 class DeferredPersistenceItem:
     kind: str
     key: DeferredPersistenceKey
@@ -44,34 +59,47 @@ class DeferredPersistenceItem:
     blocks_shutdown: bool = True
     sql_workspace: bool = False
     visual_revision: int = 0
+    bid_uid: str | None = None
+    failure_reported: bool = False
+    end: _SaveEnd = field(default_factory=_SaveEnd)
 
 
 @dataclass
 class _DeferredVisualRevision:
-    project_value: Callable[[], None]
+    project_value: Callable[..., None]
     resource_uids: frozenset[str] = frozenset()
     terminal_success: bool | None = None
+    left_out: bool = False
 
 
 @dataclass
 class _DeferredVisualState:
-    restore_authoritative: Callable[[], None]
+    restore_authoritative: Callable[[], None] | None
     revisions: dict[int, _DeferredVisualRevision]
     resource_uids: frozenset[str]
     origin_revision: int
+
+    def restore(self) -> None:
+        if self.restore_authoritative is not None:
+            self.restore_authoritative()
 
 
 @dataclass(frozen=True)
 class _VisualSettingWrite:
     db_path: str
+    bid_uid: str | None
     resource_uid: str
     setting_kind: str
     values: list
     fallback: Callable[[], bool]
+    bases: tuple = ()
+    end: _SaveEnd = field(default_factory=_SaveEnd)
 
 
 class DeferredPersistenceManager(QtCore.QObject):
     DEBOUNCE_MS = 500
+
+    save_failed = QtCore.Signal(object)
 
     def __init__(
         self,
@@ -95,6 +123,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._timer.setInterval(self.DEBOUNCE_MS)
         self._timer.timeout.connect(self.flush)
         self._held_files: set[str] = set()
+        self._after_hold: dict[str, Callable[[], None]] = {}
 
     @property
     def pending_count(self) -> int:
@@ -151,6 +180,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         blocks_shutdown: bool = True,
         sql_workspace: bool = False,
         visual_revision: int = 0,
+        bid_uid: str | None = None,
+        *,
+        end: _SaveEnd | None = None,
     ) -> bool:
         if self._cleaned_up or self._shutdown_started:
             return False
@@ -163,6 +195,8 @@ class DeferredPersistenceManager(QtCore.QObject):
             blocks_shutdown,
             sql_workspace,
             visual_revision,
+            bid_uid,
+            end=end or _SaveEnd(),
         )
         self._timer.start()
         return True
@@ -299,34 +333,8 @@ class DeferredPersistenceManager(QtCore.QObject):
                         affected_page_uids is None or str(key[3]) in affected_page_uids
                     )
                 )
-            elif item.kind in PAGE_VISUAL_SETTING_KINDS:
-                key_bid_uid = str(key[2]) if len(key) > _KEY_PAGE_INDEX else None
-                key_page_uid = (
-                    str(key[3]) if len(key) > _KEY_PAGE_INDEX else str(key[2])
-                )
-                cancel = (
-                    len(key) > _KEY_BID_INDEX
-                    and (key_bid_uid is None or key_bid_uid == str(bid_uid))
-                    and (
-                        affected_page_uids is None or key_page_uid in affected_page_uids
-                    )
-                )
             if cancel:
                 self._pending.pop(key, None)
-                self._visual_states.pop(key, None)
-        for key in list(self._visual_states):
-            if (
-                len(key) <= _KEY_BID_INDEX
-                or key[0] not in PAGE_VISUAL_SETTING_KINDS
-                or str(key[1]) != str(db_path)
-            ):
-                continue
-            key_bid_uid = str(key[2]) if len(key) > _KEY_PAGE_INDEX else None
-            key_page_uid = str(key[3]) if len(key) > _KEY_PAGE_INDEX else str(key[2])
-            if (key_bid_uid is None or key_bid_uid == str(bid_uid)) and (
-                affected_page_uids is None or key_page_uid in affected_page_uids
-            ):
-                self._visual_states.pop(key, None)
         self._stop_timer_if_idle()
 
     @staticmethod
@@ -345,6 +353,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         layer_uid: str,
         show: bool,
         *,
+        bid_uid: str | None = None,
         restore_authoritative: Callable[[], None] | None = None,
         project_value: Callable[[], None] | None = None,
     ) -> bool:
@@ -354,6 +363,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"layer visibility for layer {layer_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 layer_uid,
                 "layer_show",
                 [show],
@@ -390,6 +400,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"visibility for all layers in bid {bid_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 str(bid_uid),
                 ALL_LAYERS_SHOW_KIND,
                 [show, list(captured_layer_uids)],
@@ -439,6 +450,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"page display mode for page {page_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 page_uid,
                 "show_mode",
                 [show_mode],
@@ -469,6 +481,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"selected area for page {page_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 page_uid,
                 "area",
                 [area_uid],
@@ -499,6 +512,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"page invert state for page {page_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 page_uid,
                 "invert",
                 [invert],
@@ -524,6 +538,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"page bitonal state for page {page_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 page_uid,
                 "bitonal",
                 [bitonal],
@@ -552,6 +567,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"overlay rectangle for page {page_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 page_uid,
                 "overlay_rect",
                 [list(rect)],
@@ -580,6 +596,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         bid_uid: str | None = None,
         restore_authoritative: Callable[[], None] | None = None,
         project_value: Callable[[], None] | None = None,
+        on_settled: Callable[[bool], None] | None = None,
     ) -> bool:
         rect = tuple(float(value) for value in overlay_rect)
         rotation = float(overlay_rotation)
@@ -591,6 +608,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             f"overlay placement for page {page_uid}",
             _VisualSettingWrite(
                 db_path,
+                bid_uid,
                 page_uid,
                 "overlay_placement",
                 [list(rect), rotation, resized, deskew],
@@ -605,6 +623,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                         publish_database_refreshed_after_write=False,
                     ).write_success
                 ),
+                end=_SaveEnd((on_settled,) if on_settled is not None else ()),
             ),
             restore_authoritative=restore_authoritative,
             project_value=project_value,
@@ -631,7 +650,18 @@ class DeferredPersistenceManager(QtCore.QObject):
                 frozenset(visual_resource_uids),
                 excluding_key=key,
             )
+        write = replace(
+            write,
+            bases=self._write_service.capture_setting_bases(
+                write.db_path,
+                write.bid_uid,
+                write.setting_kind,
+                visual_resource_uids or (str(write.resource_uid),),
+            ),
+        )
         state = self._visual_states.get(key)
+        if state is not None and state.restore_authoritative is None:
+            state.restore_authoritative = restore_authoritative
         if state is None:
             state = _DeferredVisualState(
                 restore_authoritative=restore_authoritative or (lambda: None),
@@ -658,6 +688,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         previous_item = self._pending.get(key)
         if previous_item is not None and previous_item.visual_revision:
             state.revisions.pop(previous_item.visual_revision, None)
+            if previous_item.failure_reported:
+                previous_item.end.settle(False)
+            write.end.take_over(previous_item.end)
         state.revisions[revision] = _DeferredVisualRevision(
             project_value=project_value or (lambda: None),
             resource_uids=frozenset(visual_resource_uids),
@@ -669,15 +702,13 @@ class DeferredPersistenceManager(QtCore.QObject):
             lambda: self._save_or_queue_page_setting(
                 key,
                 revision,
-                write.db_path,
-                write.resource_uid,
-                write.setting_kind,
-                write.values,
-                write.fallback,
+                write,
                 project_value or (lambda: None),
             ),
             skippable_when_blocked=True,
             visual_revision=revision,
+            bid_uid=write.bid_uid,
+            end=write.end,
         )
 
     def _discard_superseded_failed_layer_retries(
@@ -716,11 +747,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self,
         key: DeferredPersistenceKey,
         revision: int,
-        db_path: str,
-        page_uid: str,
-        setting_kind: str,
-        values: list,
-        fallback: Callable[[], bool],
+        write: _VisualSettingWrite,
         retry_project_value: Callable[[], None],
     ) -> bool:
         terminal_received = False
@@ -732,29 +759,40 @@ class DeferredPersistenceManager(QtCore.QObject):
                 MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
             }:
                 return
+            first_answer = not terminal_received
             terminal_received = True
-            self._complete_visual_revision(
-                key,
-                revision,
-                result.outcome_status == MutationOutcomeStatus.COMMITTED,
-            )
+            committed = result.outcome_status == MutationOutcomeStatus.COMMITTED
+            if committed and result.authoritative_result is not None:
+                self._leave_out_resources(
+                    key, revision, result.authoritative_result.left_out_resources
+                )
+            self._complete_visual_revision(key, revision, committed)
+            write.end.settle(committed)
+            if first_answer and not committed:
+                self._report_failed_save(result)
 
         queued = self._write_service.queue_page_setting_if_sql(
-            db_path,
-            page_uid,
-            setting_kind,
-            values,
+            write.db_path,
+            write.resource_uid,
+            write.setting_kind,
+            write.values,
+            bid_uid=write.bid_uid,
             callback=complete,
+            bases=write.bases,
         )
         if queued is not None:
             if queued:
                 return True
             if not terminal_received:
                 self._complete_visual_revision(key, revision, False)
+                write.end.settle(False)
+                self._report_failed_save(
+                    self._write_service.locked_bid_refusal(write.db_path, write.bid_uid)
+                )
             self._discard_terminal_visual_state(key)
             return True
         try:
-            success = bool(fallback())
+            success = bool(write.fallback())
         except Exception:
             self._complete_visual_revision(key, revision, False)
             raise
@@ -780,9 +818,28 @@ class DeferredPersistenceManager(QtCore.QObject):
                 self._complete_visual_revision(key, revision, True)
             else:
                 self._visual_states.pop(key, None)
+            write.end.settle(True)
         else:
             self._complete_visual_revision(key, revision, False)
         return success
+
+    def _leave_out_resources(
+        self,
+        key: DeferredPersistenceKey,
+        revision: int,
+        left_out: tuple[ResourceRef, ...],
+    ) -> None:
+        state = self._visual_states.get(key)
+        completed = state.revisions.get(revision) if state is not None else None
+        if completed is None or not left_out:
+            return
+        kept = completed.resource_uids.difference(
+            resource.resource_id for resource in left_out
+        )
+        project_value = completed.project_value
+        completed.left_out = True
+        completed.resource_uids = kept
+        completed.project_value = lambda: project_value(kept)
 
     def invalidate_layer_visual_revisions(
         self,
@@ -949,21 +1006,30 @@ class DeferredPersistenceManager(QtCore.QObject):
                     and len(key) > _KEY_PAGE_INDEX
                     and str(key[2]) != str(bid_uid)
                 )
-                or (
-                    target_uids is not None
-                    and (
-                        not state.resource_uids.intersection(target_uids)
-                        if key[0] == ALL_LAYERS_SHOW_KIND
-                        else self._visual_resource_uid(key) not in target_uids
-                    )
-                )
             ):
                 continue
-            self._visual_states.pop(key, None)
+            if target_uids is not None and (
+                not state.resource_uids.intersection(target_uids)
+                if key[0] == ALL_LAYERS_SHOW_KIND
+                else self._visual_resource_uid(key) not in target_uids
+            ):
+                if key[0] in PAGE_VISUAL_SETTING_KINDS:
+                    state.restore_authoritative = None
+                continue
             pending = self._pending.get(key)
-            if pending is not None and pending.visual_revision:
-                self._pending.pop(key, None)
-        self._stop_timer_if_idle()
+            waiting = (
+                state.revisions.get(pending.visual_revision)
+                if pending is not None
+                else None
+            )
+            if waiting is None:
+                self._visual_states.pop(key, None)
+                continue
+            waiting.terminal_success = None
+            state.revisions = {pending.visual_revision: waiting}
+            state.resource_uids = waiting.resource_uids or state.resource_uids
+            state.origin_revision = pending.visual_revision
+            state.restore_authoritative = None
 
     def _complete_visual_revision(
         self,
@@ -1029,7 +1095,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                         str(key[1]), baseline_revision, state.resource_uids
                     )
             else:
-                state.restore_authoritative()
+                state.restore()
             return
         successful = [
             current_revision
@@ -1039,7 +1105,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         if successful:
             state.revisions[max(successful)].project_value()
         else:
-            state.restore_authoritative()
+            state.restore()
         if key[0] == ALL_LAYERS_SHOW_KIND:
             viable_bulk = [
                 current_revision
@@ -1051,11 +1117,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                 str(key[1]), baseline_revision, state.resource_uids
             )
         pending = self._pending.get(key)
-        retain_failed_retry = bool(
-            pending is not None
-            and pending.visual_revision == revision
-            and not successful
-        )
+        retain_failed_retry = pending is not None and not successful
         if not retain_failed_retry and not self._other_layer_revision_is_unresolved(
             key
         ):
@@ -1107,13 +1169,16 @@ class DeferredPersistenceManager(QtCore.QObject):
         successful_revisions = {
             revision: item for revision, item in revisions if item.terminal_success
         }
-        if any(item.terminal_success is False for _revision, item in revisions):
+        if any(
+            item.terminal_success is False or item.left_out
+            for _revision, item in revisions
+        ):
             for _current_key, current_state in sorted(
                 states,
                 key=lambda entry: entry[1].origin_revision,
                 reverse=True,
             ):
-                current_state.restore_authoritative()
+                current_state.restore()
         latest_success_by_resource: dict[str, tuple[int, _DeferredVisualRevision]] = {}
         unscoped_successes: dict[int, _DeferredVisualRevision] = {}
         for current_revision, item in revisions:
@@ -1250,11 +1315,66 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._held_files.discard(str(db_path))
         if self.held_count(db_path) and not self._timer.isActive():
             self._timer.start()
+        self._run_after_hold(db_path)
+
+    def run_after_hold(self, db_path: str, action: Callable[[], None]) -> None:
+        self._after_hold[str(db_path)] = action
+
+    def forget_after_hold(self, db_path: str) -> None:
+        self._after_hold.pop(str(db_path), None)
+
+    def _run_after_hold(self, db_path: str) -> None:
+        action = self._after_hold.pop(str(db_path), None)
+        if action is not None:
+            action()
 
     def held_count(self, db_path: str) -> int:
         return sum(
             1 for key in self._pending if len(key) > 1 and str(key[1]) == str(db_path)
         )
+
+    def _report_failed_save(self, result: QueuedMutationResult | None) -> None:
+        if not self._cleaned_up:
+            self.save_failed.emit(result)
+
+    def holds_file(self, db_path: str) -> bool:
+        return str(db_path) in self._held_files
+
+    def _waiting_settings(self, db_path: str) -> list[DeferredPersistenceItem]:
+        return [
+            item
+            for key, item in self._pending.items()
+            if item.blocks_shutdown and len(key) > 1 and str(key[1]) == str(db_path)
+        ]
+
+    def _held_settings(self, db_path: str) -> list[DeferredPersistenceItem]:
+        return self._waiting_settings(db_path) if self.holds_file(db_path) else []
+
+    def has_held_settings(self, db_path: str) -> bool:
+        return bool(self._held_settings(db_path))
+
+    def give_up_held_saves(self, db_path: str) -> None:
+        self._give_up(db_path, self._held_settings(db_path))
+
+    def give_up_saves(self, db_path: str) -> None:
+        self._give_up(db_path, self._waiting_settings(db_path))
+
+    def _give_up(self, db_path: str, given_up: list[DeferredPersistenceItem]) -> None:
+        if not given_up:
+            return
+        for item in given_up:
+            self._pending.pop(item.key)
+        for item in given_up:
+            self._logger.warning(
+                "Deferred persistence gave up a waiting save: %s (%s)",
+                item.description,
+                item.key,
+            )
+            self._complete_visual_revision(item.key, item.visual_revision, False)
+            item.end.settle(False)
+        self._stop_timer_if_idle()
+        self._report_failed_save(None)
+        self._run_after_hold(db_path)
 
     def _is_held(self, key: DeferredPersistenceKey) -> bool:
         return len(key) > 1 and str(key[1]) in self._held_files
@@ -1293,6 +1413,10 @@ class DeferredPersistenceManager(QtCore.QObject):
         finally:
             self._flushing = False
         if failed:
+            if any(
+                key not in failed and not self._is_held(key) for key in self._pending
+            ):
+                self._timer.start()
             return False
         if self._pending:
             self._timer.start()
@@ -1354,6 +1478,13 @@ class DeferredPersistenceManager(QtCore.QObject):
             if item.visual_revision:
                 self._complete_visual_revision(item.key, item.visual_revision, False)
                 self._discard_terminal_visual_state(item.key)
+            item.end.settle(False)
+            if item.visual_revision:
+                self._report_failed_save(
+                    self._write_service.locked_bid_refusal(
+                        str(item.key[1]), item.bid_uid
+                    )
+                )
             return True
         try:
             success = bool(item.write_fn())
@@ -1377,6 +1508,9 @@ class DeferredPersistenceManager(QtCore.QObject):
                     item.description,
                     item.key,
                 )
+            if not item.failure_reported:
+                item.failure_reported = True
+                self._report_failed_save(None)
         return success
 
     @staticmethod
@@ -1390,18 +1524,34 @@ class DeferredPersistenceManager(QtCore.QObject):
             return False
         if len(item.key) <= 1:
             return False
-        return self._write_service.is_expected_deferred_write_blocked(str(item.key[1]))
+        return self._write_service.is_expected_deferred_write_blocked(
+            str(item.key[1]), item.bid_uid
+        )
+
+    def keep_settings_after_reload(self, db_path: str) -> None:
+        for key, item in list(self._pending.items()):
+            if item.kind in NON_RETRYABLE_UI_STATE_KINDS and str(key[1]) == str(
+                db_path
+            ):
+                self._pending.pop(key)
+        self.invalidate_page_visual_revisions(db_path)
+        self.invalidate_layer_visual_revisions(db_path)
 
     def cancel_for_file(self, db_path: str) -> None:
         if not db_path:
             return
-        for key in list(self._pending):
-            if len(key) > 1 and str(key[1]) == str(db_path):
-                self._pending.pop(key, None)
+        self.forget_after_hold(db_path)
+        cancelled = [
+            self._pending.pop(key)
+            for key in list(self._pending)
+            if len(key) > 1 and str(key[1]) == str(db_path)
+        ]
         for key in list(self._visual_states):
             if len(key) > 1 and str(key[1]) == str(db_path):
                 self._visual_states.pop(key, None)
         self._stop_timer_if_idle()
+        for item in cancelled:
+            item.end.settle(False)
 
     def begin_shutdown(self) -> None:
         self._shutdown_started = True

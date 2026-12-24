@@ -2,6 +2,8 @@ import importlib
 import unittest
 from unittest.mock import patch
 
+from PySide6.QtWidgets import QApplication
+
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.services.page_scale_transform import (
     rescale_annotation_position_between_page_scales,
@@ -113,6 +115,10 @@ class AnnotationFamilyHistoryTests(unittest.TestCase):
 
 
 class MixedAnnotationFailureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_failed_restore_does_not_project_early_named_views(self):
         fixtures = importlib.import_module(
             "tests.integration.history.test_annotation_lifetimes"
@@ -155,6 +161,7 @@ class MixedAnnotationFailureTests(unittest.TestCase):
         )
 
         fixture = fixtures.DetachedPageViewManagerLifecycleTests()
+        self.addCleanup(fixture.doCleanups)
         saved = [
             fixtures._named_view_annotation("view", "View"),
             fixtures._hotlink_annotation("link", "view"),

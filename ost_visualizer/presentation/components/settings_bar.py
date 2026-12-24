@@ -33,6 +33,7 @@ from ..texts import (
 )
 from ..utils.button_policy import apply_no_highlight_button_policy
 from ..utils.dialog import save_result_mapping, save_result_succeeded
+from ..utils.lock_refusal import locked_bid_save_message, locked_bid_save_result
 from ..utils.messagebox import show_warning
 from ..utils.ost_blocking import exec_with_ost_blocking
 from ..utils.qt_lifecycle import delete_later_if_valid
@@ -383,11 +384,10 @@ class SettingsBar(QtWidgets.QWidget):
         bid_ref = session.bid_ref
 
         def _save_fn(changes: dict):
-            if (
-                not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
-                or self._bid_ref != bid_ref
-            ):
+            if self._bid_ref != bid_ref:
                 return None
+            if not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS):
+                return locked_bid_save_result(self._access)
             result = sync_save_fn(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
@@ -422,10 +422,15 @@ class SettingsBar(QtWidgets.QWidget):
         bid_ref = session.bid_ref
 
         def _save_async_fn(changes: dict, completed) -> bool:
-            if (
-                not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
-                or self._bid_ref != bid_ref
-            ):
+            replaced = self._bid_ref != bid_ref
+            if replaced or not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS):
+                if not replaced and self._access.is_bid_locked():
+                    self._event_bus.publish(
+                        AppEvents.STATUS_NOTICE,
+                        message=locked_bid_save_message(),
+                        unsaved_change=True,
+                        repeated=True,
+                    )
                 completed(False, None)
                 return False
             return bool(async_save_fn(bid_ref, changes, completed))

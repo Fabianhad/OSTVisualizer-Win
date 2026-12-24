@@ -199,7 +199,7 @@ class _Harness:
         )
         coordinator.event_bus.subscribe(
             AppEvents.STATUS_NOTICE,
-            lambda message="": self.status_notices.append(message),
+            lambda message="", **_options: self.status_notices.append(message),
         )
         return coordinator
 

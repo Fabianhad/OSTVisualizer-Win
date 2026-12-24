@@ -1,12 +1,14 @@
 import json
 import secrets
 import threading
+import time
 import unittest
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from PySide6 import QtCore
+from PySide6 import QtCore, QtWidgets
 from PySide6.QtNetwork import QLocalSocket
 from shiboken6 import isValid
 
@@ -23,19 +25,26 @@ from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     error_result,
     ok_result,
 )
+from ost_visualizer.application.services import ai_takeoff_tokens
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
 )
+from ost_visualizer.application.services.ai_takeoff_tokens import (
+    ProjectDataTokenReader,
+)
 from ost_visualizer.domain.entities.ai_changeset import (
     KIND_ELEMENTS,
+    KIND_SCALE,
     STATUS_UNDONE,
     AiChangeset,
     ChangesetError,
     ProposedCondition,
+    ProposedScale,
     ProposedTakeoff,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.persistence.ai_takeoff_audit_log import (
     AiTakeoffAuditLog,
 )
@@ -43,6 +52,7 @@ from ost_visualizer.presentation.services import (
     ai_takeoff_bridge,
     ai_takeoff_write_commands,
 )
+from ost_visualizer.presentation.services.ai_changeset_approval import DrawingCheck
 from ost_visualizer.presentation.services.ai_takeoff_bridge import TakeoffCommandBridge
 from ost_visualizer.presentation.services.ai_takeoff_write_commands import (
     AiTakeoffWriteCommands,
@@ -70,6 +80,7 @@ class FakeProposalService:
         self.calls = []
         self.threads = {}
         self.apply_status = "pending_approval"
+        self.failure = None
 
     def _record(self, call_name, /, *args, **kwargs):
         self.calls.append((call_name, args, kwargs))
@@ -95,8 +106,11 @@ class FakeProposalService:
         self._record("propose_element", *args, **kwargs)
         return ok_result({"changeset_id": "cs-2", "status": "proposed"})
 
-    def apply_changeset(self, changeset_id):
+    def apply_changeset(self, changeset_id, drawings=None):
         self._record("apply_changeset", changeset_id)
+        self.drawings = drawings
+        if self.failure is not None:
+            raise self.failure
         return ok_result(
             {"changeset_id": changeset_id, "status": self.apply_status},
             self.apply_status,
@@ -162,6 +176,285 @@ class DeferredReplyTests(unittest.TestCase):
         self.assertEqual(later, [{"status": "ok"}])
 
 
+class ApplyRequestTests(unittest.TestCase):
+    def setUp(self):
+        self.service = FakeProposalService()
+        self.checks = []
+        self.shown = []
+        commands = AiTakeoffWriteCommands(
+            read_service=FakeReadWithBid(),
+            proposal_service=self.service,
+            proposals=FakeProposals(),
+            undo=lambda _uid, _done: None,
+            top_view=FakeTopView(),
+            apply_requested=self.shown.append,
+            check_drawings=lambda uid, done: self.checks.append((uid, done)),
+        )
+        self.received = []
+        self.reply = commands.handlers()["apply_changeset"]({"changeset_id": "cs-1"})
+        self.reply.attach(self.received.append)
+
+    def answer(self):
+        ((uid, done),) = self.checks
+        self.assertEqual(uid, "cs-1")
+        done({"page_drawing:p1": "token"})
+
+    def test_the_request_is_decided_only_after_the_drawings_were_read(self):
+        self.assertEqual((self.service.calls, self.shown, self.received), ([], [], []))
+        self.answer()
+        self.assertEqual(self.service.drawings, {"page_drawing:p1": "token"})
+        self.assertEqual(self.shown, ["cs-1"])
+        self.assertEqual(
+            [result["status"] for result in self.received], ["pending_approval"]
+        )
+
+    def test_a_refused_request_is_answered_and_shows_no_review(self):
+        self.service.failure = AiTakeoffRequestError("stale_changeset", "Run again.")
+        self.answer()
+        self.assertEqual(self.received, [error_result("stale_changeset", "Run again.")])
+        self.assertEqual(self.shown, [])
+
+    def test_an_unexpected_failure_is_answered_and_logged_by_type(self):
+        self.service.failure = RuntimeError("secret path")
+        with self.assertLogs(ai_takeoff_write_commands.__name__, "ERROR") as logs:
+            self.answer()
+        self.assertEqual(
+            self.received, [error_result("unexpected_error", "The command failed.")]
+        )
+        self.assertIn("RuntimeError", logs.records[0].getMessage())
+        self.assertNotIn("secret", logs.records[0].getMessage())
+
+
+NOT_THE_LAST_MESSAGE = (
+    "Only the most recent applied AI changeset of the open bid can be undone"
+)
+
+
+def _handlers(read, proposal, **parts):
+    return AiTakeoffWriteCommands(
+        read_service=read,
+        proposal_service=proposal,
+        proposals=parts.get("proposals", FakeProposals()),
+        undo=parts.get("undo", lambda _uid, _done: None),
+        top_view=parts.get("top_view", FakeTopView()),
+        apply_requested=lambda _uid: None,
+        check_drawings=parts.get("check_drawings"),
+    ).handlers()
+
+
+class CommandArgumentTests(unittest.TestCase):
+    def test_every_argument_reaches_the_service_under_its_own_name(self):
+        scale = {"real_in": 12.5, "preset": "1/4", "reason": "why", "sheet_ref": "S1"}
+        element = {
+            "polygon_ost": [1.0, 2.0],
+            "region_id": "r1",
+            "holes_ost": [[3.0, 4.0]],
+            "thickness_in": 6.0,
+            "top_elev_in": 7.0,
+            "level_id": "L1",
+            "name": "Slab",
+            "summary": "One slab",
+            "condition_uid": "c1",
+        }
+        assumption = {
+            "assumption_id": "a1",
+            "subject": "thickness",
+            "target_key": "c1",
+            "value": "8",
+            "reason": "why",
+            "sheet_ref": "S2",
+            "length_in": 96.0,
+        }
+        for command, method, arguments, args, kwargs in (
+            (
+                "propose_scale",
+                "plan_scale",
+                {"page_uid": "p1", "p1_pts": [1, 2], "p2_pts": [3, 4], **scale},
+                ("p1", [1, 2], [3, 4]),
+                scale,
+            ),
+            (
+                "propose_element",
+                "plan_element",
+                {"kind": "slab", "page_uid": "p1", **element},
+                ("slab", "p1"),
+                {"options": ElementOptions(**element)},
+            ),
+            (
+                "update_assumption",
+                "update_assumption",
+                {"changeset_id": "cs-1", "op": "add", **assumption},
+                ("cs-1", "add"),
+                assumption,
+            ),
+            (
+                "discard_changeset",
+                "discard_changeset",
+                {"changeset_id": "cs-1"},
+                ("cs-1",),
+                {},
+            ),
+        ):
+            with self.subTest(command):
+                proposal = mock.Mock()
+                result = _handlers(mock.Mock(), proposal)[command](arguments)
+                self.assertEqual(
+                    proposal.mock_calls, [getattr(mock.call, method)(*args, **kwargs)]
+                )
+                self.assertIs(result, getattr(proposal, method).return_value)
+
+    def test_every_region_argument_reaches_the_search_of_the_named_page(self):
+        options = {
+            "gap_close_in": 1.0,
+            "seed_pts": [2.0, 3.0],
+            "max_gap_in": 4.0,
+            "min_width": 5.0,
+            "exclude_dashed": True,
+            "exclude_thin_curves": False,
+            "colors": ["#000000"],
+            "min_area_sf": 6.0,
+            "symbol_max_pts": 7.0,
+            "cursor": "c:2",
+            "limit": 8,
+            "boundary_kinds": ["dashed"],
+        }
+        read, proposal = mock.Mock(), mock.Mock()
+        search = _handlers(read, proposal)["find_regions"](
+            {"page_uid": "p1", "bbox_pts": [0, 0, 9, 9], **options}
+        )
+        self.assertEqual(read.mock_calls, [mock.call.page_snapshot("p1")])
+        self.assertEqual(proposal.mock_calls, [])
+        self.assertIs(search(), proposal.find_regions.return_value)
+        self.assertEqual(
+            proposal.mock_calls,
+            [
+                mock.call.find_regions(
+                    read.page_snapshot.return_value,
+                    [0, 0, 9, 9],
+                    options=RegionSearchOptions(**options),
+                )
+            ],
+        )
+
+    def test_the_open_bid_may_be_named(self):
+        for bid_uid in ("7", 7, None):
+            with self.subTest(bid_uid=bid_uid):
+                undo = mock.Mock()
+                handlers = _handlers(FakeReadWithBid(), None, undo=undo)
+                handlers["undo_last_ai_changeset"](
+                    {"bid_uid": bid_uid, "changeset_id": "cs-9"}
+                )
+                undo.assert_called_once_with("cs-9", mock.ANY)
+                self.assertEqual(
+                    handlers["render_3d"]({"bid_uid": bid_uid})()["status"], "ok"
+                )
+
+    def test_a_3d_view_without_an_image_is_empty(self):
+        for data in ({"image": None, "mesh_count": 0}, {}):
+            with self.subTest(data=data):
+                view = mock.Mock()
+                view.render.return_value = data
+                render = _handlers(FakeReadWithBid(), None, top_view=view)["render_3d"]
+                self.assertEqual(render({"view": "top"})(), ok_result(data, "empty"))
+                view.render.assert_called_once_with(view.snapshot.return_value)
+
+    def test_each_refusal_says_what_is_wrong(self):
+        applied = {"uid": "cs-9", "status": "applied", "database_id": "C:/jobs/a.mdb"}
+        other_bid, not_last = FakeProposals(), FakeProposals()
+        other_bid.last = SimpleNamespace(**applied, bid_uid="8")
+        not_last.last_applied = lambda _database_id, _bid_uid: None
+        for command, arguments, proposals, code, message in (
+            (
+                "undo_last_ai_changeset",
+                {},
+                FakeProposals(),
+                "invalid_argument",
+                "changeset_id must name the changeset to undo",
+            ),
+            (
+                "undo_last_ai_changeset",
+                {"changeset_id": "cs-9"},
+                other_bid,
+                "not_found",
+                "That changeset does not belong to the open bid",
+            ),
+            (
+                "undo_last_ai_changeset",
+                {"changeset_id": "cs-9"},
+                not_last,
+                "invalid_state",
+                NOT_THE_LAST_MESSAGE,
+            ),
+            (
+                "render_3d",
+                {"view": "iso"},
+                FakeProposals(),
+                "invalid_argument",
+                "Only view=top is available",
+            ),
+            (
+                "render_3d",
+                {"bid_uid": "8"},
+                FakeProposals(),
+                "bid_not_open",
+                "Only the bid open in OST Visualizer can be used.",
+            ),
+        ):
+            with self.subTest(command, code=code):
+                handlers = _handlers(FakeReadWithBid(), None, proposals=proposals)
+                with self.assertRaises(AiTakeoffRequestError) as raised:
+                    handlers[command](arguments)
+                self.assertEqual(
+                    (raised.exception.code, raised.exception.message), (code, message)
+                )
+
+
+class ScaleApplyRequestTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_a_scale_proposal_has_no_drawing_to_look_up(self):
+        page = Page(uid="p1", name="P1", image_path="C:/plans/a.pdf")
+        reader = ProjectDataTokenReader(
+            SimpleNamespace(
+                get_current_bid_ref=lambda: BidRef("C:/jobs/a.mdb", "7"),
+                get_page=lambda _uid: page,
+                get_page_takeoffs=lambda _uid: [],
+            )
+        )
+        store = AiChangesetStore(clock=lambda: 10.0, token_reader=reader)
+        asked = []
+        look_ups = mock.patch.object(
+            ai_takeoff_tokens, "os", SimpleNamespace(stat=asked.append)
+        )
+        look_ups.start()
+        self.addCleanup(look_ups.stop)
+        uid = store.add(
+            AiChangeset(
+                uid="",
+                database_id="C:/jobs/a.mdb",
+                bid_uid="7",
+                bid_key="a" * 32,
+                kind=KIND_SCALE,
+                created_at=0.0,
+                scale=ProposedScale("p1", 0.25, 12.0, 0.125, 12.0),
+            )
+        ).uid
+        service = FakeProposalService()
+        check = DrawingCheck(store.get, reader.plan_drawings)
+        self.addCleanup(check.cleanup)
+        received = []
+        handlers = _handlers(FakeReadWithBid(), service, check_drawings=check)
+        handlers["apply_changeset"]({"changeset_id": uid}).attach(received.append)
+        deadline = time.monotonic() + 10.0
+        while not received and time.monotonic() < deadline:
+            self.app.processEvents()
+        self.assertEqual(received[0]["status"], "pending_approval")
+        self.assertEqual(service.drawings, {})
+        self.assertEqual(asked, [])
+
+
 class UndoIdempotencyTests(unittest.TestCase):
     def setUp(self):
         self.store = AiChangesetStore(clock=lambda: 10.0)
@@ -188,8 +481,8 @@ class UndoIdempotencyTests(unittest.TestCase):
             self.store.mark_undone(uid)
         done(SimpleNamespace(success=success, code=code, message=message))
 
-    def applied(self):
-        added = self.proposals.add(
+    def added(self):
+        return self.proposals.add(
             AiChangeset(
                 uid="",
                 database_id="C:/jobs/a.mdb",
@@ -204,11 +497,14 @@ class UndoIdempotencyTests(unittest.TestCase):
                     ),
                 ),
             )
-        )
-        self.proposals.request_apply(added.uid)
-        self.store.approve(added.uid)
-        self.store.mark_applied(added.uid, AppliedChangeset(takeoff_uids=("T1",)))
-        return added.uid
+        ).uid
+
+    def applied(self):
+        uid = self.added()
+        self.proposals.request_apply(uid)
+        self.store.approve(uid)
+        self.store.mark_applied(uid, AppliedChangeset(takeoff_uids=("T1",)))
+        return uid
 
     def results(self, reply):
         received = []
@@ -295,6 +591,12 @@ class UndoIdempotencyTests(unittest.TestCase):
         self.assertEqual(self.undo_calls, [])
         self.results(self.handler({"changeset_id": uid}))
         self.assertEqual(self.undo_calls, [uid])
+
+    def test_a_proposal_that_was_never_applied_cannot_be_undone(self):
+        with self.assertRaises(AiTakeoffRequestError) as raised:
+            self.handler({"changeset_id": self.added()})
+        self.assertEqual(raised.exception.code, "invalid_state")
+        self.assertEqual(self.undo_calls, [])
 
     def test_the_changeset_must_be_named_and_be_the_latest_applied(self):
         older = self.applied()

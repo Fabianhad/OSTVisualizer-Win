@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PySide6 import QtWidgets
 from shiboken6 import delete, isValid
@@ -253,7 +253,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 "ost",
                 "Export",
                 lambda _raw, _filename, _name, _reporter: (
-                    lambda: SimpleNamespace(success=True)
+                    lambda: ExportResultDto(success=True)
                 ),
             )
         self.assertIsNotNone(app)
@@ -283,7 +283,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         def make_export(raw, filename, bid_name, _reporter):
             return lambda: (
                 exported.append((raw, filename, bid_name))
-                or (SimpleNamespace(success=True))
+                or ExportResultDto(success=True)
             )
 
         with (
@@ -366,6 +366,138 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             )
         self.assertEqual(
             _ImmediateProgressDialog.label_texts, ["Exporting: <b>{name}</b>..."]
+        )
+
+    def test_bid_file_export_tells_what_the_file_lacks_in_the_success_dialog(self):
+        for extension in ("ost", "osp"):
+            with self.subTest(extension=extension):
+                result = ExportResultDto(
+                    success=True, warnings=("Left out.", "Removed.")
+                )
+                handler = _make_export_handler(
+                    database_reader=SimpleNamespace(
+                        get_raw_bid_data=lambda _path, _uid: RawBidData()
+                    ),
+                    **{
+                        f"{extension}_exporter": SimpleNamespace(
+                            export=lambda *_args, result=result, **_options: result
+                        )
+                    },
+                )
+                with (
+                    patch.object(
+                        export_handler_module.QtWidgets.QFileDialog,
+                        "getSaveFileName",
+                        return_value=("output", ""),
+                    ),
+                    patch.object(
+                        export_handler_module,
+                        "ProgressDialog",
+                        _ImmediateProgressDialog,
+                    ),
+                    patch.object(export_handler_module, "show_info") as info,
+                    patch.object(export_handler_module, "show_warning") as warning,
+                ):
+                    getattr(handler, f"export_as_{extension}")()
+                info.assert_called_once_with(
+                    None,
+                    EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
+                    "Successfully exported bid to output\n\nLeft out.\n\nRemoved.",
+                )
+                warning.assert_not_called()
+
+    def test_bid_file_export_owns_its_progress_dialog_and_releases_it(self):
+        for error in (None, RuntimeError("dialog failed")):
+            with self.subTest(error=error):
+                window = object()
+                dialog = MagicMock(error=None)
+                dialog.exec.return_value = (
+                    export_handler_module.QtWidgets.QDialog.DialogCode.Accepted
+                )
+                dialog.exec.side_effect = error
+                dialog.result = ExportResultDto(success=True)
+                make_export = MagicMock()
+                handler = _make_export_handler(
+                    window=window,
+                    database_reader=SimpleNamespace(
+                        get_raw_bid_data=lambda _path, _uid: RawBidData()
+                    ),
+                )
+                with (
+                    patch.object(
+                        export_handler_module.QtWidgets.QFileDialog,
+                        "getSaveFileName",
+                        return_value=("output.ost", ""),
+                    ),
+                    patch.object(
+                        export_handler_module, "ProgressDialog", return_value=dialog
+                    ) as dialog_type,
+                    patch.object(export_handler_module, "isValid", return_value=True),
+                    patch.object(
+                        export_handler_module,
+                        "delete_later_if_valid",
+                        side_effect=lambda released: released.released(),
+                    ),
+                    patch.object(export_handler_module, "show_info") as info,
+                    patch.object(export_handler_module, "show_error") as show_error,
+                ):
+                    handler._export_bid_file("OST", "ost", "Export", make_export)
+                reporter = make_export.call_args.args[3]
+                self.assertIsInstance(reporter, export_handler_module.ProgressReporter)
+                self.assertIs(dialog_type.call_args.kwargs["reporter"], reporter)
+                self.assertIs(dialog_type.call_args.kwargs["parent"], window)
+                self.assertEqual(
+                    [call[0] for call in dialog.method_calls],
+                    ["exec", "cleanup", "released"],
+                )
+                if error is None:
+                    info.assert_called_once()
+                    show_error.assert_not_called()
+                    continue
+                info.assert_not_called()
+                show_error.assert_called_once_with(
+                    window,
+                    EXPORT_HANDLER_TITLE_EXPORT_ERROR,
+                    "An unexpected error stopped the export of the OST file. Please "
+                    "try again or choose a different destination; if the problem "
+                    "continues, contact support.",
+                    error,
+                    context="Error exporting OST",
+                )
+
+    def test_bid_file_export_stops_when_the_bid_changed_while_the_dialog_was_open(self):
+        bids = [SimpleNamespace(name="Bid"), SimpleNamespace(name="Other")]
+        current = {"bid": bids[0]}
+
+        def choose_after_a_bid_change(*_args):
+            current["bid"] = bids[1]
+            return "output.ost", ""
+
+        handler = _make_export_handler(
+            project_data_service=SimpleNamespace(
+                get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),
+                get_current_bid=lambda: current["bid"],
+            ),
+            database_reader=SimpleNamespace(
+                get_raw_bid_data=lambda *_args: self.fail("no read of a changed bid")
+            ),
+        )
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                side_effect=choose_after_a_bid_change,
+            ),
+            patch.object(export_handler_module, "show_warning") as warning,
+            patch.object(export_handler_module, "show_error") as error,
+        ):
+            handler._export_bid_file(
+                "OST", "ost", "Export", lambda *_args: self.fail("no export")
+            )
+        error.assert_not_called()
+        warning.assert_called_once()
+        self.assertEqual(
+            warning.call_args.args[1], EXPORT_HANDLER_TITLE_EXPORT_CANCELLED
         )
 
     def test_bid_file_export_reports_worker_failure_message_and_default(self):
@@ -458,7 +590,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 "ost",
                 "Export",
                 lambda _raw, _filename, _name, _reporter: (
-                    lambda: SimpleNamespace(success=True, error_message=None)
+                    lambda: ExportResultDto(success=True)
                 ),
             )
         info.assert_not_called()
@@ -2064,7 +2196,7 @@ class ConditionElevationOstOspExportTests(unittest.TestCase):
         class _Exporter:
             def export(self_inner, raw, filename, *args, **kwargs):
                 seen.append(raw)
-                return SimpleNamespace(success=True)
+                return ExportResultDto(success=True)
 
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=lambda: config),

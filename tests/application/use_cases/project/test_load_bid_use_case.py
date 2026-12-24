@@ -3,6 +3,7 @@ import os
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
@@ -16,6 +17,11 @@ from ost_visualizer.application.use_cases.project.load_bid_use_case import (
     LoadBidUseCase,
     PreparedBidLoad,
 )
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.entities.area import BidArea
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.file_results import BidLoadResult
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.layer import BidLayer
@@ -26,7 +32,12 @@ from ost_visualizer.domain.entities.takeoff import Takeoff
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
+    HierarchyData,
+    HierarchyFileEntry,
 )
+from ost_visualizer.domain.repositories.i_project_repository import IProjectRepository
+from ost_visualizer.domain.services.file_manager_service import FileManager
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.domain.services.uom_service import (
     UOM_CUBIC_FEET,
     UOM_LINEAR_FEET,
@@ -449,6 +460,90 @@ class LoadBidUseCaseTests(unittest.TestCase):
         self.assertEqual(loaded["p1"].zoom_fac, 2.0)
         self.assertEqual(loaded["p1"].takeoffs, [takeoff])
         self.assertEqual(model.last_selected_page_uid, "p1")
+
+    def test_a_loaded_bid_replaces_everything_of_the_bid_open_before(self):
+        file_manager = FileManager(create_autospec(IProjectRepository, instance=True))
+        model = OstAggregate(file_manager)
+        model.set_hierarchy(
+            HierarchyData(
+                [
+                    HierarchyFileEntry(
+                        "database.mdb", orphan_bids=[HierarchyBidInfo("42", "New bid")]
+                    )
+                ]
+            )
+        )
+        model.current_bid_ref = BidRef("database.mdb", "41")
+        model.bid_areas = {"old": BidArea("old", "41", "", "Old area", 1)}
+        model.bid_takeoff_extras = {"old": {"Text": "old"}}
+        model.bid_condition_folders = {"old": BidConditionFolder("old", "Old folder")}
+        model.page_area_selections = {"p1": "old"}
+        model.set_pages({"p1": Page("p1", "Old page")})
+        model.set_annotations([BidAnnotation("old", "text", "p1")])
+        model.select_pages(["p1"])
+        use_case = LoadBidUseCase(
+            model,
+            ProjectDataService(model),
+            file_manager,
+            SimpleNamespace(load_bid=lambda _database_id, _bid_uid: None),
+            SimpleNamespace(uses_sql_workspace=lambda _database_id: False),
+        )
+        takeoff = Takeoff(uid="t1", condition_uid="c1", page_uid="p1", area_uid="a1")
+        self.assertIs(
+            use_case.apply_prepared(
+                BidRef("database.mdb", "42"),
+                PreparedBidLoad(
+                    BidLoadResult(
+                        bid_conditions={"c1": Condition("c1", "Slab", 1)},
+                        bid_takeoffs=[takeoff],
+                        bid_areas={"a1": BidArea("a1", "42", "", "Level 1", 1)},
+                        pages={"p1": Page("p1", "New page")},
+                        page_area_selections={"p1": "a1"},
+                        bid_annotations=[BidAnnotation("n1", "text", "p1")],
+                        bid_condition_folders={"f1": BidConditionFolder("f1", "Deck")},
+                        takeoff_extras={"t1": {"Text": "note"}},
+                    ),
+                    None,
+                ),
+            ),
+            True,
+        )
+        self.assertEqual(model.current_bid_ref, BidRef("database.mdb", "42"))
+        self.assertEqual(model.current_bid.name, "New bid")
+        self.assertEqual(model.bid_areas, {"a1": BidArea("a1", "42", "", "Level 1", 1)})
+        self.assertEqual(model.get_takeoff_extras("t1"), {"Text": "note"})
+        self.assertEqual(model.get_takeoff_extras("old"), {})
+        self.assertEqual(
+            model.bid_condition_folders, {"f1": BidConditionFolder("f1", "Deck")}
+        )
+        self.assertEqual(model.page_area_selections, {"p1": "a1"})
+        self.assertEqual(model.get_page_name("p1"), "New page")
+        self.assertEqual(
+            [annotation.uid for annotation in model.get_page_annotations("p1")], ["n1"]
+        )
+        self.assertEqual(model.get_selected_pages(), [])
+        self.assertEqual(file_manager.current_file_path, "database.mdb")
+
+    def test_a_view_of_a_deleted_page_does_not_stop_the_views_after_it(self):
+        _model, pages = self._apply_with_workspace_state(
+            UserBidWorkspaceState(
+                active_page_uid="p2",
+                page_views={
+                    "deleted-page": UserPageViewState(
+                        zoom_fac=9.0, current_x=9.0, current_y=9.0
+                    ),
+                    "p1": UserPageViewState(zoom_fac=2.0, current_x=3.0, current_y=4.0),
+                    "p2": UserPageViewState(zoom_fac=5.0, current_x=6.0, current_y=7.0),
+                },
+            )
+        )
+        self.assertEqual(
+            {
+                uid: (page.zoom_fac, page.current_x, page.current_y)
+                for uid, page in pages.items()
+            },
+            {"p1": (2.0, 3.0, 4.0), "p2": (5.0, 6.0, 7.0)},
+        )
 
     def test_user_selected_page_and_precise_view_override_shared_sql_state(self):
         workspace_state = UserBidWorkspaceState(

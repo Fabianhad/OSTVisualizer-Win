@@ -54,6 +54,7 @@ from ...application.dtos.remote_projection_dtos import (
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.events.app_events import AppEvents
 from ...application.interfaces.i_database_catalog import DatabaseCatalogError
+from ...application.utils.user_text import user_error_message
 from ...domain.dtos.tower_crane_placement_dto import TowerCranePlacement
 from ...domain.entities.bid import Bid
 from ...domain.entities.condition import Condition
@@ -76,6 +77,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from ..components.mesh_view import SceneFrameState
@@ -104,7 +106,10 @@ from ..errors import (
     ui_event_coordinator_cleanup_failed,
     unsupported_deferred_page_image_flag,
 )
-from ..handlers.condition_action_handler import ConditionActionHandler
+from ..handlers.condition_action_handler import (
+    ConditionActionHandler,
+    blocked_condition_type_delete_uids,
+)
 from ..managers.app_config_presentation_manager import AppConfigPresentationManager
 from ..managers.ui_access_manager import (
     MAIN_PLAN_SURFACE_ID,
@@ -140,12 +145,15 @@ from ..texts import (
     UI_EVENT_COORDINATOR_LABEL_THE_BID,
     UI_EVENT_COORDINATOR_LABEL_THE_COVER_SHEET,
     UI_EVENT_COORDINATOR_LABEL_THE_DEFAULT_LAYERS,
+    UI_EVENT_COORDINATOR_LABEL_THE_LAYER,
     UI_EVENT_COORDINATOR_LABEL_THE_LAYER_ORDER,
+    UI_EVENT_COORDINATOR_LABEL_THE_PAGE,
     UI_EVENT_COORDINATOR_LABEL_THIS_ITEM,
     UI_EVENT_COORDINATOR_LOG_DISCARDING_STALE_MESH_REPLAY_FOR_ACTIVE,
     UI_EVENT_COORDINATOR_LOG_RESETTING_STALE_PLACEMENT_STATE_AFTER_PAGE,
     UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED,
     UI_EVENT_COORDINATOR_LOG_THE_3D_VIEW_CAME_OUT,
+    UI_EVENT_COORDINATOR_MESSAGE_A_PAGE_OR_LAYER_CHANGE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_CANNOT_DELETE_THE_LAST_PAGE_IN,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER,
     UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS,
@@ -179,7 +187,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES,
-    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER,
     UI_EVENT_COORDINATOR_TITLE_ADJUST_IMAGES,
     UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
     UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
@@ -209,8 +217,11 @@ from ..utils.image_show_mode import SHOW_BOTH, SHOW_ORIGINAL, SHOW_OVERLAY
 from ..utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
     lock_holder_refusal_message,
+    locked_bid_save_message,
+    locked_bid_save_result,
     log_lock_refusal,
     notify_values_may_be_stale,
+    unsaved_change_message,
 )
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
@@ -252,6 +263,10 @@ def _image_adjustment_values(source) -> dict[str, object]:
     }
 
 
+_NAMED_STALE_ITEM_LABELS = {
+    CollaborationResourceType.PAGE.value: UI_EVENT_COORDINATOR_LABEL_THE_PAGE,
+    CollaborationResourceType.LAYER.value: UI_EVENT_COORDINATOR_LABEL_THE_LAYER,
+}
 _STALE_ITEM_LABELS = {
     CollaborationResourceType.TAKEOFF.value: UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF,
     CollaborationResourceType.ANNOTATION.value: UI_EVENT_COORDINATOR_LABEL_AN_ANNOTATION,
@@ -306,6 +321,7 @@ _CONNECTION_REFUSALS = frozenset(
     {
         SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
         SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
     }
 )
 
@@ -320,6 +336,15 @@ def _lost_to_the_connection(result: QueuedMutationResult) -> bool:
         and result.rejection_reason is None
         and result.message in _CONNECTION_REFUSALS
     )
+
+
+def _show_notice(
+    panel, message: str, *, unsaved_change: bool, repeated: bool = False
+) -> None:
+    if panel and unsaved_change:
+        panel.show_unsaved_change_notice(message, repeated=repeated)
+    elif panel:
+        panel.show_lock_refusal_notice(message)
 
 
 def _is_stale_write(result: QueuedMutationResult) -> bool:
@@ -1390,6 +1415,30 @@ class UIEventCoordinator:
     def set_status_panel(self, panel) -> None:
         self._status_panel = panel
         panel.reload_requested.connect(self._on_status_reload_requested)
+        self._deferred_persistence.save_failed.connect(self._on_delayed_save_failed)
+
+    def _on_delayed_save_failed(self, result: QueuedMutationResult | None) -> None:
+        if self._is_cleaning_up:
+            return
+        if result is not None:
+            if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
+                self._show_unsaved_change(locked_bid_save_message())
+                return
+            if _is_stale_write(result) or result.outlasted_a_close:
+                return
+            holder_message = lock_holder_refusal_message(result)
+            if holder_message or _lost_to_the_connection(result):
+                self._show_unsaved_change(
+                    holder_message or unsaved_change_message(result)
+                )
+                return
+        self._show_unsaved_change(
+            UI_EVENT_COORDINATOR_MESSAGE_A_PAGE_OR_LAYER_CHANGE_COULD_NOT_BE
+        )
+
+    def _show_unsaved_change(self, message: str) -> None:
+        if self._status_panel:
+            self._status_panel.show_unsaved_change_notice(message)
 
     def _on_status_reload_requested(self) -> None:
         database_id = self.ui_state_manager.selected_file_path or ""
@@ -1407,6 +1456,30 @@ class UIEventCoordinator:
     def _release_delayed_saves(self, database_id: str) -> None:
         self._deferred_persistence.release_file(database_id)
         self._show_waiting_saves(database_id)
+
+    def _on_kept_writes_expired(self, database_id: str = "") -> None:
+        self._deferred_persistence.give_up_held_saves(database_id)
+        self._show_waiting_saves(database_id)
+
+    def _on_slow_save_state_changed(self, running: bool = False) -> None:
+        if self._status_panel:
+            self._status_panel.set_slow_save_running(running)
+
+    def _on_slow_save_failed(self, result: QueuedMutationResult) -> None:
+        if (
+            self._is_cleaning_up
+            or result.rejection_reason == MutationRejectionReason.BID_LOCKED
+            or _is_stale_write(result)
+        ):
+            return
+        if self._queued_behind_stale_write(result.database_id, result):
+            self._show_unsaved_change(
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER
+            )
+            return
+        self._show_unsaved_change(
+            lock_holder_refusal_message(result) or unsaved_change_message(result)
+        )
 
     def _show_waiting_saves(self, database_id: str) -> None:
         if self._status_panel and database_id == (
@@ -2144,6 +2217,15 @@ class UIEventCoordinator:
             self._on_collaboration_state_changed,
         )
         self._subscribe(
+            AppEvents.KEPT_WRITES_EXPIRED,
+            self._on_kept_writes_expired,
+        )
+        self._subscribe(
+            AppEvents.SLOW_SAVE_STATE_CHANGED,
+            self._on_slow_save_state_changed,
+        )
+        self._subscribe(AppEvents.SLOW_SAVE_FAILED, self._on_slow_save_failed)
+        self._subscribe(
             AppEvents.COLLABORATION_MUTATION_STATE_CHANGED,
             self._on_collaboration_mutation_state_changed,
         )
@@ -2454,7 +2536,7 @@ class UIEventCoordinator:
 
     def _save_bid_areas_from_dialog(self, bid_ref, changes):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_PAGE_SETTINGS):
-            return None
+            return locked_bid_save_result(self.ui_access_manager)
         result = self._project_write_service.save_bid_areas_result(
             bid_ref.file_path,
             bid_ref.bid_uid,
@@ -2462,7 +2544,7 @@ class UIEventCoordinator:
             publish_database_refreshed_after_write=False,
         )
         if not result.write_success:
-            return None
+            return result
         if result.refresh_failed:
             show_warning(
                 self.main_window,
@@ -2480,6 +2562,10 @@ class UIEventCoordinator:
         edit_lease_handle: EditLeaseHandle | None = None,
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_PAGE_SETTINGS):
+            if self.ui_access_manager.is_bid_locked():
+                self._on_status_notice(
+                    locked_bid_save_message(), unsaved_change=True, repeated=True
+                )
             completed(False, None)
             return False
 
@@ -2494,6 +2580,8 @@ class UIEventCoordinator:
                 maps = dict(authoritative.created_uid_maps) if authoritative else {}
                 completed(True, dict(maps.get("areas", ())))
                 return
+            if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
+                self._show_bid_areas_locked()
             self.present_queued_mutation_error(
                 bid_ref.file_path,
                 UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
@@ -2516,6 +2604,7 @@ class UIEventCoordinator:
                 )
         except ActiveBidLockedError:
             logger.warning("Bid Areas blocked: the active bid is locked")
+            self._show_bid_areas_locked()
             return False
         except (RuntimeError, ValueError) as exc:
             show_warning(
@@ -2526,6 +2615,13 @@ class UIEventCoordinator:
             )
             return False
         return True
+
+    def _show_bid_areas_locked(self) -> None:
+        show_warning(
+            self.main_window,
+            UI_EVENT_COORDINATOR_TITLE_BID_AREAS,
+            locked_bid_save_message(),
+        )
 
     def save_bid_areas_async(self, bid_ref, changes, completed) -> bool:
         return self._save_bid_areas_async(bid_ref, changes, completed)
@@ -2813,12 +2909,9 @@ class UIEventCoordinator:
                     else None,
                     blocked_delete_uids_fn=(lambda _uids: set())
                     if uses_sql_queue
-                    else lambda uids: {
-                        str(uid)
-                        for uid in self._project_write_service.validate_condition_types_delete(
-                            file_path, uids
-                        ).blocked_uids
-                    },
+                    else lambda uids: blocked_condition_type_delete_uids(
+                        self._project_write_service, file_path, uids
+                    ),
                     delete_fn=lambda uids: self._delete_master_condition_types(
                         file_path, uids
                     ),
@@ -3487,29 +3580,29 @@ class UIEventCoordinator:
             return
         if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
             return
+        if _is_stale_write(result) or result.outlasted_a_close:
+            return
         holder_message = lock_holder_refusal_message(result)
         if holder_message:
-            self._report_lock_refusal(
-                holder_message, result.outcome_status.value, (title,)
-            )
-            return
-        if _is_stale_write(result):
+            log_lock_refusal(holder_message, result.outcome_status.value, (title,))
+            self._show_unsaved_change(holder_message)
             return
         if self._queued_behind_stale_write(database_id, result):
             logger.info(
                 "Write queued behind a stale SQL write was not applied: %s",
                 result.message,
             )
+            self._show_unsaved_change(
+                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER
+            )
             return
         if _lost_to_the_connection(result):
             logger.info(
-                "SQL write %s was not saved while the connection was down: %s",
+                "SQL write %s was not saved: %s",
                 result.operation_id,
                 result.message,
             )
-            self._on_status_notice(
-                UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
-            )
+            self._show_unsaved_change(unsaved_change_message(result))
             return
         self._prepare_for_modal_mutation_error(database_id)
         if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
@@ -3742,7 +3835,10 @@ class UIEventCoordinator:
         page_scale_refresh = bool(page_scale_uids) and not external_change
         if file_path:
             if external_change:
-                self._deferred_persistence.cancel_for_file(file_path)
+                if self._sql_collaboration.uses_sql_collaboration(file_path):
+                    self._deferred_persistence.keep_settings_after_reload(file_path)
+                else:
+                    self._deferred_persistence.cancel_for_file(file_path)
                 if file_path == self.project_data.get_current_file_path():
                     if self._undo_service:
                         self._undo_service.clear()
@@ -3789,7 +3885,10 @@ class UIEventCoordinator:
             self.ui_access_manager.refresh()
             selected_file_path = self.ui_state_manager.selected_file_path
             if selected_file_path and not self.ui_access_manager.is_database_editable():
-                self._deferred_persistence.cancel_for_file(selected_file_path)
+                if self._sql_collaboration.uses_sql_collaboration(selected_file_path):
+                    self._deferred_persistence.hold_file(selected_file_path)
+                else:
+                    self._deferred_persistence.cancel_for_file(selected_file_path)
             self._update_menu_state()
             self._refresh_mesh_window_access()
 
@@ -3903,13 +4002,24 @@ class UIEventCoordinator:
         if self._status_panel:
             self._status_panel.set_plan_edit_notice(message)
 
-    def _on_lock_refusal_notice(self, message: str = "") -> None:
-        if self._status_panel:
-            self._status_panel.show_lock_refusal_notice(message)
+    def _on_lock_refusal_notice(
+        self, message: str = "", *, unsaved_change: bool = False
+    ) -> None:
+        _show_notice(self._status_panel, message, unsaved_change=unsaved_change)
 
-    def _on_status_notice(self, message: str = "") -> None:
-        if self._status_panel:
-            self._status_panel.show_lock_refusal_notice(message)
+    def _on_status_notice(
+        self,
+        message: str = "",
+        *,
+        unsaved_change: bool = False,
+        repeated: bool = False,
+    ) -> None:
+        _show_notice(
+            self._status_panel,
+            message,
+            unsaved_change=unsaved_change,
+            repeated=repeated,
+        )
 
     def _report_lock_refusal(
         self, message: str, reason: str, resources: Iterable[object]
@@ -4282,7 +4392,11 @@ class UIEventCoordinator:
         accepts_reconstructed_conditions = (
             bool(operations)
             and operations
-            <= {ChangeOperation.UPDATE.value, ChangeOperation.REORDER.value}
+            <= {
+                ChangeOperation.UPDATE.value,
+                ChangeOperation.REORDER.value,
+                ChangeOperation.DELETE.value,
+            }
         ) or (
             not operations
             and changed_field_set == {CollaborationResourceType.CONDITION_FOLDER.value}
@@ -4403,6 +4517,7 @@ class UIEventCoordinator:
             if state in _HELD_SAVE_STATES:
                 self._hold_delayed_saves(database_id)
             else:
+                self._deferred_persistence.give_up_saves(database_id)
                 self._deferred_persistence.cancel_for_file(database_id)
             if database_id == selected:
                 self._placement.force_exit()
@@ -4698,7 +4813,9 @@ class UIEventCoordinator:
                 int(bid_uid) if bid_uid else None,
             )
             if not (draft_id or allowed_actions):
-                self._report_dropped_stale_write(resource, message, dependency)
+                self._report_dropped_stale_write(
+                    database_id, resource, message, dependency
+                )
                 return
             self._stale_write_recoveries = self._stale_write_recoveries | {database_id}
             self._sql_collaboration.enter_resource_conflict(
@@ -4748,8 +4865,31 @@ class UIEventCoordinator:
             == SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
         )
 
+    def _stale_item_label(self, database_id: str, resource: ResourceRef) -> str:
+        label = _STALE_ITEM_LABELS.get(
+            resource.resource_type, UI_EVENT_COORDINATOR_LABEL_THIS_ITEM
+        )
+        named_label = _NAMED_STALE_ITEM_LABELS.get(resource.resource_type)
+        if named_label is None or self.project_data.get_current_bid_ref() != BidRef(
+            database_id, str(resource.bid_uid)
+        ):
+            return label
+        items = (
+            self.project_data.get_all_pages()
+            if resource.resource_type == CollaborationResourceType.PAGE.value
+            else self.project_data.get_bid_layer_snapshot()
+        )
+        name = next(
+            (item.name for item in items if str(item.uid) == resource.resource_id), ""
+        )
+        return named_label.format(name=name) if name else label
+
     def _report_dropped_stale_write(
-        self, resource: ResourceRef, message: str, dependency: str = ""
+        self,
+        database_id: str,
+        resource: ResourceRef,
+        message: str,
+        dependency: str = "",
     ) -> None:
         logger.info(
             UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED,
@@ -4764,13 +4904,10 @@ class UIEventCoordinator:
             == SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL
             else UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED,
         )
-        self._on_status_notice(
-            notice.format(
-                item=_STALE_ITEM_LABELS.get(
-                    resource.resource_type, UI_EVENT_COORDINATOR_LABEL_THIS_ITEM
-                )
+        if self._status_panel:
+            self._status_panel.show_dropped_change_notice(
+                notice.format(item=self._stale_item_label(database_id, resource))
             )
-        )
 
     def _restore_project_tree_bid_selection_if_needed(self) -> None:
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
@@ -6890,11 +7027,7 @@ class UIEventCoordinator:
         self, result: QueuedMutationResult, title: str
     ) -> None:
         if (
-            result.outcome_status
-            in {
-                MutationOutcomeStatus.COMMITTED,
-                MutationOutcomeStatus.CANCELLED_BEFORE_START,
-            }
+            result.outcome_status == MutationOutcomeStatus.COMMITTED
             or result.conflict is not None
         ):
             return
@@ -7202,6 +7335,7 @@ class UIEventCoordinator:
             bid_ref.file_path,
             layer_uid,
             show,
+            bid_uid=bid_ref.bid_uid,
             restore_authoritative=lambda: self._project_layer_visibility_if_current(
                 bid_ref,
                 bid_owner,
@@ -7428,10 +7562,14 @@ class UIEventCoordinator:
                 self._refuse_locked_layer_write(LAYERS_DIALOG_TITLE_DELETE_LAYER)
             return
         result = WriteReloadResult(None, write_success=False, reload_success=False)
+        message = UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER.format(
+            db_locked_hint=DB_LOCKED_HINT
+        )
         try:
             result = write_svc.delete_layer_result(bid_ref.file_path, layer_uid)
-        except Exception:
+        except Exception as exc:
             logger.warning("Failed to delete layer", exc_info=True)
+            message = user_error_message(exc, message)
         if result.refresh_failed:
             show_warning(
                 self.main_window,
@@ -7442,11 +7580,7 @@ class UIEventCoordinator:
         if not result.write_success:
             self._sidebar.load_bid_layers_sidebar()
             show_error(
-                self.main_window,
-                UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
-                UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYER.format(
-                    db_locked_hint=DB_LOCKED_HINT
-                ),
+                self.main_window, UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER, message
             )
 
     def _on_layers_deleted(self, layer_uids: list) -> None:
@@ -7490,12 +7624,13 @@ class UIEventCoordinator:
             self._select_layer_after_delete(next_uid)
             return
         self._sidebar.load_bid_layers_sidebar()
+        message = UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS.format(
+            layer_count=len(layer_uids), db_locked_hint=DB_LOCKED_HINT
+        )
         show_error(
             self.main_window,
             UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
-            UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_LAYERS.format(
-                layer_count=len(layer_uids), db_locked_hint=DB_LOCKED_HINT
-            ),
+            message if failure is None else user_error_message(failure, message),
             failure,
         )
 
@@ -7582,10 +7717,12 @@ class UIEventCoordinator:
                     for layer_uid in changed_layer_uids
                 },
             ),
-            project_value=lambda: self._project_layer_visibility_map_if_current(
-                bid_ref,
-                bid_owner,
-                dict.fromkeys(changed_layer_uids, show),
+            project_value=lambda uids=changed_layer_uids: (
+                self._project_layer_visibility_map_if_current(
+                    bid_ref,
+                    bid_owner,
+                    dict.fromkeys(uids, show),
+                )
             ),
         )
         if not scheduled:

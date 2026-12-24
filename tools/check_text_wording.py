@@ -254,7 +254,10 @@ _TOKEN = re.compile(
     r"\{[^{}]*\}|(?<![A-Za-z0-9])\.[a-z0-9]{2,4}\b|[.!?:;](?=\s)|[A-Za-z0-9][A-Za-z0-9'\-/.]*"
 )
 UNITS = frozenset({"px", "pt", "in", "ft", "mm", "cm", "m"})
-ITEM_LIST_HELPERS = {"confirm_multi_delete": (2, 3), "confirm_delete_conditions": (1,)}
+ITEM_LIST_HELPERS = {
+    "confirm_multi_delete": (2, 3, 4),
+    "confirm_delete_conditions": (1,),
+}
 TITLE_KEYWORDS = frozenset({"title", "window_title", "dialog_title"})
 
 

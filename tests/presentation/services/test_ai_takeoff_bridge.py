@@ -20,9 +20,11 @@ import hmac
 import warnings
 import weakref
 
+import pywintypes
 import win32api
 import win32con
 import win32file
+import win32pipe
 import win32security
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtNetwork import QLocalSocket
@@ -36,6 +38,7 @@ from ost_visualizer.application.dtos.ai_takeoff_dtos import (
     PageSnapshot,
     ok_result,
 )
+from ost_visualizer.application.dtos.pdf_metadata_dtos import PdfPageInfoDto
 from ost_visualizer.mcp_takeoff.pipe_client import PipeReadTimeout, TakeoffPipeClient
 from ost_visualizer.presentation.services.ai_takeoff_bridge import (
     TakeoffCommandBridge,
@@ -195,6 +198,10 @@ class FakeReadService:
 class FakePdfSource:
     def __init__(self):
         self.render_threads = []
+        self.page_status = "ok"
+
+    def get_page_info(self, file_path, page_index):
+        return PdfPageInfoDto(status=self.page_status)
 
     def render_frame(self, file_path, page_index, scale, frame_pts):
         self.render_threads.append(threading.get_ident())
@@ -204,10 +211,13 @@ class FakePdfSource:
 
 
 WORKER_THREAD = "AiTakeoffBridgeWorker"
+BRIDGE_LOGGER = "ost_visualizer.presentation.services.ai_takeoff_bridge"
 BUSY_TEXT = "OST Visualizer is busy with other AI takeoff requests. Try again shortly."
 
 
 class BridgeTestCase(unittest.TestCase):
+    raw_timeout_s = 10.0
+
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -255,13 +265,23 @@ class BridgeTestCase(unittest.TestCase):
 
     def run_threaded(self, function):
         results = []
-        thread = threading.Thread(target=lambda: results.append(function()))
+        errors = []
+
+        def run():
+            try:
+                results.append(function())
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=run)
         thread.start()
         deadline = time.monotonic() + 15
         while thread.is_alive() and time.monotonic() < deadline:
             self.wait_events()
         thread.join(1)
         self.assertFalse(thread.is_alive())
+        if errors:
+            raise errors[0]
         return results[0]
 
     def wait_events(self, milliseconds=5):
@@ -337,17 +357,21 @@ class BridgeTestCase(unittest.TestCase):
 
         self.run_threaded(lambda: win32file.WriteFile(handle, payload))
 
+    def raw_chunks(self, handle):
+        deadline = time.monotonic() + self.raw_timeout_s
+        while True:
+            try:
+                if win32pipe.PeekNamedPipe(handle, 0)[1]:
+                    yield bytes(win32file.ReadFile(handle, 65536)[1])
+                    continue
+            except pywintypes.error:
+                return
+            if time.monotonic() > deadline:
+                raise TimeoutError
+            time.sleep(0.002)
+
     def read_raw_until_closed(self, handle):
-
-        def read():
-            chunks = []
-            while True:
-                try:
-                    chunks.append(bytes(win32file.ReadFile(handle, 65536)[1]))
-                except Exception:
-                    return b"".join(chunks)
-
-        return self.run_threaded(read)
+        return self.run_threaded(lambda: b"".join(self.raw_chunks(handle)))
 
     def read_raw(self, handle, first_write=b""):
         return json.loads(self.read_raw_bytes(handle, first_write))
@@ -358,12 +382,8 @@ class BridgeTestCase(unittest.TestCase):
             if first_write:
                 win32file.WriteFile(handle, first_write)
             chunks = []
-            while True:
-                try:
-                    chunk = win32file.ReadFile(handle, 65536)[1]
-                except Exception:
-                    break
-                chunks.append(bytes(chunk))
+            for chunk in self.raw_chunks(handle):
+                chunks.append(chunk)
                 if chunk.endswith(b"\n"):
                     break
             return b"".join(chunks)
@@ -1281,6 +1301,35 @@ class BridgeRequestEdgeTests(BridgeTestCase):
             "AI takeoff worker job failed: ValueError",
         )
 
+    def test_an_exit_raised_by_a_worker_job_is_answered_and_frees_its_slot(self):
+        for exit_type in (SystemExit, KeyboardInterrupt):
+            with self.subTest(exit_type=exit_type.__name__):
+
+                def leaving(*_args, exit_type=exit_type, **_kwargs):
+                    raise exit_type
+
+                bridge = self.capped_bridge(max_workers=1)
+                self.service.list_segments = leaving
+                handle = self.open_raw()
+                self.addCleanup(handle.Close)
+                with self.assertLogs(BRIDGE_LOGGER, logging.ERROR) as captured:
+                    response = self.read_raw(
+                        handle,
+                        b'{"token": "capped-token", "command": "list_segments", '
+                        b'"arguments": {"page_uid": "p1"}}\n',
+                    )
+                self.assertEqual(response["status"], "unexpected_error")
+                self.assertEqual(
+                    response["error"]["message"],
+                    AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED,
+                )
+                self.assertEqual(
+                    captured.output[0].splitlines()[0],
+                    f"ERROR:{BRIDGE_LOGGER}:"
+                    f"AI takeoff worker job failed: {exit_type.__name__}",
+                )
+                self.pump_until(lambda bridge=bridge: bridge._active_workers == 0)
+
     def test_worker_request_errors_keep_their_code(self):
         def missing(snapshot, bbox_pts=None, cursor=None, limit=None, kinds=None):
             msg = "not_found"
@@ -1293,9 +1342,17 @@ class BridgeRequestEdgeTests(BridgeTestCase):
 
     def test_a_failed_render_reports_the_render_status(self):
         self.pdf.render_frame = lambda *args: None
-        response = self.call("render_sheet", {"page_uid": "p1"})
-        self.assertEqual(response["status"], "unavailable")
-        self.assertIsNone(response["data"]["image"])
+        for page_status, reported in (
+            ("ok", "unavailable"),
+            ("missing", "unavailable"),
+            ("page_not_found", "page_not_found"),
+        ):
+            with self.subTest(page_status=page_status):
+                self.pdf.page_status = page_status
+                response = self.call("render_sheet", {"page_uid": "p1"})
+                self.assertEqual(response["status"], reported)
+                self.assertEqual(response["data"]["render_status"], reported)
+                self.assertIsNone(response["data"]["image"])
 
     def test_a_failing_audit_is_logged_and_the_reply_still_arrives(self):
         def audit(tool, arguments, outcome):
@@ -1511,6 +1568,18 @@ class BridgeDeferredReplyTests(BridgeTestCase):
             self.read_raw(handle), ok_result({"changeset_id": "c1"}, "applied")
         )
         self.assertEqual(self.audited, [("apply_changeset", "applied")])
+
+    def test_a_lost_reply_fails_the_read_instead_of_hanging_the_suite(self):
+        self.raw_timeout_s = 0.2
+        for read in (self.read_raw, self.read_raw_bytes, self.read_raw_until_closed):
+            with self.subTest(read=read.__name__):
+                handle = self.send_apply()
+                started = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    read(handle)
+                handle.Close()
+                self.assertLess(time.monotonic() - started, 5.0)
+                self.writes.replies.clear()
 
     def test_a_reply_resolved_after_the_client_left_is_dropped(self):
         handle = self.send_apply()

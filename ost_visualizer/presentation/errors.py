@@ -174,6 +174,10 @@ def annotation_insert_returned_identities_for_requested(
     )
 
 
+def condition_type_usage_could_not_be_read() -> RuntimeError:
+    return RuntimeError("Condition type usage could not be read")
+
+
 def copied_annotation_sources_and_specs() -> ValueError:
     return ValueError("Copied annotation sources and specs must stay aligned")
 

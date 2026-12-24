@@ -769,3 +769,25 @@ class PlacementCoordinatorNavigationTests(unittest.TestCase):
         self.assertIsNone(placement._ui_state)
         self.assertIsNone(placement._access)
         self.assertIsNone(placement._project_data)
+
+
+class PlacementConditionUseTests(unittest.TestCase):
+    def test_only_an_active_tool_uses_its_conditions(self):
+        conditions = _conditions("a", "b", "c")
+        placement, *_rest = _entered_placement(conditions, "a", ["a", "b"])
+        for uids, expected in (
+            (["a"], True),
+            (["b"], True),
+            (["c", "b"], True),
+            (["c"], False),
+            ([], False),
+        ):
+            with self.subTest(uids=uids):
+                self.assertIs(placement.uses_any_condition(uids), expected)
+        placement.force_exit()
+        self.assertIs(placement.uses_any_condition(["a", "b"]), False)
+
+    def test_an_idle_tool_uses_no_condition_that_is_still_recorded(self):
+        placement, ui_state, _plan, _areas = _placement(_conditions("a"))
+        ui_state.set_place_condition_uids(["a"])
+        self.assertIs(placement.uses_any_condition(["a"]), False)

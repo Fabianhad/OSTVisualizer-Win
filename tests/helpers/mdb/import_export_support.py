@@ -180,6 +180,11 @@ class _SqliteSchema:
             for row in self._connection.execute(f"PRAGMA table_info([{table_name}])")
         }
 
+    def optional_column(self, table_name, column_name, default_sql):
+        if self.column_exists(table_name, column_name):
+            return f"[{column_name}]"
+        return f"{default_sql} AS [{column_name}]"
+
     def log_optional_write_skip(self, _table, _column, _operation):
         pass
 

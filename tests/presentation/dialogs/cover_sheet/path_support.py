@@ -117,6 +117,8 @@ class _FakeCursor:
             return [7]
         if self.last_query and "SELECT [OverlayImagePath]" in self.last_query:
             return [self.current_overlay_path]
+        if self.last_query and "[ScaleFactor2], [ImagePath] FROM" in self.last_query:
+            return [20.0, 10.0, 0.125, 12.0, ""]
         if (
             self.last_query
             and "SELECT [ScaleFactor1], [ScaleFactor2]" in self.last_query
@@ -456,6 +458,7 @@ class _FakeCoverSheetDialog:
         sources = dialog_options["sources"]
         self.deleted = False
         self.save_async = sources.save_cover_sheet_async_fn
+        self.save = sources.save_cover_sheet_fn
         self.async_save_functions = {
             name: getattr(sources, name)
             for name in (

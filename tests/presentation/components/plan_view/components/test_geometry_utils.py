@@ -6,9 +6,12 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainterPath
 
 from ost_visualizer.domain.entities import shape as shapes
+from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.presentation.components.plan_view.components import geometry_utils
 from ost_visualizer.presentation.components.plan_view.components.geometry_utils import (
+    BoxTurn,
+    annotation_box_turn,
     attachment_fits_area,
     closed_polygon_path,
     cursor_for_direction,
@@ -390,6 +393,292 @@ class PolygonCentroidTests(unittest.TestCase):
         self.assertEqual(polygon_centroid(pos, 4), (2.0, 2.0))
 
 
+def _box(left, top, width, height):
+    right, bottom = left + width, top + height
+    return geometry_utils.closed_polygon_path(
+        [left, top, right, top, right, bottom, left, bottom]
+    )
+
+
+class VisibleAreaAnchorTests(unittest.TestCase):
+    def _anchor(self, path, *cutouts):
+        for cutout in cutouts:
+            path = path.subtracted(cutout)
+        return geometry_utils.visible_area_anchor(path)
+
+    def _assert_point(self, point, expected, places=6):
+        self.assertAlmostEqual(point[0], expected[0], places=places)
+        self.assertAlmostEqual(point[1], expected[1], places=places)
+
+    def test_the_centre_does_not_depend_on_where_the_page_is_or_how_it_is_mirrored(
+        self,
+    ):
+        for offset_x, offset_y in ((0.0, 0.0), (250000.0, -90000.0)):
+            for mirrored in (False, True):
+                with self.subTest(offset=(offset_x, offset_y), mirrored=mirrored):
+                    left = 10.0 if mirrored else 60.0
+                    anchor = self._anchor(
+                        _box(offset_x, offset_y, 100.0, 100.0),
+                        _box(offset_x + left, offset_y + 10.0, 30.0, 60.0),
+                    )
+                    x = (500000.0 - 1800.0 * (left + 15.0)) / 8200.0
+                    y = (500000.0 - 1800.0 * 40.0) / 8200.0
+                    self._assert_point(anchor, (offset_x + x, offset_y + y), places=5)
+
+    def test_rounding_noise_does_not_choose_another_place(self):
+        shown = []
+        for offset in (0.0, 0.1):
+            anchor = self._anchor(
+                _box(offset, offset, 120.0, 100.0),
+                _box(offset + 40.0, offset + 20.0, 20.0, 20.0),
+            )
+            shown.append((anchor[0] - offset, anchor[1] - offset))
+        self._assert_point(shown[1], shown[0])
+
+    def test_an_island_inside_a_cutout_counts_as_visible(self):
+        path = QPainterPath()
+        for box in (
+            _box(0.0, 0.0, 100.0, 100.0),
+            _box(60.0, 20.0, 30.0, 60.0),
+            _box(70.0, 30.0, 10.0, 10.0),
+        ):
+            path.addPath(box)
+        area = 10000.0 - 1800.0 + 100.0
+        self._assert_point(
+            geometry_utils.visible_area_anchor(path),
+            (
+                (500000.0 - 1800.0 * 75.0 + 100.0 * 75.0) / area,
+                (500000.0 - 1800.0 * 50.0 + 100.0 * 35.0) / area,
+            ),
+        )
+
+    def test_a_shape_without_any_area_has_no_anchor(self):
+        self.assertIsNone(geometry_utils.visible_area_anchor(QPainterPath()))
+        line = QPainterPath()
+        line.moveTo(0.0, 0.0)
+        line.lineTo(10.0, 0.0)
+        self.assertIsNone(geometry_utils.visible_area_anchor(line))
+        flat = geometry_utils.closed_polygon_path([0.0, 0.0, 5.0, 0.0, 9.0, 0.0])
+        self.assertIsNone(geometry_utils.visible_area_anchor(flat))
+        covered = _box(0.0, 0.0, 10.0, 10.0)
+        covered.addPath(_box(0.0, 0.0, 10.0, 10.0))
+        self.assertIsNone(geometry_utils.visible_area_anchor(covered))
+
+    def test_a_flat_remainder_beside_the_shape_changes_nothing(self):
+        path = _box(0.0, 0.0, 100.0, 40.0)
+        path.moveTo(300.0, 0.0)
+        path.lineTo(400.0, 0.0)
+        path.moveTo(500.0, 0.0)
+        path.lineTo(600.0, 0.0)
+        path.lineTo(550.0, 0.0)
+        path.closeSubpath()
+        self._assert_point(geometry_utils.visible_area_anchor(path), (50.0, 20.0))
+
+    def test_the_centre_stays_until_it_is_too_close_to_an_edge(self):
+        wide = _box(0.0, 0.0, 200.0, 60.0)
+        cases = {
+            "far enough": (120.0, (997500.0 / 10500.0, 30.0)),
+            "too close": (100.5, (50.25, 30.0)),
+            "inside the cutout": (85.0, (157.5, 30.0)),
+        }
+        for label, (left, expected) in cases.items():
+            with self.subTest(label):
+                cutout = _box(left, 5.0, 30.0, 50.0)
+                self._assert_point(self._anchor(wide, cutout), expected)
+
+    def test_the_centre_is_kept_exactly_at_the_limit(self):
+        path = QPainterPath()
+        for left, size in ((0.0, 100.0), (19.0, 62.0), (41.0, 18.0)):
+            path.addPath(_box(left, left, size, size))
+        self._assert_point(geometry_utils.visible_area_anchor(path), (50.0, 50.0))
+
+    def test_a_stray_line_across_the_shape_changes_nothing(self):
+        path = _box(0.0, 0.0, 100.0, 40.0)
+        path.moveTo(0.0, 20.0)
+        path.lineTo(100.0, 20.0)
+        self._assert_point(geometry_utils.visible_area_anchor(path), (50.0, 20.0))
+
+    def test_an_outline_that_is_not_closed_counts(self):
+        path = QPainterPath()
+        path.moveTo(0.0, 0.0)
+        path.lineTo(30.0, 0.0)
+        path.lineTo(0.0, 30.0)
+        self._assert_point(geometry_utils.visible_area_anchor(path), (10.0, 10.0))
+
+    def test_an_open_outline_is_searched_as_if_it_were_closed(self):
+        path = QPainterPath()
+        path.moveTo(0.0, 0.0)
+        for corner in ((100.0, 0.0), (100.0, 60.0), (0.0, 60.0)):
+            path.lineTo(*corner)
+        path.addPath(_box(35.0, 6.0, 35.0, 40.0))
+        self._assert_point(geometry_utils.visible_area_anchor(path), (17.5, 30.0))
+
+    def test_an_extremely_thin_remainder_still_gets_a_place_on_it(self):
+        thin = 1e-7
+        path = QPainterPath()
+        path.addPath(_box(0.0, 0.0, thin, thin))
+        path.addPath(_box(10.0, 0.0, thin, thin))
+        x, _y = geometry_utils.visible_area_anchor(path)
+        self.assertLess(min(x, abs(x - 10.0)), 1e-6)
+
+    def test_a_place_that_is_only_as_good_as_the_centre_does_not_replace_it(self):
+        corners = [(0, 0), (1, 0), (1, 1), (3, 1), (3, 0), (4, 0), (4, 2), (2, 2)]
+        corners += [(2, 3), (0, 3)]
+        path = geometry_utils.closed_polygon_path(
+            [value / 10.0 for corner in corners for value in corner]
+        )
+        self._assert_point(geometry_utils.visible_area_anchor(path), (0.175, 0.15))
+
+    def test_the_first_corner_of_a_flush_cutout_makes_no_difference(self):
+        corners = [(20.0, 60.0), (30.0, 60.0), (30.0, 140.0), (20.0, 140.0)]
+        turned = [(y, x) for x, y in corners]
+        for label, ring in (("side", corners), ("top", turned)):
+            for step in (1, -1):
+                for first in range(len(ring)):
+                    with self.subTest(label, step=step, first=first):
+                        drawn = (ring[first:] + ring[:first])[::step]
+                        path = _box(20.0, 20.0, 130.0, 130.0)
+                        path.addPath(
+                            geometry_utils.closed_polygon_path(
+                                [value for corner in drawn for value in corner]
+                            )
+                        )
+                        along = (16900.0 * 85.0 - 800.0 * 25.0) / 16100.0
+                        across = (16900.0 * 85.0 - 800.0 * 100.0) / 16100.0
+                        expected = (
+                            (along, across) if label == "side" else (across, along)
+                        )
+                        self._assert_point(
+                            geometry_utils.visible_area_anchor(path), expected
+                        )
+
+    def test_a_cutout_along_an_edge_is_subtracted_whatever_way_it_is_drawn(self):
+        sides = {
+            "left": ((20.0, 60.0, 10.0, 80.0), (25.0, 100.0)),
+            "right": ((110.0, 60.0, 10.0, 80.0), (115.0, 100.0)),
+            "top": ((30.0, 50.0, 80.0, 10.0), (70.0, 55.0)),
+            "bottom": ((30.0, 140.0, 80.0, 10.0), (70.0, 145.0)),
+        }
+        for side, (box, (cut_x, cut_y)) in sides.items():
+            for reverse_outline in (False, True):
+                for reverse_cutout in (False, True):
+                    with self.subTest(
+                        side, outline=reverse_outline, cutout=reverse_cutout
+                    ):
+                        outline = _box(20.0, 50.0, 100.0, 100.0)
+                        cutout = _box(*box)
+                        path = QPainterPath()
+                        path.addPath(
+                            outline.toReversed() if reverse_outline else outline
+                        )
+                        path.addPath(cutout.toReversed() if reverse_cutout else cutout)
+                        self._assert_point(
+                            geometry_utils.visible_area_anchor(path),
+                            (
+                                (700000.0 - 800.0 * cut_x) / 9200.0,
+                                (1000000.0 - 800.0 * cut_y) / 9200.0,
+                            ),
+                        )
+
+    def test_the_widest_place_wins_in_either_direction(self):
+        for turned in (False, True):
+            for offset in (0.0, -500.0):
+                with self.subTest(turned=turned, offset=offset):
+                    outer = (offset, offset, 100.0, 60.0)
+                    cutout = (offset + 30.0, offset + 6.0, 35.0, 40.0)
+                    if turned:
+                        outer = (offset, offset, 60.0, 100.0)
+                        cutout = (offset + 6.0, offset + 30.0, 40.0, 35.0)
+                    anchor = self._anchor(_box(*outer), _box(*cutout))
+                    along, across = anchor[::-1] if turned else anchor
+                    self.assertAlmostEqual(along, offset + 82.5)
+                    self.assertAlmostEqual(across, offset + 30.0)
+
+    def test_a_very_small_shape_follows_the_same_rule(self):
+        path = self._anchor(_box(0.0, 0.0, 0.1, 0.06), _box(0.03, 0.006, 0.035, 0.04))
+        self._assert_point(path, (0.0825, 0.03), places=5)
+
+    def test_equally_wide_places_choose_the_one_nearest_to_the_centre(self):
+        cutouts = ((20.0, 60.0), (100.0, 30.0), (150.0, 70.0))
+        for turned in (False, True):
+            with self.subTest(turned=turned):
+                if turned:
+                    path = self._anchor(
+                        _box(0.0, 0.0, 20.0, 240.0),
+                        *(_box(-5.0, start, 30.0, size) for start, size in cutouts),
+                    )
+                else:
+                    path = self._anchor(
+                        _box(0.0, 0.0, 240.0, 20.0),
+                        *(_box(start, -5.0, size, 30.0) for start, size in cutouts),
+                    )
+                self._assert_point(path, (10.0, 140.0) if turned else (140.0, 10.0))
+
+    def test_two_places_that_are_equal_in_every_way_give_a_fixed_choice(self):
+        path = _box(0.0, 0.0, 100.0, 60.0)
+        self._assert_point(
+            self._anchor(path, _box(30.0, 5.0, 40.0, 50.0)), (85.0, 30.0)
+        )
+
+    def test_the_place_is_measured_to_sloping_edges(self):
+        path = QPainterPath()
+        path.addPath(
+            geometry_utils.closed_polygon_path(
+                [10.0, 20.0, 130.0, 20.0, 70.0, 100.0, 40.0, 100.0]
+            )
+        )
+        path.addPath(_box(45.0, 25.0, 40.0, 55.0))
+        self._assert_point(geometry_utils.visible_area_anchor(path), (33.59375, 52.5))
+
+    def test_the_tallest_bands_are_searched_when_there_are_many(self):
+        steps = 20
+        size = 200.0
+        corners = []
+        for index in range(steps):
+            corners += [index, steps - index, index + 1, steps - index]
+        corners += [size - steps, 0.0]
+        for index in range(steps):
+            corners += [size - steps + index, index + 1, size - steps + index + 1]
+            corners += [index + 1]
+        for index in range(steps):
+            corners += [size - index, size - steps + index]
+            corners += [size - index - 1, size - steps + index]
+        corners += [steps, size]
+        for index in range(steps):
+            corners += [steps - index, size - index - 1, steps - index - 1]
+            corners += [size - index - 1]
+        path = geometry_utils.closed_polygon_path(corners).subtracted(
+            _box(60.0, 25.0, 100.0, 150.0)
+        )
+        self._assert_point(geometry_utils.visible_area_anchor(path), (30.0, 100.0))
+
+    def test_corners_that_are_almost_level_do_not_disturb_the_search(self):
+        almost = math.nextafter(100.0, 200.0)
+        path = geometry_utils.closed_polygon_path(
+            [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 50.0, 100.0, 50.0, almost, 0.0, almost]
+        )
+        path.addPath(_box(20.0, 20.0, 50.0, 60.0))
+        self._assert_point(geometry_utils.visible_area_anchor(path), (85.0, 50.0))
+
+    def test_an_outline_with_many_corners_keeps_the_anchor_on_the_shape(self):
+        def circle(radius, count):
+            return geometry_utils.closed_polygon_path(
+                [
+                    value
+                    for index in range(count)
+                    for value in (
+                        radius * math.cos(2.0 * math.pi * index / count),
+                        radius * math.sin(2.0 * math.pi * index / count),
+                    )
+                ]
+            )
+
+        path = circle(100.0, 90).subtracted(circle(60.0, 45))
+        anchor = geometry_utils.visible_area_anchor(path)
+        self.assertTrue(path.contains(QPointF(*anchor)))
+        self.assertAlmostEqual(math.hypot(*anchor), 80.0, delta=2.0)
+
+
 class RotatePositionCoordsTests(unittest.TestCase):
     def assertCoords(self, actual, expected):
         self.assertEqual(len(actual), len(expected), msg=repr(actual))
@@ -590,6 +879,36 @@ class RotateAndMirrorPointsTests(unittest.TestCase):
             mirror_position_coords(pos, 1.0, 0.0, True, is_curved=True),
             [2.0, 0.0, 0.0, 0.0, 1.0, 1.0],
         )
+
+
+class AnnotationBoxTurnTests(unittest.TestCase):
+    CORNERS: ClassVar[list] = [0.0, 0.0, 10.0, 4.0]
+
+    def _turn(self, kind, position):
+        return annotation_box_turn(BidAnnotation("a", kind), position)
+
+    def test_a_turned_box_turns_around_its_centre(self):
+        turned = BoxTurn(180.0, 5.0, 2.0)
+        for kind, position in (
+            ("text", [5.0, 2.0, 10.0, 4.0, math.pi]),
+            ("oval", [*self.CORNERS, math.pi]),
+            ("rect", [*self.CORNERS, *self.CORNERS, math.pi]),
+            ("highlight", [*self.CORNERS, *self.CORNERS, math.pi]),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(self._turn(kind, position), turned)
+
+    def test_a_box_drawn_straight_has_no_turn(self):
+        for kind, position in (
+            ("text", [5.0, 2.0, 10.0, 4.0]),
+            ("text", [5.0, 2.0, 10.0, 4.0, 0.0]),
+            ("oval", self.CORNERS),
+            ("rect", [*self.CORNERS, math.pi]),
+            ("highlight", [*self.CORNERS, math.pi]),
+            ("namedview", [*self.CORNERS, *self.CORNERS, math.pi]),
+        ):
+            with self.subTest(kind=kind, position=position):
+                self.assertEqual(self._turn(kind, position), BoxTurn())
 
 
 class MirrorSinglePointTests(unittest.TestCase):

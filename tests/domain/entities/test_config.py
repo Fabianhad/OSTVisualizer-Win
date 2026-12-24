@@ -1,6 +1,6 @@
 import json
 import unittest
-from dataclasses import fields as dataclass_fields
+from dataclasses import fields as dataclass_fields, replace as dataclass_replace
 
 from ost_visualizer.domain.entities.annotation_caption import (
     ANNOTATION_CAPTION_ORDER,
@@ -14,6 +14,50 @@ class ConfigValidationTests(unittest.TestCase):
     def test_config_rejects_truthy_string_for_boolean_field(self):
         with self.assertRaisesRegex(TypeError, "show_toolbar_text"):
             Config.from_dict({"show_toolbar_text": "false"})
+
+
+class SavedConfigTests(unittest.TestCase):
+    def test_every_field_is_read_by_itself_and_the_wrong_ones_are_named(self):
+        chosen = custom_config()
+        for field in dataclass_fields(Config):
+            for wrong in ({}, [[]]):
+                if field.name == "pdf_annotation_caption_ids" and wrong:
+                    continue
+                with self.subTest(field=field.name, wrong=wrong):
+                    config, unreadable = Config.from_saved(
+                        {**chosen.to_dict(), field.name: wrong, "newer_key": wrong}
+                    )
+                    self.assertEqual(unreadable, (field.name,))
+                    self.assertEqual(
+                        config,
+                        dataclass_replace(
+                            chosen, **{field.name: getattr(Config(), field.name)}
+                        ),
+                    )
+
+    def test_a_font_with_a_part_of_the_wrong_type_is_not_readable(self):
+        font = FontDefinition("Calibri", "Italic", 14, 400, True, False)
+        saved = {"default_text_font": font.to_dict()}
+        self.assertEqual(Config.from_saved(saved), (Config(default_text_font=font), ()))
+        for part in font.to_dict():
+            with self.subTest(part=part):
+                wrong = {"default_text_font": {**font.to_dict(), part: None}}
+                self.assertEqual(
+                    Config.from_saved(wrong), (Config(), ("default_text_font",))
+                )
+
+    def test_a_font_with_a_part_of_a_newer_version_stays_readable(self):
+        font = FontDefinition("Calibri", "Italic", 14, 400, True, False)
+        saved = {"default_text_font": {**font.to_dict(), "stretch": 110}}
+        self.assertEqual(Config.from_saved(saved), (Config(default_text_font=font), ()))
+
+    def test_numbers_saved_as_text_or_with_decimals_stay_readable(self):
+        for saved in ("250", 250.0):
+            with self.subTest(saved=saved):
+                self.assertEqual(
+                    Config.from_saved({"default_auto_zoom_level": saved}),
+                    (Config(default_auto_zoom_level=250), ()),
+                )
 
 
 class ConfigPreferenceTests(unittest.TestCase):
@@ -500,6 +544,22 @@ class ConfigFullRoundTripTests(unittest.TestCase):
         for value in ("x", None, [1]):
             with self.assertRaises((TypeError, ValueError)):
                 Config.from_dict({"default_auto_zoom_level": value})
+        for key in (
+            "default_auto_zoom_level",
+            "crosshair_line_thickness",
+            "mouse_unpressed_snap_angle",
+            "mouse_pressed_snap_angle",
+            "snap_to_grid_threshold_px",
+            "snap_to_pdf_lines_threshold_px",
+            "snap_to_takeoffs_threshold_px",
+            "snap_to_right_angle_threshold_px",
+        ):
+            for value in (float("inf"), float("-inf"), float("nan")):
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaises(ValueError),
+                ):
+                    Config.from_dict({key: value})
 
     def test_default_color_fields_are_stored_without_coercion_for_the_aggregate_to_validate(
         self,

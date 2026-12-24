@@ -48,6 +48,12 @@ from tests.integration.quantities.uom_support import (
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+_REMOVED_CHARACTERS = (
+    "Some texts contained characters that the exported file cannot store. These "
+    "characters were removed from the file."
+)
+
+
 def _disk_full() -> OSError:
     return OSError("disk full")
 
@@ -3025,15 +3031,168 @@ class ExportedTextTests(unittest.TestCase):
             root = parse_xml_file(self._export(folder, "a\tb")).getroot()
         self.assertEqual(root.find("./Bid").get("JobName"), "a b")
 
-    def test_a_character_xml_forbids_is_exported_but_cannot_be_read_back(self):
-        for character in ("\x00", "\x0b", "\ufffe"):
+    def test_characters_xml_forbids_are_removed_and_the_user_is_told(self):
+        for character in (
+            *map(chr, (*range(9), 11, 12, *range(14, 32))),
+            "\ud800",
+            "\udfff",
+            "\ufffe",
+            "\uffff",
+        ):
             with (
                 self.subTest(character=ascii(character)),
                 tempfile.TemporaryDirectory() as folder,
             ):
-                output_path = self._export(folder, f"a{character}b")
-                with self.assertRaises(ET.ParseError):
-                    parse_xml_file(output_path)
+                output_path = Path(folder) / "text.ost"
+                result = OstExporter(SimpleNamespace()).export(
+                    RawBidData(
+                        bid_row={"UID": "1", "JobName": f"a{character}b{character}"},
+                        bid_tables={
+                            "BidPages": [
+                                {"UID": "3", "BidUID": "1", "Name": f"{character}P"}
+                            ]
+                        },
+                    ),
+                    str(output_path),
+                )
+                self.assertEqual(result.warnings, (_REMOVED_CHARACTERS,))
+                root = parse_xml_file(output_path).getroot()
+                self.assertEqual(root.find("./Bid").get("JobName"), "ab")
+                self.assertEqual(root.find(".//BidPage").get("Name"), "P")
+
+    def test_characters_xml_forbids_are_removed_from_the_shared_lists(self):
+        for table, column, element, bid_row, bid_tables in (
+            ("Employees", "LastName", "Employee", {"EstimatorUID": "7"}, {}),
+            ("JobStatuses", "Name", "JobStatuse", {"JobStatusUID": "7"}, {}),
+            (
+                "CdnTypes",
+                "Name",
+                "CdnType",
+                {},
+                {"BidConditions": [{"UID": "2", "BidUID": "1", "CdnTypeUID": "7"}]},
+            ),
+        ):
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as folder:
+                output_path = Path(folder) / "text.ost"
+                result = OstExporter(SimpleNamespace()).export(
+                    RawBidData(
+                        bid_row={"UID": "1", "JobName": "Bid", **bid_row},
+                        bid_tables=bid_tables,
+                        global_tables={table: [{"UID": "7", column: "a\x00b"}]},
+                    ),
+                    str(output_path),
+                )
+                self.assertEqual(result.warnings, (_REMOVED_CHARACTERS,))
+                root = parse_xml_file(output_path).getroot()
+                self.assertEqual(root.find(f".//{element}").get(column), "ab")
+
+    def test_characters_xml_allows_are_kept_without_a_message(self):
+        name = "a\r\n\u0020\u007f\ud7ff\ue000\ufffd\U00010000\U0010ffff"
+        with tempfile.TemporaryDirectory() as folder:
+            output_path = Path(folder) / "text.ost"
+            result = OstExporter(SimpleNamespace()).export(
+                RawBidData(bid_row={"UID": "1", "JobName": name}), str(output_path)
+            )
+            root = parse_xml_file(output_path).getroot()
+        self.assertEqual(result.warnings, ())
+        self.assertEqual(root.find("./Bid").get("JobName"), name)
+
+    def test_a_forbidden_character_in_a_row_that_is_not_written_is_not_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = OstExporter(SimpleNamespace()).export(
+                RawBidData(
+                    bid_row={"UID": "1", "JobName": "Bid"},
+                    global_tables={"Employees": [{"UID": "7", "LastName": "a\x00"}]},
+                ),
+                str(Path(folder) / "text.ost"),
+            )
+        self.assertTrue(result.success, result.error_message)
+        self.assertEqual(result.warnings, ())
+
+
+class LeftOutRowsTests(unittest.TestCase):
+    def _warnings(self, **tables):
+        with tempfile.TemporaryDirectory() as folder:
+            result = OstExporter(SimpleNamespace()).export(
+                RawBidData(bid_row={"UID": "1", "JobName": "Bid"}, **tables),
+                str(Path(folder) / "left_out.ost"),
+            )
+        self.assertTrue(result.success, result.error_message)
+        return result.warnings
+
+    def test_one_item_with_a_missing_reference_is_named_by_its_kind(self):
+        folder = {"UID": "4", "BidUID": "1", "ParentUID": "99"}
+        for table, kind in (
+            ("BidConditionFolders", "condition folders"),
+            ("BidPageFolders", "page folders"),
+            ("BidAreas", "areas"),
+        ):
+            with (
+                self.subTest(table=table),
+                self.assertLogs(ost_exporter_module.logger, "WARNING") as logs,
+            ):
+                self.assertEqual(
+                    self._warnings(bid_tables={table: [folder]}),
+                    (
+                        (
+                            "1 item was left out of the file because it refers to "
+                            f"data that is missing from this bid: {kind} (1)."
+                        ),
+                    ),
+                )
+                self.assertIn(f"'{table}': 1", logs.output[0])
+
+    def test_every_left_out_table_is_counted_under_a_plain_kind(self):
+        orphan = {"UID": "4", "BidUID": "99", "BidPageUID": "0"}
+        bid_kinds = {
+            "BidPages": "pages",
+            "BidConditions": "conditions",
+            "BidLayers": "layers",
+            "BidTypAreas": "typical areas",
+            "BidZones": "zones",
+            "BidNamedViews": "Named Views",
+            "BidHotLinks": "hotlinks",
+            "BidEmployees": "other records",
+        }
+        for table, kind in bid_kinds.items():
+            with (
+                self.subTest(table=table),
+                self.assertLogs(ost_exporter_module.logger, "WARNING"),
+            ):
+                (warning,) = self._warnings(bid_tables={table: [orphan]})
+                self.assertTrue(warning.endswith(f": {kind} (1)."), warning)
+
+    def test_kinds_are_added_up_in_one_sentence_beside_the_removed_characters(self):
+        page = {"UID": "3", "BidUID": "1", "Name": "P\x0b"}
+        lost = {"BidUID": "1", "BidPageUID": "99"}
+        with self.assertLogs(ost_exporter_module.logger, "WARNING"):
+            warnings = self._warnings(
+                bid_tables={"BidPages": [page]},
+                page_tables={
+                    "BidMarkedPages": [{"UID": "9", **lost}],
+                    "BidTexts": [{"UID": "5", **lost}, {"UID": "6", **lost}],
+                    "BidArrows": [{"UID": "7", "BidUID": "1", "BidPageUID": "0"}],
+                    "BidTakeoffs": [{"UID": "8", **lost}],
+                },
+            )
+        self.assertEqual(
+            warnings,
+            (
+                (
+                    "5 items were left out of the file because they refer to data "
+                    "that is missing from this bid: takeoffs (1), annotations (3), "
+                    "other records (1)."
+                ),
+                _REMOVED_CHARACTERS,
+            ),
+        )
+
+    def test_a_complete_bid_has_no_message(self):
+        with self.assertNoLogs(ost_exporter_module.logger, "WARNING"):
+            self.assertEqual(
+                self._warnings(bid_tables={"BidPages": [{"UID": "3", "BidUID": "1"}]}),
+                (),
+            )
 
 
 class OstExporterGlobalSelectionTests(unittest.TestCase):

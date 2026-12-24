@@ -20,6 +20,9 @@ from ost_visualizer.presentation.visualization.pdf.page_cache import (
     PageCache,
     scoped_pdf_render_cancellation_token,
 )
+from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
+    PageRenderer,
+)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import functools
@@ -99,7 +102,7 @@ class _FakeRenderer:
 
     def get_page_count(self, file_path):
         self.page_count_calls.append(file_path)
-        return len(self.page_count_calls)
+        return len(self.page_count_calls) + 1
 
     def get_page_size(self, file_path, page_index):
         self.page_size_calls.append((file_path, page_index))
@@ -135,6 +138,28 @@ class _FakeRenderer:
             )
         )
         return QImage(16, 16, QImage.Format.Format_ARGB32)
+
+
+class _UnsteadyRenderer:
+    def __init__(self, opens, width, count):
+        self._opens = list(opens)
+        self._width = width
+        self._count = count
+        self.count_calls = 0
+
+    def _open(self):
+        return self._opens.pop(0) if len(self._opens) > 1 else self._opens[0]
+
+    def get_page_count(self, _file_path):
+        self.count_calls += 1
+        return self._count if self._open() else None
+
+    def get_page_info(self, _file_path, page_index):
+        readable = self._open() and page_index == 0
+        return {"pdf_width": self._width if readable else 0.0}
+
+    def get_page_size(self, _file_path, page_index):
+        return (page_index, page_index + 1)
 
 
 class _BlockingPageRenderer:
@@ -1115,14 +1140,98 @@ class PageCacheEvictionTests(unittest.TestCase):
                     cache.can_accept_prefetch_render(16.0, 16.0, 1.0), expected
                 )
 
+    def test_a_page_count_is_kept_only_when_the_document_was_read(self):
+        for opens, width, count, expected, asked in (
+            ((True,), 100.0, 3, [3, 3], 1),
+            ((True,), 100.0, 0, [0, 0], 1),
+            ((True,), 100.0, 1, [1, 1], 1),
+            ((True,), 0.0, 1, [1, 1], 1),
+            ((False,), 100.0, 3, [None, None], 2),
+            ((False, True), 100.0, 3, [None, 3], 2),
+        ):
+            with self.subTest(opens=opens, width=width, count=count):
+                renderer = _UnsteadyRenderer(opens, width, count)
+                cache = PageCache()
+                cache._get_renderer = lambda renderer=renderer: renderer
+                self.assertEqual(
+                    [cache.get_page_count("page.pdf") for _ in expected], expected
+                )
+                self.assertEqual(renderer.count_calls, asked)
+
+    def test_an_unknown_page_count_keeps_the_requested_page(self):
+        renderer = _UnsteadyRenderer((False, True), 100.0, 3)
+        cache = PageCache()
+        cache._get_renderer = lambda: renderer
+        cache._file_signature = lambda _path: (1, 2)
+        self.assertEqual(cache.get_page_size("page.pdf", 2), (2, 3))
+        self.assertEqual(cache.get_page_info("page.pdf", 5), {"pdf_width": 0.0})
+        self.assertEqual(renderer.count_calls, 1)
+        self.assertEqual(cache.get_page_count("page.pdf"), 3)
+        self.assertEqual(cache.get_page_size("page.pdf", 9), (2, 3))
+        self.assertEqual(renderer.count_calls, 2)
+
+    def test_a_damaged_pdf_past_page_one_is_opened_once_per_image_request(self):
+        opens = []
+
+        class DamagedRenderer:
+            def open(self, path):
+                opens.append(path)
+                return False
+
+            def close(self):
+                pass
+
+            def get_last_error(self):
+                return "damaged"
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "damaged.pdf")
+            Path(path).write_bytes(b"not a pdf")
+            for page_index in (0, 3):
+                renderer = PageRenderer()
+                renderer._pdf_renderer = DamagedRenderer()
+                cache = PageCache()
+                cache._get_renderer = lambda renderer=renderer: renderer
+                reads = {
+                    "image": lambda cache=cache, page_index=page_index: cache.get_page(
+                        path, page_index, 1.0, 0
+                    ),
+                    "frame": lambda cache=cache, page_index=page_index: cache.get_frame(
+                        path, page_index, 1.0, 0.0, 0.0, 10.0, 10.0, 0
+                    ),
+                    "info": lambda cache=cache, page_index=page_index: (
+                        cache.get_page_info(path, page_index)
+                    ),
+                    "size": lambda cache=cache, page_index=page_index: (
+                        cache.get_page_size(path, page_index)
+                    ),
+                    "text": lambda cache=cache, page_index=page_index: (
+                        cache.get_text_runs(path, page_index)
+                    ),
+                }
+                with self.assertLogs(level="ERROR"):
+                    for read in reads.values():
+                        read()
+                    for name, expected in (
+                        ("image", 1),
+                        ("frame", 1),
+                        ("info", 0),
+                        ("size", 0),
+                        ("text", 0),
+                    ):
+                        with self.subTest(name, page_index=page_index):
+                            opens.clear()
+                            reads[name]()
+                            self.assertEqual(len(opens), expected)
+
     def test_clear_also_drops_the_cached_page_counts(self):
         renderer = _FakeRenderer()
         cache = PageCache()
         cache._get_renderer = lambda: renderer
-        self.assertEqual(cache._get_page_count("page.pdf", None), 1)
-        self.assertEqual(cache._get_page_count("page.pdf", None), 1)
-        cache.clear()
         self.assertEqual(cache._get_page_count("page.pdf", None), 2)
+        self.assertEqual(cache._get_page_count("page.pdf", None), 2)
+        cache.clear()
+        self.assertEqual(cache._get_page_count("page.pdf", None), 3)
 
     def test_empty_frames_and_pages_are_not_rendered_or_estimated(self):
         renderer = _FakeRenderer()
@@ -1504,9 +1613,9 @@ class PageCacheConcurrencyTests(unittest.TestCase):
         def count(name):
             return cache._get_page_count(name, None)
 
-        self.assertEqual([count(name) for name in ("a", "b", "a", "c")], [1, 2, 1, 3])
-        self.assertEqual(count("a"), 1)
-        self.assertEqual(count("b"), 4)
+        self.assertEqual([count(name) for name in ("a", "b", "a", "c")], [2, 3, 2, 4])
+        self.assertEqual(count("a"), 2)
+        self.assertEqual(count("b"), 5)
         self.assertEqual(renderer.page_count_calls, ["a", "b", "c", "b"])
 
 
@@ -1740,12 +1849,10 @@ class PageCacheInaccessibleSourceTests(unittest.TestCase):
     During an outage the stored page size is used, the probe warns once, and the
     real size is read again once the share answers."""
 
-    PROBE_LOGGER = "ost_visualizer.application.utils.path_probe"
+    PROBE_LOGGER = "ost_visualizer.domain.utils.path_probe"
 
     def test_plan_page_size_falls_back_during_an_outage_and_recovers(self):
-        path_probe = importlib.import_module(
-            "ost_visualizer.application.utils.path_probe"
-        )
+        path_probe = importlib.import_module("ost_visualizer.domain.utils.path_probe")
 
         path_probe._inaccessible_reasons.clear()
         self.addCleanup(path_probe._inaccessible_reasons.clear)

@@ -477,6 +477,8 @@ class WireContractLiteralsTests(unittest.TestCase):
                 "regions[].holes_ost": inches,
                 "regions[].gaps[].p1_pts": down,
                 "regions[].gaps[].p2_pts": down,
+                "regions[].open_gaps[].p1_pts": down,
+                "regions[].open_gaps[].p2_pts": down,
                 "suppressed_symbols_pts": down,
             },
         )

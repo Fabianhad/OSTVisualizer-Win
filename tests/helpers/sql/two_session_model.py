@@ -302,6 +302,7 @@ class ModelDatabase:
         self.identities: dict[str, SessionIdentity] = {}
         self.rows: dict[tuple[str, str], dict] = {}
         self.deleted: set[tuple[str, str]] = set()
+        self.deleted_versions: dict[tuple[str, str], int] = {}
         self.changes: list[DatabaseChange] = []
         self.version = 0
         self.markers: dict[str, dict] = {}
@@ -605,6 +606,7 @@ class ModelDatabase:
             else:
                 del self.rows[key]
                 self.deleted.add(key)
+                self.deleted_versions[key] = version
                 operation = ChangeOperation.DELETE
                 if kind == "silent_delete":
                     continue
@@ -893,14 +895,25 @@ class ModelVersionReader:
         }
 
     def read_resource_states(self, database_id, resources):
-        """The versions and the rows marked deleted, as one keyed read."""
+        """The versions and the rows marked deleted, as one keyed read: a
+        deleted item keeps its version row, with a new version."""
         with self.database.guard:
             deleted = frozenset(
                 resource
                 for resource in resources
                 if resource.lease_identity in self.database.deleted
             )
-        return self.read_resource_versions(database_id, resources), deleted
+            versions = {
+                resource: ConcurrencyToken(
+                    int(self.database.deleted_versions[key]).to_bytes(8, "big")
+                )
+                for resource in deleted
+                if (key := resource.lease_identity) in self.database.deleted_versions
+            }
+        return {
+            **self.read_resource_versions(database_id, resources),
+            **versions,
+        }, deleted
 
 
 class ModelReconciliation:

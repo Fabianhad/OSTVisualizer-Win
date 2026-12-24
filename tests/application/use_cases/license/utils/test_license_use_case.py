@@ -1,6 +1,6 @@
 import unittest
 from dataclasses import FrozenInstanceError
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from ost_visualizer.application.dtos.license_dto import (
     LicenseOperationStatus,
@@ -15,6 +15,9 @@ from ost_visualizer.application.use_cases.license.utils.license_use_case import 
     ERROR_LICENSE_REVOKED,
     ERROR_MAX_ACTIVATIONS_REACHED,
     build_success_result,
+    clean_license_key,
+    create_error_result,
+    parse_deactivate_success_response,
     parse_failure_response,
     parse_signed_success_response,
 )
@@ -381,6 +384,81 @@ class LicenseActivationContractTests(unittest.TestCase):
                 )
                 self.assertEqual(failure.result.message, message)
                 self.assertEqual(failure.result.license_status.value, status)
+
+    def test_a_license_key_is_trimmed_and_refused_when_blank_or_over_80_characters(
+        self,
+    ):
+        for label, typed, expected in (
+            ("missing", None, None),
+            ("empty", "", None),
+            ("only spaces", "   ", None),
+            ("padded", "  LIC-1  ", "LIC-1"),
+            ("at the limit", " " + "K" * 80 + " ", "K" * 80),
+            ("over the limit", "K" * 81, None),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(clean_license_key(typed), expected)
+
+    def test_a_deactivation_reply_is_a_message_a_refusal_or_a_contract_error(self):
+        for label, response, expected in (
+            ("message", {"success": True, "message": " Done. "}, "Done."),
+            ("no message", {"success": True}, "License deactivated successfully."),
+            (
+                "blank message",
+                {"success": True, "message": " "},
+                "License deactivated successfully.",
+            ),
+            ("refusal", {"success": False, "message": "No."}, None),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    parse_deactivate_success_response(response), (expected, None)
+                )
+        for label, response in (
+            ("no marker", {"message": "Done."}),
+            ("marker is not a boolean", {"success": 1, "message": "Done."}),
+        ):
+            with self.subTest(label=label):
+                message, contract_error = parse_deactivate_success_response(response)
+                self.assertIsNone(message)
+                self.assertEqual(contract_error.message, CONTRACT_ERROR_MESSAGE)
+                self.assertEqual(contract_error.license_status, LicenseStatus.INVALID)
+
+    def test_an_expiry_date_with_a_time_zone_keeps_its_instant(self):
+        for expiry_text, offset, instant in (
+            (
+                "2030-01-01T01:30:00+02:00",
+                timedelta(hours=2),
+                datetime(2029, 12, 31, 23, 30, tzinfo=UTC),
+            ),
+            (
+                "2030-01-01T01:30:00",
+                timedelta(0),
+                datetime(2030, 1, 1, 1, 30, tzinfo=UTC),
+            ),
+        ):
+            with self.subTest(expiry_text=expiry_text):
+                response, contract_error = parse_signed_success_response(
+                    {"success": True, "expiry_date": expiry_text, "signature": "sig"},
+                    success_field="success",
+                    operation="activate",
+                )
+                self.assertIsNone(contract_error)
+                self.assertEqual(response.expiry_date, instant)
+                self.assertEqual(response.expiry_date.utcoffset(), offset)
+
+    def test_an_error_result_without_its_own_license_status_reads_invalid(self):
+        for given, expected in (
+            (None, LicenseStatus.INVALID),
+            (LicenseStatus.EXPIRED, LicenseStatus.EXPIRED),
+        ):
+            with self.subTest(given=given):
+                result = create_error_result(
+                    LicenseOperationStatus.FAILED, "Refused.", license_status=given
+                )
+                self.assertIs(result.success, False)
+                self.assertEqual(result.license_status, expected)
+                self.assertEqual(result.message, "Refused.")
 
     def test_parsed_license_responses_are_immutable(self):
         failure = parse_failure_response(

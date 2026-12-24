@@ -54,6 +54,20 @@ class FixedSystemUuidReader:
         return self.value
 
 
+class FixedIdentityRepository:
+    def __init__(self, loaded=None, pinned=None):
+        self.loaded = loaded
+        self.pinned = pinned
+        self.loads = 0
+
+    def load(self):
+        self.loads += 1
+        return self.loaded
+
+    def create_if_absent(self, _identity):
+        return self.pinned
+
+
 SMBIOS_HWID = build_hwid(
     MachineIdentity.create(HardwareIdentitySource.SMBIOS_SYSTEM_UUID, SYSTEM_UUID)
 )
@@ -518,3 +532,60 @@ class HwidV1Tests(unittest.TestCase):
                 ).get_hwid()
         self.assertEqual(first, FALLBACK_HWID)
         self.assertEqual(second, FALLBACK_HWID)
+
+    def test_second_request_is_answered_from_memory(self):
+        repository = FixedIdentityRepository(
+            loaded=MachineIdentity.create(
+                HardwareIdentitySource.SMBIOS_SYSTEM_UUID, SYSTEM_UUID
+            )
+        )
+        reader = FixedSystemUuidReader(SYSTEM_UUID)
+        generator = HWIDGenerator(
+            identity_repository=repository, system_uuid_reader=reader
+        )
+        self.assertEqual(
+            [generator.get_hwid(), generator.get_hwid()], [SMBIOS_HWID, SMBIOS_HWID]
+        )
+        self.assertEqual((repository.loads, reader.calls), (1, 1))
+
+    def test_identity_pinned_meanwhile_by_another_process_is_verified(self):
+        for pinned_uuid, accepted in (
+            (OTHER_SYSTEM_UUID, False),
+            (SYSTEM_UUID, True),
+        ):
+            with self.subTest(pinned_uuid=pinned_uuid):
+                generator = HWIDGenerator(
+                    identity_repository=FixedIdentityRepository(
+                        pinned=MachineIdentity.create(
+                            HardwareIdentitySource.SMBIOS_SYSTEM_UUID, pinned_uuid
+                        )
+                    ),
+                    system_uuid_reader=FixedSystemUuidReader(SYSTEM_UUID),
+                )
+                if accepted:
+                    self.assertEqual(generator.get_hwid(), SMBIOS_HWID)
+                else:
+                    with self.assertRaisesRegex(HardwareIdentityError, "does not"):
+                        generator.get_hwid()
+
+    def test_firmware_is_read_when_no_reader_is_given(self):
+        repository = FixedIdentityRepository(
+            loaded=MachineIdentity.create(
+                HardwareIdentitySource.SMBIOS_SYSTEM_UUID, SYSTEM_UUID
+            )
+        )
+        with patch.object(
+            hwid_generator,
+            "SmbiosSystemUuidReader",
+            return_value=FixedSystemUuidReader(SYSTEM_UUID),
+        ) as reader_type:
+            hwid = HWIDGenerator(identity_repository=repository).get_hwid()
+        reader_type.assert_called_once_with()
+        self.assertEqual(hwid, SMBIOS_HWID)
+
+    def test_identity_path_and_repository_together_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "identity"):
+            HWIDGenerator(
+                identity_path=Path("hardware_identity_v1.json"),
+                identity_repository=FixedIdentityRepository(),
+            )

@@ -1,9 +1,10 @@
 from datetime import datetime
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..config import INLINE_MARGINS, LOCK_REFUSAL_NOTICE_MS, NO_SPACING
 from ..texts import (
+    STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
     STATUS_PANEL_STATUS_SQL_CHANGES_WAITING,
@@ -21,6 +22,8 @@ from ..texts import (
     STATUS_PANEL_STATUS_SQL_SIGN_IN_REQUIRED,
     STATUS_PANEL_STATUS_SQL_SYNCING,
     STATUS_PANEL_STATUS_SQL_VIEWING_EDITING,
+    STATUS_PANEL_STATUS_WAITING_FOR_A_SAVE_TO_FINISH,
+    STATUS_PANEL_TOOLTIP_CLICK_TO_HIDE_THIS_MESSAGE,
     STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE,
     STATUS_PANEL_TOOLTIP_USER_EDITING,
     STATUS_PANEL_TOOLTIP_USER_VIEWING,
@@ -53,6 +56,9 @@ _PENDING_MUTATION_LABELS = {
     "queued": STATUS_PANEL_STATUS_SQL_SAVING,
     "executing": STATUS_PANEL_STATUS_SQL_SAVING,
 }
+_ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
+_PREFERRED_NOTICE_CHARACTERS = 60
+_NOTICE_STRETCH = 20
 _RELOADABLE_COLLABORATION_STATE = "reconciliation_required"
 _DROP_STATES = frozenset({"connecting", "disconnected"})
 
@@ -66,6 +72,107 @@ _NOTICE_OUTRANKING_STATUSES = frozenset(
         ),
     }
 )
+
+
+def unsaved_change_text(shown: str, message: str) -> str:
+    if not shown:
+        return message
+    return STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED.format(
+        message=shown
+    )
+
+
+def _wrapping_tooltip(text: str) -> str:
+    return (
+        QtGui.Qt.convertFromPlainText(text, QtCore.Qt.WhiteSpaceMode.WhiteSpaceNormal)
+        if text
+        else ""
+    )
+
+
+class ElidedNoticeLabel(QtWidgets.QLabel):
+    def __init__(self, parent=None):
+        super().__init__("", parent)
+        self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        gap = self.fontMetrics().horizontalAdvance(" ")
+        self.setContentsMargins(gap, 0, gap, 0)
+        self.hide()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.setMaximumWidth(super().sizeHint().width())
+
+    def sizeHint(self) -> QtCore.QSize:
+        return self._no_wider_than(
+            super().sizeHint(),
+            self.fontMetrics().averageCharWidth() * _PREFERRED_NOTICE_CHARACTERS,
+        )
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return self._no_wider_than(
+            super().minimumSizeHint(),
+            self.fontMetrics().horizontalAdvance(f" {_ELLIPSIS} "),
+        )
+
+    @staticmethod
+    def _no_wider_than(hint: QtCore.QSize, width: int) -> QtCore.QSize:
+        return QtCore.QSize(min(hint.width(), width), hint.height())
+
+    def paintEvent(self, _event) -> None:
+        area = self.contentsRect()
+        self.style().drawItemText(
+            QtGui.QPainter(self),
+            area,
+            self.alignment(),
+            self.palette(),
+            self.isEnabled(),
+            self.fontMetrics().elidedText(
+                self.text(), QtCore.Qt.TextElideMode.ElideRight, area.width()
+            ),
+            self.foregroundRole(),
+        )
+
+
+class UnsavedChangeLabel(ElidedNoticeLabel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._messages: list[str] = []
+        self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+
+    def add_notice(self, message: str, *, repeated: bool = False) -> None:
+        if repeated and message in self._messages:
+            return
+        text = unsaved_change_text(self._messages[0] if self._messages else "", message)
+        if self.text() != text:
+            self.setText(text)
+        if message not in self._messages:
+            self._messages.append(message)
+        self.setToolTip(
+            _wrapping_tooltip(
+                "\n".join(
+                    (
+                        self.text(),
+                        *self._messages[1:],
+                        STATUS_PANEL_TOOLTIP_CLICK_TO_HIDE_THIS_MESSAGE,
+                    )
+                )
+            )
+        )
+        self.show()
+
+    def clear_notice(self) -> None:
+        self._messages.clear()
+        self.clear()
+        self.setToolTip("")
+        self.hide()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == QtCore.Qt.MouseButton.LeftButton and self.rect().contains(
+            event.position().toPoint()
+        ):
+            self.clear_notice()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class StatusPanel(QtWidgets.QWidget):
@@ -83,14 +190,20 @@ class StatusPanel(QtWidgets.QWidget):
         self.license_label.setContentsMargins(
             self.license_label.fontMetrics().horizontalAdvance(" "), 0, 0, 0
         )
-        self.plan_edit_notice_label = QtWidgets.QLabel("")
-        self.plan_edit_notice_label.hide()
+        self.unsaved_change_label = UnsavedChangeLabel()
+        self.plan_edit_notice_label = ElidedNoticeLabel()
         self._plan_edit_notice = ""
         self._lock_refusal_notice = ""
+        self._dropped_change_notices: list[str] = []
+        self._next_notice = ""
         self._lock_refusal_notice_timer = QtCore.QTimer(self)
         self._lock_refusal_notice_timer.setSingleShot(True)
         self._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
         self._lock_refusal_notice_timer.timeout.connect(self._clear_lock_refusal_notice)
+        self.slow_save_label = QtWidgets.QLabel(
+            STATUS_PANEL_STATUS_WAITING_FOR_A_SAVE_TO_FINISH
+        )
+        self.slow_save_label.hide()
         self.collaboration_label = QtWidgets.QLabel("")
         self.collaboration_label.hide()
         self.collaboration_label.installEventFilter(self)
@@ -106,7 +219,11 @@ class StatusPanel(QtWidgets.QWidget):
         layout.addStretch()
         layout.addWidget(self.page_info_label, 1)
         layout.addStretch()
-        layout.addWidget(self.plan_edit_notice_label)
+        layout.addWidget(self.unsaved_change_label, _NOTICE_STRETCH)
+        layout.addStretch()
+        layout.addWidget(self.plan_edit_notice_label, _NOTICE_STRETCH)
+        layout.addStretch()
+        layout.addWidget(self.slow_save_label)
         layout.addStretch()
         layout.addWidget(self.collaboration_label)
         layout.addStretch()
@@ -135,6 +252,24 @@ class StatusPanel(QtWidgets.QWidget):
     def show_lock_refusal_notice(self, message: str) -> None:
         if not message or self._collaboration_outranks_notices():
             return
+        if self._dropped_change_notices:
+            self._next_notice = message
+            return
+        self._show_notice(message)
+
+    def show_dropped_change_notice(self, message: str) -> None:
+        if message in self._dropped_change_notices:
+            return
+        self._dropped_change_notices.append(message)
+        if len(self._dropped_change_notices) == 1:
+            self._show_notice(message)
+
+    def show_unsaved_change_notice(
+        self, message: str, *, repeated: bool = False
+    ) -> None:
+        self.unsaved_change_label.add_notice(message, repeated=repeated)
+
+    def _show_notice(self, message: str) -> None:
         if (
             message == self._lock_refusal_notice
             and self._lock_refusal_notice_timer.isActive()
@@ -149,12 +284,19 @@ class StatusPanel(QtWidgets.QWidget):
         if not self._lock_refusal_notice:
             return
         self._lock_refusal_notice = ""
+        del self._dropped_change_notices[:1]
+        if self._dropped_change_notices:
+            self._show_notice(self._dropped_change_notices[0])
+            return
         self._render_plan_edit_notice()
+        following, self._next_notice = self._next_notice, ""
+        self.show_lock_refusal_notice(following)
 
     def _render_plan_edit_notice(self) -> None:
         message = self._lock_refusal_notice or self._plan_edit_notice
         if self.plan_edit_notice_label.text() != message:
             self.plan_edit_notice_label.setText(message)
+            self.plan_edit_notice_label.setToolTip(_wrapping_tooltip(message))
         self.plan_edit_notice_label.setVisible(bool(message))
 
     def _collaboration_outranks_notices(self) -> bool:
@@ -189,7 +331,7 @@ class StatusPanel(QtWidgets.QWidget):
         return super().eventFilter(watched, event)
 
     def _render_collaboration_state(self) -> None:
-        if self._collaboration_outranks_notices():
+        if self._collaboration_outranks_notices() and not self._dropped_change_notices:
             self._clear_lock_refusal_notice()
         projection = self._with_waiting_changes(self._collaboration_projection())
         if projection == self._rendered_collaboration:
@@ -207,6 +349,9 @@ class StatusPanel(QtWidgets.QWidget):
     def set_waiting_saves(self, count: int) -> None:
         self._waiting_saves = max(0, int(count))
         self._render_collaboration_state()
+
+    def set_slow_save_running(self, running: bool) -> None:
+        self.slow_save_label.setVisible(running)
 
     def _with_waiting_changes(
         self, projection: tuple[str, str, bool]

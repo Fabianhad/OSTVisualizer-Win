@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .collaboration_dtos import KEPT_WRITES_MAX_SECONDS, ResourceRef
+from .collaboration_dtos import (
+    KEPT_WRITES_MAX_SECONDS,
+    ConcurrencyToken,
+    ExpectedResourceVersion,
+    ResourceRef,
+)
 
 WAITING_SQL_CHANGES_MAX_COUNT = 64
 WAITING_SQL_CHANGES_MAX_SECONDS = KEPT_WRITES_MAX_SECONDS
@@ -20,6 +25,12 @@ class WaitingSqlChange:
     payload: object
     base_versions: tuple[tuple[ResourceRef, str], ...]
     saved_at: float
+
+    def expected_versions(self) -> tuple[ExpectedResourceVersion, ...]:
+        return tuple(
+            ExpectedResourceVersion(resource, ConcurrencyToken(bytes.fromhex(base)))
+            for resource, base in self.base_versions
+        )
 
 
 @dataclass(frozen=True, kw_only=True)

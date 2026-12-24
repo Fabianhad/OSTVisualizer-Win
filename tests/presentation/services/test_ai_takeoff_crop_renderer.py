@@ -3,7 +3,9 @@ import os
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtGui, QtWidgets
@@ -86,6 +88,7 @@ class CropRendererTests(unittest.TestCase):
         )
         image = _decode(result)
         self.assertEqual((image.width(), image.height()), (400, 200))
+        self.assertEqual((result["page_uid"], result["render_status"]), ("p1", "ok"))
         self.assertEqual(result["image"]["width_px"], 400)
         self.assertEqual(result["image"]["height_px"], 200)
         self.assertEqual(_rgb(image, 10, 10), (255, 0, 0))
@@ -125,11 +128,33 @@ class CropRendererTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(_decode(results[0]).size().toTuple(), (200, 100))
 
-    def test_missing_pdf_reports_unavailable(self):
-        plan = _plan(Path(self.pdf).with_name("missing.pdf"), (0, 0, 200, 100), 1.0)
-        result = render_crop_png(self.source, plan)
-        self.assertIsNone(result["image"])
-        self.assertEqual(result["render_status"], "unavailable")
+    def test_an_empty_image_is_reported_like_no_image(self):
+        plan = _plan(self.pdf, (0, 0, 200, 100), 1.0)
+        with patch.object(self.source, "render_frame", return_value=QtGui.QImage()):
+            result = render_crop_png(self.source, plan)
+        self.assertEqual(
+            (result["image"], result["render_status"]), (None, "unavailable")
+        )
+
+    def test_a_missing_page_is_told_apart_from_an_unreadable_file(self):
+        damaged = Path(self.pdf).with_name("damaged.pdf")
+        damaged.write_bytes(b"not a pdf")
+        missing = damaged.with_name("missing.pdf")
+        for path, page_index, status in (
+            (self.pdf, 1, "page_not_found"),
+            (self.pdf, -1, "page_not_found"),
+            (damaged, 0, "unavailable"),
+            (damaged, 4, "unavailable"),
+            (missing, 0, "unavailable"),
+            (missing, 4, "unavailable"),
+        ):
+            with self.subTest(path=Path(path).name, page_index=page_index):
+                plan = _plan(path, (0, 0, 200, 100), 1.0)
+                result = render_crop_png(
+                    self.source, replace(plan, page_index=page_index)
+                )
+                self.assertIsNone(result["image"])
+                self.assertEqual(result["render_status"], status)
 
 
 class EncodePngTests(unittest.TestCase):

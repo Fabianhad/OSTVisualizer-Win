@@ -13,6 +13,7 @@ from ...application.dtos.update_condition_dto import (
 )
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
+from ...domain.entities.identity_refs import UsedItems
 from ...domain.entities.layer import BidLayer, Layer
 from ...domain.entities.pattern import (
     BACKWARD_DIAG,
@@ -1379,7 +1380,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         return values
 
     def _used_layer_uids(self) -> set:
-        return {str(uid) for uid in self._layer_used_uids_fn()}
+        return UsedItems.of(self._layer_used_uids_fn())
 
     def _open_layers_dialog(self, *_args) -> None:
         condition = self._current_condition()

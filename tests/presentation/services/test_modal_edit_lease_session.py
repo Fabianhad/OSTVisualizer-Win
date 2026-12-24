@@ -13,6 +13,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.services.modal_edit_lease_session import (
+    LeaseLossRecovery,
     ModalEditLeaseSession,
 )
 
@@ -653,6 +654,365 @@ class ModalEditLeaseSessionContractTests(unittest.TestCase):
             )
         )
         self.assertEqual(completed, [(False, None)])
+
+
+class ModalEditLeaseSessionLossRecoveryTests(unittest.TestCase):
+    """The opt-in of the Cover Sheet: a lost lease keeps the dialog open."""
+
+    NEW_RESOURCES = (ResourceRef("page", "43", 7),)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def setUp(self):
+        self.events = EventBus()
+        self.owner = _DeferredOwner()
+        self.notified = []
+        self.rejected = []
+        self.current = True
+        self.completed = []
+        self.dialog = QtWidgets.QDialog()
+        self.addCleanup(self.dialog.deleteLater)
+        self.dialog.rejected.connect(lambda: self.rejected.append(True))
+
+    def _session(self, *, recovers=True):
+        session = ModalEditLeaseSession(
+            self.owner,
+            "database",
+            (ResourceRef("page", "42", 7),),
+            "CoverSheetDialog",
+            event_bus=self.events,
+            loss_recovery=LeaseLossRecovery(
+                notify_lost_fn=self.notified.append,
+                resources_fn=lambda: self.NEW_RESOURCES,
+                target_is_current_fn=lambda: self.current,
+            )
+            if recovers
+            else None,
+        )
+        self.addCleanup(session.close)
+        self.first = _handle("draft-1")
+        session.accept_initial_lease(EditLeaseResult(True, handle=self.first))
+        session.bind_dialog(self.dialog)
+        return session
+
+    def _lose(self, handle):
+        self.events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(handle))
+
+    def _complete(self, *result):
+        self.completed.append(result)
+
+    def test_the_first_loss_alone_is_told_and_nothing_is_rejected(self):
+        session = self._session()
+        self.assertFalse(session.was_lost)
+        self._lose(self.first)
+        self._lose(self.first)
+        self.assertEqual((self.notified, self.rejected), ([self.dialog], []))
+        self.assertTrue(session.was_lost)
+        session.close()
+        self._lose(self.first)
+        self.assertEqual((len(self.notified), self.owner.released), (1, []))
+
+    def test_a_loss_before_a_dialog_is_bound_is_kept_for_the_next_save(self):
+        session = self._session()
+        session.bind_dialog(None)
+        self._lose(self.first)
+        self.assertEqual(self.notified, [])
+        self.assertTrue(
+            session.submit_closing_mutation(lambda _h, _d: True, self._complete)
+        )
+        self.assertEqual(len(self.owner.requests), 1)
+
+    def test_the_closing_save_keeps_a_held_lease_and_asks_for_none(self):
+        session = self._session()
+        used = []
+        self.assertTrue(
+            session.submit_closing_mutation(
+                lambda handle, done: used.append(handle) or done(True) or True,
+                self._complete,
+            )
+        )
+        self.assertEqual((used, self.completed), ([self.first], [(True, None)]))
+        self.assertEqual(self.owner.requests, [])
+
+    def test_a_regained_lease_is_asked_for_the_current_resources_and_kept(self):
+        session = self._session()
+        self._lose(self.first)
+        second = _handle("draft-2", 4)
+        used = []
+        self.assertTrue(
+            session.submit_closing_mutation(
+                lambda handle, done: used.append(handle) or done(False) or True,
+                self._complete,
+            )
+        )
+        self.assertEqual((used, self.completed), ([], []))
+        ((database_id, resources, _options),) = self.owner.requests
+        self.assertEqual((database_id, resources), ("database", self.NEW_RESOURCES))
+        self.owner.callbacks[0](EditLeaseResult(True, handle=second))
+        self.assertEqual((used, self.completed), ([second], [(False, None)]))
+        self.assertEqual(len(self.notified), 1)
+        session.submit_closing_mutation(
+            lambda handle, _done: used.append(handle) or True, self._complete
+        )
+        self.assertEqual((used, len(self.owner.requests)), ([second, second], 1))
+        self.assertTrue(session.was_lost)
+
+    def test_a_refused_or_foreign_grant_submits_nothing_and_is_told(self):
+        for granted in (False, True):
+            with self.subTest(granted=granted):
+                self.setUp()
+                session = self._session()
+                self._lose(self.first)
+                self.current = False
+                second = _handle("draft-2", 4)
+                session.submit_closing_mutation(
+                    lambda _h, _d: self.fail("submitted without a lease"),
+                    self._complete,
+                )
+                self.owner.callbacks[0](
+                    EditLeaseResult(granted, handle=second if granted else None)
+                )
+                self.assertEqual(self.completed, [(False, None)])
+                self.assertEqual(len(self.notified), 2)
+                self.assertEqual(self.owner.released, [second] if granted else [])
+
+    def test_a_grant_after_the_close_is_released_and_reported_to_nobody(self):
+        for granted in (False, True):
+            with self.subTest(granted=granted):
+                self.setUp()
+                session = self._session()
+                self._lose(self.first)
+                session.submit_closing_mutation(
+                    lambda _h, _d: self.fail("submitted after the close"),
+                    self._complete,
+                )
+                session.close()
+                second = _handle("draft-2", 4)
+                self.owner.callbacks[0](
+                    EditLeaseResult(granted, handle=second if granted else None)
+                )
+                self.assertEqual(self.owner.released, [second] if granted else [])
+                self.assertEqual((self.completed, len(self.notified)), ([], 1))
+
+    def test_a_save_that_does_not_start_or_raises_after_a_regain_ends_the_wait(self):
+        def raises(_handle, _done):
+            return self.fail("the submission raises")
+
+        for submit, told, logs in (
+            (lambda _h, _d: False, 1, self.assertNoLogs),
+            (raises, 2, self.assertLogs),
+        ):
+            with self.subTest(told=told):
+                self.setUp()
+                session = self._session()
+                self._lose(self.first)
+                session.submit_closing_mutation(submit, self._complete)
+                second = _handle("draft-2", 4)
+                logger = "ost_visualizer.presentation.services.modal_edit_lease_session"
+                with logs(logger, "ERROR"):
+                    self.owner.callbacks[0](EditLeaseResult(True, handle=second))
+                self.assertEqual(self.completed, [(False, None)])
+                self.assertEqual(len(self.notified), told)
+                session.close()
+                self.assertEqual(self.owner.released, [second])
+
+    def test_a_loss_in_flight_is_told_unless_the_closing_save_was_stored(self):
+        for closing, success, told in (
+            (True, True, 0),
+            (True, False, 1),
+            (False, True, 1),
+            (False, False, 1),
+        ):
+            with self.subTest(closing=closing, success=success):
+                self.setUp()
+                session = self._session()
+                finish = []
+                submit = (
+                    session.submit_closing_mutation
+                    if closing
+                    else session.submit_mutation
+                )
+                submit(
+                    lambda _h, done, finish=finish: finish.append(done) or True,
+                    self._complete,
+                )
+                self.assertFalse(session.lost_in_flight)
+                self._lose(self.first)
+                self.assertTrue(session.lost_in_flight)
+                self.assertTrue(session.was_lost)
+                self.assertEqual(self.notified, [])
+                finish[0](success, "value")
+                self.assertFalse(session.lost_in_flight)
+                self.assertEqual(self.completed, [(success, "value")])
+                self.assertEqual((len(self.notified), self.rejected), (told, []))
+                session.submit_closing_mutation(lambda _h, _d: True, self._complete)
+                self.assertEqual(len(self.owner.requests), 1)
+
+    def test_a_second_loss_during_the_regained_save_does_not_hide_that_it_was_stored(
+        self,
+    ):
+        session = self._session()
+        self._lose(self.first)
+        finish = []
+        session.submit_closing_mutation(
+            lambda _h, done: finish.append(done) or True, self._complete
+        )
+        second = _handle("draft-2", 4)
+        self.owner.callbacks[0](EditLeaseResult(True, handle=second))
+        self._lose(second)
+        finish[0](True)
+        self.assertEqual(self.completed, [(True, None)])
+        self.assertEqual(len(self.notified), 1)
+
+    def test_a_closed_session_asks_for_no_lease_after_a_loss(self):
+        session = self._session()
+        self._lose(self.first)
+        session.close()
+        self.assertFalse(
+            session.submit_closing_mutation(lambda _h, _d: True, self._complete)
+        )
+        self.assertEqual((self.owner.requests, self.completed), ([], [(False, None)]))
+
+    def test_the_loss_of_another_lease_in_flight_changes_nothing(self):
+        for other in (
+            _handle("draft-9"),
+            _handle("draft-1", 9),
+            _handle("draft-1", database_id="other"),
+        ):
+            with self.subTest(other=other):
+                self.setUp()
+                session = self._session()
+                finish = []
+                session.submit_mutation(
+                    lambda _h, done, finish=finish: finish.append(done) or True,
+                    self._complete,
+                )
+                self._lose(other)
+                self.assertFalse(session.lost_in_flight)
+                finish[0](True, "value")
+                self.assertEqual(
+                    (self.completed, self.notified), ([(True, "value")], [])
+                )
+                session.close()
+                self.assertEqual(self.owner.released, [self.first])
+
+    def test_a_session_closed_in_flight_no_longer_counts_as_lost_in_flight(self):
+        session = self._session()
+        session.submit_mutation(lambda _h, _d: True, self._complete)
+        self._lose(self.first)
+        session.close()
+        self.assertFalse(session.lost_in_flight)
+
+    def test_a_loss_during_a_submission_that_does_not_start_is_told(self):
+        session = self._session()
+
+        def submit(handle, _done):
+            self._lose(handle)
+            return False
+
+        self.assertFalse(session.submit_mutation(submit, self._complete))
+        self.assertEqual(self.notified, [self.dialog])
+        session.submit_closing_mutation(lambda _h, _d: True, self._complete)
+        self.assertEqual(len(self.owner.requests), 1)
+
+        self.owner.callbacks[0](EditLeaseResult(True, handle=_handle("draft-2", 4)))
+        self.assertFalse(session.lost_in_flight)
+
+    def test_without_the_opt_in_a_loss_during_a_submission_stays_silent(self):
+        session = self._session(recovers=False)
+
+        def submit(handle, _done):
+            self._lose(handle)
+            return False
+
+        self.assertFalse(session.submit_mutation(submit, self._complete))
+        self.assertEqual((self.rejected, self.notified), ([], []))
+        session.close()
+        self.assertEqual(self.owner.released, [])
+
+    def test_another_save_without_the_lease_is_refused_and_told(self):
+        session = self._session()
+        self._lose(self.first)
+        self.assertFalse(
+            session.submit_mutation(
+                lambda _h, _d: self.fail("submitted without a lease"), self._complete
+            )
+        )
+        self.assertEqual(self.completed, [(False, None)])
+        self.assertEqual((len(self.notified), self.owner.requests), (2, []))
+        session.close()
+        session.submit_mutation(lambda _h, _d: True, self._complete)
+        self.assertEqual(len(self.notified), 2)
+
+    def test_without_the_opt_in_a_loss_still_closes_the_dialog(self):
+        session = self._session(recovers=False)
+        self._lose(self.first)
+        self.assertEqual((self.rejected, self.notified), ([True], []))
+        self.assertFalse(
+            session.submit_closing_mutation(lambda _h, _d: True, self._complete)
+        )
+        self.assertEqual(self.completed, [(False, None)])
+        self.assertEqual(self.owner.requests, [])
+
+
+class ModalEditLeaseSessionSubmissionEdgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _session(self, dialog=None):
+        self.events = EventBus()
+        self.owner = _DeferredOwner()
+        session = ModalEditLeaseSession(
+            self.owner,
+            "database",
+            (ResourceRef("page", "42", 7),),
+            "SetScaleDialog",
+            event_bus=self.events,
+        )
+        self.addCleanup(session.close)
+        self.handle = _handle("draft-1")
+        session.accept_initial_lease(EditLeaseResult(True, handle=self.handle))
+        if dialog is not None:
+            session.bind_dialog(dialog)
+        return session
+
+    def test_a_loss_after_a_save_that_did_not_start_closes_the_dialog(self):
+        dialog = QtWidgets.QDialog()
+        self.addCleanup(dialog.deleteLater)
+        rejected = []
+        dialog.rejected.connect(lambda: rejected.append(True))
+        session = self._session(dialog)
+        session.submit_mutation(lambda _h, _d: False, lambda *_args: None)
+        self.events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(self.handle))
+        self.assertEqual(rejected, [True])
+        self.assertFalse(session.lost_in_flight)
+
+    def test_a_loss_in_flight_without_a_dialog_reports_the_failed_save(self):
+        session = self._session()
+        finish = []
+        completed = []
+        session.submit_mutation(
+            lambda _h, done: finish.append(done) or True,
+            lambda *result: completed.append(result),
+        )
+        self.events.publish(AppEvents.EDIT_LEASE_LOST, loss=_loss(self.handle))
+        finish[0](True, "value")
+        self.assertEqual(completed, [(False, None)])
+
+    def test_an_immediate_result_is_reported_after_the_submission_returned(self):
+        session = self._session()
+        order = []
+
+        def submit(_handle, done):
+            done(True, "value")
+            order.append("submitted")
+            return True
+
+        session.submit_mutation(submit, lambda *result: order.append(result))
+        self.assertEqual(order, ["submitted", (True, "value")])
 
 
 class ModalEditLeaseSessionClosedAcceptanceTests(unittest.TestCase):

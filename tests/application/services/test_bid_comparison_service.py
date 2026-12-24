@@ -20,6 +20,7 @@ from ost_visualizer.domain.entities.file_results import BidLoadResult
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import (
+    UOM_CUBIC_FEET,
     UOM_CUBIC_YARDS,
     UOM_LINEAR_FEET,
     UOM_LINEAR_YARDS,
@@ -209,6 +210,221 @@ class BidComparisonServiceTests(unittest.TestCase):
         self.assertEqual(
             result.data.bid_metadata_changes,
             [McpBidMetadataChangeDto("name", "Old Bid", "New Bid")],
+        )
+
+    def _compare_data(self, old_data, new_data, limit=10, include_details=True):
+        return self.service.compare(
+            McpBidDto("old", "Bid"),
+            McpBidDto("new", "Bid"),
+            old_data,
+            new_data,
+            limit=limit,
+            include_details=include_details,
+        )
+
+    def test_each_changed_bid_field_is_reported_under_its_own_name(self):
+        old = McpBidDto(
+            uid="old",
+            name="Bid",
+            project_name="North",
+            bid_no=36,
+            job_id="J-1",
+            status="Open",
+            estimator="Ana",
+            page_count=3,
+            condition_count=5,
+        )
+        for field_name, new_value in (
+            ("name", "Other bid"),
+            ("project_name", "South"),
+            ("bid_no", 37),
+            ("job_id", "J-2"),
+            ("status", "Won"),
+            ("estimator", "Luis"),
+            ("page_count", 4),
+            ("condition_count", 6),
+        ):
+            with self.subTest(field_name=field_name):
+                result = self.service.compare(
+                    old,
+                    replace(old, uid="new", **{field_name: new_value}),
+                    _bid_data([], [], "old"),
+                    _bid_data([], [], "new"),
+                    limit=10,
+                )
+                self.assertIs(result.data.bid_metadata_changed, True)
+                self.assertEqual(
+                    result.data.bid_metadata_changes,
+                    [
+                        McpBidMetadataChangeDto(
+                            field_name, getattr(old, field_name), new_value
+                        )
+                    ],
+                )
+
+    def test_a_change_of_any_condition_property_marks_the_condition_changed(self):
+        for field_name, new_value in (
+            ("name", "Renamed"),
+            ("condition_type", Condition.TYPE_COUNT),
+            ("thickness", 6.0),
+            ("height", 24.0),
+            ("width", 24.0),
+            ("depth", 24.0),
+            ("rise", 1.0),
+            ("run", 1.0),
+            ("shape", 1),
+            ("color_fill", 255),
+            ("z_value", 1.0),
+            ("is_top", True),
+            ("cdn_type_name", "Type B"),
+            ("pattern", 1),
+            ("spacing", 1.0),
+            ("layer_visible", False),
+            ("uom1", UOM_LINEAR_YARDS),
+            ("uom2", UOM_LINEAR_FEET),
+            ("uom3", UOM_CUBIC_FEET),
+            ("calc_type1", 2),
+            ("calc_type2", 2),
+            ("calc_type3", 2),
+            ("display_size", 50.0),
+            ("drop_run", True),
+            ("drop_value", 1.0),
+            ("notes", "note"),
+            ("round_quantity", True),
+            ("round_up", 1.0),
+            ("trim", True),
+            ("is_curved_segment", True),
+            ("grid", True),
+            ("grid_size1", 24.0),
+            ("grid_size2", 24.0),
+            ("gap", 1.0),
+            ("display_dimension", True),
+            ("display_name", True),
+            ("display_grid_while_drawing", True),
+        ):
+            with self.subTest(field_name=field_name):
+                old = _condition("old", 1)
+                self.assertNotEqual(getattr(old, field_name), new_value)
+                result = self._compare_data(
+                    _bid_data([old], [], "old"),
+                    _bid_data(
+                        [replace(old, uid="new", **{field_name: new_value})], [], "new"
+                    ),
+                )
+                self.assertEqual(
+                    result.data.counts, McpBidComparisonCountsDto(changed=1)
+                )
+                self.assertIs(result.data.details[0].metadata_changed, True)
+
+    def test_details_name_the_condition_in_each_bid(self):
+        result = self._compare_data(
+            _bid_data(
+                [_condition("o1", 1, "Slab"), _condition("o2", 2, "Beam")], [], "old"
+            ),
+            _bid_data(
+                [_condition("n1", 1, "Slab on grade"), _condition("n3", 3, "Wall")],
+                [],
+                "new",
+            ),
+        )
+        self.assertEqual(
+            [
+                (item.ref_no, item.old_condition_name, item.new_condition_name)
+                for item in result.data.details
+            ],
+            [(1, "Slab", "Slab on grade"), (2, "Beam", None), (3, None, "Wall")],
+        )
+
+    def test_a_comparison_without_details_reports_none_even_over_the_limit(self):
+        result = self._compare_data(
+            _bid_data([], [], "old"),
+            _bid_data([_condition("n1", 1), _condition("n2", 2)], [], "new"),
+            limit=1,
+            include_details=False,
+        )
+        self.assertEqual(result.data.details, [])
+        self.assertEqual(
+            result.meta,
+            McpBidComparisonMetaDto(limit=1, returned_count=1, total_count=1),
+        )
+
+    def test_duplicates_that_just_fit_the_limit_keep_the_bid_changes(self):
+        result = self.service.compare(
+            McpBidDto("old", "Old"),
+            McpBidDto("new", "New"),
+            _bid_data([_condition("a", 7), _condition("b", 7)], [], "old"),
+            _bid_data([], [], "new"),
+            limit=1,
+        )
+        self.assertEqual(result.status, MCP_STATUS_DUPLICATE_REF_NO)
+        self.assertIs(result.data.bid_metadata_changed, True)
+        self.assertEqual(
+            result.data.bid_metadata_changes,
+            [McpBidMetadataChangeDto("name", "Old", "New")],
+        )
+        self.assertEqual(
+            result.meta,
+            McpBidComparisonMetaDto(limit=1, returned_count=1, total_count=1),
+        )
+
+    def test_pages_that_just_fit_the_limit_are_all_listed_without_a_warning(self):
+        result = self._compare_data(
+            _bid_data([], [], "old"),
+            _bid_data(
+                [_condition("c", 1)],
+                [_takeoff("a", "c", "new-a"), _takeoff("b", "c", "new-b")],
+                "new",
+            ),
+            limit=2,
+        )
+        self.assertEqual(result.data.groups[0].affected_pages, ["A.pdf", "B.pdf"])
+        self.assertEqual(result.data.warnings, [])
+
+    def test_a_removed_group_keeps_its_units_and_a_missing_unit_is_no_mixture(self):
+        with_units = _condition("o1", 1)
+        without_unit = replace(_condition("o2", 2), uom1=999)
+        for label, conditions, expected_label in (
+            ("removed", [with_units], "LF"),
+            ("one without unit", [with_units, without_unit], "LF"),
+            ("none with unit", [without_unit], ""),
+        ):
+            with self.subTest(label):
+                result = self._compare_data(
+                    _bid_data(conditions, [], "old"), _bid_data([], [], "new")
+                )
+                group = result.data.groups[0]
+                self.assertEqual(group.qty1.uom_label, expected_label)
+                self.assertEqual(group.qty2.uom_label, "SF")
+                self.assertEqual(result.data.warnings, [])
+
+    def test_unnamed_pages_and_types_are_listed_as_unknown(self):
+        condition = replace(_condition("c", 1), cdn_type_name="")
+        new_data = _bid_data([condition], [_takeoff("t", "c", "new-a")], "new")
+        new_data.pages["new-a"].name = ""
+        result = self._compare_data(_bid_data([], [], "old"), new_data)
+        self.assertEqual(result.data.groups[0].cdn_type_name, "Unknown")
+        self.assertEqual(result.data.groups[0].affected_pages, ["Unknown page"])
+
+    def test_pages_with_the_same_name_count_their_takeoffs_together(self):
+        def bid(prefix, first_page_takeoffs):
+            data = _bid_data(
+                [_condition("c", 1)],
+                [
+                    _takeoff(
+                        f"t{index}",
+                        "c",
+                        f"{prefix}-a" if index < first_page_takeoffs else f"{prefix}-b",
+                    )
+                    for index in range(3)
+                ],
+                prefix,
+            )
+            data.pages[f"{prefix}-b"].name = "A.pdf"
+            return data
+
+        self.assertEqual(
+            self._compare_data(bid("old", 1), bid("new", 2)).data.counts,
+            McpBidComparisonCountsDto(unchanged=1),
         )
 
     def test_duplicate_ref_no_aborts_matching_with_structured_warning(self):

@@ -414,13 +414,13 @@ class SqlDatabaseCreator:
                 )
                 row = cursor.fetchone()
                 if row is None:
-                    raise SqlInfrastructureError(
+                    verification_error = SqlInfrastructureError(
                         SqlErrorDetails(
                             SqlErrorCode.CONNECTION_FAILED,
                             DATABASE_CREATOR_MESSAGE_THE_EXACT_SQL_DATABASE_TARGET_COULD,
                         )
                     )
-                if int(row[0]) != 1:
+                elif int(row[0]) != 1:
                     cursor.execute(
                         "ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON"
                     )
@@ -437,8 +437,8 @@ class SqlDatabaseCreator:
                                 DATABASE_CREATOR_MESSAGE_SQL_SERVER_SNAPSHOT_ISOLATION_COULD_NOT,
                             )
                         )
-        except pyodbc.Error as exc:
-            verification_error = SqlInfrastructureError(classify_pyodbc_error(exc))
+        except SqlInfrastructureError as exc:
+            verification_error = exc
         if verification_error is not None:
             if enabled_by_this_call:
                 try:

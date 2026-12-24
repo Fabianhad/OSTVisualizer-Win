@@ -2262,6 +2262,7 @@ class ProjectTreeFilterTests(unittest.TestCase):
         self.assertEqual(self.activated, [])
 
     def test_ctrl_f_focuses_the_project_name_box(self):
+        self.addCleanup(QtTest.QTest.keyClick, self.window, QtCore.Qt.Key.Key_Shift)
         self.window.activateWindow()
         QtTest.QTest.qWaitForWindowActive(self.window)
         self.view.top_tree.setFocus()

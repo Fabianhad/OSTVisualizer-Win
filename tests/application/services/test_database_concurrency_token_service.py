@@ -2,6 +2,7 @@ import threading
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
+from unittest.mock import patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ConcurrencyToken,
@@ -12,6 +13,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.local_draft_dtos import (
     LocalDraftConflict,
     LocalDraftState,
+)
+from ost_visualizer.application.services import (
+    database_concurrency_token_service as service_module,
 )
 from ost_visualizer.application.services.database_concurrency_token_service import (
     DatabaseConcurrencyTokenService,
@@ -91,6 +95,19 @@ class DatabaseConcurrencyTokenServiceCollaborationTests(unittest.TestCase):
         )
         return self.drafts.get(draft.draft_id)
 
+    def test_the_versions_of_a_database_are_a_copy_of_its_own_ones(self):
+        self.reader.databases["other"] = {self.resource: self.current}
+        for database in ("database", "other"):
+            self.tokens.load_database(database)
+            self.tokens.load_bid(database, "8")
+        versions = self.tokens.versions("database")
+        self.assertEqual(versions, {self.resource: self.initial})
+        versions.clear()
+        self.assertEqual(
+            self.tokens.versions("database"), {self.resource: self.initial}
+        )
+        self.assertEqual(self.tokens.versions("missing"), {})
+
     def test_the_server_state_names_the_requested_items_marked_deleted(self):
         """2026-12-21 (Phase G): the lock grant reads the requested items'
         versions and which of them are deleted in one keyed read, in request
@@ -111,6 +128,39 @@ class DatabaseConcurrencyTokenServiceCollaborationTests(unittest.TestCase):
             self.tokens.read_server_state("database", ()), ((), frozenset())
         )
         self.assertEqual(len(self.reader.calls), 1)
+
+    def test_an_item_without_a_version_row_is_left_out_of_the_server_state(self):
+        missing = ResourceRef("condition", "43", 8)
+        self.assertEqual(
+            self.tokens.read_server_state("database", (missing, self.resource)),
+            (((self.resource, self.initial),), frozenset()),
+        )
+
+    def test_reloading_one_database_keeps_the_versions_of_another(self):
+        self.reader.databases["other"] = {self.resource: self.initial}
+        self.tokens.load_bid("database", "8")
+        self.tokens.load_bid("other", "8")
+        self.tokens.load_database("database")
+        self.assertEqual(
+            self.tokens.tokens_for_resources("other", (self.resource,)),
+            ((self.resource, self.initial),),
+        )
+        self.assertEqual(
+            self.tokens.expected_versions("other", (self.resource,)),
+            (ExpectedResourceVersion(self.resource, self.initial),),
+        )
+
+    def test_loaded_bids_are_listed_in_order_for_their_database_only(self):
+        self.reader.databases["other"] = {}
+        self.assertEqual(self.tokens.loaded_bid_uids("database"), ())
+        self.tokens.load_bid("database", "10")
+        self.tokens.load_bid("database", "9")
+        self.tokens.load_bid("database", "8")
+        self.tokens.load_bid("other", "7")
+        self.assertEqual(self.tokens.loaded_bid_uids("database"), (8, 9, 10))
+        self.tokens.load_database("database")
+        self.assertEqual(self.tokens.loaded_bid_uids("database"), ())
+        self.assertEqual(self.tokens.loaded_bid_uids("other"), (7,))
 
     def test_server_tokens_are_read_for_the_requested_items_only(self):
         """2026-12-18: a lock grant compares the server's version of the
@@ -445,6 +495,9 @@ class DatabaseConcurrencyTokenScopeTests(unittest.TestCase):
         )
         self.assertEqual(trace, [("enter", "database"), ("exit", "database")])
         del trace[:]
+        self.tokens.adopt_server_tokens("database", ((self.resource, self.current),))
+        self.assertEqual(trace, [("enter", "database"), ("exit", "database")])
+        del trace[:]
         self.tokens.clear_database("database")
         self.assertEqual(trace, [("enter", "database"), ("exit", "database")])
 
@@ -552,6 +605,13 @@ class DatabaseConcurrencyTokenScopeTests(unittest.TestCase):
         tokens.apply_remote_changes(
             "database", (_change("database", self.resource, 3),)
         )
+        tokens.adopt_server_tokens("database", ((self.resource, self.current),))
+        tokens._own_saves = guard_mapping(tokens._lock, tokens._own_saves)
+        expected = (ExpectedResourceVersion(self.resource, self.initial),)
+        tokens.record_own_save("database", expected, {self.resource: self.current})
+        tokens.after_own_saves("database", expected)
+        tokens.forget_own_saves("other")
+        self.assertEqual(tokens.loaded_bid_uids("database"), (8,))
         with self.assertRaisesRegex(AssertionError, "without the lock"):
             tokens._tokens.get(("other", self.resource))
         with self.assertRaisesRegex(AssertionError, "without the lock"):
@@ -561,4 +621,71 @@ class DatabaseConcurrencyTokenScopeTests(unittest.TestCase):
         self.assertEqual(
             tokens.tokens_for_resources("other", (self.resource,)),
             ((self.resource, self.initial),),
+        )
+
+
+def _version(number):
+    return ConcurrencyToken(number.to_bytes(8, "big"))
+
+
+class OwnSavesTests(unittest.TestCase):
+    def setUp(self):
+        self.tokens = DatabaseConcurrencyTokenService(None, LocalDraftRegistry())
+        self.first = ResourceRef("takeoff", "1", 8)
+        self.second = ResourceRef("takeoff", "2", 8)
+
+    def save(self, resource, before, after, database_id="database"):
+        self.tokens.record_own_save(
+            database_id,
+            (ExpectedResourceVersion(resource, _version(before)),),
+            {resource: _version(after)},
+        )
+
+    def followed(self, resource, version, database_id="database"):
+        (item,) = self.tokens.after_own_saves(
+            database_id, (ExpectedResourceVersion(resource, _version(version)),)
+        )
+        self.assertEqual(item.resource, resource)
+        return int.from_bytes(item.expected.value, "big")
+
+    def test_a_version_moves_along_own_saves_only(self):
+        self.save(self.first, 1, 2)
+        self.save(self.first, 2, 5)
+        self.save(self.first, 7, 8)
+        self.assertEqual(
+            [self.followed(self.first, version) for version in (1, 2, 5, 6, 7)],
+            [5, 5, 5, 6, 8],
+        )
+        self.assertEqual(self.followed(self.second, 1), 1)
+        self.assertEqual(self.followed(self.first, 1, "other"), 1)
+
+    def test_an_item_the_save_did_not_check_is_not_an_own_step(self):
+        self.tokens.record_own_save(
+            "database",
+            (ExpectedResourceVersion(self.first, _version(1)),),
+            {self.second: _version(2)},
+        )
+        self.assertEqual(self.followed(self.first, 1), 1)
+        self.assertEqual(self.followed(self.second, 1), 1)
+
+    def test_versions_that_repeat_after_a_restore_do_not_loop(self):
+        self.save(self.first, 1, 2)
+        self.save(self.first, 2, 1)
+        self.assertIn(self.followed(self.first, 1), (1, 2))
+
+    def test_own_saves_are_forgotten_with_their_database(self):
+        for forget in (self.tokens.forget_own_saves, self.tokens.clear_database):
+            with self.subTest(forget=forget.__name__):
+                self.save(self.first, 1, 2)
+                self.save(self.first, 1, 2, "other")
+                forget("database")
+                self.assertEqual(self.followed(self.first, 1), 1)
+                self.assertEqual(self.followed(self.first, 1, "other"), 2)
+
+    def test_the_oldest_saves_are_forgotten_beyond_the_limit(self):
+        with patch.object(service_module, "_OWN_SAVES_REMEMBERED", 2):
+            for version in (1, 3, 5):
+                self.save(self.first, version, version + 1)
+        self.assertEqual(
+            [self.followed(self.first, version) for version in (1, 3, 5)], [1, 4, 6]
         )

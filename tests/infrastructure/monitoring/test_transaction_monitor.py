@@ -576,7 +576,9 @@ class TransactionMonitorStatusTests(unittest.TestCase):
         monitor._status_online = True
         monitor._state = MonitorState.CONNECTED
         monitor.set_ost_status_callback(status_callback)
-        monitor._check_status_state()
+        with patch(f"{_WINEVENT}.WinEvent") as factory:
+            monitor._check_status_state()
+        factory.assert_not_called()
         self.assertEqual(status_callback.calls, [])
         self.assertTrue(monitor._status_online)
         self.assertEqual(monitor._state, MonitorState.CONNECTED)
@@ -808,6 +810,34 @@ class TransactionMonitorLoopTests(unittest.TestCase):
         self.assertFalse(monitor._is_monitoring)
         self.assertEqual(flag.wait_timeouts, [])
 
+    def test_commit_just_before_ost_goes_offline_is_delivered_while_ost_is_gone(self):
+        clock = _FakeClock()
+        flag = _StopAfterBackoffs(4, clock=clock)
+        monitor = TransactionMonitor()
+        monitor._is_monitoring = True
+        delivered_at = []
+        monitor._callback = lambda: delivered_at.append(clock.now)
+        commit = _ScriptedEvent([_SIGNALED], clock)
+        status = _ScriptedEvent([_SIGNALED, _TIMEOUT], clock)
+        gone = [_ScriptedEvent(opens=False) for _ in range(3)]
+        self._run_loop(monitor, flag, clock, [commit, status, *gone])
+        self.assertTrue(commit.closed)
+        self.assertEqual(delivered_at, [1002.0])
+        self.assertEqual(flag.wait_timeouts, [2.0, 2.0, 2.0, 2.0])
+
+    def test_commit_before_a_lost_connection_is_dropped_when_monitoring_stops(self):
+        clock = _FakeClock()
+        flag = _StopAfterBackoffs(1, clock=clock)
+        callback = _CallRecorder()
+        monitor = TransactionMonitor()
+        monitor._callback = callback
+        monitor._is_monitoring = True
+        commit = _ScriptedEvent([_SIGNALED], clock)
+        status = _ScriptedEvent([_SIGNALED, _TIMEOUT], clock)
+        self._run_loop(monitor, flag, clock, [commit, status])
+        self.assertTrue(commit.closed)
+        self.assertEqual(callback.calls, [])
+
     def test_loop_reconnects_after_ost_goes_offline_and_reports_both_transitions(
         self,
     ):
@@ -966,12 +996,15 @@ class TransactionMonitorWorkerThreadTests(unittest.TestCase):
 
 
 class _StopAfterBackoffs(_FakeStopFlag):
-    def __init__(self, backoffs, max_polls=200) -> None:
+    def __init__(self, backoffs, max_polls=200, clock=None) -> None:
         super().__init__(max_polls)
         self._backoffs = backoffs
+        self._clock = clock
 
     def wait(self, timeout=None) -> bool:
         super().wait(timeout)
+        if self._clock is not None:
+            self._clock.now += timeout
         if len(self.wait_timeouts) >= self._backoffs:
             self._set = True
         return self._set
@@ -1794,3 +1827,55 @@ class TransactionMonitorInitialAnnouncementTests(unittest.TestCase):
             self.assertIs(monitor._connect_to_events(), True)
         self.assertEqual(status_callback.calls, [(True,)])
         self.assertTrue(monitor._status_published)
+
+    def test_status_event_created_after_the_commit_event_is_picked_up(self):
+        monitor, status_callback, commit, missing = self._first_connect(
+            [], status_opens=False
+        )
+        still_missing = _ScriptedEvent(opens=False)
+        status = _ScriptedEvent([_SIGNALED, _SIGNALED])
+        with patch(f"{_WINEVENT}.WinEvent", side_effect=[still_missing, status]):
+            monitor._check_status_state()
+            self.assertEqual(status_callback.calls, [])
+            self.assertIsNone(monitor._status_event)
+            monitor._check_status_state()
+            monitor._check_status_state()
+        self.assertEqual(
+            [event.opened_names for event in (missing, still_missing, status)],
+            [["Global\\OSTRealtimeStatus"]] * 3,
+        )
+        self.assertEqual(status_callback.calls, [(True,)])
+        self.assertIs(monitor._status_event, status)
+        self.assertIs(monitor._event, commit)
+        self.assertFalse(commit.closed)
+
+    def test_event_names_are_the_names_that_on_screen_takeoff_creates(self):
+        _monitor, _status_callback, commit, status = self._first_connect([_TIMEOUT])
+        self.assertEqual(commit.opened_names, ["Global\\OSTMdbCommit"])
+        self.assertEqual(status.opened_names, ["Global\\OSTRealtimeStatus"])
+
+    def test_a_missing_service_is_only_reported_when_ost_runs_at_the_first_try(self):
+        for running, later_running, messages, state in (
+            (False, True, [], MonitorState.WAITING_FOR_OST),
+            (
+                True,
+                True,
+                [("Realtime Service Not Installed", "warning")],
+                MonitorState.DLL_NOT_LOADED,
+            ),
+        ):
+            with (
+                self.subTest(running=running),
+                patch(
+                    f"{_WINEVENT}.WinEvent", return_value=_ScriptedEvent(opens=False)
+                ),
+                patch(f"{_WINEVENT}.is_process_running") as is_process_running,
+            ):
+                notifier = _RecordingNotifier()
+                monitor = TransactionMonitor(notifier)
+                for answer in (running, later_running):
+                    is_process_running.return_value = answer
+                    self.assertFalse(monitor._connect_to_events())
+                self.assertEqual(notifier.messages, messages)
+                self.assertEqual(monitor._state, state)
+                is_process_running.assert_called_once_with("Ost.exe")

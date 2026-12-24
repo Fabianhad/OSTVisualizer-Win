@@ -6,15 +6,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ost_visualizer.application.utils import path_probe
-from ost_visualizer.application.utils.path_probe import (
+from ost_visualizer.domain.utils import path_probe
+from ost_visualizer.domain.utils.path_probe import (
     PathProbeResult,
     PathProbeState,
     known_inaccessible_reason,
     probe_path,
 )
 
-LOGGER = "ost_visualizer.application.utils.path_probe"
+LOGGER = "ost_visualizer.domain.utils.path_probe"
 SHARE_PDF = "\\\\AC-SERVER\\Estimating\\Drawings\\S-100.pdf"
 
 
@@ -196,6 +196,40 @@ class ProbePathStateTests(_ProbeStateFixture):
                 self.assertEqual(result.reason, f"Cannot access the file: {reason}")
 
 
+class QuietProbeTests(_ProbeStateFixture):
+    def test_a_quiet_probe_answers_like_a_normal_one_without_logging_the_path(self):
+        for error, state in (
+            (windows_error(53), PathProbeState.INACCESSIBLE),
+            (windows_error(67), PathProbeState.INACCESSIBLE),
+            (RuntimeError("odd"), PathProbeState.INACCESSIBLE),
+            (windows_error(2), PathProbeState.MISSING),
+        ):
+            with self.subTest(error=error), self.stat_raising(error):
+                with self.assertNoLogs(LOGGER, "WARNING"):
+                    quiet = probe_path(SHARE_PDF, quiet=True)
+                self.assertIs(quiet.state, state)
+                self.assertNotIn("Drawings", quiet.reason)
+                self.assertEqual(known_inaccessible_reason(SHARE_PDF), "")
+                if state is PathProbeState.INACCESSIBLE:
+                    with self.assertLogs(LOGGER, "WARNING"):
+                        self.assertEqual(probe_path(SHARE_PDF), quiet)
+                path_probe._inaccessible_reasons.clear()
+
+    def test_a_quiet_probe_does_not_forget_what_the_plan_already_reported(self):
+        with (
+            self.stat_raising(windows_error(1326)),
+            self.assertLogs(LOGGER, "WARNING"),
+        ):
+            reason = probe_path(SHARE_PDF).reason
+        for answer in (
+            self.stat_raising(windows_error(2)),
+            patch.object(path_probe, "_stat_file", return_value=os.stat(__file__)),
+        ):
+            with answer:
+                probe_path(SHARE_PDF, quiet=True)
+            self.assertEqual(known_inaccessible_reason(SHARE_PDF), reason)
+
+
 class ProbePathLoggingTests(_ProbeStateFixture):
     def test_an_inaccessible_path_is_logged_once_until_it_recovers(self):
         with (
@@ -257,6 +291,12 @@ class ProbePathLoggingTests(_ProbeStateFixture):
                 )
             ],
         )
+
+    def test_only_an_inaccessible_path_has_a_reason(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for path in ("", directory, str(Path(directory) / "missing.pdf")):
+                with self.subTest(path=path):
+                    self.assertEqual(probe_path(path).reason, "")
 
     def test_known_reasons_are_bounded_and_need_no_file_access(self):
         with (

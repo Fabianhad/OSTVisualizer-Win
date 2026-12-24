@@ -80,7 +80,7 @@ class PathProbeResult:
         return self.state is PathProbeState.EXISTS
 
 
-def probe_path(path) -> PathProbeResult:
+def probe_path(path, *, quiet: bool = False) -> PathProbeResult:
     if not path:
         return PathProbeResult(PathProbeState.MISSING)
     try:
@@ -93,18 +93,21 @@ def probe_path(path) -> PathProbeResult:
         if winerror not in _INACCESSIBLE_REASONS and (
             exc.errno in _MISSING_ERRNOS or winerror in _MISSING_WINERRORS
         ):
-            _forget_inaccessible(text)
+            if not quiet:
+                _forget_inaccessible(text)
             return PathProbeResult(PathProbeState.MISSING)
         return _inaccessible(
             text,
             winerror,
             exc.strerror or type(exc).__name__,
             f"WinError {winerror}" if winerror is not None else type(exc).__name__,
+            quiet,
         )
     except Exception as exc:
         name = type(exc).__name__
-        return _inaccessible(str(path), None, name, name)
-    _forget_inaccessible(text)
+        return _inaccessible(str(path), None, name, name, quiet)
+    if not quiet:
+        _forget_inaccessible(text)
     return PathProbeResult(
         PathProbeState.EXISTS,
         is_file=stat.S_ISREG(result.st_mode),
@@ -119,7 +122,9 @@ def known_inaccessible_reason(path) -> str:
         return _inaccessible_reasons.get(_path_key(os.fspath(path)), "")
 
 
-def _inaccessible(text: str, winerror, system_text: str, cause: str) -> PathProbeResult:
+def _inaccessible(
+    text: str, winerror, system_text: str, cause: str, quiet: bool
+) -> PathProbeResult:
     templates = _INACCESSIBLE_REASONS.get(winerror)
     if templates is None:
         reason = PATH_PROBE_MESSAGE_CANNOT_ACCESS_THE_FILE.format(
@@ -131,6 +136,8 @@ def _inaccessible(text: str, winerror, system_text: str, cause: str) -> PathProb
         reason = (
             with_location.format(location=location) if location else without_location
         )
+    if quiet:
+        return PathProbeResult(PathProbeState.INACCESSIBLE, reason=reason)
     key = _path_key(text)
     with _inaccessible_lock:
         already_reported = _inaccessible_reasons.get(key) == reason

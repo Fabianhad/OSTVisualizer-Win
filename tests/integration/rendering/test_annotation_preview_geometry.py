@@ -1,6 +1,9 @@
 import importlib
 import math
 import unittest
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 from PySide6 import QtCore, QtWidgets
@@ -9,6 +12,19 @@ from PySide6.QtWidgets import QApplication
 
 import tests.presentation.components.plan_view.test_view as view_fixtures
 from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
+from ost_visualizer.infrastructure.database.annotation_storage import (
+    ANNOTATION_TABLE_BY_TYPE,
+)
+from ost_visualizer.infrastructure.mdb.components.serialization import (
+    parse_position_storage,
+    serialize_position_for_table,
+)
+from ost_visualizer.presentation.components.plan_view.components.geometry_utils import (
+    rotate_points_around,
+)
 from ost_visualizer.presentation.components.plan_view.components.input_handler import (
     _rotate_annotation,
 )
@@ -17,6 +33,9 @@ from ost_visualizer.presentation.utils.annotation_paste import (
 )
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     AnnotationItemRenderer,
+)
+from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
+    TakeoffRenderer,
 )
 from tests.integration.annotations.family_support import (
     AnnotationFamilyGeometry as _family_support_AnnotationFamilyGeometry,
@@ -45,18 +64,20 @@ class TextAnnotationNativeLifecycleTests(unittest.TestCase):
         self.changes = []
         self.view.annotation_text_properties_flushed.connect(self.changes.extend)
 
-    def test_rotated_text_resize_preview_matches_unrotated_commit_contract(self):
+    def test_rotated_text_resize_preview_matches_the_saved_box(self):
         self.annotation.position = [10, 10, 80, 24, math.pi / 2]
         self.item.setRotation(90)
         self.view._snap_increments = 1
         self.view._drag_handle_index = 2
-        self.view._unrotate_annotation_for_resize(self.annotation, "a1")
         resized = self.view._compute_ann_resize(
             self.annotation, list(self.annotation.position), 0, 10, 2, 4
         )
         self.view.update_drag_handle_positions(resized, "a1", 0, 10)
-        self.assertEqual(resized, [10, 15, 80, 34, 0])
-        self.assertEqual(self.item.rotation(), math.degrees(resized[4]))
+        for actual, expected in zip(
+            resized, [10, 15, 90, 24, math.pi / 2], strict=True
+        ):
+            self.assertAlmostEqual(actual, expected)
+        self.assertAlmostEqual(self.item.rotation(), 90.0)
 
 
 class AnnotationDragPreviewTests(unittest.TestCase):
@@ -131,23 +152,28 @@ class AnnotationDragPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(item.rotation(), 45.0)
         view._snap_increments = 1.0
         view._drag_handle_index = 2
-        view._unrotate_annotation_for_resize(annotation, "oval")
-        candidate = view._compute_ann_resize(
-            annotation, list(annotation.position), 0.0, 10.0, 2, 4
-        )
-        # Independent oracle for the resize itself: the unrotated 40x20 box
-        # grows by the 10-unit handle drag along y.
-        self.assertEqual(len(candidate), 4)
-        for actual, expected in zip(candidate, [10.0, 10.0, 50.0, 40.0], strict=False):
-            self.assertAlmostEqual(actual, expected)
+        old = list(annotation.position)
+        side = 10.0 / math.sqrt(2.0)
+        candidate = view._compute_ann_resize(annotation, list(old), -side, side, 2, 4)
+        # The mouse moves 10 units along the short side of the turned 40x20 box:
+        # the first diagonal corner stays and the other one follows the mouse.
+        expected = [old[0], old[1], old[2] - side, old[3] + side, old[4]]
+        self.assertEqual(len(candidate), 5)
+        for actual, wanted in zip(candidate, expected, strict=True):
+            self.assertAlmostEqual(actual, wanted)
         view.update_drag_handle_positions(candidate, "oval", 0.0, 10.0)
         reconstructed = BidAnnotation("oval", "oval", position=candidate)
         after, _ = renderer.create_all_annotation_items([("oval", reconstructed)])
-        self.assertAlmostEqual(item.rotation(), 0.0)
-        self.assertEqual(item.rotation(), after[0][0].rotation())
-        self.assertEqual(
-            item.mapToScene(item.path()), after[0][0].mapToScene(after[0][0].path())
-        )
+        self.assertAlmostEqual(item.rotation(), 45.0)
+        shown = item.mapToScene(item.path())
+        fresh = after[0][0].mapToScene(after[0][0].path())
+        self.assertEqual(shown.elementCount(), fresh.elementCount())
+        for index in range(shown.elementCount()):
+            for axis in ("x", "y"):
+                self.assertAlmostEqual(
+                    getattr(shown.elementAt(index), axis),
+                    getattr(fresh.elementAt(index), axis),
+                )
 
     def test_successive_body_previews_do_not_lag_one_mouse_event(self):
 
@@ -248,3 +274,223 @@ class AnnotationDragPreviewTests(unittest.TestCase):
                     self.assertAlmostEqual(
                         item.pos().y(), origins[id(item)].y() + snapped.y()
                     )
+
+
+class TurnedNoteResizeWorkflowTests(unittest.TestCase):
+    NOTE = (900.0, 500.0, 120.0, 40.0, math.radians(37.0))
+    PAGES = (
+        {},
+        {"rotation": 90},
+        {"rotation": 180, "flip_x": True},
+        {"rotation": 270, "flip_x": True},
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _gestures(self):
+        fixtures = importlib.import_module(
+            "tests.presentation.components.plan_view.components.test_input_handler"
+        )
+        gestures = fixtures.LoadedViewZoomAndPanTests()
+        gestures.app = self.app
+        self.addCleanup(gestures.doCleanups)
+        return gestures
+
+    def _note(self):
+        return BidAnnotation(
+            "a1",
+            "text",
+            "p1",
+            position=list(self.NOTE),
+            properties={"Text": "Before", "FontSize": 12},
+        )
+
+    def _show_note(self, view, page):
+        self._show_mark(view, page, self._note())
+
+    def _show_mark(self, view, page, mark):
+        view.load_page(page, [], {}, {}, annotations=[mark])
+        self.app.processEvents()
+        view._apply_zoom(0.5 / view.transform().m11())
+        view.centerOn(view._ost_to_scene_pos(*self.NOTE[:2]))
+
+    def _resize(self, gestures, view):
+        view.set_selected_uids({next(iter(view._current_annotations))})
+        start = view.mapFromScene(view._handle_infos[2].item.pos())
+        opposite = view._handle_infos[0].item.pos()
+        gestures._drag(view, start, 16, 9)
+        moved = view._handle_infos[0].item.pos() - opposite
+        self.assertAlmostEqual(moved.x(), 0.0, places=6)
+        self.assertAlmostEqual(moved.y(), 0.0, places=6)
+
+    def test_undo_and_redo_give_exactly_the_old_and_the_new_box(self):
+        history = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
+        )
+        for sql in (False, True):
+            for options in self.PAGES:
+                with self.subTest(sql=sql, page=options):
+                    gestures = self._gestures()
+                    view = gestures._loaded_view()
+                    self._show_note(view, replace(view._current_page, **options))
+                    self._resize(gestures, view)
+                    ((_takeoffs, changes),) = gestures.saved
+                    fixture = history.TextAnnotationHistoryTests()
+                    handler, data, _writer, write, undo = fixture.make_handler(sql)
+                    (note,) = data.annotations
+                    note.position = list(self.NOTE)
+
+                    def completed(write=write, data=data, sql=sql, fixture=fixture):
+                        if sql:
+                            fixture.complete_edit("position", data, write)
+
+                    handler.on_positions_flushed([], changes)
+                    completed()
+                    resized = list(note.position)
+                    self.assertEqual(resized, changes[0][3])
+                    self.assertNotEqual(resized[2:4], list(self.NOTE[2:4]))
+                    self.assertEqual(resized[4], self.NOTE[4])
+                    for _cycle in range(2):
+                        undo.undo()
+                        completed()
+                        self.assertEqual(note.position, list(self.NOTE))
+                        undo.redo()
+                        completed()
+                        self.assertEqual(note.position, resized)
+
+    def _detached_view(self):
+        contract = importlib.import_module(
+            "tests.integration.annotations.test_detached_edit_contract"
+        )
+        saved = []
+        opener = contract.DetachedInlineEditContractTests()
+        self.addCleanup(opener.doCleanups)
+        coordinates = OSTCoordinateSystem()
+        renderers = SimpleNamespace(
+            rendering_service=contract.FakeRenderingService(),
+            load_coordinator=contract.FakeLoadCoordinator(),
+            takeoff_renderer=TakeoffRenderer(coordinates, contract.FakeColorService()),
+            annotation_renderer=AnnotationItemRenderer(coordinates),
+            linear_geometry=contract.FakeLinearGeometry(),
+            prefetch_coordinator=None,
+        )
+        with patch.object(contract, "_renderers", lambda r=renderers: r):
+            window = opener._open_window(
+                contract.AnnotationViewWindow,
+                annotation_write_coordinator=SimpleNamespace(),
+            )
+        window.set_access_state(contract._all_access_granted())
+        view = window.plan_view
+        view.positions_flushed.connect(
+            lambda _takeoffs, changes, saved=saved: saved.extend(changes)
+        )
+        window.resize(1000, 800)
+        window.show()
+        return view, saved
+
+    TURNED_BOXES: ClassVar[dict[str, list[float]]] = {
+        "oval": [840.0, 480.0, 960.0, 520.0],
+        "rect": [960.0, 520.0, 840.0, 480.0, 960.0, 480.0, 840.0, 520.0],
+        "highlight": [960.0, 520.0, 840.0, 480.0, 960.0, 480.0, 840.0, 520.0],
+    }
+
+    def _turned_box(self, kind):
+        turned = rotate_points_around(self.TURNED_BOXES[kind], 37.0, 900.0, 500.0)
+        return BidAnnotation(
+            "a1", kind, "p1", position=[*turned, math.radians(37.0)], width=2.0
+        )
+
+    def test_undo_and_the_stored_text_give_the_turned_box_back(self):
+        history = importlib.import_module(
+            "tests.integration.history.test_annotation_lifetimes"
+        )
+        for kind in self.TURNED_BOXES:
+            for sql in (False, True):
+                with self.subTest(kind=kind, sql=sql):
+                    gestures = self._gestures()
+                    view = gestures._loaded_view()
+                    page = replace(view._current_page, rotation=90, flip_x=True)
+                    box = self._turned_box(kind)
+                    old = list(box.position)
+                    self._show_mark(view, page, box)
+                    self._resize(gestures, view)
+                    ((_takeoffs, changes),) = gestures.saved
+                    resized = list(changes[0][3])
+                    self.assertEqual(resized[-1], old[-1])
+                    self.assertNotEqual(resized[:4], old[:4])
+                    fixture = history.TextAnnotationHistoryTests()
+                    handler, data, _writer, write, undo = fixture.make_handler(sql)
+                    (mark,) = data.annotations
+                    mark.annotation_type = kind
+                    mark.position = list(old)
+
+                    def completed(write=write, data=data, sql=sql, fixture=fixture):
+                        if sql:
+                            fixture.complete_edit("position", data, write)
+
+                    handler.on_positions_flushed([], changes)
+                    completed()
+                    self.assertEqual(mark.position, resized)
+                    undo.undo()
+                    completed()
+                    self.assertEqual(mark.position, old)
+                    undo.redo()
+                    completed()
+                    self.assertEqual(mark.position, resized)
+                    stored = serialize_position_for_table(
+                        ANNOTATION_TABLE_BY_TYPE[kind], resized
+                    )
+                    for value in (stored, stored.decode()):
+                        self.assertEqual(parse_position_storage(value), resized)
+
+    def test_a_detached_window_resizes_every_turned_box_from_its_opposite_corner(self):
+        for kind in self.TURNED_BOXES:
+            for options in self.PAGES:
+                with self.subTest(kind=kind, page=options):
+                    view, saved = self._detached_view()
+                    gestures = self._gestures()
+                    box = self._turned_box(kind)
+                    old = list(box.position)
+                    self._show_mark(view, replace(gestures._page(), **options), box)
+                    self._resize(gestures, view)
+                    ((_uid, _kind, before, after),) = saved
+                    self.assertEqual(before, old)
+                    self.assertEqual(after[-1], old[-1])
+                    self.assertNotEqual(after[:4], old[:4])
+
+    def test_a_detached_window_saves_the_turned_box(self):
+        for options in self.PAGES:
+            with self.subTest(page=options):
+                view, saved = self._detached_view()
+                gestures = self._gestures()
+                self._show_note(view, replace(gestures._page(), **options))
+                self._resize(gestures, view)
+                ((_uid, _kind, before, after),) = saved
+                self.assertEqual(before, list(self.NOTE))
+                self.assertNotEqual(after[2:4], before[2:4])
+                self.assertEqual(after[4], self.NOTE[4])
+
+    def test_a_detached_window_moves_the_rectangle_corner_under_the_mouse(self):
+        for options in self.PAGES:
+            for order in ((2, 0, 1, 3), (0, 1, 2, 3)):
+                with self.subTest(page=options, order=order):
+                    view, saved = self._detached_view()
+                    gestures = self._gestures()
+                    corners = ((840, 480), (960, 480), (960, 520), (840, 520))
+                    stored = [float(value) for i in order for value in corners[i]]
+                    self._show_mark(
+                        view,
+                        replace(gestures._page(), **options),
+                        BidAnnotation("a1", "rect", "p1", position=[*stored, 0.0]),
+                    )
+                    self._resize(gestures, view)
+                    ((_uid, _kind, _before, after),) = saved
+                    places = {
+                        corner: tuple(after[2 * i : 2 * i + 2])
+                        for i, corner in enumerate(order)
+                    }
+                    self.assertEqual(places[0], corners[0])
+                    self.assertNotEqual(places[2][0], corners[2][0])
+                    self.assertNotEqual(places[2][1], corners[2][1])

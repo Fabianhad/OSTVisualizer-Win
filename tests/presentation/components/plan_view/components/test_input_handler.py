@@ -1,3 +1,4 @@
+import dataclasses
 import math
 import os
 import unittest
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
+    QGraphicsView,
     QMenu,
 )
 from shiboken6 import delete, isValid
@@ -44,6 +46,9 @@ from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
 from ost_visualizer.presentation.components.plan_view.components import (
     input_handler,
     input_handler as input_handler_module,
@@ -54,7 +59,10 @@ from ost_visualizer.presentation.components.plan_view.components.drag_handler im
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     DIMENSION_LABEL_ITEM_KIND,
     NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
+    PAGE_TEXT_LAYOUT_DATA,
     ClippedTextGraphicsItem,
+    set_text_layout,
+    update_text_on_page,
 )
 from ost_visualizer.presentation.components.plan_view.components.input_handler import (
     InputHandlerMixin,
@@ -98,9 +106,13 @@ from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry im
 )
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     NAMED_VIEW_LABEL_ITEM_KIND,
+    AnnotationItemRenderer,
 )
 from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
     TakeoffRenderer,
+)
+from ost_visualizer.presentation.visualization.services.color_service import (
+    ColorService,
 )
 from tests.presentation.components.plan_view.components.interaction_support import (
     AREA_CP_ADDED_POSITION,
@@ -1959,7 +1971,7 @@ class CtrlDragTests(_CtrlDragFixture):
             ("highlight", new_position),
         )
 
-    def test_rotated_annotation_resize_press_defers_write_and_cancel_restores(self):
+    def test_rotated_named_view_resize_press_defers_write_and_cancel_restores(self):
         view = self._make_view({"a1"})
         original = [
             0.0,
@@ -1974,7 +1986,7 @@ class CtrlDragTests(_CtrlDragFixture):
         ]
         ann = BidAnnotation(
             uid="a1",
-            annotation_type="rect",
+            annotation_type="namedview",
             position=list(original),
         )
         view._current_takeoffs = {}
@@ -1984,7 +1996,7 @@ class CtrlDragTests(_CtrlDragFixture):
         view._flush_dirty_positions = lambda: self.fail(
             "resize press must not persist before movement"
         )
-        view._unrotate_annotation_for_resize(ann, "a1")
+        view._unrotate_named_view_for_resize(ann, "a1")
         self.assertNotEqual(ann.position, original)
         self.assertEqual(view._position_before_edit["a1"], original)
         self.assertEqual(view._dirty_ann_positions, {})
@@ -3970,15 +3982,15 @@ class InputHandlerMixinComputeAnnResizeTests(_CtrlDragFixture):
     def test_text_annotation_resize_rewrites_center_and_absolute_size(self):
         view = self._resize_view(increments=0)
         ann = BidAnnotation(
-            uid="t", annotation_type="text", position=[10.0, 10.0, 40.0, 20.0, 0.5]
+            uid="t", annotation_type="text", position=[10.0, 10.0, 40.0, 20.0, 0.0]
         )
         self.assertEqual(
             view._compute_ann_resize(ann, ann.position, 3.0, 2.0, 2, 4),
-            [11.5, 11.0, 43.0, 22.0, 0.5],
+            [11.5, 11.0, 43.0, 22.0, 0.0],
         )
         self.assertEqual(
             view._compute_ann_resize(ann, ann.position, -60.0, -40.0, 2, 4),
-            [-20.0, -10.0, 20.0, 20.0, 0.5],
+            [-20.0, -10.0, 20.0, 20.0, 0.0],
         )
 
     def test_degenerate_box_resize_collapses_to_the_moved_edge(self):
@@ -6015,6 +6027,8 @@ class InputHandlerMixinPressGestureTests(_CtrlDragFixture):
         view, path_item, text_item, far_handle, edge_handle, border = (
             self._baseline_view()
         )
+        set_text_layout(text_item)
+        layout = text_item.data(PAGE_TEXT_LAYOUT_DATA)
         press = FakeMouseEvent(x=5, y=5)
         view.mousePressEvent(press)
         self.assertTrue(press.accepted)
@@ -6032,7 +6046,10 @@ class InputHandlerMixinPressGestureTests(_CtrlDragFixture):
                 id(border): QtCore.QPointF(7.0, 8.0),
             },
         )
-        self.assertEqual(view._drag_item_orig_paths, {id(path_item): path_item.path()})
+        self.assertEqual(
+            view._drag_item_orig_paths,
+            {id(path_item): path_item.path(), id(text_item): layout},
+        )
         self.assertEqual(set(view._drag_item_orig_text_states), {id(text_item)})
         (text, width, rotation, origin, font, color) = view._drag_item_orig_text_states[
             id(text_item)
@@ -6124,22 +6141,30 @@ class InputHandlerMixinPressGestureTests(_CtrlDragFixture):
                 self.assertEqual(view._drag_handle_corner_count, corners)
                 self.assertEqual(view._drag_last_valid_new_pos, last_valid)
 
-    def test_rotated_annotation_is_unrotated_only_for_a_resize_handle_press(self):
+    def test_a_press_on_a_turned_annotation_changes_only_a_named_view(self):
         rotated = [0.0, 0.0, 10.0, 0.0, 10.0, 4.0, 0.0, 4.0, math.radians(30.0)]
-        for handle_hit in (True, False):
-            with self.subTest(handle_hit=handle_hit):
+        note = [5.0, 2.0, 10.0, 4.0, math.radians(30.0)]
+        for kind, position, handle_hit, unrotated in (
+            ("namedview", rotated, True, True),
+            ("namedview", rotated, False, False),
+            ("rect", rotated, True, False),
+            ("highlight", rotated, True, False),
+            ("oval", rotated[:4] + rotated[-1:], True, False),
+            ("text", note, True, False),
+        ):
+            with self.subTest(kind=kind, handle_hit=handle_hit):
                 view, annotation = self._annotation_press_view(
-                    "rect", rotated, handle_hit
+                    kind, position, handle_hit
                 )
                 view.mousePressEvent(FakeMouseEvent(x=5, y=5))
-                if handle_hit:
-                    self.assertEqual(view._drag_model_orig_position, rotated)
-                    self.assertEqual(view._position_before_edit["a1"], rotated)
-                    self.assertNotEqual(annotation.position, rotated)
-                    self.assertEqual(view._drag_orig_position, annotation.position)
+                self.assertEqual(view._drag_orig_position, annotation.position)
+                if unrotated:
+                    self.assertEqual(view._drag_model_orig_position, position)
+                    self.assertEqual(view._position_before_edit["a1"], position)
+                    self.assertNotEqual(annotation.position, position)
                 else:
                     self.assertIsNone(view._drag_model_orig_position)
-                    self.assertEqual(annotation.position, rotated)
+                    self.assertEqual(annotation.position, position)
                     self.assertEqual(view._position_before_edit, {})
 
     def test_press_on_unselected_takeoff_selects_it_then_starts_drag(self):
@@ -7378,6 +7403,10 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                 view._mark_user_view_changed_during_load = lambda *, view=view: (
                     view.view_changes.append(1)
                 )
+                view.published = []
+                view._publish_current_page_view_state = lambda *, view=view: (
+                    view.published.append(list(view.zoom_calls))
+                )
                 view._select_band_origin = QtCore.QPointF(1.0, 1.0)
                 view._zoom_press_ctrl = True
                 view._select_band_dragged = dragged
@@ -7387,12 +7416,14 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
                 self.assertTrue(release.accepted)
                 self.assertEqual(view.zoom_calls, [1.25] if zooms else [])
                 self.assertEqual(view.view_changes, [1] if zooms else [])
+                self.assertEqual(view.published, [[1.25]] if zooms else [])
                 self.assertIsNone(view._select_band_origin)
                 self.assertFalse(view._zoom_press_ctrl)
 
     def _zoom_rectangle_view(self, cursor_mode="select"):
         view = self._gesture_view(())
         view._cursor_mode = cursor_mode
+        view.MAX_ZOOM = 16.0
         view.hidden = []
         view._rubber_band = SimpleNamespace(hide=lambda: view.hidden.append(True))
         view._rubber_band_origin = QtCore.QPointF(10.0, 10.0)
@@ -8193,6 +8224,7 @@ class InputHandlerMixinKeyboardShortcutTests(_CtrlDragFixture):
             with self.subTest(mode=mode):
                 view = self._key_view()
                 view._cursor_mode = mode
+                view._create_rotate_handle = lambda _uids: True
                 event = self._press(view, Qt.Key.Key_Right)
                 self.assertEqual(event.accepted, moves)
                 self.assertEqual(
@@ -9738,8 +9770,8 @@ class PressDelegationTests(_RealViewGestureFixture):
         view.handle_annotation_place_press = lambda event: (
             self.delegated.append(("annotation", event)) or self.annotation_result
         )
-        view.handle_paste_backout_press = lambda event: self.delegated.append(
-            ("paste_backout", event)
+        view.handle_paste_backout_press = lambda event: (
+            self.delegated.append(("paste_backout", event)) or True
         )
         view.find_hotlink_at = lambda pos: None
         return view
@@ -11580,24 +11612,23 @@ class InputHandlerMixinHelperGapTests(_CtrlDragFixture):
                     expected,
                 )
 
-    # ---- _unrotate_annotation_for_resize
-    def test_unrotating_an_unrotated_annotation_records_nothing(self):
+    # ---- _unrotate_named_view_for_resize
+    def test_unrotating_an_unrotated_named_view_records_nothing(self):
         view = self._helper_view()
-        annotation = self._annotation("rect", [0.0, 0.0, 10.0, 4.0])
-        view._unrotate_annotation_for_resize(annotation, "a")
-        self.assertEqual(annotation.position, [0.0, 0.0, 10.0, 4.0])
+        annotation = self._annotation("namedview", [0.0, 0.0, 10.0, 4.0, 0.0])
+        view._unrotate_named_view_for_resize(annotation, "a")
+        self.assertEqual(annotation.position, [0.0, 0.0, 10.0, 4.0, 0.0])
         self.assertIsNone(view._drag_model_orig_position)
         self.assertEqual(view._position_before_edit, {})
 
-    def test_unrotating_a_rect_rotates_its_corners_back_about_the_box_centre(self):
+    def test_unrotating_a_named_view_turns_its_corners_back_about_the_box_centre(self):
         view = self._helper_view()
-        annotation = self._annotation("rect", [0.0, 0.0, 10.0, 4.0, math.pi / 2])
-        view._unrotate_annotation_for_resize(annotation, "a")
+        annotation = self._annotation("namedview", [0.0, 0.0, 10.0, 4.0, math.pi / 2])
+        view._unrotate_named_view_for_resize(annotation, "a")
         for actual, expected in zip(
-            annotation.position, [3.0, 7.0, 7.0, -3.0], strict=False
+            annotation.position, [3.0, 7.0, 7.0, -3.0], strict=True
         ):
             self.assertAlmostEqual(actual, expected, places=9)
-        self.assertEqual(len(annotation.position), 4)
         self.assertEqual(view._drag_orig_position, annotation.position)
         self.assertIsNot(view._drag_orig_position, annotation.position)
         self.assertEqual(
@@ -11611,27 +11642,19 @@ class InputHandlerMixinHelperGapTests(_CtrlDragFixture):
     def test_unrotating_averages_every_point_of_a_four_corner_box(self):
         view = self._helper_view()
         corners = [0.0, 0.0, 10.0, 0.0, 10.0, 4.0, 0.0, 4.0]
-        annotation = self._annotation("oval", [*corners, math.pi])
-        view._unrotate_annotation_for_resize(annotation, "a")
+        annotation = self._annotation("namedview", [*corners, math.pi])
+        view._unrotate_named_view_for_resize(annotation, "a")
         expected = [10.0, 4.0, 0.0, 4.0, 0.0, 0.0, 10.0, 0.0]
-        for actual, wanted in zip(annotation.position, expected, strict=False):
+        for actual, wanted in zip(annotation.position, expected, strict=True):
             self.assertAlmostEqual(actual, wanted, places=9)
 
     def test_unrotating_keeps_an_existing_before_edit_snapshot(self):
         view = self._helper_view()
         view._position_before_edit = {"a": [9.0, 9.0]}
-        annotation = self._annotation("highlight", [0.0, 0.0, 10.0, 4.0, math.pi / 2])
-        view._unrotate_annotation_for_resize(annotation, "a")
+        annotation = self._annotation("namedview", [0.0, 0.0, 10.0, 4.0, math.pi / 2])
+        view._unrotate_named_view_for_resize(annotation, "a")
         self.assertEqual(view._position_before_edit, {"a": [9.0, 9.0]})
         self.assertIs(view._drag_position_before_edit_existed, True)
-
-    def test_unrotating_text_only_clears_its_rotation_slot(self):
-        view = self._helper_view()
-        annotation = self._annotation("text", [10.0, 20.0, 30.0, 40.0, 0.5])
-        view._unrotate_annotation_for_resize(annotation, "a")
-        self.assertEqual(annotation.position, [10.0, 20.0, 30.0, 40.0, 0.0])
-        self.assertEqual(view._drag_orig_position, [10.0, 20.0, 30.0, 40.0, 0.0])
-        self.assertEqual(view._drag_model_orig_position, [10.0, 20.0, 30.0, 40.0, 0.5])
 
     # ---- ink / group translation helpers
     def test_ink_drag_snaps_the_first_point_and_skips_the_style_prefix(self):
@@ -13524,6 +13547,7 @@ class InputHandlerReleaseGestureSweepTests(_CtrlDragFixture):
         zooms = []
         view._apply_zoom = zooms.append
         view._mark_user_view_changed_during_load = lambda: None
+        view._publish_current_page_view_state = lambda: None
         view._zoom_press_ctrl = True
         view._select_band_dragged = False
         self._release(view)
@@ -14010,16 +14034,16 @@ class InputHandlerGroupTranslationSweepTests(_CtrlDragFixture):
 class InputHandlerAnnotationResizeSweepTests(_CtrlDragFixture):
     """_compute_ann_resize and the handle hit-test: text boxes, degenerate boxes and non-square handles."""
 
-    def _resize_view(self):
+    def _resize_view(self, increments=0):
         view = InputHandlerHarness()
-        view._snap_increments = 0
+        view._snap_increments = increments
         return view
 
     def test_text_box_resize_rewrites_centre_and_size_from_the_moved_corner(self):
         view = self._resize_view()
         for position, expected in (
             ([50.0, 40.0, 20.0, 10.0], [52.0, 43.0, 24.0, 16.0]),
-            ([50.0, 40.0, 20.0, 10.0, 0.25], [52.0, 43.0, 24.0, 16.0, 0.25]),
+            ([50.0, 40.0, 20.0, 10.0, 0.0], [52.0, 43.0, 24.0, 16.0, 0.0]),
         ):
             with self.subTest(length=len(position)):
                 ann = BidAnnotation(
@@ -14029,6 +14053,37 @@ class InputHandlerAnnotationResizeSweepTests(_CtrlDragFixture):
                 self.assertEqual(
                     view._compute_ann_resize(ann, position, 4.0, 6.0, 2, 4), expected
                 )
+
+    def _assert_resized(self, view, position, delta, handle, expected):
+        ann = BidAnnotation(uid="t", annotation_type="text", position=list(position))
+        resized = view._compute_ann_resize(ann, position, *delta, handle, 4)
+        self.assertEqual(len(resized), len(expected))
+        for actual, wanted in zip(resized, expected, strict=True):
+            self.assertAlmostEqual(actual, wanted, places=9)
+        self.assertEqual(ann.position, position)
+
+    def test_a_turned_text_box_is_resized_along_its_own_sides(self):
+        view = self._resize_view()
+        quarter = [50.0, 40.0, 20.0, 10.0, math.pi / 2]
+        for delta, handle, box in (
+            ((4.0, 6.0), 2, [52.0, 43.0, 26.0, 6.0]),
+            ((4.0, 6.0), 0, [52.0, 43.0, 14.0, 14.0]),
+            ((4.0, 6.0), 5, [50.0, 43.0, 26.0, 10.0]),
+            ((0.0, -30.0), 5, [50.0, 25.0, 10.0, 10.0]),
+        ):
+            with self.subTest(delta=delta, handle=handle):
+                self._assert_resized(view, quarter, delta, handle, [*box, math.pi / 2])
+
+    def test_the_grid_follows_the_sides_of_a_turned_text_box(self):
+        view = self._resize_view(5.0)
+        angle = math.atan2(3.0, 4.0)
+        self._assert_resized(
+            view,
+            [50.0, 40.0, 20.0, 10.0, angle],
+            (4.8, 3.6),
+            2,
+            [52.0, 41.5, 25.0, 10.0, angle],
+        )
 
     def test_text_box_dragged_past_its_opposite_edge_keeps_a_positive_size(self):
         view = self._resize_view()
@@ -16114,6 +16169,3514 @@ class PolygonControlPointPositionGuardTests(_CtrlDragFixture):
         view = self._make_area_control_point_view()
         target = PolygonControlPointTarget(plan_item_uid="area1", kind="other")
         self.assertIsNone(view._polygon_control_point_position(target))
+
+
+class _LoadedPlanViewFixture(unittest.TestCase):
+    """A shown plan view with a loaded page, real renderers and real mouse events."""
+
+    AREA_POSITION: ClassVar[list[float]] = [
+        400.0,
+        400.0,
+        600.0,
+        400.0,
+        600.0,
+        550.0,
+        400.0,
+        550.0,
+    ]
+    HOLE_POSITION: ClassVar[list[float]] = [
+        450.0,
+        430.0,
+        500.0,
+        430.0,
+        500.0,
+        470.0,
+        450.0,
+        470.0,
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _page(self, uid="p1"):
+        return Page(
+            uid=uid,
+            name=uid,
+            width_pts=2592.0,
+            height_pts=1728.0,
+            scale_factor1=0.125,
+            scale_factor2=12.0,
+        )
+
+    def _area(self):
+        return Takeoff("30", "area", "p1", position=list(self.AREA_POSITION))
+
+    def _hole(self):
+        return Takeoff(
+            "100",
+            "area",
+            "p1",
+            parent_uid="30",
+            position=list(self.HOLE_POSITION),
+        )
+
+    def _line(self, uid="40", x=700.0):
+        return Takeoff(uid, "line", "p1", position=[x, 420.0, x + 200.0, 420.0])
+
+    def _loaded_view(self, takeoffs=(), annotations=(), center=(500.0, 475.0), scale=4):
+        coordinates = OSTCoordinateSystem()
+        colors = ColorService()
+        view = TakeoffPlanView(
+            colors,
+            FakeRenderingService(),
+            FakeLoadCoordinator(),
+            TakeoffRenderer(coordinates, colors),
+            AnnotationItemRenderer(coordinates),
+            LinearGeometry(),
+        )
+        self.addCleanup(delete, view)
+        view.set_editing_enabled(True)
+        view.set_selection_enabled(True)
+        view.resize(900, 700)
+        view.show()
+        self.assertTrue(
+            view.load_page(
+                self._page(),
+                list(takeoffs),
+                {
+                    "area": Condition("area", condition_type=Condition.TYPE_AREA),
+                    "labelled": Condition(
+                        "labelled",
+                        name="Slab",
+                        condition_type=Condition.TYPE_AREA,
+                        display_name=True,
+                        display_dimension=True,
+                    ),
+                    "filled": Condition(
+                        "filled", condition_type=Condition.TYPE_AREA, pattern=4
+                    ),
+                    "line": Condition("line", condition_type=Condition.TYPE_LINEAR),
+                    "named_line": Condition(
+                        "named_line",
+                        name="Wall",
+                        condition_type=Condition.TYPE_LINEAR,
+                        display_name=True,
+                    ),
+                    "count": Condition("count", condition_type=Condition.TYPE_COUNT),
+                    "attachment": Condition(
+                        "attachment", condition_type=Condition.TYPE_ATTACHMENT
+                    ),
+                },
+                dict.fromkeys(
+                    (
+                        *("area", "labelled", "filled", "line"),
+                        *("named_line", "count", "attachment"),
+                    ),
+                    "#ff0000",
+                ),
+                annotations=list(annotations),
+            )
+        )
+        self.app.processEvents()
+        view._apply_zoom(scale / view.transform().m11())
+        view.centerOn(view._ost_to_scene_pos(*center))
+        self.saved = []
+        view.positions_flushed.connect(
+            lambda takeoffs, annotations: self.saved.append((takeoffs, annotations))
+        )
+        view.group_rotation_flushed.connect(
+            lambda takeoffs, annotations, _rotations: self.saved.append(
+                (takeoffs, annotations)
+            )
+        )
+        view.cursor_mode_change_requested.connect(
+            lambda mode: (
+                view._apply_cursor_mode(mode) if mode != view._cursor_mode else None
+            )
+        )
+        return view
+
+    def _send(self, view, event_type, position, button, buttons, modifiers):
+        local = QtCore.QPointF(position)
+        viewport = view.viewport()
+        QApplication.sendEvent(
+            viewport,
+            QMouseEvent(
+                event_type,
+                local,
+                QtCore.QPointF(viewport.mapToGlobal(position)),
+                button,
+                buttons,
+                modifiers,
+            ),
+        )
+
+    def _press(
+        self,
+        view,
+        position,
+        button=Qt.MouseButton.LeftButton,
+        held=Qt.MouseButton.NoButton,
+        modifiers=Qt.KeyboardModifier.NoModifier,
+    ):
+        self._send(
+            view,
+            QtCore.QEvent.Type.MouseButtonPress,
+            position,
+            button,
+            button | held,
+            modifiers,
+        )
+
+    def _move(self, view, position, buttons=Qt.MouseButton.LeftButton):
+        self._send(
+            view,
+            QtCore.QEvent.Type.MouseMove,
+            position,
+            Qt.MouseButton.NoButton,
+            buttons,
+            Qt.KeyboardModifier.NoModifier,
+        )
+
+    def _release(
+        self,
+        view,
+        position,
+        button=Qt.MouseButton.LeftButton,
+        held=Qt.MouseButton.NoButton,
+        modifiers=Qt.KeyboardModifier.NoModifier,
+    ):
+        self._send(
+            view,
+            QtCore.QEvent.Type.MouseButtonRelease,
+            position,
+            button,
+            held,
+            modifiers,
+        )
+
+    def _drag(self, view, start, dx, dy):
+        end = start + QtCore.QPoint(dx, dy)
+        self._press(view, start)
+        self._move(view, end)
+        self._release(view, end)
+
+    def _key(self, view, key, modifiers=Qt.KeyboardModifier.NoModifier):
+        view.keyPressEvent(QKeyEvent(QtCore.QEvent.Type.KeyPress, key, modifiers))
+
+    def _key_release(self, view, key):
+        view.keyReleaseEvent(
+            QKeyEvent(
+                QtCore.QEvent.Type.KeyRelease, key, Qt.KeyboardModifier.NoModifier
+            )
+        )
+
+    @staticmethod
+    def _viewport_pos(view, point):
+        return view.mapFromScene(view._ost_to_scene_pos(*point))
+
+    def _begin_rotation(self, view, uids, degrees=90.0):
+        view.set_selected_uids(set(uids))
+        self._key(view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        return self._turn_rotate_handle(view, degrees)
+
+    def _turn_rotate_handle(self, view, degrees=90.0):
+        center = view._rotate_center_scene
+        radius = view._rotate_handle_radius
+        self._press(view, view.mapFromScene(view._rotate_handle_item.pos()))
+        self.assertTrue(view._rotation_drag_active)
+        angle = math.radians(degrees - 90.0)
+        target = view.mapFromScene(
+            center + QPointF(radius * math.cos(angle), radius * math.sin(angle))
+        )
+        self._move(view, target)
+        return target
+
+    @staticmethod
+    def _drawn_rects(view, uid):
+        return [
+            [round(value, 3) for value in item.sceneBoundingRect().getRect()]
+            for item in view._uid_to_items[uid]
+        ]
+
+    @staticmethod
+    def _cutouts(view, uid="30"):
+        path = view._uid_to_items[uid][0].path()
+        return sorted(
+            [round(value, 3) for value in polygon.boundingRect().getRect()]
+            for polygon in path.toSubpathPolygons()
+        )
+
+
+class LoadedViewSavedGeometryTests(_LoadedPlanViewFixture):
+    """Gestures that must not save a position the user did not choose."""
+
+    def test_a_drag_from_an_end_handle_of_a_mark_that_cannot_resize_changes_nothing(
+        self,
+    ):
+        for annotation_type, position, center in (
+            (
+                "ink",
+                [3.0, 1300.0, 500.0, 1350.0, 520.0, 1400.0, 510.0],
+                (1350.0, 510.0),
+            ),
+            ("ink", [1300.0, 500.0, 1350.0, 520.0, 1400.0, 510.0], (1350.0, 510.0)),
+        ):
+            view = self._loaded_view(
+                annotations=[
+                    BidAnnotation("7", annotation_type, "p1", position=list(position))
+                ],
+                center=center,
+                scale=2,
+            )
+            uid = next(iter(view._current_annotations))
+            view.set_selected_uids({uid})
+            drawn = self._drawn_rects(view, uid)
+            handle_count = len(view._handle_infos)
+            self.assertGreaterEqual(handle_count, 1)
+            for index in range(handle_count):
+                with self.subTest(type=annotation_type, handle=index):
+                    start = view.mapFromScene(view._handle_infos[index].item.pos())
+                    self._press(view, start)
+                    self.assertEqual(view._drag_handle_index, index)
+                    self._move(view, start + QtCore.QPoint(40, 25))
+                    self.assertEqual(self._drawn_rects(view, uid), drawn)
+                    self._release(view, start + QtCore.QPoint(40, 25))
+                    self.assertEqual(self._drawn_rects(view, uid), drawn)
+                    self.assertEqual(view._current_annotations[uid].position, position)
+                    self.assertEqual(self.saved, [])
+                    self.assertEqual(view._position_before_edit, {})
+                    self.assertEqual(view._selected_uids, {uid})
+
+    def _paste_backout_view(self, center, annotations=(), condition_uid="area"):
+        area = self._area()
+        area.condition_uid = condition_uid
+        view = self._loaded_view([area], annotations, center)
+        source = Takeoff(
+            "900",
+            "area",
+            "p1",
+            parent_uid="old",
+            position=[0.0, 0.0, 40.0, 0.0, 40.0, 40.0, 0.0, 40.0],
+        )
+        self.assertTrue(view.begin_paste_backout([source], {"900": {}}, "7"))
+        self.placed = []
+        view.paste_backouts_placed.connect(
+            lambda placements, _bid_uid: self.placed.append(placements)
+        )
+        return view
+
+    def test_the_click_that_places_a_pasted_backout_does_not_drag_the_area_below(self):
+        view = self._paste_backout_view((500.0, 475.0))
+        self._drag(view, self._viewport_pos(view, (480.0, 480.0)), 40, 40)
+        self.assertEqual(len(self.placed), 1)
+        self.assertEqual(self.placed[0][0]["parent_uid"], "30")
+        self.assertEqual(view._selected_uids, set())
+        self.assertEqual(view._current_takeoffs["30"].position, self.AREA_POSITION)
+        self.assertEqual(self.saved, [])
+
+    def test_a_click_on_a_text_places_the_pasted_backout(self):
+        def condition_label(view):
+            return next(
+                item
+                for item in view._uid_to_items["30"]
+                if item.data(2) == "condition_label"
+            )
+
+        def dimension_label(view):
+            return view._dimension_label_text_item(
+                next(iter(view._current_annotations))
+            )
+
+        def text_annotation(view):
+            return view._uid_to_items[next(iter(view._current_annotations))][0]
+
+        dimension = BidAnnotation(
+            "5", "dimension", "p1", position=[430.0, 500.0, 570.0, 500.0]
+        )
+        text = BidAnnotation(
+            "6",
+            "text",
+            "p1",
+            position=[480.0, 480.0, 40.0, 20.0],
+            properties={"Text": "Note", "FontSize": 10},
+        )
+        for find, annotations in (
+            (condition_label, []),
+            (dimension_label, [dimension]),
+            (text_annotation, [text]),
+        ):
+            with self.subTest(find=find.__name__):
+                view = self._paste_backout_view(
+                    (500.0, 475.0), annotations, condition_uid="labelled"
+                )
+                target = find(view).sceneBoundingRect().center()
+                position = view.mapFromScene(target)
+                self._press(view, position)
+                self._release(view, position)
+                self.assertEqual(len(self.placed), 1)
+                self.assertIsNone(view._selected_text_item)
+                self.assertEqual(view._selected_uids, set())
+
+    def test_a_double_click_on_a_text_does_not_edit_it_while_a_backout_is_pasted(self):
+        text = BidAnnotation(
+            "6",
+            "text",
+            "p1",
+            position=[980.0, 690.0, 40.0, 20.0],
+            properties={"Text": "Note", "FontSize": 10},
+        )
+        view = self._paste_backout_view((1000.0, 700.0), [text])
+        item = view._uid_to_items[next(iter(view._current_annotations))][0]
+        position = view.mapFromScene(item.sceneBoundingRect().center())
+        self._press(view, position)
+        self._release(view, position)
+        event = QtGui.QMouseEvent(
+            QtCore.QEvent.Type.MouseButtonDblClick,
+            QtCore.QPointF(position),
+            QtCore.QPointF(position),
+            QtCore.Qt.MouseButton.LeftButton,
+            QtCore.Qt.MouseButton.LeftButton,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+        )
+        view.mouseDoubleClickEvent(event)
+        self.assertEqual(self.placed, [])
+        self.assertEqual(view.cursor_mode, CURSOR_MODE_PASTE_BACKOUT)
+        self.assertEqual(view._selected_uids, set())
+        self.assertIsNone(view._editing_text_annotation_uid)
+
+    def test_a_refused_backout_place_does_not_follow_the_hotlink_below(self):
+        view = self._paste_backout_view(
+            (1000.0, 700.0),
+            [
+                BidAnnotation(
+                    "7",
+                    "hotlink",
+                    "p1",
+                    position=[1000.0, 700.0],
+                    properties={"BidPageViewUID": "5"},
+                )
+            ],
+        )
+        followed = []
+        view.hotlink_clicked.connect(followed.append)
+        position = self._viewport_pos(view, (1000.0, 700.0))
+        self.assertIsNotNone(view.find_hotlink_at(view.mapToScene(position)))
+        self._press(view, position)
+        self.assertEqual(self.placed, [])
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_PASTE_BACKOUT)
+        self.assertEqual(followed, [])
+
+    def _saved_positions(self):
+        return {uid: new for uid, _old, new in self.saved[-1][0]}
+
+    def _assert_positions(self, actual, expected):
+        self.assertEqual(set(actual), set(expected))
+        for uid, position in expected.items():
+            for value, wanted in zip(actual[uid], position, strict=True):
+                self.assertAlmostEqual(value, wanted)
+
+    def test_a_group_turns_around_its_own_center_after_arrow_keys(self):
+        for held in (False, True):
+            with self.subTest(arrow_key_still_held=held):
+                view = self._loaded_view(
+                    [self._line("41"), self._line("42", 1000.0)], center=(950.0, 420.0)
+                )
+                view._snap_increments = 20.0
+                view.set_selected_uids({"41", "42"})
+                self._key(view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+                for _step in range(5):
+                    self._key(view, Qt.Key.Key_Right)
+                if not held:
+                    self._key_release(view, Qt.Key.Key_Right)
+                self._release(view, self._turn_rotate_handle(view))
+                self._assert_positions(
+                    self._saved_positions(),
+                    {
+                        "41": [1050.0, 170.0, 1050.0, 370.0],
+                        "42": [1050.0, 470.0, 1050.0, 670.0],
+                    },
+                )
+
+    def test_a_group_turns_around_its_own_center_after_a_flip(self):
+        short = Takeoff("41", "line", "p1", position=[700.0, 420.0, 800.0, 420.0])
+        long = Takeoff("42", "line", "p1", position=[1000.0, 420.0, 1300.0, 420.0])
+        view = self._loaded_view([short, long], center=(1000.0, 420.0), scale=2)
+        view.set_selected_uids({"41", "42"})
+        self._key(view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        self.assertAlmostEqual(view._rotate_ost_center[0], 950.0)
+        view.flip_selected_takeoffs(True)
+        self._assert_positions(
+            self._saved_positions(),
+            {
+                "41": [1300.0, 420.0, 1200.0, 420.0],
+                "42": [1000.0, 420.0, 700.0, 420.0],
+            },
+        )
+        self._release(view, self._turn_rotate_handle(view))
+        self._assert_positions(
+            self._saved_positions(),
+            {
+                "41": [1050.0, 670.0, 1050.0, 570.0],
+                "42": [1050.0, 370.0, 1050.0, 70.0],
+            },
+        )
+
+    def test_an_arrow_key_during_a_rotation_drag_is_ignored(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view._snap_increments = 20.0
+        target = self._begin_rotation(view, {"40"})
+        self._key(view, Qt.Key.Key_Right)
+        self.assertTrue(view._rotation_drag_active)
+        self.assertEqual(view._current_takeoffs["40"].position, self._line().position)
+        self._key_release(view, Qt.Key.Key_Right)
+        self.assertEqual(self.saved, [])
+        self._release(view, target)
+        self.assertEqual(len(self.saved), 1)
+        self._assert_positions(
+            self._saved_positions(), {"40": [800.0, 320.0, 800.0, 520.0]}
+        )
+        ((_uid, old, _new),), _annotations = self.saved[0]
+        self.assertEqual(old, self._line().position)
+
+    def test_an_arrow_key_moves_by_one_unit_and_keeps_the_other_axis_exact(self):
+        position = [700.3, 420.7, 900.3, 420.7]
+        for key, dx, dy in (
+            (Qt.Key.Key_Left, -1.0, 0.0),
+            (Qt.Key.Key_Right, 1.0, 0.0),
+            (Qt.Key.Key_Up, 0.0, -1.0),
+            (Qt.Key.Key_Down, 0.0, 1.0),
+        ):
+            with self.subTest(key=key.name):
+                view = self._loaded_view(
+                    [Takeoff("40", "line", "p1", position=list(position))],
+                    center=(800.0, 420.0),
+                )
+                view._snap_increments = 0.0
+                view.set_selected_uids({"40"})
+                self._key(view, key)
+                moved = view._current_takeoffs["40"].position
+                for index, value in enumerate(moved):
+                    delta = dy if index % 2 else dx
+                    if delta:
+                        self.assertAlmostEqual(
+                            value - position[index], delta, delta=0.5
+                        )
+                        self.assertNotEqual(value, position[index])
+                    else:
+                        self.assertEqual(value, position[index])
+
+    def test_an_ignored_arrow_key_does_not_scroll_the_plan(self):
+        for state in ("rotation drag", "item drag", "waiting for the edit lock"):
+            with self.subTest(state):
+                view = self._loaded_view([self._line()], center=(800.0, 420.0))
+                view.setSceneRect(-2000.0, -2000.0, 9000.0, 9000.0)
+                if state == "rotation drag":
+                    self._begin_rotation(view, {"40"})
+                elif state == "waiting for the edit lock":
+                    view._geometry_edit_lease_required = True
+                    view.set_selected_uids({"40"})
+                else:
+                    view.set_selected_uids({"40"})
+                    start = self._viewport_pos(view, (780.0, 420.0))
+                    self._press(view, start)
+                    self._move(view, start + QtCore.QPoint(40, 0))
+                before = view.horizontalScrollBar().value()
+                event = QKeyEvent(
+                    QtCore.QEvent.Type.KeyPress,
+                    Qt.Key.Key_Right,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                event.ignore()
+                view.keyPressEvent(event)
+                self.assertTrue(event.isAccepted())
+                self.assertEqual(view.horizontalScrollBar().value(), before)
+
+    def test_cancelling_a_hole_move_after_the_hole_was_removed_does_not_fail(self):
+        view = self._loaded_view([self._area(), self._hole()])
+        view.set_selected_uids({"100"})
+        start = self._viewport_pos(view, (475.0, 450.0))
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(20, 0))
+        self.assertTrue(view._drag_last_valid_new_pos)
+        del view._current_takeoffs["100"]
+        self._key(view, Qt.Key.Key_Escape)
+        self.assertFalse(view._is_dragging_items())
+        self.assertEqual(self.saved, [])
+
+    def test_escape_that_keeps_the_selection_does_not_announce_it_again(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        start = self._viewport_pos(view, (780.0, 420.0))
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(40, 0))
+        announced = []
+        view.plan_item_selection_changed.connect(announced.append)
+        self._key(view, Qt.Key.Key_Escape)
+        self.assertEqual(view._selected_uids, {"40"})
+        self.assertEqual(announced, [])
+
+    def test_an_arrow_key_while_an_item_is_dragged_is_ignored(self):
+        for uids in ({"41"}, {"41", "42"}):
+            with self.subTest(selected=sorted(uids)):
+                view = self._loaded_view(
+                    [self._line("41"), self._line("42", 1000.0)], center=(800.0, 420.0)
+                )
+                view._snap_increments = 20.0
+                view.set_selected_uids(uids)
+                start = self._viewport_pos(view, (780.0, 420.0))
+                self._press(view, start)
+                self._move(view, start + QtCore.QPoint(40, 0))
+                self._key(view, Qt.Key.Key_Down)
+                self._key_release(view, Qt.Key.Key_Down)
+                self.assertEqual(self.saved, [])
+                self.assertEqual(view._dirty_positions, {})
+                self.assertEqual(
+                    view._current_takeoffs["41"].position, self._line().position
+                )
+
+    def test_undo_and_redo_save_a_pending_arrow_key_move_first(self):
+        for name in ("undo_requested", "redo_requested"):
+            for source in ("keys", "menu"):
+                with self.subTest(command=name, source=source):
+                    view = self._loaded_view([self._line()], center=(800.0, 420.0))
+                    view._snap_increments = 20.0
+                    signal = getattr(view, name)
+                    signal.connect(lambda *, name=name: self.saved.append(name))
+                    view.set_selected_uids({"40"})
+                    self._key(view, Qt.Key.Key_Right)
+                    if source == "menu":
+                        signal.emit()
+                    else:
+                        self._key(
+                            view,
+                            Qt.Key.Key_Z if name[0] == "u" else Qt.Key.Key_Y,
+                            Qt.KeyboardModifier.ControlModifier,
+                        )
+                    moved = [720.0, 420.0, 920.0, 420.0]
+                    expected = [([("40", self._line().position, moved)], []), name]
+                    self.assertEqual(self.saved, expected)
+                    self._key_release(view, Qt.Key.Key_Right)
+                    self.assertEqual(self.saved, expected)
+
+
+class LoadedViewCancelledGestureTests(_LoadedPlanViewFixture):
+    """A gesture that ends without a change leaves the drawing as it was."""
+
+    def test_leaving_rotate_mode_during_the_drag_undoes_the_preview(self):
+        control = Qt.KeyboardModifier.ControlModifier
+        for label, key, modifiers in (
+            ("escape", Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier),
+            ("ctrl+r", Qt.Key.Key_R, control),
+        ):
+            with self.subTest(label):
+                view = self._loaded_view([self._line()], center=(800.0, 420.0))
+                drawn = self._drawn_rects(view, "40")
+                target = self._begin_rotation(view, {"40"})
+                self.assertNotEqual(self._drawn_rects(view, "40"), drawn)
+                self._key(view, key, modifiers)
+                self._release(view, target)
+                self.assertEqual(self._drawn_rects(view, "40"), drawn)
+                self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
+                self.assertEqual(self.saved, [])
+
+    def test_a_rotation_drag_ends_when_the_button_is_no_longer_held(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        drawn = self._drawn_rects(view, "40")
+        target = self._begin_rotation(view, {"40"})
+        self._move(view, target + QtCore.QPoint(5, 5), buttons=Qt.MouseButton.NoButton)
+        self.assertFalse(view._rotation_drag_active)
+        self.assertEqual(self._drawn_rects(view, "40"), drawn)
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_ROTATE)
+        self.assertEqual(self.saved, [])
+
+    def test_a_cancelled_hole_gesture_puts_the_cutout_of_the_area_back(self):
+        for label in ("body", "corner", "rotation"):
+            with self.subTest(label):
+                view = self._loaded_view(
+                    [self._area(), self._hole()], center=(475.0, 450.0)
+                )
+                before = self._cutouts(view)
+                self.assertEqual(len(before), 2)
+                if label == "rotation":
+                    self._begin_rotation(view, {"100"})
+                else:
+                    view.set_selected_uids({"100"})
+                    start = (
+                        self._viewport_pos(view, (465.0, 455.0))
+                        if label == "body"
+                        else view.mapFromScene(view._handle_infos[2].item.pos())
+                    )
+                    self._press(view, start)
+                    self._move(view, start + QtCore.QPoint(30, 30))
+                self.assertNotEqual(self._cutouts(view), before)
+                view.focusOutEvent(QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut))
+                self.assertEqual(self._cutouts(view), before)
+                self.assertEqual(
+                    view._current_takeoffs["100"].position, self.HOLE_POSITION
+                )
+                self.assertEqual(self.saved, [])
+
+    def test_a_cancelled_text_box_resize_shows_the_whole_text_again(self):
+        view = self._loaded_view(
+            annotations=[
+                BidAnnotation(
+                    "7",
+                    "text",
+                    "p1",
+                    position=[1250.0, 420.0, 60.0, 20.0],
+                    properties={"Text": "Note", "FontSize": 10},
+                )
+            ],
+            center=(1250.0, 420.0),
+        )
+        uid = next(iter(view._current_annotations))
+        item = view._uid_to_items[uid][0]
+        self.assertIsInstance(item, ClippedTextGraphicsItem)
+        before = item.clip_rect()
+        view.set_selected_uids({uid})
+        start = view.mapFromScene(view._handle_infos[2].item.pos())
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(-60, -30))
+        self.assertNotEqual(item.clip_rect(), before)
+        view.focusOutEvent(QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut))
+        self.assertEqual(view._uid_to_items[uid], [item])
+        self.assertEqual(item.clip_rect(), before)
+        self.assertEqual(self.saved, [])
+
+
+class HotlinkCentreHandleTests(_LoadedPlanViewFixture):
+    """Dragging the centre handle of a hot link is the same as dragging its body."""
+
+    PAGES = (
+        {},
+        {"rotation": 90},
+        {"rotation": 180},
+        {"rotation": 270},
+        {"flip_x": True},
+        {"flip_y": True},
+        {"rotation": 90, "flip_x": True},
+        {"rotation": 270, "flip_x": True},
+    )
+    POSITION: ClassVar[list[float]] = [1000.0, 700.0]
+    page_options: ClassVar[dict] = {}
+
+    def _page(self, uid="p1"):
+        return dataclasses.replace(super()._page(uid), **self.page_options)
+
+    def _hotlink_view(self, takeoffs=(), *, selected=True):
+        view = self._loaded_view(
+            takeoffs,
+            [
+                BidAnnotation(
+                    "7",
+                    "hotlink",
+                    "p1",
+                    position=list(self.POSITION),
+                    properties={"BidPageViewUID": "5"},
+                )
+            ],
+            center=self.POSITION,
+        )
+        self.hotlink = next(iter(view._current_annotations))
+        self.followed = []
+        view.hotlink_clicked.connect(self.followed.append)
+        if selected:
+            view.set_selected_uids({self.hotlink})
+            self.assertEqual(len(view._handle_infos), 1)
+        return view
+
+    def _start(self, view, place):
+        if place == "handle":
+            return view.mapFromScene(view._handle_infos[0].item.pos())
+        return EscapeCancelsItemDragTests._body_point(self, view, self.hotlink)
+
+    def _look(self, view):
+        return EscapeCancelsItemDragTests._state(self, view)
+
+    def test_a_drag_from_the_handle_moves_the_hotlink_like_a_drag_from_its_body(self):
+        for options in self.PAGES:
+            with self.subTest(page=options):
+                self.page_options = options
+                results = []
+                for place in ("handle", "body"):
+                    view = self._hotlink_view()
+                    before = self._look(view)
+                    start = self._start(view, place)
+                    self.assertIsNotNone(start)
+                    self._press(view, start)
+                    self._move(view, start + QtCore.QPoint(40, 25))
+                    during = self._look(view)
+                    self.assertNotEqual(during["items"], before["items"])
+                    self.assertNotEqual(during["handles"], before["handles"])
+                    self.assertEqual(during["models"], before["models"])
+                    self.assertEqual(self.saved, [])
+                    self._release(view, start + QtCore.QPoint(40, 25))
+                    after = self._look(view)
+                    self.assertEqual(after["items"], during["items"])
+                    self.assertEqual(after["handles"], during["handles"])
+                    self.assertEqual(after["selected"], {self.hotlink})
+                    self.assertEqual(len(self.saved), 1)
+                    self.assertEqual(self.followed, [])
+                    moved = view._current_annotations[self.hotlink].position
+                    self.assertNotEqual(moved, self.POSITION)
+                    results.append((during, after, moved, self.saved))
+                self.assertEqual(results[0], results[1])
+
+    def test_a_handle_drag_dropped_at_its_start_saves_and_follows_nothing(self):
+        view = self._hotlink_view()
+        before = self._look(view)
+        start = self._start(view, "handle")
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(40, 25))
+        self._move(view, start)
+        self._release(view, start)
+        self.assertEqual(self._look(view), before)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(self.followed, [])
+
+    def test_escape_during_a_handle_drag_restores_the_hotlink(self):
+        view = self._hotlink_view()
+        before = self._look(view)
+        start = self._start(view, "handle")
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(40, 25))
+        self.assertNotEqual(self._look(view)["items"], before["items"])
+        self._key(view, Qt.Key.Key_Escape)
+        self.assertEqual(self._look(view), before)
+        self._move(view, start + QtCore.QPoint(50, 30))
+        self._release(view, start + QtCore.QPoint(50, 30))
+        self.assertEqual(self._look(view), before)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(self.followed, [])
+
+    def test_a_plain_click_on_the_handle_follows_the_link(self):
+        view = self._hotlink_view()
+        before = self._look(view)
+        start = self._start(view, "handle")
+        self._press(view, start)
+        self._release(view, start)
+        self.assertEqual(len(self.followed), 1)
+        self.assertEqual(self._look(view), before)
+        self.assertEqual(self.saved, [])
+
+    def test_a_handle_drag_does_nothing_while_editing_is_off(self):
+        view = self._hotlink_view()
+        view.set_editing_enabled(False)
+        before = self._look(view)
+        self._drag(view, self._viewport_pos(view, self.POSITION), 40, 25)
+        self.assertEqual(self._look(view), before)
+        self.assertEqual(self.saved, [])
+
+    def test_a_group_moves_together_from_the_centre_of_its_hotlink(self):
+        view = self._hotlink_view([self._line("40", 1100.0)])
+        view.set_selected_uids({self.hotlink, "40"})
+        self._drag(view, self._viewport_pos(view, self.POSITION), 40, 25)
+        moved = view._current_annotations[self.hotlink].position
+        delta = (moved[0] - self.POSITION[0], moved[1] - self.POSITION[1])
+        self.assertNotEqual(delta, (0.0, 0.0))
+        for value, wanted in zip(
+            view._current_takeoffs["40"].position,
+            (1100.0 + delta[0], 420.0 + delta[1], 1300.0 + delta[0], 420.0 + delta[1]),
+            strict=True,
+        ):
+            self.assertAlmostEqual(value, wanted)
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(self.followed, [])
+
+
+class EscapeCancelsItemDragTests(_LoadedPlanViewFixture):
+    """Escape during a move or resize puts everything back and saves nothing."""
+
+    TAKEOFFS: ClassVar[dict[str, tuple]] = {
+        "31": ("count", [1000.0, 480.0], ""),
+        "32": ("attachment", [580.0, 520.0], "30"),
+        "33": ("line", [700.0, 420.0, 900.0, 420.0], ""),
+        "34": ("line", [700.0, 700.0, 900.0, 700.0, 800.0, 740.0, -40.0], ""),
+        "35": ("filled", [760.0, 470.0, 820.0, 470.0, 820.0, 560.0, 760.0, 560.0], ""),
+    }
+    ANNOTATIONS: ClassVar[dict[str, list[float]]] = {
+        "line": [1100.0, 400.0, 1200.0, 450.0],
+        "arrow": [1300.0, 700.0, 1380.0, 740.0],
+        "dimension": [1400.0, 700.0, 1500.0, 740.0],
+        "rect": [1400.0, 600.0, 1480.0, 600.0, 1480.0, 640.0, 1400.0, 640.0, 0.4],
+        "oval": [1200.0, 600.0, 1280.0, 640.0],
+        "highlight": [1300.0, 600.0, 1380.0, 640.0],
+        "text": [1250.0, 420.0, 60.0, 20.0],
+        "polygon": [1100.0, 700.0, 1180.0, 700.0, 1180.0, 760.0, 1100.0, 760.0],
+        "cloud": [1200.0, 700.0, 1280.0, 700.0, 1280.0, 760.0, 1200.0, 760.0],
+        "ink": [3.0, 1300.0, 500.0, 1350.0, 520.0, 1400.0, 510.0],
+        "namedview": [1100.0, 800.0, 1180.0, 800.0, 1180.0, 860.0, 1100.0, 860.0],
+        "hotlink": [1250.0, 830.0],
+    }
+
+    def _full_view(self):
+        area = self._area()
+        area.condition_uid = "labelled"
+        view = self._loaded_view(
+            [
+                area,
+                self._hole(),
+                *(
+                    Takeoff(
+                        uid,
+                        condition,
+                        "p1",
+                        parent_uid=parent,
+                        position=list(position),
+                        curve=1 if uid == "34" else -1,
+                    )
+                    for uid, (condition, position, parent) in self.TAKEOFFS.items()
+                ),
+            ],
+            [
+                BidAnnotation(
+                    str(index),
+                    kind,
+                    "p1",
+                    position=list(position),
+                    properties={
+                        "Text": "Note",
+                        "FontSize": 10,
+                        "BidPageViewUID": "5",
+                    },
+                )
+                for index, (kind, position) in enumerate(self.ANNOTATIONS.items(), 1)
+            ],
+        )
+        view.setSceneRect(-2000.0, -2000.0, 9000.0, 9000.0)
+        return view
+
+    def _state(self, view):
+        def drawn(item):
+            state = [
+                type(item).__name__,
+                [round(value, 3) for value in item.sceneBoundingRect().getRect()],
+                item.data(2),
+                round(item.rotation(), 6),
+            ]
+            if isinstance(item, QGraphicsPathItem):
+                path = item.path()
+                state += [
+                    [
+                        (round(point.x, 3), round(point.y, 3))
+                        for point in map(path.elementAt, range(path.elementCount()))
+                    ],
+                    item.pen().style(),
+                    item.brush().style(),
+                ]
+            if isinstance(item, QGraphicsTextItem):
+                state.append(item.toPlainText())
+            return state
+
+        return {
+            "items": {
+                uid: [drawn(item) for item in items]
+                for uid, items in view._uid_to_items.items()
+            },
+            "outlines": sorted(drawn(item)[:3] for item in view._selection_items),
+            "handles": [
+                (round(info.item.pos().x(), 3), round(info.item.pos().y(), 3))
+                for info in view._handle_infos
+            ],
+            "scene": len(view._scene.items()),
+            "models": {
+                uid: list(item.position)
+                for uid, item in (
+                    view._current_takeoffs | view._current_annotations
+                ).items()
+            },
+            "selected": set(view._selected_uids),
+            "unsaved": (
+                dict(view._dirty_positions),
+                dict(view._dirty_ann_positions),
+                dict(view._position_before_edit),
+            ),
+        }
+
+    def _body_point(self, view, uid):
+        rect = view._uid_to_items[uid][0].sceneBoundingRect()
+        for row in range(1, 20):
+            for column in range(1, 20):
+                point = view.mapFromScene(
+                    rect.x() + rect.width() * column / 20.0,
+                    rect.y() + rect.height() * row / 20.0,
+                )
+                if view.find_selected_movable_at(
+                    view.mapToScene(point)
+                ) == uid and not any(
+                    view._is_handle_info_at_viewport_pos(info, point)
+                    for info in view._handle_infos
+                ):
+                    return point
+        return None
+
+    def _escape_drag(self, view, start, moves=((9, 4), (17, 14))):
+        self._press(view, start)
+        for dx, dy in moves:
+            self._move(view, start + QtCore.QPoint(dx, dy))
+        during = self._state(view)
+        self._key(view, Qt.Key.Key_Escape)
+        after = self._state(view)
+        end = start + QtCore.QPoint(40, 30)
+        self._move(view, end)
+        self._release(view, end)
+        return during, after
+
+    def test_every_item_kind_returns_from_every_handle_and_from_its_body(self):
+        view = self._full_view()
+        previewed = set()
+        for uid in sorted(view._uid_to_items):
+            view.set_selected_uids({uid})
+            view.centerOn(view._uid_to_items[uid][0])
+            handle_count = len(view._handle_infos)
+            for index in range(handle_count + 1):
+                with self.subTest(uid=uid, handle=index):
+                    self.assertEqual(len(view._handle_infos), handle_count)
+                    if index < handle_count:
+                        start = view.mapFromScene(view._handle_infos[index].item.pos())
+                    else:
+                        start = self._body_point(view, uid)
+                        if start is None:
+                            continue
+                    before = self._state(view)
+                    during, after = self._escape_drag(view, start)
+                    if during != before:
+                        previewed.add(uid)
+                    self.assertEqual(after, before)
+                    self.assertEqual(self._state(view), before)
+                    self.assertEqual(self.saved, [])
+                    self.assertFalse(view._has_active_drag_interaction())
+        self.assertEqual(previewed, set(view._uid_to_items))
+
+    def test_several_items_with_their_children_return_together(self):
+        view = self._full_view()
+        uids = {uid for uid in view._uid_to_items if uid not in {"100", "32"}}
+        view.set_selected_uids(uids)
+        view.centerOn(view._ost_to_scene_pos(500.0, 520.0))
+        before = self._state(view)
+        during, after = self._escape_drag(
+            view, self._viewport_pos(view, (420.0, 530.0))
+        )
+        for uid in ("30", "100", "32"):
+            self.assertNotEqual(during["items"][uid], before["items"][uid])
+        self.assertEqual(after, before)
+        self.assertEqual(self._state(view), before)
+        self.assertEqual(self.saved, [])
+
+    def test_the_selection_from_before_the_press_returns(self):
+        for before in (set(), {"41"}):
+            with self.subTest(selected=before):
+                view = self._loaded_view(
+                    [self._line("41"), self._line("42", 1000.0)],
+                    center=(1000.0, 420.0),
+                )
+                view.set_selected_uids(before)
+                reported = []
+                view.plan_item_selection_changed.connect(reported.append)
+                start = self._viewport_pos(view, (1080.0, 420.0))
+                self._press(view, start)
+                self.assertEqual(view._selected_uids, {"42"})
+                self._move(view, start + QtCore.QPoint(30, 30))
+                self._key(view, Qt.Key.Key_Escape)
+                self._release(view, start + QtCore.QPoint(30, 30))
+                self.assertEqual(view._selected_uids, before)
+                self.assertEqual(reported[-1], sorted(before))
+                self.assertEqual(self.saved, [])
+
+    def test_escape_during_a_move_in_rotate_mode_keeps_the_tool(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        self._key(view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+        self._escape_drag(view, self._viewport_pos(view, (740.0, 420.0)))
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_ROTATE)
+        self.assertEqual(view._rotate_ost_center, (800.0, 420.0))
+        self.assertIsNotNone(view._rotate_handle_item)
+        self.assertEqual(self.saved, [])
+        self._key(view, Qt.Key.Key_Escape)
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
+
+    def test_the_next_drag_after_escape_works_as_usual(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        start = self._viewport_pos(view, (780.0, 420.0))
+        self._escape_drag(view, start)
+        self._drag(view, start, 40, 0)
+        self.assertEqual(len(self.saved), 1)
+        ((uid, old, new),), annotations = self.saved[0]
+        self.assertEqual((uid, old, annotations), ("40", self._line().position, []))
+        self.assertGreater(new[0], old[0])
+
+    def test_escape_without_a_drag_is_left_to_the_other_handlers(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        event = QKeyEvent(
+            QtCore.QEvent.Type.KeyPress,
+            Qt.Key.Key_Escape,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        self.assertFalse(view._handle_mode_cancel_key(event))
+        self.assertEqual(view._selected_uids, {"40"})
+
+
+class TransformEditLeaseTests(_LoadedPlanViewFixture):
+    """Rotate and flip ask for the edit lease as arrow keys and drags do."""
+
+    FLIPPED: ClassVar[list[float]] = [900.0, 420.0, 700.0, 420.0]
+
+    def _leased_view(self):
+        view = self._loaded_view(
+            [self._line("40"), self._line("41", 1000.0)], center=(800.0, 420.0)
+        )
+        self.requests = []
+
+        def request(uids):
+            self.requests.append(uids)
+            view.set_geometry_edit_lease_pending(set(uids))
+
+        view.geometry_edit_lease_requested.connect(request)
+        view.set_geometry_edit_lease_pending(set())
+        view.set_selected_uids({"40"})
+        self.requests.clear()
+        return view
+
+    def _assert_unchanged(self, view):
+        self.assertEqual(view._current_takeoffs["40"].position, self._line().position)
+        self.assertEqual(self.saved, [])
+
+    def test_a_transform_waits_for_the_lease_and_then_runs_once(self):
+        for transform, expected in (
+            (
+                lambda view: view.rotate_selected_takeoffs(90.0),
+                [800.0, 320.0, 800.0, 520.0],
+            ),
+            (lambda view: view.flip_selected_takeoffs(True), self.FLIPPED),
+        ):
+            with self.subTest(expected=expected):
+                view = self._leased_view()
+                transform(view)
+                self.assertEqual(self.requests, [["40"]])
+                self._assert_unchanged(view)
+                view.geometry_edit_lease_requested.disconnect()
+                view.set_geometry_edit_lease_granted({"40"})
+                self.assertEqual(len(self.saved), 1)
+                for value, wanted in zip(
+                    view._current_takeoffs["40"].position, expected, strict=True
+                ):
+                    self.assertAlmostEqual(value, wanted)
+                view.set_geometry_edit_lease_granted({"40"})
+                self.assertEqual(len(self.saved), 1)
+
+    def test_a_second_click_while_waiting_is_ignored_as_during_a_save(self):
+        view = self._leased_view()
+        view.flip_selected_takeoffs(True)
+        view.rotate_selected_takeoffs(90.0)
+        view.geometry_edit_lease_requested.disconnect()
+        view.set_geometry_edit_lease_granted({"40"})
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(view._current_takeoffs["40"].position, self.FLIPPED)
+
+    def test_a_refused_or_outdated_request_never_changes_anything(self):
+        def refused(view):
+            view.set_geometry_edit_lease_pending(set())
+            view.refuse_edit_lease({"40"})
+            view.set_selected_uids({"40"})
+
+        def request_failed(view):
+            view.set_geometry_edit_lease_pending(set())
+
+        def leasing_ends(view):
+            view.disable_geometry_edit_leasing()
+
+        def other_selection(view):
+            view.set_selected_uids({"41"})
+            view.set_geometry_edit_lease_granted({"41"})
+            view.set_selected_uids({"40"})
+
+        for change in (refused, request_failed, leasing_ends, other_selection):
+            with self.subTest(change.__name__):
+                view = self._leased_view()
+                view.flip_selected_takeoffs(True)
+                change(view)
+                view.geometry_edit_lease_requested.disconnect()
+                view.set_geometry_edit_lease_granted({"40"})
+                self.assertEqual(self.saved, [])
+
+    def test_the_lease_covers_the_whole_selection(self):
+        view = self._leased_view()
+        view.set_selected_uids({"40", "41"})
+        self.requests.clear()
+        view.flip_selected_takeoffs(True)
+        self.assertEqual(self.requests, [["40", "41"]])
+
+    def test_nothing_is_requested_without_a_takeoff_to_transform(self):
+        view = self._leased_view()
+        view.set_selected_uids(set())
+        self.requests.clear()
+        view.flip_selected_takeoffs(True)
+        self.assertEqual(self.requests, [])
+
+    def test_without_leasing_the_transform_runs_at_once(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        view.flip_selected_takeoffs(True)
+        self.assertEqual(view._current_takeoffs["40"].position, self.FLIPPED)
+        self.assertEqual(len(self.saved), 1)
+
+
+class LoadedViewZoomAndPanTests(_LoadedPlanViewFixture):
+    def _published(self, view):
+        published = []
+        view.page_view_state_changed.connect(
+            lambda *_args: published.append(view.get_view_state())
+        )
+        return published
+
+    def test_a_small_zoom_rectangle_stops_at_the_maximum_zoom_around_its_center(self):
+        view = self._loaded_view(center=(800.0, 420.0), scale=10)
+        view._apply_cursor_mode(CURSOR_MODE_ZOOM)
+        shown = []
+        view.zoom_changed.connect(shown.append)
+        published = self._published(view)
+        start = QtCore.QPoint(400, 300)
+        target = view.mapToScene(QtCore.QRect(start, QtCore.QSize(11, 11)))
+        target = target.boundingRect().center()
+        self._drag(view, start, 10, 10)
+        self.assertEqual(view.transform().m11(), view.MAX_ZOOM)
+        self.assertEqual(view.transform().m22(), view.MAX_ZOOM)
+        center = view.mapToScene(view.viewport().rect().center())
+        self.assertAlmostEqual(center.x(), target.x(), delta=0.2)
+        self.assertAlmostEqual(center.y(), target.y(), delta=0.2)
+        self.assertEqual(shown, [view.MAX_ZOOM * view._scene_scale * 0.333])
+        self.assertEqual(len(published), 1)
+
+    def test_a_ctrl_click_zoom_publishes_the_new_page_view(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        published = self._published(view)
+        before = view.transform().m11()
+        position = QtCore.QPoint(400, 300)
+        control = Qt.KeyboardModifier.ControlModifier
+        self._press(view, position, modifiers=control)
+        self._release(view, position, modifiers=control)
+        self.assertAlmostEqual(view.transform().m11(), before * view.ZOOM_FACTOR)
+        self.assertEqual(published, [view.get_view_state()])
+
+    def test_a_left_click_during_a_right_pan_still_publishes_the_pan(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        published = self._published(view)
+        right = Qt.MouseButton.RightButton
+        left = Qt.MouseButton.LeftButton
+        start = QtCore.QPoint(400, 300)
+        end = QtCore.QPoint(300, 250)
+        self._press(view, start, right)
+        self._move(view, end, buttons=right)
+        self._press(view, end, left, held=right)
+        self._release(view, end, left, held=right)
+        self._release(view, end, right)
+        self.assertEqual(published, [view.get_view_state()])
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
+
+
+class AreaChildTranslationTests(_LoadedPlanViewFixture):
+    def test_dropping_an_area_resolves_its_descendants_once(self):
+        others = [self._line(str(200 + index), 700.0 + index) for index in range(20)]
+        view = self._loaded_view([self._area(), self._hole(), *others])
+        view._drag_orig_position = list(self.AREA_POSITION)
+        resolved = []
+        original = view._expanded_takeoff_transform_uids
+
+        def resolve(uids):
+            resolved.append(set(uids))
+            return original(uids)
+
+        view._expanded_takeoff_transform_uids = resolve
+        moved = view._translate_position(self.AREA_POSITION, 10.0, 5.0)
+        view._translate_area_children_after_drag("30", moved)
+        self.assertEqual(resolved, [{"30"}])
+        self.assertEqual(
+            view._dirty_positions,
+            {"100": view._translate_position(self.HOLE_POSITION, 10.0, 5.0)},
+        )
+        self.assertEqual(view._position_before_edit, {"100": self.HOLE_POSITION})
+
+
+class AuditedPointerGapTests(_CtrlDragFixture):
+    """Pointer behavior that the 2026-12 audit found unprotected."""
+
+    def test_a_press_beside_a_handle_starts_no_drag(self):
+        view, *_rest = InputHandlerMixinPressGestureTests(
+            "test_body_press_on_selected_takeoff_captures_complete_drag_baseline"
+        )._baseline_view()
+        view.find_selected_movable_at = lambda _pos: None
+        view.find_takeoff_at = lambda _pos, cycle_from_uid=None: None
+        view.find_takeoffs_at = lambda _pos: []
+        view.mousePressEvent(FakeMouseEvent(x=300, y=300))
+        self.assertIsNone(view._drag_plan_item_uid)
+        self.assertEqual(view.lease_requests, [])
+        self.assertEqual(view._select_band_origin, QPointF(300, 300))
+
+    def test_a_double_click_on_a_takeoff_is_a_press(self):
+        view = self._make_view({"t1"})
+        view.find_text_annotation_at = lambda _pos: None
+        presses = []
+        view.mousePressEvent = presses.append
+        event = FakeMouseEvent(x=20, y=20)
+        view.mouseDoubleClickEvent(event)
+        self.assertEqual(presses, [event])
+        self.assertEqual(view._selected_uids, {"t1"})
+        self.assertEqual(view.editing_text_annotation_uids, [])
+
+    def test_a_press_beside_the_rotate_handle_continues_as_a_select_press(self):
+        for hit, mode in (("t1", CURSOR_MODE_ROTATE), ("t2", CURSOR_MODE_SELECT)):
+            with self.subTest(hit=hit):
+                helper = InputHandlerMixinRotationPressTests(
+                    "test_rotation_press_records_the_handle_positions_for_cancellation"
+                )
+                view = helper._press_view()
+                view._is_over_rotate_handle = lambda _pos: False
+                view.find_takeoff_at = lambda _pos, cycle_from_uid=None, hit=hit: hit
+                view.find_takeoffs_at = lambda _pos, hit=hit: [hit]
+                view.find_selected_movable_at = lambda _pos: None
+                view._apply_cursor_mode = lambda mode, view=view: setattr(
+                    view, "_cursor_mode", mode
+                )
+                helper._press(view, x=5, y=5)
+                self.assertEqual(view._cursor_mode, mode)
+                self.assertEqual(view._selected_uids, {hit})
+                self.assertEqual(view._drag_plan_item_uid, hit)
+
+    def test_rotation_steps_stay_exact_over_a_long_turn(self):
+        helper = InputHandlerMixinRotationDragTests(
+            "test_rotation_drag_snaps_to_fifteen_forty_five_or_free_degrees"
+        )
+        for modifier, angles, expected in (
+            (Qt.KeyboardModifier.NoModifier, (8,), 15.0),
+            (Qt.KeyboardModifier.ControlModifier, (22.75,), 45.0),
+            (Qt.KeyboardModifier.NoModifier, (110, 220, 330), 330.0),
+        ):
+            with self.subTest(angles=angles):
+                view = helper._rotating_view()
+                for angle in angles:
+                    helper._move_to_angle(view, angle, modifier)
+                self.assertEqual(view._rotation_drag_snapped_deg, expected)
+
+    def test_a_group_rotation_does_not_redraw_a_cutout(self):
+        helper = InputHandlerMixinRotationDragGapTests(
+            "test_hole_rotation_is_validated_about_the_polygon_centroid"
+        )
+        view = helper._hole_view()
+        view._selected_uids = {"h", "t2"}
+        view._multi_rotation_takeoff_candidates = lambda _degrees: ({}, {})
+        view._takeoff_children_valid_for_geometry_changes = lambda *_args: True
+        helper._rotate(view, 90.0)
+        self.assertEqual(view._rotation_drag_snapped_deg, 90.0)
+        self.assertEqual(view.hole_paths, [])
+
+    def test_a_group_drag_keeps_an_older_unsaved_annotation_start(self):
+        view = InputHandlerMixinMoveReleaseGestureTests(
+            "test_ctrl_zoom_click_zooms_in_only_for_an_undragged_press"
+        )._gesture_view(("t1", "a1"))
+        view._snap_increments = 10.0
+        view._current_annotations = {
+            "a1": BidAnnotation("a1", "rect", position=[0.0, 0.0, 10.0, 4.0])
+        }
+        view._uid_to_items["a1"] = [FakeItem(0.0, 0.0)]
+        view._position_before_edit = {"a1": [-7.0, -7.0, 3.0, -3.0]}
+        view.mousePressEvent(FakeMouseEvent(x=0, y=0))
+        view.mouseMoveEvent(FakeMouseEvent(x=6, y=6))
+        view.mouseReleaseEvent(
+            FakeMouseEvent(x=6, y=6, buttons=Qt.MouseButton.NoButton)
+        )
+        before = view.flushes[0][2]
+        self.assertEqual(before["a1"], [-7.0, -7.0, 3.0, -3.0])
+        self.assertEqual(before["t1"], [0.0, 0.0, 10.0, 0.0])
+
+    def test_a_cancel_ignores_outlines_built_during_the_drag(self):
+        view = self._make_view({"t1"})
+        item = view._uid_to_items["t1"][0]
+        start = item.pos()
+        item.setPos(50, 60)
+        view._drag_plan_item_uid = "t1"
+        view._drag_item_orig_positions = {id(item): start}
+        outline = QGraphicsRectItem()
+        outline.setPos(3, 4)
+        view._selection_items = [outline]
+        view._cancel_active_drag_interaction()
+        self.assertEqual(item.pos(), start)
+        self.assertEqual(outline.pos(), QPointF(3, 4))
+        self.assertIsNone(view._drag_plan_item_uid)
+
+    def test_a_cancel_removes_a_label_added_by_the_preview(self):
+        view = self._make_view({"d"})
+        view._scene = QGraphicsScene()
+        path_item = QGraphicsPathItem()
+        view._scene.addItem(path_item)
+        view._takeoff_items = [path_item]
+        view._uid_to_items = {"d": [path_item]}
+        view._drag_plan_item_uid = "d"
+        view._snapshot_drag_item_state("d")
+        label = QGraphicsTextItem("12")
+        view._scene.addItem(label)
+        view._uid_to_items["d"].append(label)
+        view._takeoff_items.append(label)
+        view._cancel_active_drag_interaction()
+        self.assertEqual(view._uid_to_items["d"], [path_item])
+        self.assertIsNone(label.scene())
+        self.assertEqual(view._takeoff_items, [path_item])
+
+    def test_the_wheel_zoom_publishes_after_the_scroll_correction(self):
+        helper = InputHandlerMixinDragTrackingTests(
+            "test_wheel_zoom_direction_scroll_correction_and_notifications"
+        )
+        view = helper._wheel_view()
+        scrolled = helper._scroll_recorders(view)
+        published = []
+        view._publish_current_page_view_state = lambda: published.append(
+            (list(scrolled["h"]), list(scrolled["v"]))
+        )
+        view._apply_wheel_zoom(FakeWheelEvent(x=10, y=10), 120.0)
+        self.assertEqual(published, [([17], [23])])
+
+    def test_the_rotation_is_applied_after_the_drag_has_ended(self):
+        view = InputHandlerMixinRotationDragTests(
+            "test_rotation_drag_snaps_to_fifteen_forty_five_or_free_degrees"
+        )._rotating_view()
+        view._rotation_drag_snapped_deg = 45.0
+        applied = []
+        view._apply_single_rotation = lambda uid, degrees: applied.append(
+            (uid, degrees, view._rotation_drag_active)
+        )
+        view._restore_rotation_handles_if_needed = lambda: None
+        view.mouseReleaseEvent(FakeMouseEvent(buttons=Qt.MouseButton.NoButton))
+        self.assertEqual(applied, [("t1", 45.0, False)])
+
+
+class AuditedPressModeGapTests(_RealViewGestureFixture):
+    def test_a_right_pan_returns_to_the_tool_with_a_live_mode_handler(self):
+        for mode in (CURSOR_MODE_SELECT, CURSOR_MODE_ZOOM):
+            with self.subTest(mode=mode):
+                view = self._real_view()
+                view._apply_cursor_mode(mode)
+                view.cursor_mode_change_requested.connect(view._apply_cursor_mode)
+                view.mousePressEvent(self._event(Qt.MouseButton.RightButton))
+                self.assertEqual(view._cursor_mode, CURSOR_MODE_PAN)
+                view.mouseReleaseEvent(
+                    self._event(
+                        Qt.MouseButton.RightButton,
+                        event_type=QtCore.QEvent.Type.MouseButtonRelease,
+                        buttons=Qt.MouseButton.NoButton,
+                    )
+                )
+                self.assertEqual(view._cursor_mode, mode)
+                self.assertEqual(view._persistent_cursor_mode, mode)
+
+    def test_a_right_press_pans_during_an_overlay_alignment(self):
+        view = self._real_view()
+        view._cursor_mode = CURSOR_MODE_ALIGN_OVERLAY
+        view.mousePressEvent(self._event(Qt.MouseButton.RightButton))
+        self.assertTrue(view._right_pan_active)
+        self.assertTrue(view._panning)
+
+    def test_a_press_on_a_text_without_selection_access_opens_no_toolbar(self):
+        view = self._real_view()
+        view._selection_enabled = False
+        view._apply_cursor_mode("default")
+        view.find_text_annotation_at = lambda _pos: "a1"
+        view.find_hotlink_at = lambda _pos: None
+        selected = []
+        view._select_text_annotation_label = selected.append
+        view.mousePressEvent(self._event(Qt.MouseButton.LeftButton))
+        self.assertEqual(selected, [])
+
+    def test_a_selection_change_leaves_the_rotate_tool_only_without_a_drag(self):
+        for active, requests in ((False, [CURSOR_MODE_SELECT]), (True, [])):
+            with self.subTest(active=active):
+                view = self._real_view()
+                view._apply_cursor_mode(CURSOR_MODE_ROTATE)
+                view._rotation_drag_active = active
+                self.mode_requests.clear()
+                view._leave_rotate_mode_for_selection_change()
+                self.assertEqual(self.mode_requests, requests)
+                self.assertEqual(
+                    view._cursor_mode,
+                    CURSOR_MODE_ROTATE if active else CURSOR_MODE_SELECT,
+                )
+                self.assertIs(view._rotation_drag_active, active)
+
+
+class AuditedGeometryGapTests(_CtrlDragFixture):
+    """Saved geometry and keys that the 2026-12 audit found unprotected."""
+
+    OLDER: ClassVar[list[float]] = [-1.0, -1.0, 1.0, 1.0]
+
+    @staticmethod
+    def _rotation_helper():
+        return InputHandlerMixinApplyRotationTests(
+            "test_single_annotation_rotates_around_its_element_center"
+        )
+
+    def test_every_hole_follows_its_area_in_a_mixed_selection(self):
+        annotations = {
+            f"n{index}": BidAnnotation(
+                f"n{index}", "rect", position=[0.0, 0.0, 5.0, 5.0]
+            )
+            for index in range(20)
+        }
+        view = InputHandlerMixinHelperGapTests(
+            "test_translate_position_moves_pairs_and_leaves_trailing_values"
+        )._helper_view({"top", *annotations})
+        view._current_annotations = annotations
+        view._current_takeoffs = {
+            "top": Takeoff(
+                "top",
+                "area",
+                position=[0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0],
+            )
+        }
+        for index in range(4):
+            left = 10.0 + 20 * index
+            view._current_takeoffs[f"h{index}"] = Takeoff(
+                f"h{index}",
+                "area",
+                parent_uid="top",
+                position=[
+                    left,
+                    10.0,
+                    left + 5,
+                    10.0,
+                    left + 5,
+                    15.0,
+                    left,
+                    15.0,
+                ],
+            )
+        self.assertTrue(view._apply_position_keyboard_move(10.0, 0.0))
+        self.assertEqual(set(view._dirty_positions), {"top", "h0", "h1", "h2", "h3"})
+
+    def test_every_rotatable_annotation_of_a_group_rotates(self):
+        view = self._rotation_helper()._multi_rotation_view(set())
+        view._current_takeoffs = {}
+        rects = {
+            f"r{index}": BidAnnotation(
+                f"r{index}",
+                "rect",
+                position=[20.0 * index, 0.0, 20.0 * index + 10.0, 4.0],
+            )
+            for index in range(6)
+        }
+        hotlinks = {
+            f"h{index}": BidAnnotation(
+                f"h{index}", "hotlink", position=[20.0 * index, 50.0]
+            )
+            for index in range(6)
+        }
+        view._current_annotations = rects | hotlinks
+        view._selected_uids = set(view._current_annotations)
+        view._rotation_drag_orig_positions = {
+            uid: list(annotation.position)
+            for uid, annotation in view._current_annotations.items()
+        }
+        view._apply_multi_rotation(90.0)
+        self.assertEqual(set(view._dirty_ann_positions), set(rects))
+
+    def _start_kept_by(self, view, uid, transform):
+        view._position_before_edit = {uid: list(self.OLDER)}
+        transform()
+        if uid in view._position_before_edit:
+            return view._position_before_edit[uid]
+        return {
+            changed: old for changed, old, _new in view.flushed_transform_groups[0][0]
+        }[uid]
+
+    def test_a_transform_keeps_an_older_unsaved_start_position(self):
+        helper = self._rotation_helper()
+        line = helper._rotation_view({"linear"})
+        line._rotation_drag_orig_positions = {"linear": [12.0, 2.0, 22.0, 2.0]}
+        annotated, _annotation = helper._annotation_rotation_view(
+            "rect", [0.0, 0.0, 10.0, 4.0]
+        )
+        annotated._element_center = lambda *_args: (5.0, 2.0)
+        parent = helper._rotation_view({"area"})
+        parent._current_takeoffs["linear"].parent_uid = "area"
+        area_position = list(parent._current_takeoffs["area"].position)
+        group = helper._multi_rotation_view({"linear", "count"})
+        toolbar = helper._rotation_view({"linear"})
+        for label, view, uid, transform in (
+            (
+                "single takeoff",
+                line,
+                "linear",
+                lambda: line._apply_single_rotation("linear", 90.0),
+            ),
+            (
+                "single annotation",
+                annotated,
+                "a1",
+                lambda: annotated._apply_single_rotation("a1", 90.0),
+            ),
+            (
+                "area child",
+                parent,
+                "linear",
+                lambda: parent._rotate_area_children("area", area_position, 90.0),
+            ),
+            ("group", group, "linear", lambda: group._apply_multi_rotation(90.0)),
+            (
+                "toolbar",
+                toolbar,
+                "linear",
+                lambda: toolbar.rotate_selected_takeoffs(90.0),
+            ),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self._start_kept_by(view, uid, transform), self.OLDER)
+
+    def test_a_control_point_edit_keeps_an_older_unsaved_start_position(self):
+        view = self._make_area_control_point_view()
+        view._position_before_edit = {"area1": [9.0] * 8}
+        view._apply_polygon_control_point_target(
+            PolygonControlPointTarget(
+                plan_item_uid="area1",
+                kind="edge",
+                edge_index=0,
+                insert_point=(50.0, 0.0),
+            )
+        )
+        self.assertEqual(view.positions_flushed.emitted[0][0][0][1], [9.0] * 8)
+
+    def test_the_model_and_the_old_value_are_ready_when_a_rotation_is_saved(self):
+        helper = self._rotation_helper()
+        view, annotation = helper._annotation_rotation_view(
+            "rect", [0.0, 0.0, 10.0, 4.0]
+        )
+        view._element_center = lambda *_args: (5.0, 2.0)
+        saved = []
+        view._flush_dirty_positions = lambda: saved.append(
+            (list(annotation.position), dict(view._position_before_edit))
+        )
+        view._apply_single_rotation("a1", 90.0)
+        self.assertEqual(
+            saved,
+            [(view._dirty_ann_positions["a1"][1], {"a1": [0.0, 0.0, 10.0, 4.0]})],
+        )
+        view = helper._rotation_view({"count"})
+        view._rotation_drag_orig_positions = {"count": [30.0, 5.0]}
+        view._rotation_drag_orig_rotations = {"count": 0.5}
+        saved = []
+        view._flush_dirty_rotations = lambda: saved.append(
+            (
+                view._current_takeoffs["count"].rotation,
+                dict(view._rotation_before_edit),
+            )
+        )
+        view._apply_single_rotation("count", 90.0)
+        self.assertEqual(saved, [(view._dirty_rotations["count"], {"count": 0.5})])
+        slope = SlopeRotationHarness()
+        saved = []
+        slope._flush_dirty_rotations = lambda: saved.append(
+            (slope._current_takeoffs["a1"].rotation, dict(slope._dirty_rotations))
+        )
+        slope._apply_slope_rotation("a1", 30.0)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0][0], saved[0][1]["a1"])
+
+    def test_a_dragged_line_end_snaps_to_the_line_angle(self):
+        view = InputHandlerHarness()
+        view._snap_increments = 0
+        view._snap_angle = lambda _ox, oy, x, _y: (x, oy)
+        for annotation_type in ("line", "arrow", "dimension"):
+            with self.subTest(annotation_type):
+                annotation = BidAnnotation(
+                    "l", annotation_type, position=[0.0, 0.0, 10.0, 0.0]
+                )
+                self.assertEqual(
+                    view._compute_ann_resize(
+                        annotation, annotation.position, 5.0, 2.0, 1, 0
+                    ),
+                    [0.0, 0.0, 15.0, 0.0],
+                )
+
+    def test_an_attachment_is_checked_with_its_new_rotation(self):
+        view = self._rotation_helper()._rotation_view({"attachment"})
+        start = view._current_takeoffs["attachment"].rotation
+        view._rotation_drag_orig_positions = {"attachment": [45.0, 5.0]}
+        view._rotation_drag_orig_rotations = {"attachment": start}
+        checked = []
+        view._attachment_position_valid = lambda _takeoff, _position, rotation=None: (
+            checked.append(rotation)
+        )
+        view._apply_single_rotation("attachment", 90.0)
+        self.assertEqual(checked, [start + math.pi / 2])
+        self.assertEqual(view._current_takeoffs["attachment"].rotation, start)
+        self.assertEqual(view.rotation_flushes, [])
+
+    def test_paste_in_the_pdf_text_menu_runs_the_paste_command(self):
+        helper = InputHandlerMixinContextMenuActionTests(
+            "test_pdf_text_menu_offers_copy_state_and_paste"
+        )
+        view = helper._menu_view(set())
+        view.has_selected_pdf_text = lambda: True
+        view._selected_pdf_text_selection = object()
+        helper._run_menu(view)["Paste"].trigger()
+        self.assertEqual(view.triggered_commands, ["paste"])
+
+    def test_releasing_another_key_does_not_save_a_held_arrow_move(self):
+        view = self._make_view({"t1"})
+        saved = []
+        view._flush_dirty_positions = lambda: saved.append(True)
+        view.keyPressEvent(FakeKeyEvent(Qt.Key.Key_Right))
+        view.keyReleaseEvent(FakeKeyEvent(Qt.Key.Key_Shift))
+        self.assertEqual(saved, [])
+        self.assertTrue(view._keyboard_move_dirty)
+        event = FakeKeyEvent(Qt.Key.Key_A, auto_repeat=True)
+        view.keyReleaseEvent(event)
+        self.assertFalse(event.accepted)
+
+
+class AuditedLoadedViewGapTests(_LoadedPlanViewFixture):
+    def test_the_pointer_follows_the_ctrl_key(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_zoom_cursor(QtGui.QCursor(Qt.CursorShape.WhatsThisCursor))
+
+        def shape():
+            return view.viewport().cursor().shape()
+
+        self._key(view, Qt.Key.Key_Control)
+        self.assertEqual(shape(), Qt.CursorShape.WhatsThisCursor)
+        self._key_release(view, Qt.Key.Key_Control)
+        self.assertEqual(shape(), Qt.CursorShape.ArrowCursor)
+        self._key(view, Qt.Key.Key_Control)
+        self._press(
+            view,
+            QtCore.QPoint(300, 300),
+            modifiers=Qt.KeyboardModifier.ControlModifier,
+        )
+        self._key_release(view, Qt.Key.Key_Control)
+        self.assertEqual(shape(), Qt.CursorShape.ArrowCursor)
+
+    def _inline_edit(self):
+        view = self._loaded_view(
+            annotations=[
+                BidAnnotation(
+                    "5",
+                    "text",
+                    "p1",
+                    position=[800.0, 420.0, 200.0, 75.0],
+                    properties={
+                        "Text": "Old words",
+                        "FontName": "Arial",
+                        "FontSize": 12,
+                    },
+                )
+            ],
+            center=(800.0, 420.0),
+            scale=2,
+        )
+        view.activateWindow()
+        view.setFocus()
+        self.app.processEvents()
+        self.assertTrue(
+            view._begin_text_annotation_edit(next(iter(view._current_annotations)))
+        )
+        item = view._active_inline_text_item()
+        self.assertTrue(item.hasFocus())
+        self.saved_text = []
+        view.annotation_text_properties_flushed.connect(
+            lambda changes: self.saved_text.extend(
+                new["Text"] for _uid, _type, _old, new in changes
+            )
+        )
+        return view, item
+
+    def test_leaving_the_view_or_tabbing_saves_the_inline_text(self):
+        for leave in (
+            lambda view: view.focusOutEvent(
+                QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut)
+            ),
+            lambda view: view.focusNextPrevChild(True),
+        ):
+            view, item = self._inline_edit()
+            view._text_toolbar_has_focus_or_pointer = lambda: False
+            item.setPlainText("New")
+            leave(view)
+            self.assertFalse(view.is_text_annotation_inline_edit_active())
+            self.assertEqual(self.saved_text, ["New"])
+
+    def test_the_mouse_places_the_caret_and_selects_inside_the_inline_text(self):
+        view, item = self._inline_edit()
+        cursor = item.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        item.setTextCursor(cursor)
+        rect = item.mapRectToScene(item.text_bounding_rect())
+        start = view.mapFromScene(rect.left() + 8.0, rect.top() + 14.0)
+        self._press(view, start)
+        self.assertTrue(view.is_text_annotation_inline_edit_active())
+        self.assertLess(item.textCursor().position(), len("Old words"))
+        end = view.mapFromScene(rect.right() - 8.0, rect.top() + 14.0)
+        self._move(view, end)
+        self.assertTrue(item.textCursor().hasSelection())
+        self._release(view, end)
+        self.assertIsNone(view._scene.mouseGrabberItem())
+        self.assertEqual(self.saved, [])
+
+    def test_the_alignment_keys_reach_their_commands(self):
+        view = self._loaded_view()
+        view._cursor_mode = CURSOR_MODE_ALIGN_OVERLAY
+        view._last_mouse_vp_pos = QtCore.QPoint(5, 6)
+        calls = []
+        view.cancel_overlay_move_mode = lambda restore_preview=None: calls.append(
+            ("cancel", restore_preview)
+        )
+        view.apply_overlay_alignment = lambda: calls.append("apply")
+        view.remove_last_overlay_alignment_point = lambda: calls.append("remove")
+        view._update_overlay_align_magnifier = lambda pos: calls.append(
+            ("magnifier", pos)
+        )
+        for key, expected in (
+            (Qt.Key.Key_Escape, [("cancel", True)]),
+            (Qt.Key.Key_Return, ["apply"]),
+            (Qt.Key.Key_Enter, ["apply"]),
+            (Qt.Key.Key_Backspace, ["remove", ("magnifier", QtCore.QPoint(5, 6))]),
+            (Qt.Key.Key_X, []),
+        ):
+            with (
+                self.subTest(key=key),
+                patch.object(QGraphicsView, "keyPressEvent") as base,
+            ):
+                calls.clear()
+                event = QKeyEvent(
+                    QtCore.QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier
+                )
+                event.setAccepted(False)
+                view.keyPressEvent(event)
+                self.assertEqual(calls, expected)
+                self.assertEqual(event.isAccepted(), bool(expected))
+                self.assertEqual(base.call_count, 0 if expected else 1)
+        view._cursor_mode = CURSOR_MODE_SELECT
+
+
+class BackedOutAreaLabelGestureTests(_LoadedPlanViewFixture):
+    """A label of an area with a backout stays on the visible part of the area."""
+
+    CONCAVE: ClassVar[list[float]] = [
+        *(400.0, 400.0, 600.0, 400.0, 600.0, 420.0),
+        *(420.0, 420.0, 420.0, 550.0, 400.0, 550.0),
+    ]
+
+    def _labelled(self, position=None, hole_position=None):
+        area = self._area()
+        area.condition_uid = "labelled"
+        area.is_negative = True
+        area.position = list(position or self.AREA_POSITION)
+        hole = self._hole()
+        hole.position = list(hole_position or self.HOLE_POSITION)
+        return self._loaded_view([area, hole], center=(475.0, 450.0))
+
+    def _shown(self, view):
+        labels, marks = {}, []
+        for item in view._uid_to_items["30"]:
+            if item.data(2) == "condition_label":
+                centre = item.mapToScene(item.boundingRect().center())
+                labels[item.data(3)] = (round(centre.x(), 3), round(centre.y(), 3))
+            marks += [
+                (round(part.scenePos().x(), 3), round(part.scenePos().y(), 3))
+                for part in item.childItems()
+            ]
+        return labels, marks
+
+    def _begin(self, view, uid, gesture):
+        if gesture == "rotate":
+            return self._begin_rotation(view, {uid}, 30.0)
+        view.set_selected_uids({uid})
+        start = (
+            self._viewport_pos(view, (465.0, 455.0) if uid == "100" else (420.0, 500.0))
+            if gesture == "body"
+            else view.mapFromScene(view._handle_infos[2].item.pos())
+        )
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(30, 20))
+        return start + QtCore.QPoint(30, 20)
+
+    def test_the_label_moves_with_the_visible_part_and_is_right_after_the_gesture(self):
+        moved = set()
+        for uid, gesture in (
+            ("100", "body"),
+            ("100", "corner"),
+            ("100", "rotate"),
+            ("30", "body"),
+            ("30", "corner"),
+        ):
+            with self.subTest(uid=uid, gesture=gesture):
+                view = self._labelled()
+                before, _marks = self._shown(view)
+                end = self._begin(view, uid, gesture)
+                during, _marks = self._shown(view)
+                if during != before:
+                    moved.add((uid, gesture))
+                self._release(view, end)
+                self.assertEqual(len(self.saved), 1)
+                reloaded = self._labelled(
+                    view._current_takeoffs["30"].position,
+                    view._current_takeoffs["100"].position,
+                )
+                expected, _marks = self._shown(reloaded)
+                for shown in (during, self._shown(view)[0]):
+                    self.assertEqual(set(shown), set(expected))
+                    for kind, point in expected.items():
+                        self.assertAlmostEqual(shown[kind][0], point[0], delta=0.01)
+                        self.assertAlmostEqual(shown[kind][1], point[1], delta=0.01)
+        self.assertEqual(
+            moved,
+            {("100", "body"), ("100", "rotate"), ("30", "body"), ("30", "corner")},
+        )
+
+    def test_escape_puts_the_label_and_the_marker_back(self):
+        for uid in ("100", "30"):
+            for gesture in ("body", "corner", "rotate"):
+                with self.subTest(uid=uid, gesture=gesture):
+                    view = self._labelled()
+                    before = self._shown(view)
+                    self.assertEqual(len(before[1]), 2)
+                    end = self._begin(view, uid, gesture)
+                    self._key(view, Qt.Key.Key_Escape)
+                    self._release(view, end)
+                    self.assertEqual(self._shown(view), before)
+                    self.assertEqual(self.saved, [])
+
+    def test_the_marker_of_a_negative_area_follows_its_visible_part(self):
+        for uid, gesture in (
+            ("100", "body"),
+            ("100", "corner"),
+            ("100", "rotate"),
+            ("30", "body"),
+            ("30", "corner"),
+        ):
+            with self.subTest(uid=uid, gesture=gesture):
+                view = self._labelled()
+                end = self._begin(view, uid, gesture)
+                during = self._shown(view)[1]
+                items = view._uid_to_items["30"]
+                self._release(view, end)
+                expected = self._shown(
+                    self._labelled(
+                        view._current_takeoffs["30"].position,
+                        view._current_takeoffs["100"].position,
+                    )
+                )[1]
+                for shown in (during, self._shown(view)[1]):
+                    self.assertEqual(len(shown), 2)
+                    for point, wanted in zip(shown, expected, strict=True):
+                        self.assertAlmostEqual(point[0], wanted[0], delta=0.01)
+                        self.assertAlmostEqual(point[1], wanted[1], delta=0.01)
+                markers = [item for item in items if item.childItems()]
+                self.assertEqual(len(markers), 1)
+                for part in (*markers, *markers[0].childItems()):
+                    self.assertEqual((part.data(0), part.data(1)), ("30", "labelled"))
+                self.assertEqual(markers[0].zValue(), items[0].zValue())
+                self.assertIn(markers[0], view._takeoff_items)
+
+    def test_the_marker_of_a_plain_area_or_line_stays_while_it_is_resized(self):
+        for condition, position in (
+            ("area", self.CONCAVE),
+            ("line", [420.0, 450.0, 540.0, 450.0]),
+        ):
+            with self.subTest(condition):
+                takeoff = Takeoff(
+                    "30", condition, "p1", position=list(position), is_negative=True
+                )
+                view = self._loaded_view([takeoff], center=(475.0, 450.0))
+                before = self._shown(view)[1]
+                self.assertEqual(len(before), 2)
+                view.set_selected_uids({"30"})
+                start = view.mapFromScene(view._handle_infos[1].item.pos())
+                end = start + QtCore.QPoint(40, 0)
+                self._press(view, start)
+                self._move(view, end)
+                during = self._shown(view)[1]
+                self.assertNotEqual(during, before)
+                self._release(view, end)
+                reloaded = self._loaded_view(
+                    [dataclasses.replace(view._current_takeoffs["30"])]
+                )
+                self.assertEqual(during, self._shown(reloaded)[1])
+
+    def test_a_positive_area_gets_no_marker_while_it_is_resized(self):
+        view = self._loaded_view([self._area()])
+        view.set_selected_uids({"30"})
+        start = view.mapFromScene(view._handle_infos[2].item.pos())
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(30, 20))
+        self.assertEqual(self._shown(view), ({}, []))
+
+    def test_the_labels_wait_while_the_area_itself_is_rotated(self):
+        view = self._labelled()
+        before, _marks = self._shown(view)
+        end = self._begin(view, "30", "rotate")
+        self.assertEqual(self._shown(view)[0], before)
+        self.assertTrue(view._rotation_drag_active)
+        self.assertAlmostEqual(view._rotation_drag_snapped_deg, 30.0)
+        self._release(view, end)
+
+    def test_a_refresh_after_undo_shows_label_and_marker_where_they_were(self):
+        for uid in ("100", "30"):
+            for gesture in ("body", "corner", "rotate"):
+                with self.subTest(uid=uid, gesture=gesture):
+                    view = self._labelled()
+                    before = self._shown(view)
+                    self.assertEqual(len(before[1]), 2)
+                    self.assertEqual(before[1][0], before[0]["display_dimension"])
+                    self._release(view, self._begin(view, uid, gesture))
+                    area, hole = (
+                        dataclasses.replace(
+                            view._current_takeoffs[key], position=list(position)
+                        )
+                        for key, position in (
+                            ("30", self.AREA_POSITION),
+                            ("100", self.HOLE_POSITION),
+                        )
+                    )
+                    view.refresh_current_page_overlays(
+                        view._current_page,
+                        [area, hole],
+                        view._current_conditions,
+                        view._current_color_map,
+                    )
+                    self.assertEqual(self._shown(view), before)
+
+    def test_a_label_refresh_changes_nothing_after_the_page_was_loaded(self):
+        shown = {"display_name": True, "display_dimension": True}
+        name = {"display_name": True, "display_dimension": False}
+        quantity = {"display_name": False, "display_dimension": True}
+        line = Condition.TYPE_LINEAR
+        area = Condition.TYPE_AREA
+        for kind, flags, hole, kinds in (
+            (area, shown, True, 2),
+            (area, name, True, 1),
+            (area, quantity, True, 1),
+            (area, shown, False, 2),
+            (area, name, False, 1),
+            (line, shown, False, 1),
+        ):
+            with self.subTest(kind=kind, flags=flags, hole=hole):
+                view = self._labelled()
+                condition = dataclasses.replace(
+                    view._current_conditions["labelled"], condition_type=kind, **flags
+                )
+                takeoffs = [view._current_takeoffs["30"]]
+                if hole:
+                    takeoffs.append(view._current_takeoffs["100"])
+                if kind == line:
+                    takeoffs[0].position = [400.0, 400.0, 600.0, 440.0]
+                view.refresh_current_page_overlays(
+                    view._current_page,
+                    [dataclasses.replace(takeoff) for takeoff in takeoffs],
+                    {**view._current_conditions, "labelled": condition},
+                    view._current_color_map,
+                    force_overlay_refresh=True,
+                )
+                loaded, _marks = self._shown(view)
+                self.assertEqual(len(loaded), kinds)
+                for item in view._uid_to_items["30"]:
+                    if item.data(2) == "condition_label":
+                        item.moveBy(13.0, 7.0)
+                self.assertNotEqual(self._shown(view)[0], loaded)
+                view._refresh_condition_text_labels_for_takeoff("30")
+                self.assertEqual(self._shown(view)[0], loaded)
+
+    def test_a_quantity_keeps_its_centre_when_the_condition_is_gone(self):
+        view = self._labelled()
+        loaded, _marks = self._shown(view)
+        view._current_conditions.pop("labelled")
+        view._refresh_condition_text_labels_for_takeoff("30")
+        self.assertEqual(
+            self._shown(view)[0]["display_dimension"], loaded["display_dimension"]
+        )
+
+    def test_a_label_of_a_fully_covered_area_does_not_stop_the_preview(self):
+        for name_only in (False, True):
+            with self.subTest(name_only=name_only):
+                view = self._labelled()
+                if name_only:
+                    view._uid_to_items["30"] = [
+                        item
+                        for item in view._uid_to_items["30"]
+                        if item.data(3) != "display_dimension"
+                    ]
+                covered = view._uid_to_items["30"][0].path().boundingRect()
+                cover = QtGui.QPainterPath()
+                cover.addRect(covered.adjusted(-1.0, -1.0, 1.0, 1.0))
+                view._update_parent_hole_path("30", "100", cover)
+                self.assertTrue(view._uid_to_items["30"][0].path().isEmpty())
+                key = "display_name" if name_only else "display_dimension"
+                self.assertEqual(self._shown(view)[0][key], (0.0, 0.0))
+
+    def test_only_a_backout_moves_the_label_to_the_visible_part(self):
+        children = {
+            "nothing": ("", [], False),
+            "an attachment": ("attachment", [410.0, 410.0], False),
+            "a backout": (
+                "area",
+                [500.0, 405.0, 520.0, 405.0, 520.0, 415.0, 500.0, 415.0],
+                True,
+            ),
+        }
+        for label, (condition, position, moves) in children.items():
+            with self.subTest(label):
+                area = self._area()
+                area.condition_uid = "labelled"
+                area.position = list(self.CONCAVE)
+                takeoffs = [area]
+                if condition:
+                    takeoffs.append(
+                        Takeoff(
+                            "32", condition, "p1", parent_uid="30", position=position
+                        )
+                    )
+                view = self._loaded_view(takeoffs)
+                loaded, _marks = self._shown(view)
+                path = view._uid_to_items["30"][0].path()
+                outline = view._condition_label_path_centroid(path)
+                view._refresh_condition_text_labels_for_takeoff("30")
+                shown = self._shown(view)[0]["display_dimension"]
+                if moves:
+                    self.assertEqual(shown, loaded["display_dimension"])
+                    self.assertTrue(path.contains(QPointF(*shown)))
+                else:
+                    self.assertAlmostEqual(shown[0], outline[0], places=2)
+                    self.assertAlmostEqual(shown[1], outline[1], places=2)
+
+
+class TextOnTurnedPagesTests(_LoadedPlanViewFixture):
+    """Every text of the plan stays at its place and readable on a turned page."""
+
+    ORIENTATIONS = tuple(
+        {"rotation": rotation, "flip_x": flip_x}
+        for flip_x in (False, True)
+        for rotation in (0, 90, 180, 270)
+    )
+    FLIPPED_DOWN = (
+        {"flip_y": True},
+        {"rotation": 90, "flip_y": True},
+        {"rotation": 270, "flip_x": True, "flip_y": True},
+    )
+    NOTE: ClassVar[list[float]] = [700.0, 500.0, 120.0, 40.0]
+    NAMED_VIEW: ClassVar[list[float]] = [
+        *(700.0, 700.0, 900.0, 700.0),
+        *(900.0, 800.0, 700.0, 800.0),
+    ]
+    MARKS: ClassVar[dict[str, tuple[str, list[float]]]] = {
+        "note": ("text", NOTE),
+        "turned note": ("text", [900.0, 500.0, 120.0, 40.0, math.radians(30.0)]),
+        "to the right": ("dimension", [1000.0, 400.0, 1200.0, 400.0]),
+        "to the left": ("dimension", [1200.0, 460.0, 1000.0, 460.0]),
+        "downwards": ("dimension", [1000.0, 520.0, 1000.0, 700.0]),
+        "upwards": ("dimension", [1100.0, 700.0, 1100.0, 520.0]),
+        "sloped": ("dimension", [1200.0, 520.0, 1300.0, 600.0]),
+        "sloped back": ("dimension", [1300.0, 700.0, 1200.0, 620.0]),
+        "named view": ("namedview", NAMED_VIEW),
+    }
+    page_options: ClassVar[dict] = {}
+
+    def _page(self, uid="p1"):
+        return dataclasses.replace(super()._page(uid), **self.page_options)
+
+    def _marks(self):
+        return [
+            BidAnnotation(
+                uid,
+                kind,
+                "p1",
+                position=list(position),
+                properties={"Text": "Some note", "FontSize": 12},
+            )
+            for uid, (kind, position) in self.MARKS.items()
+        ]
+
+    def _elements(self):
+        area = self._area()
+        area.condition_uid = "labelled"
+        area.is_negative = True
+        line = self._line(x=420.0)
+        line.condition_uid = "named_line"
+        line.position = [420.0, 600.0, 580.0, 640.0]
+        return [area, self._hole(), line]
+
+    def _turned_view(self, options=None, takeoffs=None, marks=None):
+        self.page_options = options or {}
+        view = self._loaded_view(
+            self._elements() if takeoffs is None else takeoffs,
+            self._marks() if marks is None else marks,
+            center=(850.0, 550.0),
+            scale=0.5,
+        )
+        view.setSceneRect(-6000.0, -6000.0, 18000.0, 18000.0)
+        view.centerOn(view._ost_to_scene_pos(850.0, 550.0))
+        return view
+
+    @staticmethod
+    def _name(view, item):
+        annotation = view._current_annotations.get(item.data(0))
+        name = item.data(0) if annotation is None else annotation.uid
+        return f"{name} {item.data(3) or ''}".strip()
+
+    def _texts(self, view):
+        shown = {}
+        for item in view._scene.items():
+            if not isinstance(item, QGraphicsTextItem):
+                continue
+            bounds = item.boundingRect()
+            center = item.mapToScene(bounds.center())
+            right = item.mapToScene(bounds.center() + QPointF(1.0, 0.0)) - center
+            down = item.mapToScene(bounds.center() + QPointF(0.0, 1.0)) - center
+            self.assertAlmostEqual(right.x(), down.y(), places=6)
+            self.assertAlmostEqual(right.y(), -down.x(), places=6)
+            shown[self._name(view, item)] = (center, right)
+        return shown
+
+    @staticmethod
+    def _mapped(view, options, point):
+        width, height = view._get_page_rect_dimensions()
+        x, y = point.x() - width / 2.0, point.y() - height / 2.0
+        x *= -1.0 if options.get("flip_x") else 1.0
+        y *= -1.0 if options.get("flip_y") else 1.0
+        turn = math.radians(-options.get("rotation", 0))
+        return QPointF(
+            x * math.cos(turn) - y * math.sin(turn) + width / 2.0,
+            x * math.sin(turn) + y * math.cos(turn) + height / 2.0,
+        )
+
+    def _mapped_way(self, view, options, way):
+        return self._mapped(view, options, way) - self._mapped(view, options, QPointF())
+
+    def _label_place(self, view, options, name, plain):
+        if name == "40 display_name":
+            path = plain._uid_to_items["40"][0].path().boundingRect()
+            corners = [
+                self._mapped(view, options, corner)
+                for corner in (path.topLeft(), path.bottomRight())
+            ]
+            height = plain._uid_to_items["40"][-1].boundingRect().height()
+            return QPointF(
+                (corners[0].x() + corners[1].x()) / 2.0,
+                max(corner.y() for corner in corners) + 4.0 + height / 2.0,
+            )
+        texts = self._texts(plain)
+        quantity = texts["30 display_dimension"][0]
+        center = self._mapped(view, options, quantity)
+        return center + texts[name][0] - quantity
+
+    def _expected(self, view, options, plain):
+        expected = {}
+        for name, (center, right) in self._texts(plain).items():
+            if name[:2] in {"30", "40"}:
+                place = self._label_place(view, options, name, plain)
+                expected[name] = (place, QPointF(1.0, 0.0))
+                continue
+            place = self._mapped(view, options, center)
+            kind, position = self.MARKS[name]
+            if kind == "dimension":
+                way = self._mapped_way(
+                    view,
+                    options,
+                    QPointF(position[2] - position[0], position[3] - position[1]),
+                )
+                way /= math.hypot(way.x(), way.y())
+                if round(way.x(), 9) < 0.0:
+                    way = -way
+            else:
+                top = self._mapped_way(view, options, QPointF(right.y(), -right.x()))
+                way = QPointF(-top.y(), top.x())
+            expected[name] = (place, way)
+        return expected
+
+    def _assert_same_texts(self, shown, expected):
+        self.assertEqual(set(shown), set(expected))
+        for name, (center, right) in expected.items():
+            for actual, wanted, delta in (
+                (shown[name][0], center, 0.01),
+                (shown[name][1], right, 1e-4),
+            ):
+                with self.subTest(text=name):
+                    self.assertAlmostEqual(actual.x(), wanted.x(), delta=delta)
+                    self.assertAlmostEqual(actual.y(), wanted.y(), delta=delta)
+
+    def _refresh(self, view, page=None, takeoffs=None, marks=None, **options):
+        return view.refresh_current_page_overlays(
+            page or view._current_page,
+            self._elements() if takeoffs is None else takeoffs,
+            view._current_conditions,
+            view._current_color_map,
+            annotations=self._marks() if marks is None else marks,
+            **options,
+        )
+
+    def _load(self, view, page):
+        return view.load_page(
+            page,
+            self._elements(),
+            view._current_conditions,
+            view._current_color_map,
+            annotations=self._marks(),
+        )
+
+    def _mark(self, view, uid):
+        return next(
+            (
+                key
+                for key, annotation in view._current_annotations.items()
+                if annotation.uid == uid
+            ),
+            uid,
+        )
+
+    def _models(self, view):
+        return (
+            [
+                dataclasses.replace(takeoff, position=list(takeoff.position))
+                for takeoff in view._current_takeoffs.values()
+            ],
+            [
+                dataclasses.replace(annotation, position=list(annotation.position))
+                for annotation in view._current_annotations.values()
+            ],
+        )
+
+    def _reloaded_texts(self, view, options):
+        return self._texts(self._turned_view(options, *self._models(view)))
+
+    def test_a_loaded_page_shows_every_text_at_its_place(self):
+        plain = self._turned_view()
+        self.assertEqual(len(self._texts(plain)), len(self.MARKS) + 3)
+        for options in (*self.ORIENTATIONS, *self.FLIPPED_DOWN):
+            with self.subTest(page=options):
+                view = self._turned_view(options)
+                self._assert_same_texts(
+                    self._texts(view), self._expected(view, options, plain)
+                )
+
+    def test_a_vertical_dimension_of_a_turned_page_reads_like_one_of_a_plain_page(self):
+        plain = self._texts(self._turned_view())
+        turned = self._texts(self._turned_view({"rotation": 90}))
+        for name, like in (
+            ("to the right", "upwards"),
+            ("to the left", "downwards"),
+            ("upwards", "to the left"),
+            ("downwards", "to the right"),
+        ):
+            with self.subTest(name):
+                for part in ("x", "y"):
+                    self.assertAlmostEqual(
+                        getattr(turned[name][1], part)(),
+                        getattr(plain[like][1], part)(),
+                        places=6,
+                    )
+
+    def test_every_way_to_show_a_page_agrees(self):
+        plain = self._turned_view()
+        other = {"rotation": 90}
+        for options in self.ORIENTATIONS:
+            view = self._turned_view(options)
+            expected = self._expected(view, options, plain)
+
+            def turn_and_back(view=view):
+                page = view._current_page
+                self._load(
+                    view, dataclasses.replace(page, **(other | {"flip_x": True}))
+                )
+                self._load(view, page)
+
+            def switch_page(view=view):
+                page = view._current_page
+                self._load(view, dataclasses.replace(page, uid="p2", rotation=180))
+                self._load(view, page)
+
+            def changed_note(view=view):
+                marks = self._marks()
+                marks[0].properties["Text"] = "Changed"
+                self._refresh(view, marks=marks, changed_annotation_uids=["note"])
+
+            def new_items(view=view):
+                self._refresh(view, takeoffs=[], marks=[])
+                self.assertEqual(self._texts(view), {})
+                self._refresh(view)
+
+            for label, act in (
+                ("zoom", lambda view=view: view._apply_zoom(3.0)),
+                ("transform again", view._apply_page_transform_to_items),
+                ("select", lambda view=view: view.set_selected_uids({"30", "40"})),
+                ("clear", lambda view=view: view.set_selected_uids(set())),
+                (
+                    "full refresh",
+                    lambda view=view: self._refresh(view, force_overlay_refresh=True),
+                ),
+                ("undo of a text change", changed_note),
+                ("plain refresh", lambda view=view: self._refresh(view)),
+                ("new items", new_items),
+                ("turn command and back", turn_and_back),
+                ("page switch", switch_page),
+            ):
+                with self.subTest(page=options, act=label):
+                    act()
+                    self._assert_same_texts(self._texts(view), expected)
+
+    def test_a_turn_command_turns_the_texts_already_shown(self):
+        plain = self._turned_view()
+        view = self._turned_view()
+        for options in (*self.ORIENTATIONS[1:], *self.FLIPPED_DOWN, {}):
+            with self.subTest(page=options):
+                view._current_rotation = options.get("rotation", 0)
+                view._current_flip_x = options.get("flip_x", False)
+                view._current_flip_y = options.get("flip_y", False)
+                view._apply_page_transform_to_items()
+                self._assert_same_texts(
+                    self._texts(view), self._expected(view, options, plain)
+                )
+
+    def _begin_gesture(self, view, uid, gesture):
+        if gesture == "rotate":
+            return self._begin_rotation(view, {uid}, 45.0)
+        view.set_selected_uids({uid})
+        if gesture == "body":
+            item = view._uid_to_items[uid][0]
+            if isinstance(item, QGraphicsTextItem):
+                start = item.mapToScene(QPointF(10.0, 10.0))
+            else:
+                position = (
+                    view._current_takeoffs.get(uid) or view._current_annotations[uid]
+                ).position
+                start = view._ost_to_scene_pos(
+                    *(
+                        (420.0, 500.0)
+                        if uid == "30"
+                        else (460.0, 450.0)
+                        if uid == "100"
+                        else (
+                            position[0] + (position[2] - position[0]) / 8.0,
+                            position[1] + (position[3] - position[1]) / 8.0,
+                        )
+                    )
+                )
+            start = view.mapFromScene(start)
+        else:
+            start = view.mapFromScene(view._handle_infos[gesture].item.pos())
+        self._press(view, start)
+        end = start + QtCore.QPoint(16, 9)
+        self._move(view, end)
+        return end
+
+    GESTURES = (
+        ("note", "body"),
+        ("note", 2),
+        ("note", 0),
+        ("turned note", "body"),
+        ("to the right", "body"),
+        ("to the right", 1),
+        ("downwards", 0),
+        ("named view", "body"),
+        ("named view", 0),
+        ("30", "body"),
+        ("30", 2),
+        ("100", "body"),
+        ("40", "body"),
+    )
+
+    def test_a_drag_shows_the_text_where_a_reload_shows_it(self):
+        for options in self.ORIENTATIONS:
+            for name, gesture in self.GESTURES:
+                with self.subTest(page=options, mark=name, gesture=gesture):
+                    view = self._turned_view(options)
+                    before = self._texts(view)
+                    end = self._begin_gesture(view, self._mark(view, name), gesture)
+                    during = self._texts(view)
+                    self._release(view, end)
+                    self.assertEqual(len(self.saved), 1)
+                    after = self._texts(view)
+                    reloaded = self._reloaded_texts(view, options)
+                    self.assertNotEqual(during, before)
+                    self._assert_same_texts(during, reloaded)
+                    self._assert_same_texts(after, reloaded)
+
+    def test_a_group_moves_with_its_texts_and_borders(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options)
+                before = self._texts(view)
+                uids = {
+                    "30",
+                    "40",
+                    *(self._mark(view, name) for name in ("note", "downwards")),
+                }
+                view.set_selected_uids(set(uids))
+                start = view.mapFromScene(view._ost_to_scene_pos(420.0, 500.0))
+                end = start + QtCore.QPoint(16, 9)
+                self._press(view, start)
+                self._move(view, end)
+                during = self._texts(view)
+                borders = self._outlines(view)
+                self._release(view, end)
+                self.assertEqual(len(self.saved), 1)
+                self.assertNotEqual(during["note"], before["note"])
+                self._assert_same_texts(during, self._reloaded_texts(view, options))
+                view.update_selection_visuals(emit=False)
+                for moved, fresh in zip(borders, self._outlines(view), strict=True):
+                    for actual, wanted in zip(moved, fresh, strict=True):
+                        self.assertAlmostEqual(actual, wanted, delta=0.02)
+
+    def test_escape_puts_the_text_of_a_turned_page_back(self):
+        for options in self.ORIENTATIONS:
+            for name, gesture in (
+                *self.GESTURES,
+                ("note", "rotate"),
+                ("to the right", "rotate"),
+                ("30", "rotate"),
+                ("40", "rotate"),
+            ):
+                with self.subTest(page=options, mark=name, gesture=gesture):
+                    view = self._turned_view(options)
+                    before = self._texts(view)
+                    end = self._begin_gesture(view, self._mark(view, name), gesture)
+                    self._key(view, Qt.Key.Key_Escape)
+                    self._release(view, end)
+                    self._assert_same_texts(self._texts(view), before)
+                    for item in view._takeoff_items:
+                        if isinstance(item, QGraphicsTextItem):
+                            update_text_on_page(item)
+                    self._assert_same_texts(self._texts(view), before)
+                    self._refresh(view, force_overlay_refresh=True)
+                    self._assert_same_texts(self._texts(view), before)
+
+    TURNED_KINDS: ClassVar[dict[str, list[float]]] = {
+        "text": [900.0, 500.0, 120.0, 40.0],
+        "oval": [840.0, 480.0, 960.0, 520.0],
+        "rect": [840.0, 480.0, 960.0, 520.0],
+        "highlight": [840.0, 480.0, 960.0, 520.0],
+    }
+
+    def _turned_mark(self, kind, degrees):
+        mark = BidAnnotation(
+            "mark",
+            kind,
+            "p1",
+            position=list(self.TURNED_KINDS[kind]),
+            properties={"Text": "Some note", "FontSize": 12},
+        )
+        if degrees:
+            mark.position = input_handler_module._rotate_annotation(
+                mark, mark.position, degrees, 900.0, 500.0
+            )
+        return mark
+
+    def _selected_mark(self, options, mark):
+        view = self._turned_view(options, [], [mark])
+        uid = self._mark(view, "mark")
+        view.set_selected_uids({uid})
+        return view, uid
+
+    @staticmethod
+    def _handle_places(view):
+        return [QPointF(info.item.pos()) for info in view._handle_infos]
+
+    def _assert_same_places(self, shown, expected, delta=0.02):
+        self.assertEqual(len(shown), len(expected))
+        for actual, wanted in zip(shown, expected, strict=True):
+            self.assertAlmostEqual(actual.x(), wanted.x(), delta=delta)
+            self.assertAlmostEqual(actual.y(), wanted.y(), delta=delta)
+
+    @staticmethod
+    def _moved_corners(corners, handle, moved):
+        def part(side):
+            way = side / math.hypot(side.x(), side.y())
+            return way * QPointF.dotProduct(way, moved)
+
+        along = part(corners[1] - corners[0])
+        across = part(corners[3] - corners[0])
+        sides = (
+            *((across, along), (across, along), (across, along), (across, along)),
+            *((across, None), (None, along), (across, None), (None, along)),
+        )[handle]
+        by_side = {
+            0: ({0, 1}, {0, 3}),
+            1: ({0, 1}, {1, 2}),
+            2: ({2, 3}, {1, 2}),
+            3: ({2, 3}, {0, 3}),
+            4: ({0, 1}, set()),
+            5: (set(), {1, 2}),
+            6: ({2, 3}, set()),
+            7: (set(), {0, 3}),
+        }[handle]
+        result = []
+        for index, corner in enumerate(corners):
+            place = QPointF(corner)
+            for shift, moving in zip(sides, by_side, strict=True):
+                if index in moving:
+                    place += shift
+            result.append(place)
+        return result
+
+    def _drag_handle(self, view, handle):
+        start = view.mapFromScene(view._handle_infos[handle].item.pos())
+        end = start + QtCore.QPoint(16, 9)
+        self._press(view, start)
+        self._move(view, end)
+        return end, view.mapToScene(end) - view.mapToScene(start)
+
+    @staticmethod
+    def _drawn_corners(item):
+        if isinstance(item, ClippedTextGraphicsItem):
+            shape = item.clip_rect()
+            corners = (
+                *(shape.topLeft(), shape.topRight()),
+                *(shape.bottomRight(), shape.bottomLeft()),
+            )
+            return [item.mapToScene(corner) for corner in corners]
+        path = item.mapToScene(item.path())
+        return [
+            QPointF(path.elementAt(index).x, path.elementAt(index).y)
+            for index in range(path.elementCount())
+        ]
+
+    def _resize_cases(self):
+        for options in self.ORIENTATIONS:
+            for degrees, handles in (
+                *((0.0, (0,)), (90.0, (1, 5)), (180.0, (2, 6)), (270.0, (3, 7))),
+                (37.0, range(8)),
+            ):
+                for handle in handles:
+                    yield options, degrees, handle
+
+    def test_a_resized_turned_note_keeps_its_rotation(self):
+        for options, degrees, handle in self._resize_cases():
+            with self.subTest(page=options, degrees=degrees, handle=handle):
+                note = self._turned_mark("text", degrees)
+                old = list(note.position)
+                view, uid = self._selected_mark(options, note)
+                corners = self._handle_places(view)[:4]
+                end, moved = self._drag_handle(view, handle)
+                expected = self._moved_corners(corners, handle, moved)
+                (item,) = view._uid_to_items[uid]
+                self._assert_same_places(self._handle_places(view)[:4], expected)
+                self._assert_same_shape(self._drawn_corners(item), expected)
+                during = self._texts(view)
+                outline = self._outlines(view)
+                self._release(view, end)
+                ((takeoffs, ((_uid, kind, before, after),)),) = self.saved
+                self.assertEqual((takeoffs, kind, before), ([], "text", old))
+                self.assertEqual(after[4:], old[4:])
+                self.assertEqual(view._current_annotations[uid].position, after)
+                again, _uid = self._selected_mark(
+                    options, dataclasses.replace(note, position=list(after))
+                )
+                self._assert_same_places(self._handle_places(again)[:4], expected)
+                self._assert_same_texts(during, self._texts(again))
+                for shown, fresh in zip(outline, self._outlines(again), strict=True):
+                    for actual, wanted in zip(shown, fresh, strict=True):
+                        self.assertAlmostEqual(actual, wanted, delta=0.05)
+
+    def test_a_quarter_turned_note_grows_along_its_own_sides(self):
+        view, uid = self._selected_mark({}, self._turned_mark("text", 90.0))
+        scale = view._scene_builder.get_coordinate_system().ost_to_screen_pixels(1.0)
+        end, moved = self._drag_handle(view, 2)
+        self._release(view, end)
+        right, down = moved.x() / scale, moved.y() / scale
+        self.assertGreater(right, 1.0)
+        self.assertGreater(down, 1.0)
+        for actual, wanted in zip(
+            view._current_annotations[uid].position,
+            (
+                *(900.0 + right / 2.0, 500.0 + down / 2.0),
+                *(120.0 + down, 40.0 - right, math.pi / 2.0),
+            ),
+            strict=True,
+        ):
+            self.assertAlmostEqual(actual, wanted, places=6)
+
+    RECTANGLE_ORDERS: ClassVar[dict[str, tuple[int, ...]]] = {
+        "rotated by the app": (2, 0, 1, 3),
+        "around the outline": (0, 1, 2, 3),
+        "backwards": (3, 2, 1, 0),
+        "row by row": (0, 1, 3, 2),
+        "from the lower left": (3, 1, 0, 2),
+    }
+
+    @classmethod
+    def _stored_rectangle(cls, order, degrees):
+        left, top, right, bottom = cls.TURNED_KINDS["rect"]
+        corners = ((left, top), (right, top), (right, bottom), (left, bottom))
+        stored = [value for index in order for value in corners[index]]
+        if not degrees:
+            return stored
+        return [
+            *input_handler_module.rotate_points_around(stored, degrees, 900.0, 500.0),
+            math.radians(degrees),
+        ]
+
+    def _rectangle_corners(self, view, position, degrees=0.0):
+        xs, ys = position[:8:2], position[1:8:2]
+        corners = (
+            *(min(xs), min(ys), max(xs), min(ys)),
+            *(max(xs), max(ys), min(xs), max(ys)),
+        )
+        turned = input_handler_module.rotate_points_around(
+            list(corners), degrees, 900.0, 500.0
+        )
+        return [
+            view._ost_to_scene_pos(*turned[index : index + 2])
+            for index in range(0, 8, 2)
+        ]
+
+    def test_the_rectangle_handle_under_the_mouse_is_the_one_that_moves(self):
+        for order in self.RECTANGLE_ORDERS:
+            for options in self.ORIENTATIONS:
+                for degrees in (0.0, 37.0, 90.0, 200.0):
+                    for handle in range(8):
+                        with self.subTest(
+                            order=order, page=options, degrees=degrees, handle=handle
+                        ):
+                            self._check_rectangle_handle(
+                                self.RECTANGLE_ORDERS[order], options, degrees, handle
+                            )
+
+    def _check_rectangle_handle(self, order, options, degrees, handle):
+        straight = self._stored_rectangle(order, 0.0)
+        stored = self._stored_rectangle(order, degrees)
+        mark = BidAnnotation("mark", "rect", "p1", position=list(stored))
+        view, uid = self._selected_mark(options, mark)
+        self._assert_same_places(
+            self._handle_places(view)[:4],
+            self._rectangle_corners(view, straight, degrees),
+        )
+        corners = self._handle_places(view)[:4]
+        end, moved = self._drag_handle(view, handle)
+        expected = self._moved_corners(corners, handle, moved)
+        (item,) = view._uid_to_items[uid]
+        self._assert_same_places(self._handle_places(view)[:4], expected)
+        self._assert_same_shape(self._drawn_corners(item), expected)
+        self._release(view, end)
+        ((_takeoffs, ((_uid, _kind, before, after),)),) = self.saved
+        self.assertEqual(before, stored)
+        self.assertEqual(after[8:], stored[8:])
+        again, _uid = self._selected_mark(
+            options, dataclasses.replace(mark, position=list(after))
+        )
+        self._assert_same_places(self._handle_places(again)[:4], expected)
+        (item,) = again._uid_to_items[_uid]
+        self._assert_same_shape(self._drawn_corners(item), expected)
+
+    def test_escape_restores_a_turned_mark_that_is_being_resized(self):
+        for kind in self.TURNED_KINDS:
+            for options in self.ORIENTATIONS:
+                for handle in (0, 5):
+                    with self.subTest(kind=kind, page=options, handle=handle):
+                        mark = self._turned_mark(kind, 37.0)
+                        old = list(mark.position)
+                        view, uid = self._selected_mark(options, mark)
+                        (item,) = view._uid_to_items[uid]
+                        drawn = self._drawn_corners(item)
+                        handles = self._handle_places(view)
+                        end, _moved = self._drag_handle(view, handle)
+                        self.assertNotEqual(self._drawn_corners(item), drawn)
+                        self._key(view, Qt.Key.Key_Escape)
+                        self._assert_same_places(self._drawn_corners(item), drawn)
+                        self._release(view, end)
+                        self._assert_same_places(self._drawn_corners(item), drawn)
+                        self._assert_same_places(self._handle_places(view), handles)
+                        self.assertEqual(view._current_annotations[uid].position, old)
+                        self.assertEqual(self.saved, [])
+                        self.assertEqual(view._position_before_edit, {})
+
+    def test_a_click_on_a_handle_of_a_turned_mark_saves_nothing(self):
+        for kind in self.TURNED_KINDS:
+            with self.subTest(kind=kind):
+                mark = self._turned_mark(kind, 37.0)
+                old = list(mark.position)
+                view, uid = self._selected_mark({"rotation": 90}, mark)
+                (item,) = view._uid_to_items[uid]
+                drawn = self._drawn_corners(item)
+                place = view.mapFromScene(view._handle_infos[2].item.pos())
+                self._press(view, place)
+                self._release(view, place)
+                self._assert_same_places(self._drawn_corners(item), drawn)
+                self.assertEqual(view._current_annotations[uid].position, old)
+                self.assertEqual(self.saved, [])
+
+    def test_other_turned_boxes_keep_their_rotation_when_resized(self):
+        for kind in ("oval", "rect", "highlight"):
+            for options in self.ORIENTATIONS:
+                for handle in (2, 5):
+                    with self.subTest(kind=kind, page=options, handle=handle):
+                        mark = self._turned_mark(kind, 37.0)
+                        old = list(mark.position)
+                        view, uid = self._selected_mark(options, mark)
+                        (item,) = view._uid_to_items[uid]
+                        before = self._drawn_corners(item)
+                        end, _moved = self._drag_handle(view, handle)
+                        during = self._drawn_corners(item)
+                        self.assertNotEqual(during, before)
+                        self._release(view, end)
+                        ((_takeoffs, ((_uid, _kind, first, after),)),) = self.saved
+                        self.assertEqual(first, old)
+                        self.assertEqual(len(after), len(old))
+                        self.assertEqual(after[-1], old[-1])
+                        again, new_uid = self._selected_mark(
+                            options, dataclasses.replace(mark, position=list(after))
+                        )
+                        (fresh,) = again._uid_to_items[new_uid]
+                        self._assert_same_shape(during, self._drawn_corners(fresh))
+
+    BOX_FORMS: ClassVar[dict[str, tuple]] = {
+        "oval": ("oval", (120.0, 40.0), (0, 2)),
+        "oval from its other corners": ("oval", (120.0, 40.0), (2, 0)),
+        "highlight": ("highlight", (120.0, 40.0), (2, 0, 1, 3)),
+        "highlight by rows": ("highlight", (120.0, 40.0), (0, 1, 3, 2)),
+        "tall highlight": ("highlight", (40.0, 120.0), (2, 0, 1, 3)),
+        "tall rectangle": ("rect", (40.0, 120.0), (2, 0, 1, 3)),
+    }
+
+    def _box_form(self, form, degrees):
+        kind, (width, height), order = self.BOX_FORMS[form]
+        half = width / 2.0, height / 2.0
+        corners = input_handler_module.rotate_points_around(
+            [
+                *(900.0 - half[0], 500.0 - half[1], 900.0 + half[0], 500.0 - half[1]),
+                *(900.0 + half[0], 500.0 + half[1], 900.0 - half[0], 500.0 + half[1]),
+            ],
+            degrees,
+            900.0,
+            500.0,
+        )
+        places = [corners[index : index + 2] for index in range(0, 8, 2)]
+        stored = [value for index in order for value in places[index]]
+        if degrees:
+            stored.append(math.radians(degrees))
+        return BidAnnotation("mark", kind, "p1", position=stored), places
+
+    def _check_resized_box(self, view, options, handle, way=None):
+        corners = self._handle_places(view)[:4]
+        ((uid, mark),) = view._current_annotations.items()
+        old = list(mark.position)
+        start = view.mapFromScene(view._handle_infos[handle].item.pos())
+        end = start + (way or QtCore.QPoint(16, 9))
+        self._press(view, start)
+        self._move(view, end)
+        expected = self._moved_corners(
+            corners, handle, view.mapToScene(end) - view.mapToScene(start)
+        )
+        (item,) = view._uid_to_items[uid]
+        during = self._drawn_corners(item)
+        self._assert_same_shape(self._handle_places(view)[:4], expected)
+        self._release(view, end)
+        ((_takeoffs, ((_uid, _kind, before, after),)),) = self.saved
+        self.saved.clear()
+        self.assertEqual(before, old)
+        self.assertEqual(len(after), len(old))
+        self.assertEqual(after[len(old) - len(old) % 2 :], old[len(old) // 2 * 2 :])
+        again, new_uid = self._selected_mark(
+            options, dataclasses.replace(mark, position=list(after))
+        )
+        (fresh,) = again._uid_to_items[new_uid]
+        self._assert_same_shape(self._handle_places(again)[:4], expected)
+        self._assert_same_shape(during, self._drawn_corners(fresh))
+        return again
+
+    def test_every_handle_resizes_a_turned_box_along_its_own_sides(self):
+        for form in self.BOX_FORMS:
+            for options in self.ORIENTATIONS:
+                for degrees, handles in (
+                    (37.0, range(8)),
+                    *((-30.0, (0, 3, 6)), (90.0, (1, 7)), (180.0, (2, 4))),
+                    *((-90.0, (0, 5)), (0.0, (1, 6)), (215.0, (2, 3))),
+                ):
+                    for handle in handles:
+                        with self.subTest(
+                            form=form, page=options, degrees=degrees, handle=handle
+                        ):
+                            mark, corners = self._box_form(form, degrees)
+                            view, _uid = self._selected_mark(options, mark)
+                            self._assert_same_places(
+                                self._handle_places(view)[:4],
+                                [view._ost_to_scene_pos(*corner) for corner in corners],
+                            )
+                            self._check_resized_box(view, options, handle)
+
+    def test_a_turned_box_can_be_dragged_over_its_other_side_and_again(self):
+        for form in (*self.BOX_FORMS, "text"):
+            for options in self.ORIENTATIONS:
+                for handle in (2, 0, 5):
+                    with self.subTest(form=form, page=options, handle=handle):
+                        mark = (
+                            self._turned_mark("text", 37.0)
+                            if form == "text"
+                            else self._box_form(form, 37.0)[0]
+                        )
+                        view, _uid = self._selected_mark(options, mark)
+                        places = [
+                            view.mapFromScene(place)
+                            for place in self._handle_places(view)
+                        ]
+                        across = places[{0: 2, 2: 0, 5: 7}[handle]] - places[handle]
+                        view = self._check_resized_box(
+                            view, options, handle, across * 1.5
+                        )
+                        self._check_resized_box(view, options, handle)
+
+    def test_a_box_of_two_corners_with_an_angle_is_drawn_and_resized_straight(self):
+        for kind in ("rect", "highlight"):
+            for options in self.ORIENTATIONS:
+                for handle in range(8):
+                    with self.subTest(kind=kind, page=options, handle=handle):
+                        mark = BidAnnotation(
+                            "mark",
+                            kind,
+                            "p1",
+                            position=[840.0, 480.0, 960.0, 520.0, 0.6],
+                        )
+                        view, _uid = self._selected_mark(options, mark)
+                        self._assert_same_places(
+                            self._handle_places(view)[:4],
+                            self._rectangle_corners(view, mark.position[:4]),
+                        )
+                        self._check_resized_box(view, options, handle)
+
+    def test_a_turned_highlight_of_two_lines_has_its_handles_on_its_box(self):
+        rows = [
+            *(840.0, 480.0, 960.0, 480.0, 840.0, 500.0, 960.0, 500.0),
+            *(840.0, 500.0, 900.0, 500.0, 840.0, 520.0, 900.0, 520.0),
+        ]
+        for options in self.ORIENTATIONS:
+            for degrees in (0.0, 37.0, 180.0):
+                for handle in (0, 2, 5):
+                    with self.subTest(page=options, degrees=degrees, handle=handle):
+                        mark = BidAnnotation(
+                            "mark",
+                            "highlight",
+                            "p1",
+                            position=[
+                                *input_handler_module.rotate_points_around(
+                                    rows, degrees, 900.0, 500.0
+                                ),
+                                math.radians(degrees),
+                            ],
+                        )
+                        view, _uid = self._selected_mark(options, mark)
+                        self._assert_same_places(
+                            self._handle_places(view)[:4],
+                            self._rectangle_corners(
+                                view, [840.0, 480.0, 960.0, 520.0], degrees
+                            ),
+                        )
+                        self._check_resized_box(view, options, handle)
+
+    def _assert_same_shape(self, shown, expected, delta=0.05):
+        for points, others in ((shown, expected), (expected, shown)):
+            for point in points:
+                self.assertTrue(
+                    any(
+                        math.hypot(point.x() - other.x(), point.y() - other.y()) < delta
+                        for other in others
+                    ),
+                    point,
+                )
+
+    def test_a_rotated_mark_shows_its_text_where_a_reload_shows_it(self):
+        for options in self.ORIENTATIONS:
+            for names in (
+                ("note",),
+                ("turned note",),
+                ("to the right",),
+                ("upwards",),
+                ("note", "to the right", "named view"),
+            ):
+                with self.subTest(page=options, marks=names):
+                    view = self._turned_view(options)
+                    before = self._texts(view)
+                    uids = {self._mark(view, name) for name in names}
+                    end = self._begin_rotation(view, uids, 45.0)
+                    during = self._texts(view)
+                    self._release(view, end)
+                    self.assertEqual(len(self.saved), 1)
+                    after = self._texts(view)
+                    reloaded = self._reloaded_texts(view, options)
+                    self._assert_same_texts(after, reloaded)
+                    turned = [name for name in names if name != "named view"]
+                    for name in turned:
+                        self.assertNotEqual(during[name], before[name])
+                    self._assert_same_texts(
+                        {name: during[name] for name in turned},
+                        {name: reloaded[name] for name in turned},
+                    )
+
+    ROTATED_SELECTIONS = (
+        ("30",),
+        ("100",),
+        ("40",),
+        ("50",),
+        ("60",),
+        ("70",),
+        ("30", "60", "40"),
+        ("note",),
+        ("to the right",),
+        ("oval",),
+        ("rect",),
+        ("highlight",),
+        ("polygon",),
+        ("cloud",),
+        ("ink",),
+        ("30", "50", "note", "polygon", "ink"),
+    )
+    FREE_ORIENTATIONS = (
+        *ORIENTATIONS,
+        *FLIPPED_DOWN,
+        {"rotation": 90, "flip_x": True, "flip_y": True},
+    )
+
+    def _rotatable_view(self, options, models=None):
+        if models is None:
+            takeoffs = [
+                *self._elements(),
+                Takeoff("50", "count", "p1", position=[700.0, 650.0], rotation=0.2),
+                Takeoff(
+                    "60",
+                    "attachment",
+                    "p1",
+                    parent_uid="30",
+                    position=[540.0, 500.0],
+                    rotation=0.2,
+                ),
+                Takeoff(
+                    "70",
+                    "line",
+                    "p1",
+                    position=[700.0, 400.0, 820.0, 400.0, 760.0, 370.0],
+                    curve=0.0,
+                ),
+            ]
+            triangle = [900.0, 300.0, 1000.0, 320.0, 930.0, 380.0]
+            marks = [
+                *self._marks(),
+                *(
+                    BidAnnotation(kind, kind, "p1", position=position)
+                    for kind, position in (
+                        ("oval", [620.0, 300.0, 700.0, 340.0]),
+                        ("rect", [720.0, 300.0, 800.0, 340.0]),
+                        ("highlight", [820.0, 300.0, 880.0, 340.0]),
+                        ("polygon", triangle),
+                        ("cloud", [x + 120.0 for x in triangle]),
+                        ("ink", [0.0, *triangle]),
+                    )
+                ),
+            ]
+            models = (takeoffs, marks)
+        return self._turned_view(options, *models)
+
+    def _drawn_outlines(self, view, names):
+        shapes = {}
+        for name in names:
+            uid = self._mark(view, name)
+            for index, item in enumerate(view._uid_to_items[uid]):
+                if isinstance(item, QGraphicsPathItem):
+                    path = item.mapToScene(item.path())
+                    shapes[name, index] = [
+                        QPointF(path.elementAt(part).x, path.elementAt(part).y)
+                        for part in range(path.elementCount())
+                    ]
+                elif uid in view._current_annotations:
+                    shapes[name, index] = [
+                        item.mapToScene(corner)
+                        for corner in (
+                            QPointF(0.0, 0.0),
+                            QPointF(20.0, 0.0),
+                            QPointF(0.0, 20.0),
+                        )
+                    ]
+        return shapes
+
+    @staticmethod
+    def _turned_places(points, center, degrees):
+        turn = math.radians(degrees)
+        return [
+            QPointF(
+                center.x()
+                + (point.x() - center.x()) * math.cos(turn)
+                - (point.y() - center.y()) * math.sin(turn),
+                center.y()
+                + (point.x() - center.x()) * math.sin(turn)
+                + (point.y() - center.y()) * math.cos(turn),
+            )
+            for point in points
+        ]
+
+    def test_a_rotate_drag_follows_the_mouse_on_every_page(self):
+        for options in self.FREE_ORIENTATIONS:
+            for names in self.ROTATED_SELECTIONS:
+                with self.subTest(page=options, marks=names):
+                    view = self._rotatable_view(options)
+                    uids = {self._mark(view, name) for name in names}
+                    before = self._drawn_outlines(view, names)
+                    self.assertTrue(before)
+                    view.set_selected_uids(set(uids))
+                    handles = self._handle_places(view)
+                    self._key(view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+                    center = QPointF(view._rotate_center_scene)
+                    end = self._turn_rotate_handle(view, 30.0)
+                    during = self._drawn_outlines(view, names)
+                    self._assert_same_places(
+                        self._handle_places(view),
+                        self._turned_places(handles, center, 30.0),
+                        delta=0.1,
+                    )
+                    self._release(view, end)
+                    saved = self._rotatable_view(options, self._models(view))
+                    after = self._drawn_outlines(saved, names)
+                    for key, points in before.items():
+                        expected = self._turned_places(points, center, 30.0)
+                        with self.subTest(part=key):
+                            if key[0] != "to the right" or key[1] == 0:
+                                self._assert_same_places(
+                                    during[key], expected, delta=0.1
+                                )
+                                self._assert_same_shape(
+                                    after[key],
+                                    expected,
+                                    delta=5.0 if key[0] == "cloud" else 0.05,
+                                )
+
+    def test_rotate_left_and_right_turn_takeoffs_as_seen_on_every_page(self):
+        for options in self.FREE_ORIENTATIONS:
+            for degrees in (-90.0, 90.0):
+                for names in self.ROTATED_SELECTIONS[:7]:
+                    with self.subTest(page=options, degrees=degrees, marks=names):
+                        view = self._rotatable_view(options)
+                        before = self._drawn_outlines(view, names)
+                        self.assertTrue(before)
+                        view.set_selected_uids(set(names))
+                        center = view._ost_to_scene_pos(
+                            *view._takeoff_transform_center(set(names))
+                        )
+                        view.rotate_selected_takeoffs(degrees)
+                        saved = self._rotatable_view(options, self._models(view))
+                        after = self._drawn_outlines(saved, names)
+                        for key, points in before.items():
+                            self._assert_same_shape(
+                                after[key], self._turned_places(points, center, degrees)
+                            )
+
+    def test_rotate_left_and_right_undo_each_other_on_every_page(self):
+        for options in self.FREE_ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._rotatable_view(options)
+                names = {"30", "60", "40", "50"}
+                old = {
+                    uid: (list(takeoff.position), takeoff.rotation)
+                    for uid, takeoff in view._current_takeoffs.items()
+                }
+                notes = {
+                    uid: list(mark.position)
+                    for uid, mark in view._current_annotations.items()
+                }
+                view.set_selected_uids({*names, self._mark(view, "note")})
+                view.rotate_selected_takeoffs(-90.0)
+                turned = view._current_takeoffs["50"].rotation - old["50"][1]
+                mirrored = bool(options.get("flip_x")) != bool(options.get("flip_y"))
+                self.assertAlmostEqual(turned, math.pi / (2 if mirrored else -2))
+                view.rotate_selected_takeoffs(90.0)
+                for uid, takeoff in view._current_takeoffs.items():
+                    position, rotation = old[uid]
+                    self.assertAlmostEqual(takeoff.rotation, rotation)
+                    for actual, wanted in zip(takeoff.position, position, strict=True):
+                        self.assertAlmostEqual(actual, wanted)
+                self.assertEqual(
+                    {
+                        uid: list(mark.position)
+                        for uid, mark in view._current_annotations.items()
+                    },
+                    notes,
+                )
+
+    def test_a_rotation_that_waits_for_the_edit_lock_turns_the_same_way(self):
+        for options in ({}, {"flip_x": True}):
+            with self.subTest(page=options):
+                turned = []
+                for waits in (False, True):
+                    view = self._rotatable_view(options)
+                    view.set_selected_uids({"40"})
+                    if waits:
+                        view.set_geometry_edit_lease_pending({"40"})
+                    view.rotate_selected_takeoffs(-90.0)
+                    if waits:
+                        view.set_geometry_edit_lease_granted({"40"})
+                    turned.append(list(view._current_takeoffs["40"].position))
+                self.assertEqual(*turned)
+                self.assertNotEqual(turned[0], [420.0, 600.0, 580.0, 640.0])
+
+    def test_a_dimension_label_that_turns_over_shows_where_it_will_be_saved(self):
+        for options in ({}, {"rotation": 90}, {"flip_x": True}):
+            for name in ("upwards", "downwards", "to the left", "sloped"):
+                for degrees in (90.0, -90.0):
+                    with self.subTest(page=options, mark=name, degrees=degrees):
+                        view = self._turned_view(options)
+                        end = self._begin_rotation(
+                            view, {self._mark(view, name)}, degrees
+                        )
+                        during = self._texts(view)[name]
+                        self._release(view, end)
+                        self._assert_same_texts(
+                            {name: during},
+                            {name: self._reloaded_texts(view, options)[name]},
+                        )
+
+    def test_the_backout_hole_turns_with_the_mouse_on_a_mirrored_page(self):
+        for options in ({}, {"flip_x": True}, {"rotation": 90, "flip_x": True}):
+            with self.subTest(page=options):
+                view = self._rotatable_view(options)
+                view.set_selected_uids({"100"})
+                self._key(view, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+                end = self._turn_rotate_handle(view, 30.0)
+                during = self._drawn_outlines(view, ("30",))["30", 0]
+                self._release(view, end)
+                saved = self._rotatable_view(options, self._models(view))
+                self._assert_same_shape(
+                    during, self._drawn_outlines(saved, ("30",))["30", 0]
+                )
+
+    def test_a_backout_turned_out_of_its_area_is_refused_as_it_is_shown(self):
+        tip = QPointF(38.5, 14.0)
+        corners = (tip, QPointF(-20.0, -2.0), QPointF(-18.5, -12.0))
+        position = [
+            value
+            for corner in corners
+            for value in (560.0 + corner.x(), 470.0 + corner.y())
+        ]
+        for options, inside in (({}, 30.0), ({"flip_x": True}, -30.0)):
+            for degrees in (30.0, -30.0):
+                with self.subTest(page=options, degrees=degrees):
+                    hole = self._hole()
+                    hole.position = list(position)
+                    view = self._turned_view(options, [self._area(), hole], [])
+                    (shape,) = view._uid_to_items["100"][:1]
+                    end = self._begin_rotation(view, {"100"}, degrees)
+                    turned = shape.rotation() != 0.0
+                    self._release(view, end)
+                    self.assertEqual(turned, degrees == inside)
+                    self.assertEqual(len(self.saved), int(degrees == inside))
+
+    def test_a_saved_angle_has_the_direction_of_the_page(self):
+        for options, turned in (
+            ({}, 30.0),
+            ({"rotation": 270}, 30.0),
+            ({"flip_x": True, "flip_y": True}, 30.0),
+            ({"flip_x": True}, -30.0),
+            ({"rotation": 90, "flip_x": True}, -30.0),
+            ({"flip_y": True}, -30.0),
+        ):
+            with self.subTest(page=options):
+                view = self._rotatable_view(options)
+                uids = {"50", self._mark(view, "turned note")}
+                end = self._begin_rotation(view, uids, 30.0)
+                self._release(view, end)
+                self.assertAlmostEqual(
+                    math.degrees(view._current_takeoffs["50"].rotation),
+                    math.degrees(0.2) + turned,
+                )
+                note = view._current_annotations[self._mark(view, "turned note")]
+                self.assertAlmostEqual(math.degrees(note.position[4]), 30.0 + turned)
+
+    def test_the_label_of_a_rotated_takeoff_waits_for_the_release(self):
+        for options in self.ORIENTATIONS:
+            for uid in ("30", "40"):
+                with self.subTest(page=options, uid=uid):
+                    view = self._turned_view(options)
+                    before = self._texts(view)
+                    end = self._begin_rotation(view, {uid}, 30.0)
+                    self.assertEqual(self._texts(view), before)
+                    self._release(view, end)
+                    self.assertEqual(len(self.saved), 1)
+
+    def test_a_border_of_a_group_surrounds_the_text(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options)
+                uids = {"30", "40", self._mark(view, "downwards")}
+                view.set_selected_uids(set(uids))
+                borders = [
+                    item.mapToScene(item.shape()).boundingRect()
+                    for item in view._selection_items
+                ]
+                texts = [
+                    item
+                    for uid in uids
+                    for item in view._uid_to_items[uid]
+                    if isinstance(item, QGraphicsTextItem)
+                ]
+                self.assertEqual(len(texts), 4)
+                for item in texts:
+                    box = item.mapToScene(item.boundingRect()).boundingRect()
+                    self.assertTrue(
+                        any(
+                            border.adjusted(-1.0, -1.0, 1.0, 1.0).contains(box)
+                            and box.adjusted(-3.0, -3.0, 3.0, 3.0).contains(border)
+                            for border in borders
+                        ),
+                        self._name(view, item),
+                    )
+
+    @staticmethod
+    def _drawn_box(item):
+        if isinstance(item, QtWidgets.QGraphicsPolygonItem):
+            shape = item.polygon()
+        elif isinstance(item, QGraphicsPathItem):
+            shape = item.path().boundingRect()
+        elif isinstance(item, QtWidgets.QGraphicsRectItem):
+            shape = item.rect()
+        else:
+            shape = item.boundingRect()
+        return [
+            round(value, 1) for value in item.mapToScene(shape).boundingRect().getRect()
+        ]
+
+    @staticmethod
+    def _outline_box(item):
+        if isinstance(item, QGraphicsPathItem):
+            shape = item.path()
+        elif isinstance(item, QtWidgets.QGraphicsPolygonItem):
+            shape = item.polygon()
+        else:
+            shape = item.boundingRect()
+        return item.mapToScene(shape).boundingRect().getRect()
+
+    def _assert_same_outlines(self, shown, expected):
+        self.assertEqual(len(shown), len(expected))
+        for actual, wanted in zip(sorted(shown), sorted(expected), strict=True):
+            for left, right in zip(actual, wanted, strict=True):
+                self.assertAlmostEqual(left, right, delta=0.05)
+
+    def test_a_rotate_drag_shows_shapes_and_outlines_as_saved(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options)
+                marks = ("note", "upwards", "to the right")
+                uids = {"40", *(self._mark(view, name) for name in marks)}
+                before = [self._outline_box(item) for item in view._uid_to_items["40"]]
+                end = self._begin_rotation(view, uids, 45.0)
+
+                def shapes(view=view):
+                    return [
+                        self._outline_box(item)
+                        for item in view._uid_to_items["40"]
+                        if isinstance(item, QGraphicsPathItem)
+                    ]
+
+                def outlines(view=view):
+                    return [
+                        self._outline_box(item)
+                        for item in view._selection_items
+                        if isinstance(item, QtWidgets.QGraphicsPolygonItem)
+                        and item.data(2) != "condition_label"
+                    ]
+
+                shown = (shapes(), outlines())
+                self.assertNotIn(shown[0][0], before)
+                self.assertEqual(len(shown[1]), 3)
+                self._release(view, end)
+                self.assertEqual(len(self.saved), 1)
+                saved = self._turned_view(options, *self._models(view))
+                saved.set_selected_uids(
+                    {"40", *(self._mark(saved, name) for name in marks)}
+                )
+                self._assert_same_outlines(shown[0], shapes(saved))
+                self._assert_same_outlines(shown[1], outlines(saved))
+
+    def test_a_group_has_a_yellow_border_around_every_drawn_part(self):
+        for options in self.ORIENTATIONS:
+            view = self._turned_view(options)
+            note = self._mark(view, "note")
+            uids = {
+                "30",
+                "40",
+                note,
+                *(self._mark(view, name) for name in ("downwards", "named view")),
+            }
+            view.set_selected_uids(set(uids))
+            for uid in uids:
+                borders = [
+                    item for item in view._selection_items if item.data(0) == uid
+                ]
+                with self.subTest(page=options, uid=uid):
+                    self.assertEqual(
+                        sorted(self._drawn_box(item) for item in borders),
+                        sorted(
+                            self._drawn_box(item) for item in view._uid_to_items[uid]
+                        ),
+                    )
+                    labels = [
+                        [item.data(2) == "condition_label" for item in items].count(
+                            True
+                        )
+                        for items in (borders, view._uid_to_items[uid])
+                    ]
+                    self.assertEqual(labels[0], labels[1])
+                for border in borders:
+                    with self.subTest(page=options, uid=uid, border=type(border)):
+                        self.assertEqual(border.zValue(), 14.0)
+                        self.assertEqual(border.brush().style(), Qt.BrushStyle.NoBrush)
+                        self.assertEqual(border.pen().widthF(), 2.0)
+                        self.assertTrue(border.pen().isCosmetic())
+                        self.assertEqual(
+                            border.pen().color().name(),
+                            "#808080" if uid == note else "#ffdc00",
+                        )
+
+    def _outlines(self, view):
+        return sorted(
+            [round(value, 2) for value in item.sceneBoundingRect().getRect()]
+            for item in view._selection_items
+        )
+
+    def test_the_handles_stay_at_their_marks_when_the_drawing_arrives(self):
+        for options in self.ORIENTATIONS:
+            for uids in ({"30"}, {"note"}, {"30", "to the right"}):
+                with self.subTest(page=options, uids=uids):
+                    view = self._turned_view(options)
+                    view.set_selected_uids({self._mark(view, uid) for uid in uids})
+                    shown = self._outlines(view)
+                    self.assertGreaterEqual(len(shown), 3)
+                    view._apply_page_transform_to_items()
+                    self.assertEqual(self._outlines(view), shown)
+
+    def test_a_turned_selection_gets_the_handles_of_a_new_selection(self):
+        for uids in ({"30"}, {"note"}, {"30", "to the right"}):
+            view = self._turned_view()
+            view.set_selected_uids({self._mark(view, uid) for uid in uids})
+            for options in (*self.ORIENTATIONS[1:], {"rotation": 0, "flip_x": False}):
+                with self.subTest(uids=uids, page=options):
+                    page = dataclasses.replace(view._current_page, **options)
+                    self._load(view, page)
+                    self.assertEqual(len(view._selected_uids), len(uids))
+                    shown = self._outlines(view)
+                    other = self._turned_view(options)
+                    other.set_selected_uids({self._mark(other, uid) for uid in uids})
+                    self.assertEqual(shown, self._outlines(other))
+
+    def test_a_click_finds_the_note_where_it_is_drawn(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options)
+                box = view._ost_to_scene_pos(*self.NOTE[:2])
+                note = view._uid_to_items[self._mark(view, "note")][0]
+                corner = note.mapToScene(QPointF(8.0, 12.0))
+                self.assertEqual(
+                    view.find_text_annotation_at(corner), self._mark(view, "note")
+                )
+                half = QPointF(120.0, 120.0)
+                self.assertTrue(QtCore.QRectF(box - half, box + half).contains(corner))
+                named = self._mark(view, "named view")
+                label = view._named_view_label_item(named)
+                self.assertTrue(
+                    view._named_view_label_contains_scene_point(
+                        named, label.mapToScene(label.boundingRect().center())
+                    )
+                )
+
+    def test_a_note_keeps_its_place_while_it_is_edited(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options)
+                before = self._texts(view)
+                uid = self._mark(view, "turned note")
+                view.set_selected_uids({uid})
+                self.assertTrue(view._begin_text_annotation_edit(uid))
+                view._active_inline_text_item().textCursor().insertText("More words ")
+                self._assert_same_texts(self._texts(view), before)
+                view._apply_text_annotation_box_to_item(
+                    view._current_annotations[uid], view._active_inline_text_item()
+                )
+                self._assert_same_texts(self._texts(view), before)
+                view._finish_text_annotation_edit(commit=True)
+                self._assert_same_texts(self._texts(view), before)
+
+    def test_a_new_text_box_is_where_the_saved_note_will_be(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options, [], [])
+                self.assertTrue(view.begin_text_annotation_draft(self.NOTE, "p1"))
+                draft = self._texts(view)
+                view._finish_text_annotation_edit(commit=False)
+                self.assertEqual(self._texts(view), {})
+                note = self._turned_view(options, [], self._marks()[:1])
+                self._assert_same_texts(
+                    dict(enumerate(draft.values())),
+                    dict(enumerate(self._texts(note).values())),
+                )
+
+    def _label_and_background(self, view, uid):
+        label = view._named_view_label_item(uid)
+        background = view._named_view_label_background_item(uid)
+        return (
+            label.mapToScene(label.boundingRect()).boundingRect(),
+            background.mapToScene(background.rect()).boundingRect(),
+        )
+
+    def test_a_named_view_name_stays_on_its_background_while_it_is_typed(self):
+        for options in self.ORIENTATIONS:
+            for draft in (False, True):
+                with self.subTest(page=options, draft=draft):
+                    view = self._turned_view(options, [], self._marks()[-1:])
+                    outline = view._uid_to_items[self._mark(view, "named view")][0]
+                    place = outline.sceneBoundingRect()
+                    if draft:
+                        self._refresh(view, takeoffs=[], marks=[])
+                        self.assertTrue(
+                            view.begin_named_view_draft(self.NAMED_VIEW, "p1")
+                        )
+                        uid = view._draft_named_view_uid
+                        drawn = view._uid_to_items[uid][0].sceneBoundingRect()
+                        for part in ("x", "y", "width", "height"):
+                            self.assertAlmostEqual(
+                                getattr(drawn, part)(),
+                                getattr(place, part)(),
+                                delta=0.1,
+                            )
+                    else:
+                        uid = self._mark(view, "named view")
+                        self.assertTrue(view._begin_named_view_rename(uid))
+                    for word in ("Gro", "und ", "flo"):
+                        view._active_inline_text_item().textCursor().insertText(word)
+                        label, background = self._label_and_background(view, uid)
+                        self.assertTrue(
+                            background.adjusted(-2.0, -2.0, 2.0, 2.0).contains(label)
+                        )
+                        self.assertTrue(
+                            place.adjusted(-2.0, -2.0, 2.0, 2.0).contains(
+                                background.center()
+                            )
+                        )
+
+    def test_a_new_style_of_a_label_keeps_it_at_its_place(self):
+        for options in self.ORIENTATIONS:
+            for name in ("upwards", "sloped back"):
+                with self.subTest(page=options, mark=name):
+                    view = self._turned_view(options)
+                    before = self._texts(view)
+                    uid = self._mark(view, name)
+                    view._refresh_dimension_text_label_layout(
+                        uid, view._text_annotation_item(uid)
+                    )
+                    self._assert_same_texts(self._texts(view), before)
+            for uid in ("30", "40"):
+                with self.subTest(page=options, uid=uid):
+                    view = self._turned_view(options)
+                    before = self._texts(view)
+                    view._refresh_condition_text_labels_for_takeoff(uid)
+                    self._assert_same_texts(self._texts(view), before)
+                    label = view._uid_to_items[uid][-1]
+                    font = label.font()
+                    font.setPointSize(font.pointSize() * 2)
+                    label.setFont(font)
+                    view._refresh_condition_text_label_layout(label)
+                    name = self._name(view, label)
+                    shown = self._texts(view)[name][0]
+                    self.assertAlmostEqual(shown.x(), before[name][0].x(), delta=0.01)
+                    self.assertGreater(shown.y(), before[name][0].y())
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from ost_visualizer.domain.entities.annotation import (
 )
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
@@ -348,6 +349,14 @@ class ConditionObjectSelectionTests(unittest.TestCase):
                 self.open_menu(during_menu=invoke)
                 self.assertEqual(self.plan.get_selected_takeoff_uids(), ["1", "2"])
 
+    def test_right_click_uses_the_clicked_member_of_a_multi_selection(self):
+        for uid, expected in (("target", ["1", "2"]), ("other", ["3"])):
+            with self.subTest(uid=uid):
+                self.plan.clear_selection()
+                self.sidebar.highlight_conditions({"target", "other"})
+                self.open_menu(uid, during_menu=lambda action: action.trigger())
+                self.assertEqual(self.plan.get_selected_uids(), expected)
+
     def test_unchanged_selection_reclaims_sidebar_projection(self):
         self.plan.set_selected_uids({"1", "2"})
 
@@ -610,6 +619,82 @@ class ConditionObjectSelectionTests(unittest.TestCase):
         self.assertEqual(self.plan.get_takeoff("1").page_uid, "p2")
         self.assertFalse(self.open_menu())
         self.assertEqual(self.plan.get_selected_uids(), [])
+
+    def test_objects_on_a_hidden_layer_leave_the_current_selection_unchanged(self):
+        self.plan.set_selected_uids({"3"})
+
+        def hide_the_layer_and_invoke(action):
+            self.conditions["target"].layer_visible = False
+            action.trigger()
+
+        self.assertTrue(self.open_menu(during_menu=hide_the_layer_and_invoke))
+        self.assertEqual(self.plan.get_selected_uids(), ["3"])
+        self.assertEqual(self.events, [])
+
+    def test_objects_on_a_hidden_layer_disable_the_action_until_it_is_shown(self):
+        self.conditions["target"].layer_visible = False
+        self.plan.set_selected_uids({"3"})
+        self.assertFalse(self.open_menu(during_menu=lambda action: action.trigger()))
+        self.assertEqual(self.plan.get_selected_uids(), ["3"])
+        self.assertEqual(self.events, [])
+        self.assertTrue(self.open_menu("other"))
+        self.conditions["target"].layer_visible = True
+        self.assertTrue(self.open_menu(during_menu=lambda action: action.trigger()))
+        self.assertEqual(self.plan.get_selected_uids(), ["1", "2"])
+
+    def test_the_menu_ends_with_rename_selection_and_grouping_commands(self):
+        folder = BidConditionFolder(uid="folder", name="Folder")
+        self.sidebar.load_conditions(self.conditions, {"folder": folder}, "Project")
+        grouping = [
+            "",
+            "Group by Type",
+            "Expand All Types",
+            "Collapse All Types",
+            "",
+            "Expand All Folders",
+            "Collapse All Folders",
+        ]
+        for item, commands in (
+            (self.sidebar._condition_items["target"], ["Rename", "Select Objects"]),
+            (self.sidebar._folder_items["folder"], ["Rename"]),
+        ):
+            with self.subTest(commands=commands):
+                shown = []
+                with patch.object(
+                    sidebar_module,
+                    "exec_transient_menu",
+                    side_effect=lambda menu, _position, shown=shown: shown.extend(
+                        action.text() for action in menu.actions()
+                    ),
+                ):
+                    self.sidebar._on_context_menu(
+                        self.sidebar.tree.visualItemRect(item).center()
+                    )
+                self.assertEqual(shown[shown.index("Rename") :], [*commands, *grouping])
+
+    def test_a_menu_without_a_selection_command_disables_the_action(self):
+        self.sidebar.set_select_objects_command_factory(None)
+        self.assertFalse(self.open_menu())
+
+    def test_an_object_moved_to_a_visible_condition_enables_its_action(self):
+        self.conditions["target"].layer_visible = False
+        self.assertFalse(self.open_menu("unused"))
+        self.page.takeoffs = [
+            replace(self.page.takeoffs[0], condition_uid="unused"),
+            *self.page.takeoffs[1:],
+        ]
+        self.load_page(self.plan, self.page)
+        self.assertTrue(self.open_menu("unused"))
+        self.assertFalse(self.open_menu("target"))
+
+    def test_plan_with_selection_turned_off_selects_nothing(self):
+        self.plan.set_selection_enabled(False)
+        self.open_menu(during_menu=lambda action: action.trigger())
+        self.assertEqual(self.plan.get_selected_uids(), [])
+        self.assertEqual(self.events, [])
+        self.plan.set_selection_enabled(True)
+        self.open_menu(during_menu=lambda action: action.trigger())
+        self.assertEqual(self.plan.get_selected_uids(), ["1", "2"])
 
 
 if __name__ == "__main__":

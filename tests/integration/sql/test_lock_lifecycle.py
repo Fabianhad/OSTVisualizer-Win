@@ -1046,6 +1046,8 @@ class StaleWriteIsDroppedTests(_LockLifecycleBase):
         ui._prepare_for_modal_mutation_error = lambda _database_id: None
         ui._deferred_persistence = SimpleNamespace(
             cancel_for_file=lambda _id: None,
+            give_up_held_saves=lambda _id: None,
+            give_up_saves=lambda _id: None,
             hold_file=lambda _id: None,
             release_file=lambda _id: None,
             held_count=lambda _id: 0,

@@ -270,6 +270,10 @@ class LayerUsageReaderTests(unittest.TestCase):
             reader.get_layer_uids_in_use("bid.mdb", "7"),
             {"101", "201", "301"},
         )
+        self.assertEqual(
+            reader.get_layer_uids_in_use("bid.mdb", "7").users,
+            {"101": "conditions", "201": "rectangles", "301": "texts"},
+        )
 
     def test_layer_uids_in_use_skips_missing_tables_and_layerless_columns(self):
         connection = _FakeConnection(
@@ -754,6 +758,24 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
             reader.get_master_data_uids_in_use("x.mdb", "job_statuses"), set()
         )
 
+    def test_used_employees_and_job_statuses_name_their_bids(self):
+        connection = self.database(
+            "CREATE TABLE Bids (UID INTEGER, JobName TEXT, JobStatusUID INTEGER, "
+            "EstimatorUID INTEGER, PrManagerUID INTEGER)",
+            "INSERT INTO Bids VALUES (1, 'Pier', 5, 10, 10)",
+            "INSERT INTO Bids VALUES (2, 'Dam', 5, NULL, 10)",
+            "INSERT INTO Bids VALUES (3, NULL, 6, 11, NULL)",
+        )
+        reader = _SqliteSettingsReader(connection)
+        for kind, users in (
+            ("job_statuses", {"5": 'bids "Pier" and "Dam"', "6": 'bid "3"'}),
+            ("employees", {"10": 'bids "Pier" and "Dam"', "11": 'bid "3"'}),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    reader.get_master_data_uids_in_use("x.mdb", kind).users, users
+                )
+
     def test_master_data_usage_kinds_cover_employees_statuses_and_pay_classes(self):
         connection = self.database(
             "CREATE TABLE Bids (UID INTEGER, JobStatusUID INTEGER, EstimatorUID INTEGER)",
@@ -832,25 +854,6 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         self.assertEqual(reader.get_condition_type_uids_in_use("x.mdb"), set())
         connection.execute("DROP TABLE BidConditions")
         self.assertEqual(reader.get_condition_type_uids_in_use("x.mdb"), set())
-
-    def test_condition_type_usage_errors_warn_or_propagate(self):
-        for method, args, message in (
-            (
-                "get_condition_type_uids_in_use",
-                ("x.mdb",),
-                "Could not query condition type UIDs in use: ",
-            ),
-        ):
-            with self.subTest(method=method):
-                failing = type("R", (_FailingOpen,), {"error": ValueError("bad")})
-                with self.assertLogs("test", level="WARNING") as logs:
-                    self.assertEqual(getattr(failing(None), method)(*args), set())
-                self.assertEqual(logs.records[0].getMessage(), message + "bad")
-                fatal = type("F", (_FailingOpenFatal,), {"error": ValueError("bad")})
-                with self.assertRaisesRegex(ValueError, "bad"):
-                    getattr(fatal(None), method)(*args)
-                with self.assertRaisesRegex(RuntimeError, "boom"):
-                    getattr(_FailingOpen(None), method)(*args)
 
     def test_layer_usage_filters_by_bid_when_the_table_has_one_and_skips_nulls(self):
         connection = self.database(
@@ -1513,7 +1516,7 @@ class CoverSheetRealSchemaTests(unittest.TestCase):
             [("11", "Alpha"), ("13", "Orphan"), ("10", "Zeta")],
         )
         self.assertEqual(list(folders["10"].subfolders), ["12"])
-        self.assertEqual(folders["10"].subfolders["12"].name, "12")
+        self.assertEqual(folders["10"].subfolders["12"].name, "")
         self.assertEqual(
             folders["11"].pages,
             [CoverSheetPage("21", "", "", 0.0, 0.0, 1.0, 1.0, "", "", 1, 0, 0)],
@@ -1831,7 +1834,8 @@ class SettingsReaderSchemaReportTests(unittest.TestCase):
         )
         self.assertEqual(used, {"10", "20", "30"})
         self.assertIn(
-            "SELECT [EstimatorUID], [PrManagerUID], [JobSiteManagerUID] FROM [Bids]",
+            "SELECT [UID], NULL AS [JobName], [EstimatorUID], [PrManagerUID], "
+            "[JobSiteManagerUID] FROM [Bids]",
             statements,
         )
 
@@ -2105,7 +2109,10 @@ class ReadErrorLocatorTests(unittest.TestCase):
             with self.subTest(method=method):
                 error = ValueError("boom")
                 reader = self._Recording(error)
-                if method == "get_layer_uids_in_use":
+                if method in {
+                    "get_condition_type_uids_in_use",
+                    "get_layer_uids_in_use",
+                }:
                     with self.assertRaises(ValueError):
                         getattr(reader, method)(*args)
                 else:
@@ -2169,23 +2176,21 @@ class SettingsReaderRoundTwoBoundaryTests(unittest.TestCase):
                 with self.assertRaises(type(error)):
                     fatal(None).get_layer_uids_in_use("x.mdb", "1")
 
-    def test_condition_type_usage_reads_tolerate_every_data_error_type(self):
-        for method, args, message in (
-            (
-                "get_condition_type_uids_in_use",
-                ("x.mdb",),
-                "Could not query condition type UIDs in use: ",
-            ),
+    def test_a_failed_condition_type_usage_read_is_raised_so_no_type_reads_as_unused(
+        self,
+    ):
+        for error in (
+            pyodbc.Error("HY000", "p"),
+            TypeError("t"),
+            ValueError("v"),
+            RuntimeError("r"),
         ):
-            for error in (pyodbc.Error("HY000", "p"), TypeError("t"), ValueError("v")):
-                with self.subTest(method=method, error=type(error).__name__):
-                    failing = type("R", (_FailingOpen,), {"error": error})
-                    with self.assertLogs("test", level="WARNING") as logs:
-                        self.assertEqual(getattr(failing(None), method)(*args), set())
-                    self.assertTrue(logs.records[0].getMessage().startswith(message))
-                    fatal = type("F", (_FailingOpenFatal,), {"error": error})
-                    with self.assertRaises(type(error)):
-                        getattr(fatal(None), method)(*args)
+            for base in (_FailingOpen, _FailingOpenFatal):
+                with self.subTest(error=type(error).__name__, base=base.__name__):
+                    reader = type("R", (base,), {"error": error})(None)
+                    with self.assertRaises(type(error)) as raised:
+                        reader.get_condition_type_uids_in_use("x.mdb")
+                    self.assertIs(raised.exception, error)
 
     def test_missing_pay_class_and_layer_tables_are_reported_as_missing(self):
         reader = _InspectedReader(_FakeConnection({}, {}))

@@ -81,9 +81,11 @@ class _Ui:
         panel = StatusPanel()
         test.addCleanup(panel.deleteLater)
         panel.set_collaboration_state("healthy", "")
-        label = panel.plan_edit_notice_label
-        set_text = label.setText
-        label.setText = lambda text: (self.notices.append(text), set_text(text))
+        for label in (panel.plan_edit_notice_label, panel.unsaved_change_label):
+            label.setText = lambda text, set_text=label.setText: (
+                self.notices.append(text),
+                set_text(text),
+            )
         self.panel = panel
         ui = UIEventCoordinator.__new__(UIEventCoordinator)
         ui._sql_collaboration = client.coordinator
@@ -94,6 +96,8 @@ class _Ui:
         ui._prepare_for_modal_mutation_error = lambda _database_id: None
         ui._deferred_persistence = SimpleNamespace(
             cancel_for_file=self.cancelled_saves.append,
+            give_up_held_saves=lambda _database_id: None,
+            give_up_saves=lambda _database_id: None,
             hold_file=lambda _database_id: None,
             release_file=lambda _database_id: None,
             held_count=lambda _database_id: 0,
@@ -377,7 +381,7 @@ class StaleWriteCatchUpTests(_StaleWriteBase):
             with runtime.lock:
                 runtime.recovery_requested = False
 
-    def test_a_stale_write_never_shows_over_a_more_important_status(self):
+    def test_a_stale_write_is_told_beside_a_more_important_status(self):
         stale = self.takeoffs[0]
         self.remote_change(stale)
         self.ui.panel.set_collaboration_state(
@@ -385,7 +389,9 @@ class StaleWriteCatchUpTests(_StaleWriteBase):
         )
         first = self.edit(self.a, stale, 7)
         self.assertTrue(self.rounds(lambda: bool(first.results)))
-        self.assertNotIn(TAKEOFF_NOTICE, self.ui.notices)
+        self.assertEqual(self.ui.notices.count(TAKEOFF_NOTICE), 1)
+        self.assertEqual(self.ui.notice(), TAKEOFF_NOTICE)
+        self.assertEqual(self.conflict_dialogs, [])
 
 
 class DraftConflictKeepsTheDialogTests(_StaleWriteBase):

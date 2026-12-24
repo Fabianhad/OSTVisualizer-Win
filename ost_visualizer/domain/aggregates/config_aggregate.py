@@ -1,16 +1,20 @@
 import logging
+from collections.abc import Set
 from dataclasses import replace
 
 from ...shared.texts import (
     CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_CANONICAL_DEFAULT,
     CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT,
-    CONFIG_AGGREGATE_LOG_INVALID_MOUSE_SNAP_ANGLE_IN_CONFIG,
     CONFIG_AGGREGATE_LOG_INVALID_OR_DUPLICATE_PDF_ANNOTATION_CAPTION,
+    CONFIG_AGGREGATE_LOG_SETTINGS_ARE_KEPT_IN_MEMORY_ONLY,
 )
 from ..entities.annotation_caption import SUPPORTED_ANNOTATION_CAPTION_IDS
 from ..entities.config import Config
 from ..entities.font_definition import FontDefinition
-from ..repositories.i_config_repository import IConfigRepository
+from ..repositories.i_config_repository import (
+    DamagedSettingsNotCopiedError,
+    IConfigRepository,
+)
 
 _MAX_FONT_POINT_SIZE = 144
 _HEX_COLOR_LENGTH = 7
@@ -68,6 +72,9 @@ class ConfigAggregate:
         self.logger = logger or logging.getLogger(__name__)
         self.repository = repository
         self._config = Config()
+        self._settings_file_was_read = True
+        self._changed_before_reading: set[str] = set()
+        self._damaged_file_has_no_copy = False
         self._load_config()
 
     @property
@@ -238,6 +245,14 @@ class ConfigAggregate:
     def theme(self) -> str:
         return self._config.theme
 
+    @property
+    def has_unsaved_changes(self) -> bool:
+        return bool(self._changed_before_reading)
+
+    @property
+    def damaged_file_has_no_copy(self) -> bool:
+        return self._damaged_file_has_no_copy
+
     def snapshot(self) -> Config:
         return replace(self._config)
 
@@ -250,8 +265,13 @@ class ConfigAggregate:
         except (TypeError, ValueError) as exc:
             self._log_invalid_config(exc)
             self._reset_to_defaults(save=True)
+        except DamagedSettingsNotCopiedError as exc:
+            self._log_unreadable_config(exc)
+            self._settings_file_was_read = False
+            self._apply_config(exc.readable, save_corrections=False)
         except OSError as exc:
             self._log_unreadable_config(exc)
+            self._settings_file_was_read = False
             self._reset_to_defaults(save=False)
 
     def _log_invalid_config(self, error: Exception) -> None:
@@ -300,12 +320,14 @@ class ConfigAggregate:
         mouse_unpressed_snap_angle = self._validated_snap_angle(
             config.mouse_unpressed_snap_angle,
             Config.DEFAULT_MOUSE_UNPRESSED_SNAP_ANGLE,
+            "mouse_unpressed_snap_angle",
         )
         if mouse_unpressed_snap_angle != config.mouse_unpressed_snap_angle:
             config_changed = True
         mouse_pressed_snap_angle = self._validated_snap_angle(
             config.mouse_pressed_snap_angle,
             Config.DEFAULT_MOUSE_PRESSED_SNAP_ANGLE,
+            "mouse_pressed_snap_angle",
         )
         if mouse_pressed_snap_angle != config.mouse_pressed_snap_angle:
             config_changed = True
@@ -423,52 +445,30 @@ class ConfigAggregate:
         changed = False
         roping_selection_method = config.roping_selection_method
         if roping_selection_method not in self.VALID_ROPING_SELECTION_METHODS:
-            self.logger.warning(
-                "Invalid roping_selection_method '%s' in config; using default '%s'",
-                config.roping_selection_method,
-                Config.DEFAULT_ROPING_SELECTION_METHOD,
+            self._log_invalid_choice(
+                "roping_selection_method", Config.DEFAULT_ROPING_SELECTION_METHOD
             )
             roping_selection_method = Config.DEFAULT_ROPING_SELECTION_METHOD
             changed = True
         hotlink_target = config.hotlink_target
         if hotlink_target not in self.VALID_HOTLINK_TARGETS:
-            self.logger.warning(
-                "Invalid hotlink_target '%s' in config; using default '%s'",
-                config.hotlink_target,
-                Config.DEFAULT_HOTLINK_TARGET,
-            )
+            self._log_invalid_choice("hotlink_target", Config.DEFAULT_HOTLINK_TARGET)
             hotlink_target = Config.DEFAULT_HOTLINK_TARGET
             changed = True
         theme = config.theme
         if theme not in self.VALID_THEMES:
-            self.logger.warning(
-                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                    field_name="theme",
-                    configured_value=config.theme,
-                    default=Config.DEFAULT_THEME,
-                )
-            )
+            self._log_invalid_choice("theme", Config.DEFAULT_THEME)
             theme = Config.DEFAULT_THEME
             changed = True
         pdf_page_naming = config.pdf_page_naming
         if pdf_page_naming not in self.VALID_PDF_PAGE_NAMINGS:
-            self.logger.warning(
-                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                    field_name="pdf_page_naming",
-                    configured_value=config.pdf_page_naming,
-                    default=Config.DEFAULT_PDF_PAGE_NAMING,
-                )
-            )
+            self._log_invalid_choice("pdf_page_naming", Config.DEFAULT_PDF_PAGE_NAMING)
             pdf_page_naming = Config.DEFAULT_PDF_PAGE_NAMING
             changed = True
         plan_texture_quality = config.plan_texture_quality
         if plan_texture_quality not in self.VALID_PLAN_TEXTURE_QUALITIES:
-            self.logger.warning(
-                CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                    field_name="plan_texture_quality",
-                    configured_value=config.plan_texture_quality,
-                    default=Config.DEFAULT_PLAN_TEXTURE_QUALITY,
-                )
+            self._log_invalid_choice(
+                "plan_texture_quality", Config.DEFAULT_PLAN_TEXTURE_QUALITY
             )
             plan_texture_quality = Config.DEFAULT_PLAN_TEXTURE_QUALITY
             changed = True
@@ -479,6 +479,13 @@ class ConfigAggregate:
             "pdf_page_naming": pdf_page_naming,
             "plan_texture_quality": plan_texture_quality,
         }, changed
+
+    def _log_invalid_choice(self, field_name: str, default: object) -> None:
+        self.logger.warning(
+            CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
+                field_name=field_name, default=default
+            )
+        )
 
     @staticmethod
     def _clamped_int(value: int, minimum: int, maximum: int) -> tuple[int, bool]:
@@ -511,42 +518,78 @@ class ConfigAggregate:
                     exc_info=True,
                 )
 
-    def update_options(self, config: Config) -> list[str]:
+    def update_options(
+        self, config: Config, chosen: Set[str] = frozenset()
+    ) -> list[str]:
         previous_config = self._config
-        previous = previous_config.to_dict()
         self._apply_config(config, save_corrections=False)
-        current = self._config.to_dict()
-        changed = [key for key, value in current.items() if previous.get(key) != value]
-        if changed:
-            try:
-                self._save_config()
-            except OSError:
-                self._config = previous_config
-                raise
-        return changed
+        changed = self._changed_since(previous_config)
+        if self._settings_file_was_read:
+            if changed:
+                try:
+                    self._save_config()
+                except OSError:
+                    self._config = previous_config
+                    raise
+            return changed
+        if changed or chosen:
+            settings = self._config.to_dict().keys()
+            self._changed_before_reading.update(changed, settings & chosen)
+            self._save_into_stored_settings()
+        return self._changed_since(previous_config)
 
-    def _validated_snap_angle(self, value: int, default: int) -> int:
+    def _changed_since(self, previous_config: Config) -> list[str]:
+        previous = previous_config.to_dict()
+        return [
+            key
+            for key, value in self._config.to_dict().items()
+            if previous[key] != value
+        ]
+
+    def _save_into_stored_settings(self) -> None:
+        in_memory = self._config
+        changes = {
+            key: value
+            for key, value in in_memory.to_dict().items()
+            if key in self._changed_before_reading
+        }
+        try:
+            stored = self._stored_settings()
+            merged = Config.from_dict({**stored.to_dict(), **changes})
+            self._apply_config(merged, save_corrections=False)
+            self._save_config()
+        except OSError as exc:
+            self._config = in_memory
+            self._damaged_file_has_no_copy = isinstance(
+                exc, DamagedSettingsNotCopiedError
+            )
+            self.logger.warning(
+                CONFIG_AGGREGATE_LOG_SETTINGS_ARE_KEPT_IN_MEMORY_ONLY,
+                ", ".join(changes),
+                exc,
+            )
+            return
+        self._settings_file_was_read = True
+        self._changed_before_reading.clear()
+
+    def _stored_settings(self) -> Config:
+        try:
+            return self.repository.load()
+        except (FileNotFoundError, TypeError, ValueError):
+            return self._config
+
+    def _validated_snap_angle(self, value: int, default: int, field_name: str) -> int:
         angle = int(value)
         if angle in self.VALID_MOUSE_SNAP_ANGLES:
             return angle
-        self.logger.warning(
-            CONFIG_AGGREGATE_LOG_INVALID_MOUSE_SNAP_ANGLE_IN_CONFIG.format(
-                configured_value=value, default=default
-            )
-        )
+        self._log_invalid_choice(field_name, default)
         return default
 
     def _validated_display_mode(self, value: str, field_name: str) -> tuple[str, bool]:
         display_mode = str(value)
         if display_mode in self.VALID_DISPLAY_MODES:
             return display_mode, False
-        self.logger.warning(
-            CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                field_name=field_name,
-                configured_value=value,
-                default=Config.DEFAULT_DISPLAY_MODE,
-            )
-        )
+        self._log_invalid_choice(field_name, Config.DEFAULT_DISPLAY_MODE)
         return Config.DEFAULT_DISPLAY_MODE, True
 
     def _validated_snap_threshold_px(
@@ -555,11 +598,7 @@ class ConfigAggregate:
         threshold = int(value)
         if self.MIN_SNAP_THRESHOLD_PX <= threshold <= self.MAX_SNAP_THRESHOLD_PX:
             return threshold
-        self.logger.warning(
-            CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                field_name=field_name, configured_value=value, default=default
-            )
-        )
+        self._log_invalid_choice(field_name, default)
         return default
 
     def _validated_snap_thresholds(self, config: Config) -> tuple[dict[str, int], bool]:
@@ -699,7 +738,7 @@ class ConfigAggregate:
         if not valid:
             self.logger.warning(
                 CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_CANONICAL_DEFAULT.format(
-                    field_name=field_name, configured_value=value
+                    field_name=field_name
                 )
             )
             return default, True
@@ -718,9 +757,5 @@ class ConfigAggregate:
             and all(ch in "0123456789abcdefABCDEF" for ch in color[1:])
         ):
             return color.lower()
-        self.logger.warning(
-            CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT.format(
-                field_name=field_name, configured_value=value, default=default
-            )
-        )
+        self._log_invalid_choice(field_name, default)
         return default

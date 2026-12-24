@@ -7,14 +7,20 @@ from dataclasses import dataclass
 from itertools import permutations, product
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest.mock import patch
 
 from PySide6 import QtWidgets
 from PySide6.QtTest import QTest
 
+from ost_visualizer.application.dtos.active_bid_locked_error import (
+    locked_bid_refusal_result,
+)
 from ost_visualizer.application.dtos.collaboration_dtos import (
+    AuthoritativeMutationResult,
     MutationOutcomeStatus,
     PageSettingsPayload,
     QueuedMutationResult,
+    ResourceRef,
 )
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceItem,
@@ -150,7 +156,10 @@ class DeferredChaosWriteService:
         self.queue_commit_next = True
         self.queued_completions: list[tuple] = []
 
-    def is_expected_deferred_write_blocked(self, _db_path):
+    def locked_bid_refusal(self, _db_path, _bid_uid=None):
+        return None
+
+    def is_expected_deferred_write_blocked(self, _db_path, _bid_uid=None):
         return self.expected_blocked
 
     def _record(self, call):
@@ -211,6 +220,9 @@ class DeferredChaosWriteService:
                 self.layer_state[layer_uid] = show
         return written
 
+    def capture_setting_bases(self, *_args):
+        return ()
+
     def queue_page_setting_if_sql(
         self,
         database_id,
@@ -218,8 +230,10 @@ class DeferredChaosWriteService:
         setting_kind,
         values,
         *,
+        bid_uid=None,
         owning_surface="main-plan",
         callback=None,
+        bases=(),
     ):
         """Mirror of ProjectWriteService.queue_page_setting_if_sql.
         None: not an SQL database (the manager falls back to the local write).
@@ -519,6 +533,15 @@ class DeferredPersistenceChaosHarness:
         )
 
 
+def restores_dropped(manager):
+    """Waiting saves whose old stored value is no longer shown on a refusal."""
+    return {
+        key
+        for key, state in manager._visual_states.items()
+        if key in manager._pending and state.restore_authoritative is None
+    }
+
+
 class _PageViewWriteService:
     def __init__(self, *, sql: bool) -> None:
         self.sql = sql
@@ -534,7 +557,9 @@ class _PageViewWriteService:
     def save_bid_selected_page(self, *_args, **_kwargs):
         return False
 
-    def is_expected_deferred_write_blocked(self, _database_id: str) -> bool:
+    def is_expected_deferred_write_blocked(
+        self, _database_id: str, _bid_uid: str | None = None
+    ) -> bool:
         return False
 
 
@@ -740,6 +765,602 @@ class DeferredPersistenceManagerHeldFileTests(_DeferredPersistenceManagerFixture
         self.assertTrue(self.manager.flush())
         self.assertEqual(self.service.calls, [("page_bitonal", "a.mdb", "p1", True)])
 
+    def test_a_release_after_the_debounce_ran_out_writes_the_saves_by_itself(self):
+        manager = _FastDebounceManager(
+            self.service, _workspace_service(self.service), logger_=self.logger
+        )
+        self.addCleanup(manager.cleanup)
+        manager.hold_file("a.mdb")
+        manager.schedule_page_invert("a.mdb", "p1", True)
+        QTest.qWait(50)
+        self.assertFalse(manager._timer.isActive())
+        self.assertEqual(self.service.calls, [])
+        manager.release_file("a.mdb")
+        QTest.qWait(50)
+        self.assertEqual(self.service.calls, [("page_invert", "a.mdb", "p1", True)])
+        self.assertEqual(manager.pending_count, 0)
+
+    def test_releasing_a_file_that_was_never_held_does_not_restart_the_timer(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.begin_shutdown()
+        self.manager.release_file("a.mdb")
+        self.assertFalse(self.manager._timer.isActive())
+
+    def test_releasing_a_held_file_without_saves_leaves_the_timer_stopped(self):
+        self.manager.hold_file("a.mdb")
+        self.manager.release_file("a.mdb")
+        self.assertFalse(self.manager._timer.isActive())
+
+    def test_a_release_does_not_postpone_a_running_debounce(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.hold_file("a.mdb")
+        running = self.manager._timer.timerId()
+        self.manager.release_file("a.mdb")
+        self.assertEqual(self.manager._timer.timerId(), running)
+
+    def test_only_held_settings_of_that_database_count_as_held_settings(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.schedule_page_view_state("b.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.assertFalse(self.manager.has_held_settings("a.mdb"))
+        self.manager.hold_file("a.mdb")
+        self.manager.hold_file("b.mdb")
+        self.assertTrue(self.manager.has_held_settings("a.mdb"))
+        self.assertFalse(self.manager.has_held_settings("b.mdb"))
+        self.manager.release_file("a.mdb")
+        self.assertFalse(self.manager.has_held_settings("a.mdb"))
+
+    def test_giving_up_held_settings_restores_them_and_reports_once(self):
+        shown = {}
+        failures = []
+        self.manager.save_failed.connect(failures.append)
+
+        def edit(db_path, page_uid, name):
+            shown[name] = "new"
+            schedule = (
+                self.manager.schedule_page_bitonal
+                if name.endswith("bitonal")
+                else self.manager.schedule_page_invert
+            )
+            schedule(
+                db_path,
+                page_uid,
+                True,
+                restore_authoritative=lambda: shown.update({name: "stored"}),
+            )
+
+        edit("a.mdb", "p1", "a bitonal")
+        edit("a.mdb", "p2", "a invert")
+        edit("b.mdb", "p1", "b bitonal")
+        self.manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.manager.give_up_held_saves("a.mdb")
+        self.assertEqual(self.manager.pending_count, 4)
+        self.assertEqual(failures, [])
+        self.manager.hold_file("a.mdb")
+        self.manager.hold_file("b.mdb")
+        self.logger.disabled = False
+        with self.assertLogs(self.logger, "WARNING") as logs:
+            self.manager.give_up_held_saves("a.mdb")
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("page bitonal state for page p1", logs.output[0])
+        self.assertIn("page invert state for page p2", logs.output[1])
+        self.assertEqual(
+            shown, {"a bitonal": "stored", "a invert": "stored", "b bitonal": "new"}
+        )
+        self.assertEqual(failures, [None])
+        self.assertFalse(self.manager.has_held_settings("a.mdb"))
+        self.assertTrue(self.manager.has_held_settings("b.mdb"))
+        self.assertEqual(self.manager.held_count("a.mdb"), 1)
+        self.manager.give_up_held_saves("a.mdb")
+        self.assertEqual(failures, [None])
+
+    def test_giving_up_every_setting_of_a_database_needs_no_hold(self):
+        shown = {}
+        failures = []
+        self.manager.save_failed.connect(failures.append)
+        for db_path in ("a.mdb", "b.mdb"):
+            shown[db_path] = "new"
+            self.manager.schedule_page_invert(
+                db_path,
+                "p1",
+                True,
+                restore_authoritative=lambda path=db_path: shown.update(
+                    {path: "stored"}
+                ),
+            )
+        self.manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.logger.disabled = False
+        with self.assertLogs(self.logger, "WARNING") as logs:
+            self.manager.give_up_saves("a.mdb")
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("page invert state for page p1", logs.output[0])
+        self.assertEqual(shown, {"a.mdb": "stored", "b.mdb": "new"})
+        self.assertEqual(failures, [None])
+        self.assertEqual(self.manager.held_count("a.mdb"), 1)
+        self.assertEqual(self.manager.held_count("b.mdb"), 1)
+        self.manager.give_up_saves("a.mdb")
+        self.assertEqual(failures, [None])
+
+    def test_giving_up_held_layer_settings_shows_every_stored_value(self):
+        shown = {"l1": False, "l2": False}
+        self.manager.schedule_layer_show(
+            "a.mdb",
+            "l1",
+            False,
+            restore_authoritative=lambda: shown.update(l1=True),
+            project_value=lambda: shown.update(l1=False),
+        )
+        self.manager.schedule_all_layers_show(
+            "a.mdb",
+            "b1",
+            False,
+            ["l1", "l2"],
+            restore_authoritative=lambda: shown.update(l1=False, l2=True),
+            project_value=lambda: shown.update(l1=False, l2=False),
+        )
+        self.manager.hold_file("a.mdb")
+        self.manager.give_up_held_saves("a.mdb")
+        self.assertEqual(shown, {"l1": True, "l2": True})
+        self.assertFalse(
+            self.manager.has_all_layers_show_revision("a.mdb", "b1", ["l1", "l2"])
+        )
+        self.manager.release_file("a.mdb")
+        self.assertFalse(self.manager._timer.isActive())
+
+    def test_an_action_waits_for_the_end_of_the_hold_and_runs_once(self):
+        endings = {
+            "released": self.manager.release_file,
+            "given up": self.manager.give_up_held_saves,
+        }
+        for name, end in endings.items():
+            with self.subTest(name):
+                seen = []
+                self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+                self.manager.hold_file("a.mdb")
+                for label in ("replaced", "last"):
+                    self.manager.run_after_hold(
+                        "a.mdb",
+                        lambda label=label, seen=seen: seen.append(
+                            (label, self.manager.has_held_settings("a.mdb"))
+                        ),
+                    )
+                self.manager.hold_file("b.mdb")
+                self.manager.release_file("b.mdb")
+                self.assertEqual(seen, [])
+                end("a.mdb")
+                self.assertEqual(seen, [("last", False)])
+                self.manager.hold_file("a.mdb")
+                self.manager.release_file("a.mdb")
+                self.assertEqual(seen, [("last", False)])
+
+    def test_a_cancelled_file_forgets_the_waiting_action(self):
+        for forget in (self.manager.cancel_for_file, self.manager.forget_after_hold):
+            with self.subTest(forget.__name__):
+                self.manager.hold_file("a.mdb")
+                self.manager.run_after_hold("a.mdb", self.fail)
+                forget("b.mdb")
+                forget("a.mdb")
+                self.manager.release_file("a.mdb")
+                forget("a.mdb")
+
+    def test_a_file_is_held_until_it_is_released(self):
+        self.assertFalse(self.manager.holds_file("a.mdb"))
+        self.manager.hold_file("a.mdb")
+        self.assertTrue(self.manager.holds_file("a.mdb"))
+        self.assertFalse(self.manager.holds_file("b.mdb"))
+        self.manager.release_file("a.mdb")
+        self.assertFalse(self.manager.holds_file("a.mdb"))
+
+    def test_the_held_count_is_per_database(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.schedule_page_invert("a.mdb", "p1", True)
+        self.manager.schedule_page_bitonal("b.mdb", "p1", True)
+        self.assertEqual(
+            [self.manager.held_count(name) for name in ("a.mdb", "b.mdb", "c.mdb")],
+            [2, 1, 0],
+        )
+
+    def test_releasing_one_file_keeps_the_other_held(self):
+        for name in ("a.mdb", "b.mdb"):
+            self.manager.hold_file(name)
+            self.manager.schedule_page_bitonal(name, "p1", True)
+        self.manager.release_file("a.mdb")
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.service.calls, [("page_bitonal", "a.mdb", "p1", True)])
+        self.assertEqual(self.manager.held_count("b.mdb"), 1)
+        self.manager.release_file("b.mdb")
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(
+            self.service.calls[1:], [("page_bitonal", "b.mdb", "p1", True)]
+        )
+
+    def test_a_flush_of_every_database_leaves_the_held_one_out(self):
+        self.manager.hold_file("a.mdb")
+        for name in ("a.mdb", "b.mdb"):
+            self.manager.schedule_page_bitonal(name, "p1", True)
+        self.assertTrue(self.manager.flush_for_file(""))
+        self.assertEqual(self.service.calls, [("page_bitonal", "b.mdb", "p1", True)])
+        self.assertEqual(self.manager.held_count("a.mdb"), 1)
+
+    def test_closing_writes_the_held_saves(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.hold_file("a.mdb")
+        self.assertIs(self.manager.cleanup(), True)
+        self.assertEqual(self.service.calls, [("page_bitonal", "a.mdb", "p1", True)])
+
+    def test_a_held_save_that_fails_at_close_stops_the_close(self):
+        self.service.fail_methods.add("save_page_bitonal")
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.hold_file("a.mdb")
+        self.assertIs(self.manager.cleanup(), False)
+        self.assertEqual(self.manager.held_count("a.mdb"), 1)
+        self.service.fail_methods.clear()
+
+
+class DeferredPersistenceManagerOwnBidTests(_DeferredPersistenceManagerFixture):
+    """2026-12-23: a delayed page or layer save stays with the bid it was made in."""
+
+    def schedulers(self):
+        manager = self.manager
+        db = "sql-db"
+        return {
+            "layer_show": lambda bid: manager.schedule_layer_show(
+                db, "l1", False, bid_uid=bid
+            ),
+            "all_layers_show": lambda bid: manager.schedule_all_layers_show(
+                db, bid, False, ["l1"]
+            ),
+            "show_mode": lambda bid: manager.schedule_page_show_mode(
+                db, "p1", 1, bid_uid=bid
+            ),
+            "area": lambda bid: manager.schedule_page_area_selection(
+                db, "p1", "a", bid_uid=bid
+            ),
+            "invert": lambda bid: manager.schedule_page_invert(
+                db, "p1", True, bid_uid=bid
+            ),
+            "bitonal": lambda bid: manager.schedule_page_bitonal(
+                db, "p1", True, bid_uid=bid
+            ),
+            "overlay_rect": lambda bid: manager.schedule_page_overlay_rect(
+                db, "p1", (1, 2, 3, 4), bid_uid=bid
+            ),
+            "overlay_placement": lambda bid: manager.schedule_page_overlay_placement(
+                db, "p1", (1, 2, 3, 4), 0.25, True, 0.01, bid_uid=bid
+            ),
+        }
+
+    def test_every_setting_is_sent_with_the_bid_it_was_made_in(self):
+        self.service.queue_sql_settings = True
+        for kind, schedule in self.schedulers().items():
+            with self.subTest(kind):
+                self.service.queued_settings.clear()
+                self.service.queued_bid_uids.clear()
+                schedule("1")
+                self.assertTrue(self.manager.flush())
+                self.assertEqual(
+                    [setting[2] for setting in self.service.queued_settings], [kind]
+                )
+                self.assertEqual(self.service.queued_bid_uids, ["1"])
+
+    def test_a_lock_is_asked_about_for_the_bid_of_the_setting(self):
+        self.service.queue_sql_settings = True
+        self.service.is_expected_deferred_write_blocked = lambda _db, bid_uid=None: (
+            bid_uid != "1"
+        )
+        for kind, schedule in self.schedulers().items():
+            with self.subTest(kind):
+                self.service.queued_bid_uids.clear()
+                schedule("1")
+                self.assertTrue(self.manager.flush())
+                self.assertEqual(self.service.queued_bid_uids, ["1"])
+
+
+class DeferredPersistenceManagerSettledSaveTests(_DeferredPersistenceManagerFixture):
+    """2026-12-24: a delayed overlay save tells its owner once how it ended."""
+
+    def setUp(self):
+        super().setUp()
+        self.ends = []
+
+    def result(self, status):
+        return QueuedMutationResult(
+            database_id="a.mdb",
+            runtime_generation=1,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=status,
+        )
+
+    def align(self, name="first", page_uid="p1"):
+        return self.manager.schedule_page_overlay_placement(
+            "a.mdb",
+            page_uid,
+            (0.0, 0.0, 1.0, 1.0),
+            0.0,
+            True,
+            0.0,
+            bid_uid="1",
+            on_settled=lambda committed: self.ends.append((name, committed)),
+        )
+
+    def test_a_queued_save_ends_with_its_first_final_answer(self):
+        self.service.queue_sql_settings = True
+        for status, committed in (
+            (MutationOutcomeStatus.COMMITTED, True),
+            (MutationOutcomeStatus.REJECTED, False),
+            (MutationOutcomeStatus.CONFLICT, False),
+            (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, False),
+        ):
+            with self.subTest(status.name):
+                self.ends.clear()
+                self.align()
+                self.assertTrue(self.manager.flush())
+                answer = self.service.queued_setting_callbacks[-1]
+                answer(self.result(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN))
+                answer(self.result(MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED))
+                self.assertEqual(self.ends, [])
+                answer(self.result(status))
+                answer(self.result(MutationOutcomeStatus.COMMITTED))
+                self.manager.cancel_for_file("a.mdb")
+                self.assertEqual(self.ends, [("first", committed)])
+
+    def test_a_save_the_queue_does_not_take_ends_once(self):
+        for answers in ((), (self.result(MutationOutcomeStatus.REJECTED),)):
+            with self.subTest(answers=len(answers)):
+                self.ends.clear()
+
+                def refuse(*_args, callback, answers=answers, **_kwargs):
+                    for answer in answers:
+                        callback(answer)
+                    return False
+
+                self.service.queue_page_setting_if_sql = refuse
+                self.align()
+                self.assertTrue(self.manager.flush())
+                self.assertEqual(self.ends, [("first", False)])
+
+    def test_an_access_save_ends_when_it_is_written_also_after_failures(self):
+        self.service.fail_methods.add("save_page_overlay_placement_result")
+        self.align()
+        self.assertFalse(self.manager.flush())
+        self.assertFalse(self.manager.flush())
+        self.assertEqual(self.ends, [])
+        self.service.fail_methods.clear()
+        self.assertTrue(self.manager.flush())
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.ends, [("first", True)])
+
+    def test_a_save_that_is_never_sent_ends_without_a_commit(self):
+        def block():
+            self.service.expected_deferred_write_blocked = True
+            self.manager.flush()
+
+        for name, end in (
+            ("blocked", block),
+            ("given up", lambda: self.manager.give_up_saves("a.mdb")),
+            ("file closed", lambda: self.manager.cancel_for_file("a.mdb")),
+        ):
+            with self.subTest(name):
+                self.ends.clear()
+                self.align()
+                end()
+                end()
+                self.assertEqual(self.ends, [("first", False)])
+                self.assertEqual(self.manager.pending_count, 0)
+                self.service.expected_deferred_write_blocked = False
+
+    def test_a_held_save_ends_after_the_hold(self):
+        self.service.queue_sql_settings = True
+        self.manager.hold_file("a.mdb")
+        self.align()
+        self.assertTrue(self.manager.flush_for_file("a.mdb"))
+        self.manager.keep_settings_after_reload("a.mdb")
+        self.assertEqual(self.ends, [])
+        self.manager.release_file("a.mdb")
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.ends, [])
+        self.service.queued_setting_callbacks[-1](
+            self.result(MutationOutcomeStatus.COMMITTED)
+        )
+        self.assertEqual(self.ends, [("first", True)])
+
+    def test_waiting_saves_of_one_page_end_together_in_their_order(self):
+        for name, end, committed in (
+            ("written", self.manager.flush, True),
+            ("given up", lambda: self.manager.give_up_held_saves("a.mdb"), False),
+            ("file closed", lambda: self.manager.cancel_for_file("a.mdb"), False),
+        ):
+            with self.subTest(name):
+                self.ends.clear()
+                self.manager.hold_file("a.mdb")
+                for label in ("first", "second", "third"):
+                    self.align(label)
+                self.align("other page", "p2")
+                self.assertEqual(self.ends, [])
+                if committed:
+                    self.manager.release_file("a.mdb")
+                end()
+                self.assertEqual(
+                    self.ends,
+                    [
+                        ("first", committed),
+                        ("second", committed),
+                        ("third", committed),
+                        ("other page", committed),
+                    ],
+                )
+
+    def test_a_new_save_replaces_a_failed_one(self):
+        self.service.fail_methods.add("save_page_overlay_placement_result")
+        self.align()
+        self.assertFalse(self.manager.flush())
+        self.service.fail_methods.clear()
+        self.align("second")
+        self.assertEqual(self.ends, [("first", False)])
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.ends, [("first", False), ("second", True)])
+
+    def test_a_save_replaced_while_it_is_written_ends_once(self):
+        write = self.service.save_page_overlay_placement_result
+
+        def write_and_replace(*args, **options):
+            self.service.save_page_overlay_placement_result = write
+            self.align("second")
+            return write(*args, **options)
+
+        self.service.save_page_overlay_placement_result = write_and_replace
+        self.align()
+        self.manager.flush()
+        self.manager.flush()
+        self.assertEqual(self.ends, [("first", True), ("second", True)])
+
+    def test_a_refused_schedule_never_ends(self):
+        self.manager.begin_shutdown()
+        self.assertFalse(self.align())
+        self.manager.abort_shutdown()
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.ends, [])
+
+
+class DeferredPersistenceManagerFailedSaveNoticeTests(
+    _DeferredPersistenceManagerFixture
+):
+    """2026-12-23: every failed delayed page or layer save is announced once."""
+
+    def setUp(self):
+        super().setUp()
+        self.failures = []
+        self.manager.save_failed.connect(self.failures.append)
+
+    def result(self, status, **options):
+        return QueuedMutationResult(
+            database_id="sql-db",
+            runtime_generation=1,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=status,
+            **options,
+        )
+
+    def test_a_failed_access_save_is_announced_once_and_a_new_one_again(self):
+        self.service.fail_methods.add("save_page_bitonal")
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.assertFalse(self.manager.flush())
+        self.assertFalse(self.manager.flush())
+        self.assertEqual(self.failures, [None])
+        self.manager.schedule_page_bitonal("a.mdb", "p1", False)
+        self.assertFalse(self.manager.flush())
+        self.assertEqual(self.failures, [None, None])
+        self.service.fail_methods.clear()
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.failures, [None, None])
+
+    def test_a_raising_save_is_announced_once(self):
+        def explode(*_args):
+            raise _database_unavailable()
+
+        self.service.save_page_bitonal = explode
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.assertFalse(self.manager.flush())
+        self.assertEqual(self.failures, [None])
+        del self.service.save_page_bitonal
+
+    def test_a_refused_sql_answer_is_announced_once_after_the_old_value_is_back(self):
+        self.service.queue_sql_settings = True
+        self.manager.schedule_page_invert(
+            "sql-db",
+            "p1",
+            True,
+            bid_uid="1",
+            restore_authoritative=lambda: self.failures.append("restored"),
+        )
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.failures, [])
+        answer = self.service.queued_setting_callbacks[0]
+        answer(self.result(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN))
+        self.assertEqual(self.failures, [])
+        rejected = self.result(MutationOutcomeStatus.REJECTED)
+        answer(rejected)
+        answer(rejected)
+        self.assertEqual(self.failures, ["restored", rejected])
+
+    def test_a_queue_refusal_is_announced_once_with_or_without_an_answer(self):
+        rejected = self.result(MutationOutcomeStatus.REJECTED)
+        for answers in ((), (rejected,)):
+            with self.subTest(answers=len(answers)):
+                self.failures.clear()
+
+                def refuse(*_args, callback, answers=answers, **_kwargs):
+                    for answer in answers:
+                        callback(answer)
+                    return False
+
+                self.service.queue_page_setting_if_sql = refuse
+                self.manager.schedule_page_invert("sql-db", "p1", True, bid_uid="1")
+                self.assertTrue(self.manager.flush())
+                self.assertEqual(self.failures, list(answers) or [None])
+
+    def test_a_setting_skipped_before_its_save_is_announced_with_the_lock(self):
+        locked = locked_bid_refusal_result("a.mdb")
+        for refusal in (locked, None):
+            with self.subTest(locked=refusal is not None):
+                self.failures.clear()
+                asked = []
+                self.service.locked_bid_refusal = (
+                    lambda *args, asked=asked, refusal=refusal: (
+                        asked.append(args) or refusal
+                    )
+                )
+                self.manager.schedule_page_invert(
+                    "a.mdb",
+                    "p1",
+                    True,
+                    bid_uid="1",
+                    restore_authoritative=lambda: self.failures.append("restored"),
+                )
+                self.manager.schedule_page_view_state(
+                    "a.mdb", "b1", "p1", 1.0, 2.0, 3.0
+                )
+                self.service.is_expected_deferred_write_blocked = lambda *_args: True
+                self.assertTrue(self.manager.flush())
+                self.assertTrue(self.manager.flush())
+                self.assertEqual(self.failures, ["restored", refusal])
+                self.assertEqual(asked, [("a.mdb", "1")])
+                self.assertEqual(self.manager.pending_count, 0)
+                self.assertEqual(self.service.calls, [])
+
+    def test_a_setting_the_sql_queue_refuses_for_a_locked_bid_names_the_lock(self):
+        asked = []
+        locked = locked_bid_refusal_result("sql-db")
+        self.service.locked_bid_refusal = lambda *args: asked.append(args) or locked
+        self.service.queue_page_setting_if_sql = lambda *_args, **_kwargs: False
+        self.manager.schedule_page_invert("sql-db", "p1", True, bid_uid="1")
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.failures, [locked])
+        self.assertEqual(asked, [("sql-db", "1")])
+
+    def test_saved_settings_and_unsaved_view_positions_are_not_announced(self):
+        self.service.fail_methods |= {"save_page_view_state", "save_bid_selected_page"}
+        self.manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.manager.schedule_bid_selected_page("a.mdb", "b1", "p1")
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.assertTrue(self.manager.flush())
+        self.service.queue_sql_settings = True
+        self.manager.schedule_page_invert("sql-db", "p1", True, bid_uid="1")
+        self.assertTrue(self.manager.flush())
+        self.service.queued_setting_callbacks[0](
+            self.result(MutationOutcomeStatus.COMMITTED)
+        )
+        self.assertEqual(self.failures, [])
+
+    def test_an_answer_after_the_window_closed_is_ignored(self):
+        self.service.queue_sql_settings = True
+        self.manager.schedule_page_invert("sql-db", "p1", True, bid_uid="1")
+        self.assertTrue(self.manager.flush())
+        self.assertTrue(self.manager.cleanup())
+        self.service.queued_setting_callbacks[0](
+            self.result(MutationOutcomeStatus.REJECTED)
+        )
+        self.assertEqual(self.failures, [])
+
 
 class DeferredPersistenceManagerSchedulePageViewStateTests(
     _DeferredPersistenceManagerFixture
@@ -762,7 +1383,7 @@ class DeferredPersistenceManagerSchedulePageViewStateTests(
         )
         self.assertEqual(self.manager.pending_count, 0)
 
-    def test_remote_page_replacement_discards_only_stale_page_writes(self):
+    def test_a_remote_page_change_cancels_only_the_view_and_the_selected_page(self):
         self.manager.schedule_page_view_state("a.mdb", "b1", "p1", 2.0, 10.0, 20.0)
         self.manager.schedule_bid_selected_page("a.mdb", "b1", "p1")
         self.manager.schedule_page_invert("a.mdb", "p1", True)
@@ -770,11 +1391,12 @@ class DeferredPersistenceManagerSchedulePageViewStateTests(
         self.manager.schedule_layer_show("a.mdb", "l1", False)
         self.manager.schedule_page_invert("b.mdb", "p1", True)
         self.manager.cancel_pages("a.mdb", "b1", ["p1"])
-        self.assertEqual(self.manager.pending_count, 3)
+        self.assertEqual(self.manager.pending_count, 4)
         self.assertTrue(self.manager.flush())
         self.assertEqual(
             self.service.calls,
             [
+                ("page_invert", "a.mdb", "p1", True),
                 ("page_bitonal", "a.mdb", "p2", True),
                 ("layer_show", "a.mdb", "l1", False, False),
                 ("page_invert", "b.mdb", "p1", True),
@@ -1093,20 +1715,16 @@ class DeferredPersistenceManagerScheduleBidSelectedPageTests(
             self.service, _workspace_service(self.service), logger_=logger
         )
         self.addCleanup(manager.cleanup)
-        manager.schedule_bid_selected_page(
-            r"C:\OCS Documents\OST\OST Projects.mdb", "13245", "15477"
-        )
+        manager.schedule_bid_selected_page("a.mdb", "13245", "15477")
         with self.assertNoLogs(logger, level="WARNING"):
-            self.assertTrue(
-                manager.flush_for_file(r"C:\OCS Documents\OST\OST Projects.mdb")
-            )
+            self.assertTrue(manager.flush_for_file("a.mdb"))
         self.assertEqual(manager.pending_count, 0)
         self.assertEqual(
             self.service.calls,
             [
                 (
                     "bid_selected_page",
-                    r"C:\OCS Documents\OST\OST Projects.mdb",
+                    "a.mdb",
                     "13245",
                     "15477",
                 )
@@ -1458,7 +2076,257 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
                     self.assertEqual(manager.pending_count, 0)
                     manager.cleanup()
 
-    def test_remote_layer_reconciliation_cancels_unflushed_bulk_visibility(self):
+    def answer(self, status, index=-1, *left_out):
+        self.service.queued_setting_callbacks[index](
+            QueuedMutationResult(
+                database_id="sql-db",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=status,
+                authoritative_result=AuthoritativeMutationResult(
+                    left_out_resources=tuple(
+                        ResourceRef("layer", uid, 7) for uid in left_out
+                    )
+                ),
+            )
+        )
+
+    def test_a_save_takes_its_base_when_it_is_scheduled(self):
+        self.service.queue_sql_settings = True
+        captured = []
+        capture = self.service.capture_setting_bases
+        self.service.capture_setting_bases = lambda *args: (
+            captured.append(args) or capture(*args)
+        )
+        self.manager.schedule_page_invert("sql-db", "page-1", True, bid_uid="7")
+        self.manager.schedule_layer_show("sql-db", "layer-1", False, bid_uid="7")
+        self.manager.schedule_all_layers_show("sql-db", "7", False, ["l1", "l2"])
+        expected = [
+            ("sql-db", "7", "invert", ("page-1",)),
+            ("sql-db", "7", "layer_show", ("layer-1",)),
+            ("sql-db", "7", "all_layers_show", ("l1", "l2")),
+        ]
+        self.assertEqual(captured, expected)
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(captured, expected)
+        self.assertEqual(
+            self.service.queued_bases,
+            [
+                (("7", "invert", "page-1"),),
+                (("7", "layer_show", "layer-1"),),
+                (("7", "all_layers_show", "l1"), ("7", "all_layers_show", "l2")),
+            ],
+        )
+
+    def test_a_layer_left_out_of_all_layers_is_not_shown_as_saved(self):
+        self.service.queue_sql_settings = True
+        for left_out, shown in (((), [()]), (("l2",), [(frozenset({"l1", "l3"}),)])):
+            with self.subTest(left_out):
+                projected = []
+                self.manager.schedule_all_layers_show(
+                    "sql-db",
+                    "7",
+                    False,
+                    ["l1", "l2", "l3"],
+                    project_value=lambda *uids, projected=projected: projected.append(
+                        uids
+                    ),
+                )
+                self.assertTrue(self.manager.flush())
+                self.answer(MutationOutcomeStatus.COMMITTED, -1, *left_out)
+                self.assertEqual(projected, shown)
+                self.assertEqual(self.manager._visual_states, {})
+
+    def test_a_late_answer_with_a_left_out_layer_for_a_dropped_state_is_ignored(self):
+        self.service.queue_sql_settings = True
+        projected = []
+
+        def schedule():
+            self.manager.schedule_all_layers_show(
+                "sql-db",
+                "7",
+                False,
+                ["l1", "l2"],
+                project_value=lambda *uids: projected.append(uids),
+            )
+
+        schedule()
+        self.assertTrue(self.manager.flush())
+        self.manager.invalidate_layer_visual_revisions("sql-db")
+        self.assertEqual(self.manager._visual_states, {})
+        self.answer(MutationOutcomeStatus.COMMITTED, 0, "l2")
+        schedule()
+        self.answer(MutationOutcomeStatus.COMMITTED, 0, "l2")
+        self.assertEqual(projected, [])
+
+    def test_a_layer_left_out_of_all_layers_shows_its_own_saved_change(self):
+        self.service.queue_sql_settings = True
+        shown = {"l1": True, "l2": True}
+        self.manager.schedule_layer_show(
+            "sql-db",
+            "l2",
+            False,
+            restore_authoritative=lambda: shown.update(l2=True),
+            project_value=lambda: shown.update(l2="own"),
+        )
+        self.assertTrue(self.manager.flush())
+        self.manager.schedule_all_layers_show(
+            "sql-db",
+            "7",
+            False,
+            ["l1", "l2"],
+            restore_authoritative=lambda: shown.update(l1=True, l2=True),
+            project_value=lambda uids=("l1", "l2"): shown.update(
+                dict.fromkeys(uids, "all")
+            ),
+        )
+        self.assertTrue(self.manager.flush())
+        self.answer(MutationOutcomeStatus.COMMITTED, 1, "l2")
+        self.answer(MutationOutcomeStatus.COMMITTED, 0)
+        self.assertEqual(shown, {"l1": "all", "l2": "own"})
+        self.assertEqual(self.manager._visual_states, {})
+
+    def test_a_layer_left_out_of_two_waiting_changes_is_restored(self):
+        self.service.queue_sql_settings = True
+        for first, second, expected in (
+            (("l2",), ("l2",), {"l1": "second", "l2": "stored"}),
+            ((), ("l2",), {"l1": "second", "l2": "first"}),
+            (("l2",), (), {"l1": "second", "l2": "second"}),
+        ):
+            with self.subTest(first=first, second=second):
+                shown = {"l1": "stored", "l2": "stored"}
+                for name in ("first", "second"):
+                    self.manager.schedule_all_layers_show(
+                        "sql-db",
+                        "7",
+                        name == "second",
+                        ["l1", "l2"],
+                        restore_authoritative=lambda shown=shown: shown.update(
+                            dict.fromkeys(shown, "stored")
+                        ),
+                        project_value=lambda uids=("l1", "l2"), shown=shown, name=name: (
+                            shown.update(dict.fromkeys(uids, name))
+                        ),
+                    )
+                    self.assertTrue(self.manager.flush())
+                self.answer(MutationOutcomeStatus.COMMITTED, -2, *first)
+                self.assertEqual(shown, {"l1": "second", "l2": "second"})
+                self.answer(MutationOutcomeStatus.COMMITTED, -1, *second)
+                self.assertEqual(shown, expected)
+                self.assertEqual(self.manager._visual_states, {})
+
+    def test_a_kept_bulk_change_only_covers_its_own_layers(self):
+        self.service.queue_sql_settings = True
+        events = []
+        self.manager.schedule_all_layers_show(
+            "sql-db", "7", False, ["l1", "l2"], project_value=lambda: None
+        )
+        self.assertTrue(self.manager.flush())
+        self.manager.schedule_layer_show(
+            "sql-db", "l1", False, project_value=lambda: events.append("l1")
+        )
+        self.assertTrue(self.manager.flush())
+        self.manager.schedule_all_layers_show(
+            "sql-db",
+            "7",
+            True,
+            ["l2", "l3"],
+            project_value=lambda: events.append("all"),
+        )
+        self.manager.invalidate_layer_visual_revisions("sql-db", ["l2"])
+        self.answer(MutationOutcomeStatus.COMMITTED, 1)
+        self.assertEqual(events, ["l1"])
+
+    def test_refused_layer_changes_are_undone_newest_first_after_a_remote_change(self):
+        self.service.queue_sql_settings = True
+        shown = {"l1": "stored", "l2": "stored"}
+
+        def schedule_bulk():
+            before = dict(shown)
+            self.manager.schedule_all_layers_show(
+                "sql-db",
+                "7",
+                False,
+                ["l1", "l2"],
+                restore_authoritative=lambda: shown.update(before),
+            )
+
+        schedule_bulk()
+        self.assertTrue(self.manager.flush())
+        self.manager.schedule_layer_show(
+            "sql-db",
+            "l1",
+            False,
+            restore_authoritative=lambda: shown.update(l1="stored"),
+        )
+        shown["l1"] = "own"
+        self.assertTrue(self.manager.flush())
+        schedule_bulk()
+        self.manager.invalidate_layer_visual_revisions("sql-db", ["l2"])
+        schedule_bulk()
+        self.assertTrue(self.manager.flush())
+        for index in range(3):
+            self.answer(MutationOutcomeStatus.CONFLICT, index)
+        self.assertEqual(shown, {"l1": "stored", "l2": "stored"})
+
+    def test_a_save_that_failed_before_a_remote_change_is_shown_once_saved(self):
+        events = []
+        self.manager.schedule_page_invert(
+            "sql-db",
+            "page-1",
+            True,
+            bid_uid="7",
+            restore_authoritative=lambda: events.append("restored"),
+            project_value=lambda: events.append("shown"),
+        )
+        with patch.object(self.service, "save_page_invert", return_value=False):
+            self.assertFalse(self.manager.flush())
+        self.assertEqual((events, self.manager.pending_count), (["restored"], 1))
+        self.manager.invalidate_page_visual_revisions("sql-db", ["page-1"], "7")
+        self.service.queue_sql_settings = True
+        self.assertTrue(self.manager.flush())
+        self.answer(MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(events, ["restored", "shown"])
+
+    def test_a_waiting_save_refused_after_a_remote_change_keeps_the_stored_value(self):
+        self.service.queue_sql_settings = True
+        events = []
+        for value in (1, 2):
+            self.manager.schedule_page_show_mode(
+                "sql-db",
+                "page-1",
+                value,
+                bid_uid="7",
+                restore_authoritative=lambda: events.append("restored"),
+                project_value=lambda value=value: events.append(value),
+            )
+            if value == 1:
+                self.assertTrue(self.manager.flush())
+        self.manager.invalidate_page_visual_revisions("sql-db", ["page-1"], "7")
+        self.answer(MutationOutcomeStatus.COMMITTED)
+        self.assertTrue(self.manager.flush())
+        self.answer(MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(events, [])
+        self.assertEqual(self.manager._visual_states, {})
+
+    def test_a_reload_keeps_the_settings_and_cancels_the_view_of_the_database(self):
+        for db_path in ("sql-db", "other-db"):
+            self.manager.schedule_page_view_state(db_path, "7", "p1", 1.0, 2.0, 3.0)
+            self.manager.schedule_bid_selected_page(db_path, "7", "p1")
+            self.manager.schedule_page_invert(db_path, "p1", True, bid_uid="7")
+            self.manager.schedule_layer_show(db_path, "l1", False, bid_uid="7")
+        self.manager.keep_settings_after_reload("sql-db")
+        settings = {
+            ("page_invert", "sql-db", "7", "p1"),
+            ("layer_show", "sql-db", "l1"),
+        }
+        self.assertEqual(
+            {key for key in self.manager._pending if key[1] == "sql-db"}, settings
+        )
+        self.assertEqual(restores_dropped(self.manager), settings)
+        self.assertEqual(self.manager.pending_count, 6)
+
+    def test_a_remote_layer_change_keeps_the_waiting_bulk_visibility(self):
         self.service.queue_sql_settings = True
         self.manager.schedule_all_layers_show(
             "sql-db",
@@ -1469,10 +2337,12 @@ class DeferredPersistenceManagerScheduleAllLayersShowTests(
             project_value=lambda: None,
         )
         self.manager.invalidate_layer_visual_revisions("sql-db", ["layer-1"])
-        self.assertEqual(self.manager.pending_count, 0)
-        self.assertEqual(self.manager._visual_states, {})
+        self.assertEqual(restores_dropped(self.manager), set(self.manager._pending))
         self.assertTrue(self.manager.flush())
-        self.assertEqual(self.service.queued_settings, [])
+        self.assertEqual(
+            self.service.queued_settings,
+            [("sql-db", "7", "all_layers_show", [False, ["layer-1"]])],
+        )
 
     def test_local_bulk_completion_reprojects_newer_individual_layer_intent(self):
         self.service.queue_sql_settings = True
@@ -2129,7 +2999,7 @@ class DeferredPersistenceManagerScheduleLayerShowTests(
         )
         self.assertEqual(projections, [])
 
-    def test_remote_layer_reconciliation_cancels_unflushed_stale_visual_write(self):
+    def test_a_remote_layer_change_keeps_the_waiting_layer_visibility(self):
         self.service.queue_sql_settings = True
         self.manager.schedule_layer_show(
             "sql-db",
@@ -2139,10 +3009,12 @@ class DeferredPersistenceManagerScheduleLayerShowTests(
             project_value=lambda: None,
         )
         self.manager.invalidate_layer_visual_revisions("sql-db", ["layer-1"])
-        self.assertEqual(self.manager.pending_count, 0)
-        self.assertEqual(self.manager._visual_states, {})
+        self.assertEqual(restores_dropped(self.manager), set(self.manager._pending))
         self.assertTrue(self.manager.flush())
-        self.assertEqual(self.service.queued_settings, [])
+        self.assertEqual(
+            self.service.queued_settings,
+            [("sql-db", "layer-1", "layer_show", [False])],
+        )
 
     def test_local_layer_completion_reprojects_newer_pending_visual_before_barrier(
         self,
@@ -2783,7 +3655,7 @@ class DeferredPersistenceManagerSchedulePageShowModeTests(
             )
         self.assertEqual(values["bid-b"], 10)
 
-    def test_cancelled_page_visual_state_cannot_own_recreated_page_rollback(self):
+    def test_an_edit_after_a_remote_page_change_restores_the_recreated_page(self):
         self.service.queue_sql_settings = True
         projections = []
         self.manager.schedule_page_show_mode(
@@ -2793,7 +3665,7 @@ class DeferredPersistenceManagerSchedulePageShowModeTests(
             bid_uid="bid-1",
             restore_authoritative=lambda: projections.append("old-restored"),
         )
-        self.manager.cancel_pages("sql-db", "bid-1", ["page-1"])
+        self.manager.invalidate_page_visual_revisions("sql-db", ["page-1"], "bid-1")
         self.manager.schedule_page_show_mode(
             "sql-db",
             "page-1",
@@ -2973,18 +3845,16 @@ class DeferredPersistenceManagerSchedulePageInvertTests(
         self.assertEqual(projections, [])
 
     def test_cancel_pages_isolates_same_page_uid_in_another_bid(self):
-        self.manager.schedule_page_invert(
-            "sql-db", "shared-page", True, bid_uid="bid-a"
-        )
-        self.manager.schedule_page_invert(
-            "sql-db", "shared-page", False, bid_uid="bid-b"
-        )
+        for bid_uid, zoom in (("bid-a", 1.0), ("bid-b", 2.0)):
+            self.manager.schedule_page_view_state(
+                "sql-db", bid_uid, "shared-page", zoom, 3.0, 4.0
+            )
         self.manager.cancel_pages("sql-db", "bid-a", ["shared-page"])
         self.assertEqual(self.manager.pending_count, 1)
         self.assertTrue(self.manager.flush())
         self.assertEqual(
             self.service.calls,
-            [("page_invert", "sql-db", "shared-page", False)],
+            [("page_view_state", "sql-db", "shared-page", 2.0, 3.0, 4.0)],
         )
 
     def test_page_visual_invalidation_isolates_same_uid_in_another_bid(self):
@@ -3009,22 +3879,17 @@ class DeferredPersistenceManagerSchedulePageInvertTests(
         self.manager.reproject_newer_page_visual_revisions(
             "sql-db", ["shared-page"], "bid-b"
         )
-        self.assertNotIn(
-            ("page_invert", "sql-db", "bid-a", "shared-page"),
-            self.manager._visual_states,
-        )
-        self.assertIn(
-            ("page_invert", "sql-db", "bid-b", "shared-page"),
-            self.manager._visual_states,
-        )
         self.assertEqual(
-            list(self.manager._pending),
-            [("page_invert", "sql-db", "bid-b", "shared-page")],
+            restores_dropped(self.manager),
+            {("page_invert", "sql-db", "bid-a", "shared-page")},
         )
         self.assertTrue(self.manager.flush())
         self.assertEqual(
             self.service.calls,
-            [("page_invert", "sql-db", "shared-page", False)],
+            [
+                ("page_invert", "sql-db", "shared-page", True),
+                ("page_invert", "sql-db", "shared-page", False),
+            ],
         )
         self.assertEqual(projections, [])
 
@@ -3303,27 +4168,15 @@ class DeferredPersistenceManagerCancelPagesContractTests(
             {
                 "selected b1",
                 "view b1/p1",
-                "mode b1/p1",
-                "area nobid/p1",
-                "bitonal nobid/p1",
-                "overlay nobid/p1",
             },
         )
-        self.assert_cancelled(
-            ["p2"], {"selected b1", "view b1/p2", "mode b1/p2", "invert nobid/p2"}
-        )
+        self.assert_cancelled(["p2"], {"selected b1", "view b1/p2"})
         self.assert_cancelled(
             ["p1", "p2"],
             {
                 "selected b1",
                 "view b1/p1",
                 "view b1/p2",
-                "mode b1/p1",
-                "mode b1/p2",
-                "area nobid/p1",
-                "invert nobid/p2",
-                "bitonal nobid/p1",
-                "overlay nobid/p1",
             },
         )
 
@@ -3334,12 +4187,6 @@ class DeferredPersistenceManagerCancelPagesContractTests(
                 "selected b1",
                 "view b1/p1",
                 "view b1/p2",
-                "mode b1/p1",
-                "mode b1/p2",
-                "area nobid/p1",
-                "invert nobid/p2",
-                "bitonal nobid/p1",
-                "overlay nobid/p1",
             },
         )
 
@@ -3353,7 +4200,7 @@ class DeferredPersistenceManagerCancelPagesContractTests(
         self.manager.schedule_page_show_mode(self.DB, "12", 4, bid_uid="b1")
         self.manager.schedule_page_view_state(self.DB, "b1", "12", 1.0, 2.0, 3.0)
         self.manager.cancel_pages(self.DB, "b1", [12])
-        self.assertEqual(self.manager.pending_count, 0)
+        self.assertEqual(self.manager.pending_count, 1)
 
     def test_blank_database_or_bid_cancels_nothing(self):
         for label, db, bid in (("blank db", "", "b1"), ("blank bid", self.DB, "")):
@@ -3460,7 +4307,7 @@ class DeferredPersistenceManagerCancelPagesContractTests(
         )
         self.assertTrue(manager.flush())
         callbacks = list(self.service.queued_setting_callbacks)
-        manager.cancel_pages(db, "b1", ["p1"])
+        manager.invalidate_page_visual_revisions(db, ["p1"], "b1")
         for callback in callbacks:
             callback(
                 QueuedMutationResult(
@@ -3473,7 +4320,6 @@ class DeferredPersistenceManagerCancelPagesContractTests(
         self.assertCountEqual(
             projections,
             [
-                ("restored", db, "b1", "p2"),
                 ("restored", db, "b2", "p1"),
                 ("restored", other, "b1", "p1"),
                 ("restored", "layer"),
@@ -3493,7 +4339,7 @@ class DeferredPersistenceManagerCancelPagesContractTests(
                     manager.schedule_page_bitonal(self.DB, page, True, bid_uid="b1")
                 self.assertTrue(manager.flush())
                 self.assertEqual(len(manager._visual_states), 4)
-                manager.cancel_pages(self.DB, "b1", pages)
+                manager.invalidate_page_visual_revisions(self.DB, pages, "b1")
                 remaining = {key[-1] for key in manager._visual_states}
                 self.assertEqual(remaining, {"p1", "p2"} - dropped)
                 self.assertEqual(len(manager._visual_states), 2 * len(remaining))
@@ -3886,6 +4732,52 @@ class DeferredPersistenceManagerTimerAndFlushContractTests(
         self.service.fail_methods.clear()
         self.assertIs(manager.flush(), True)
         self.assertEqual(manager.pending_count, 0)
+
+    def test_a_failed_database_flush_still_writes_the_other_databases(self):
+        manager = self.make(_FastDebounceManager)
+        self.service.fail_methods.add("save_page_bitonal")
+        manager.schedule_page_bitonal("a.mdb", "p1", True)
+        manager.schedule_page_invert("b.mdb", "p1", True)
+        self.assertIs(manager.flush_for_file("a.mdb"), False)
+        QTest.qWait(50)
+        self.assertIn(("page_invert", "b.mdb", "p1", True), self.service.calls)
+        self.service.fail_methods.clear()
+
+    def test_a_failed_database_flush_does_not_wake_up_for_held_saves(self):
+        manager = self.make()
+        self.service.fail_methods.add("save_page_bitonal")
+        manager.hold_file("b.mdb")
+        manager.schedule_page_invert("b.mdb", "p1", True)
+        manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.assertIs(manager.flush_for_file("a.mdb"), False)
+        self.assertFalse(manager._timer.isActive())
+        self.service.fail_methods.clear()
+
+    def test_an_exception_that_leaves_a_flush_does_not_block_later_saves(self):
+        flushes = {
+            "flush": lambda manager: manager.flush(),
+            "flush_for_file": lambda manager: manager.flush_for_file("a.mdb"),
+            "prepare_shutdown": lambda manager: manager.prepare_shutdown(),
+        }
+
+        def restore():
+            raise _client_state_unavailable()
+
+        for name, flush in flushes.items():
+            with self.subTest(name):
+                manager = self.make()
+                self.service.calls.clear()
+                self.service.expected_deferred_write_blocked = True
+                manager.schedule_page_invert(
+                    "a.mdb", "p1", True, restore_authoritative=restore
+                )
+                with self.assertRaises(RuntimeError):
+                    flush(manager)
+                self.service.expected_deferred_write_blocked = False
+                manager.abort_shutdown()
+                manager.schedule_page_bitonal("b.mdb", "p2", True)
+                self.assertTrue(manager.flush())
+                self.assertIn(("page_bitonal", "b.mdb", "p2", True), self.service.calls)
 
     def test_flush_during_a_flush_is_a_no_op_that_reports_success(self):
         manager = self.make()
@@ -4349,6 +5241,13 @@ class DeferredPersistenceManagerShutdownContractTests(
                 "save_page_overlay_rect_result",
                 lambda m: m.schedule_page_overlay_rect("a.mdb", "p1", (1, 2, 3, 4)),
             ),
+            (
+                "page_overlay_placement",
+                "save_page_overlay_placement_result",
+                lambda m: m.schedule_page_overlay_placement(
+                    "a.mdb", "p1", (1, 2, 3, 4), 0.25, True, 0.01
+                ),
+            ),
         )
         for kind, failing_method, schedule in cases:
             with self.subTest(kind):
@@ -4507,7 +5406,7 @@ class DeferredPersistenceManagerLayerRevisionQueryTests(
             callback(self.ok(MutationOutcomeStatus.REJECTED))
         self.assertEqual(projections, ["l2"])
 
-    def test_invalidating_without_a_scope_drops_every_layer_write_of_the_database(
+    def test_invalidating_without_a_scope_reaches_every_layer_write_of_the_database(
         self,
     ):
         self.manager.schedule_layer_show(self.DB, "l1", False)
@@ -4516,53 +5415,43 @@ class DeferredPersistenceManagerLayerRevisionQueryTests(
         self.manager.schedule_page_invert(self.DB, "p1", True)
         self.manager.invalidate_layer_visual_revisions(self.DB)
         self.assertEqual(
-            set(self.manager._pending),
-            {("layer_show", "other.mdb", "l1"), ("page_invert", self.DB, "p1")},
+            restores_dropped(self.manager),
+            {("layer_show", self.DB, "l1"), ("all_layers_show", self.DB, "7")},
         )
+        self.assertEqual(self.manager.pending_count, 4)
 
-    def test_bulk_invalidation_matches_by_covered_layer_and_stops_the_timer(self):
+    def test_bulk_invalidation_matches_by_covered_layer_and_keeps_the_timer(self):
         self.manager.schedule_all_layers_show(self.DB, "7", False, ["l1", "l2"])
         self.manager.schedule_all_layers_show(self.DB, "8", False, ["l3"])
         self.manager.invalidate_layer_visual_revisions(self.DB, ["l2"])
         self.assertEqual(
-            set(self.manager._pending), {("all_layers_show", self.DB, "8")}
+            restores_dropped(self.manager), {("all_layers_show", self.DB, "7")}
         )
-        self.assertTrue(self.manager._timer.isActive())
         self.manager.invalidate_layer_visual_revisions(self.DB, ["l3"])
-        self.assertEqual(self.manager.pending_count, 0)
-        self.assertFalse(self.manager._timer.isActive())
+        self.assertEqual(
+            restores_dropped(self.manager),
+            {("all_layers_show", self.DB, "7"), ("all_layers_show", self.DB, "8")},
+        )
+        self.assertEqual(self.manager.pending_count, 2)
+        self.assertTrue(self.manager._timer.isActive())
 
     def test_page_invalidation_is_scoped_by_database_page_and_bid(self):
         self.service.queue_sql_settings = True
         self.manager.schedule_page_show_mode(self.DB, "p1", 1, bid_uid="b1")
         self.manager.schedule_page_show_mode(self.DB, "p1", 2, bid_uid="b2")
-        self.manager.schedule_page_show_mode(self.DB, "p2", 3)
+        self.manager.schedule_page_show_mode(self.DB, "p2", 3, bid_uid="b3")
         self.manager.schedule_page_invert("other.mdb", "p1", True)
         self.manager.schedule_layer_show(self.DB, "p1", False)
+        dropped = {("page_show_mode", self.DB, "b1", "p1")}
         self.manager.invalidate_page_visual_revisions(self.DB, ["p1"], "b1")
-        self.assertEqual(
-            set(self.manager._pending),
-            {
-                ("page_show_mode", self.DB, "b2", "p1"),
-                ("page_show_mode", self.DB, "p2"),
-                ("page_invert", "other.mdb", "p1"),
-                ("layer_show", self.DB, "p1"),
-            },
-        )
-        self.manager.invalidate_page_visual_revisions(self.DB, ["p1"])
-        self.assertEqual(
-            set(self.manager._pending),
-            {
-                ("page_show_mode", self.DB, "p2"),
-                ("page_invert", "other.mdb", "p1"),
-                ("layer_show", self.DB, "p1"),
-            },
-        )
+        self.assertEqual(restores_dropped(self.manager), dropped)
+        dropped.add(("page_show_mode", self.DB, "b2", "p1"))
+        self.manager.invalidate_page_visual_revisions(self.DB, ["p1"], "b2")
+        self.assertEqual(restores_dropped(self.manager), dropped)
+        dropped.add(("page_show_mode", self.DB, "b3", "p2"))
         self.manager.invalidate_page_visual_revisions(self.DB)
-        self.assertEqual(
-            set(self.manager._pending),
-            {("page_invert", "other.mdb", "p1"), ("layer_show", self.DB, "p1")},
-        )
+        self.assertEqual(restores_dropped(self.manager), dropped)
+        self.assertEqual(self.manager.pending_count, 5)
 
     def test_page_reprojection_projects_the_newest_viable_revision_per_page(self):
         self.service.queue_sql_settings = True
@@ -5159,7 +6048,16 @@ class DeferredPersistenceBidLockedRejectionTests(_DeferredPersistenceManagerFixt
     def _queue(self, refuse=()):
         self.requests = []
 
-        def queue(db_path, resource_uid, setting_kind, values, *, callback=None):
+        def queue(
+            db_path,
+            resource_uid,
+            setting_kind,
+            values,
+            *,
+            bid_uid=None,
+            callback=None,
+            bases=(),
+        ):
             self.requests.append((setting_kind, resource_uid, callback))
             return setting_kind not in refuse
 
@@ -5333,8 +6231,10 @@ class _StrictSqlPageSettingQueue:
         setting_kind,
         values,
         *,
+        bid_uid=None,
         owning_surface="main-plan",
         callback=None,
+        bases=(),
     ):
         if setting_kind in {"bid_selected_page", "view_state"}:
             raise _client_local_page_setting(setting_kind)
@@ -5444,7 +6344,7 @@ class DeferredPersistenceManagerSecondPassContractTests(
         log = []
         callbacks = []
 
-        def queue(_db, _uid, _kind, _values, *, callback=None):
+        def queue(_db, _uid, _kind, _values, *, bid_uid=None, callback=None, bases=()):
             callbacks.append(callback)
             return len(callbacks) > 1
 
@@ -5579,7 +6479,16 @@ class DeferredPersistenceManagerSecondPassContractTests(
             sorted((len(key), key[0]) for key in manager._pending), sorted(expected)
         )
         manager.cancel_pages(self.DB, "b1", ["p1"])
+        remaining = {
+            ("layer_show", self.DB, "l1"),
+            ("all_layers_show", self.DB, "7"),
+        }
+        remaining |= {
+            (kind, self.DB, *bid, "p1") for kind in page_kinds for bid in ((), ("b1",))
+        }
+        self.assertEqual(set(manager._pending), remaining)
         manager.cancel_pages(self.DB, "b1")
+        self.assertEqual(set(manager._pending), remaining)
 
     def test_no_production_module_schedules_custom_items_on_the_manager(self):
 
@@ -5801,7 +6710,15 @@ class DeferredPersistenceManagerSecondPassContractTests(
                 callbacks = []
 
                 def queue(
-                    _db, _uid, _kind, _values, *, callback=None, callbacks=callbacks
+                    _db,
+                    _uid,
+                    _kind,
+                    _values,
+                    *,
+                    bid_uid=None,
+                    callback=None,
+                    bases=(),
+                    callbacks=callbacks,
                 ):
                     callbacks.append(callback)
                     return len(callbacks) == 1
@@ -5836,7 +6753,7 @@ class DeferredPersistenceManagerSecondPassContractTests(
         callbacks = []
         refuse = []
 
-        def queue(_db, _uid, _kind, _values, *, callback=None):
+        def queue(_db, _uid, _kind, _values, *, bid_uid=None, callback=None, bases=()):
             callbacks.append(callback)
             return not refuse
 
@@ -5953,13 +6870,12 @@ class DeferredPersistenceManagerSecondPassContractTests(
 
     def test_a_blank_page_uid_in_a_cancel_list_names_no_page(self):
         manager = self.manager
-        manager.schedule_page_show_mode(self.DB, "", 1, bid_uid="b1")
         manager.schedule_page_view_state(self.DB, "b1", "", 1.0, 2.0, 3.0)
-        manager.schedule_page_show_mode(self.DB, "p1", 1, bid_uid="b1")
+        manager.schedule_page_view_state(self.DB, "b1", "p1", 1.0, 2.0, 3.0)
         manager.cancel_pages(self.DB, "b1", ["", None])
-        self.assertEqual(manager.pending_count, 3)
-        manager.cancel_pages(self.DB, "b1", ["p1"])
         self.assertEqual(manager.pending_count, 2)
+        manager.cancel_pages(self.DB, "b1", ["p1"])
+        self.assertEqual(manager.pending_count, 1)
 
     def test_a_refused_layer_write_keeps_its_state_while_a_covering_bulk_is_in_flight(
         self,
@@ -5967,7 +6883,7 @@ class DeferredPersistenceManagerSecondPassContractTests(
         events = []
         callbacks = []
 
-        def queue(_db, _uid, _kind, _values, *, callback=None):
+        def queue(_db, _uid, _kind, _values, *, bid_uid=None, callback=None, bases=()):
             callbacks.append(callback)
             return len(callbacks) == 1
 
@@ -6276,6 +7192,45 @@ class DeferredPersistenceManagerRetrySupersessionTests(
                 scenarios += 1
         self.assertEqual(scenarios, 6 + 36 + 216 + 1296)
 
+    def test_an_old_failed_layer_save_never_overwrites_a_newer_all_layers_save(self):
+        failures = {"layer": 2, "bulk": 1}
+        database = {}
+
+        def write(kind, values):
+            if failures[kind]:
+                failures[kind] -= 1
+                return False
+            database.update(values)
+            return True
+
+        self.service.update_layer_show = lambda _db, layer_uid, show, **_kwargs: write(
+            "layer", {layer_uid: show}
+        )
+        self.service.update_all_layers_show = (
+            lambda _db, _bid, show, layer_uids, **_kw: write(
+                "bulk", dict.fromkeys(layer_uids, show)
+            )
+        )
+        self.manager.schedule_layer_show("a.mdb", "a", False)
+        self.manager.schedule_all_layers_show("a.mdb", "7", True, ["a"])
+        self.assertEqual([self.manager.flush() for _ in range(3)], [False, True, True])
+        self.assertEqual(database, {"a": True})
+        self.assertEqual(self.manager.pending_count, 0)
+        self.assertEqual(self.manager._visual_states, {})
+
+    def test_an_all_layers_save_replaces_every_failed_layer_retry_it_covers(self):
+        self.service.fail_methods.add("update_layer_show")
+        self.manager.schedule_layer_show("a.mdb", "l2", False)
+        self.manager.schedule_layer_show("a.mdb", "l1", False)
+        self.assertFalse(self.manager.flush())
+        self.manager.schedule_layer_show("a.mdb", "l2", True)
+        self.manager.schedule_all_layers_show("a.mdb", "7", True, ["l1", "l2"])
+        self.assertEqual(
+            set(self.manager._pending),
+            {("all_layers_show", "a.mdb", "7"), ("layer_show", "a.mdb", "l2")},
+        )
+        self.service.fail_methods.clear()
+
 
 class DeferredPersistenceManagerShutdownBoundaryTests(
     _DeferredPersistenceManagerFixture
@@ -6475,6 +7430,33 @@ class DeferredPersistenceManagerRaisingWriteTests(_DeferredPersistenceManagerFix
                 self.assertEqual(attempts, ["attempt", "attempt"])
                 self.assertTrue(manager.cleanup())
 
+    def test_a_save_the_sql_queue_raises_on_is_kept_and_sent_later(self):
+        requests = []
+        events = []
+
+        def queue(*args, bid_uid=None, callback=None, bases=()):
+            if not requests:
+                requests.append("raised")
+                raise _database_unavailable()
+            requests.append(args)
+            return True
+
+        self.service.queue_page_setting_if_sql = queue
+        manager, logger = self.make("tests.deferred_raising_queue")
+        manager.schedule_page_invert(
+            "a.mdb",
+            "p1",
+            True,
+            restore_authoritative=lambda: events.append("restore"),
+        )
+        with self.assertLogs(logger, level="WARNING"):
+            self.assertIs(manager.flush(), False)
+        self.assertEqual(manager.pending_count, 1)
+        self.assertEqual(events, [])
+        self.assertIs(manager.flush(), True)
+        self.assertEqual(requests, ["raised", ("a.mdb", "p1", "invert", [True])])
+        self.assertEqual(manager.pending_count, 0)
+
     def test_a_raising_project_setting_is_restored_logged_kept_and_retried(self):
         cases = (
             (
@@ -6524,6 +7506,13 @@ class DeferredPersistenceManagerRaisingWriteTests(_DeferredPersistenceManagerFix
                 "save_page_overlay_rect_result",
                 lambda manager, **options: manager.schedule_page_overlay_rect(
                     "a.mdb", "p1", (1, 2, 3, 4), **options
+                ),
+            ),
+            (
+                "page overlay placement",
+                "save_page_overlay_placement_result",
+                lambda manager, **options: manager.schedule_page_overlay_placement(
+                    "a.mdb", "p1", (1, 2, 3, 4), 0.25, True, 0.01, **options
                 ),
             ),
         )
@@ -6833,32 +7822,38 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
             "page_overlay_rect": lambda m, **kw: m.schedule_page_overlay_rect(
                 db, "p1", (1, 2, 3, 4), **kw
             ),
+            "page_overlay_placement": lambda m, **kw: m.schedule_page_overlay_placement(
+                db, "p1", (1, 2, 3, 4), 0.25, True, 0.01, **kw
+            ),
         }
 
-    def test_every_page_visual_kind_is_cancelled_invalidated_and_reprojected(self):
+    def test_every_page_visual_kind_is_kept_invalidated_and_reprojected(self):
         for kind, schedule in self.page_schedulers().items():
             for bid_uid in (None, "b1"):
                 with self.subTest(kind=kind, bid_uid=bid_uid):
-                    # 1. a pending (unflushed) write is cancelled with its state.
+                    # 1. a waiting write stays and forgets the old stored value.
                     self.fresh()
                     schedule(self.manager, bid_uid=bid_uid)
-                    self.assertEqual(self.manager.pending_count, 1)
                     self.manager.cancel_pages(self.DB, "b1", ["p1"])
-                    self.assertEqual(self.manager.pending_count, 0)
-                    self.assertEqual(self.manager._visual_states, {})
-                    # 2. a pending write is dropped by invalidation too.
-                    self.fresh()
-                    schedule(self.manager, bid_uid=bid_uid)
-                    self.manager.invalidate_page_visual_revisions(self.DB, ["p1"], "b1")
-                    self.assertEqual(self.manager.pending_count, 0)
-                    self.assertEqual(self.manager._visual_states, {})
+                    self.assertEqual(restores_dropped(self.manager), set())
+                    # 2. a remote change of another page of the bid does so too.
+                    for page_uid in ("p1", "p2"):
+                        self.fresh()
+                        schedule(self.manager, bid_uid=bid_uid)
+                        self.manager.invalidate_page_visual_revisions(
+                            self.DB, [page_uid], "b1"
+                        )
+                        self.assertEqual(self.manager.pending_count, 1)
+                        self.assertEqual(
+                            restores_dropped(self.manager), set(self.manager._pending)
+                        )
                     # 3. an in-flight (queued, unfinished) write loses its state.
                     self.fresh()
                     self.service.queue_sql_settings = True
                     schedule(self.manager, bid_uid=bid_uid)
                     self.assertTrue(self.manager.flush())
                     self.assertEqual(len(self.manager._visual_states), 1)
-                    self.manager.cancel_pages(self.DB, "b1")
+                    self.manager.invalidate_page_visual_revisions(self.DB, None, "b1")
                     self.assertEqual(self.manager._visual_states, {})
                     self.fresh()
                     self.service.queue_sql_settings = True
@@ -6884,6 +7879,66 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
                     )
                     self.assertEqual(projections, [2])
 
+    def recorded(self, events, name):
+        return {
+            "restore_authoritative": lambda: events.append(f"restore {name}"),
+            "project_value": lambda: events.append(f"project {name}"),
+        }
+
+    def test_a_refused_page_setting_is_restored_beside_a_layer_of_the_same_uid(self):
+        self.service.queue_sql_settings = True
+        events = []
+        self.manager.schedule_page_invert(
+            self.DB, "5", True, **self.recorded(events, "page")
+        )
+        self.assertTrue(self.manager.flush())
+        self.manager.schedule_all_layers_show(
+            self.DB, "9", False, ["5"], **self.recorded(events, "layers")
+        )
+        self.assertTrue(self.manager.flush())
+        self.service.queued_setting_callbacks[0](
+            self.ok(MutationOutcomeStatus.REJECTED)
+        )
+        self.assertEqual(events, ["restore page"])
+
+    def test_an_all_layers_completion_ignores_a_page_and_a_bid_of_the_layer_uid(self):
+        self.service.queue_sql_settings = True
+        events = []
+        for show in (False, True):
+            self.manager.schedule_all_layers_show(
+                self.DB, "7", show, ["5"], **self.recorded(events, f"bid 7 {show}")
+            )
+            self.assertTrue(self.manager.flush())
+        self.manager.schedule_all_layers_show(
+            self.DB, "5", False, ["9"], **self.recorded(events, "bid 5")
+        )
+        self.manager.schedule_page_invert(
+            self.DB, "5", True, **self.recorded(events, "page 5")
+        )
+        self.assertTrue(self.manager.flush())
+        self.service.queued_setting_callbacks[0](self.ok())
+        self.assertEqual(set(events), {"project bid 7 True"})
+
+    def test_refusing_a_grown_all_layers_change_shows_what_was_there_before_it(self):
+        self.service.queue_sql_settings = True
+        visible = {"l1": True, "l2": True}
+        for layer_uids in (["l1"], ["l1", "l2"]):
+            before = {uid: visible[uid] for uid in layer_uids}
+            hidden = dict.fromkeys(layer_uids, False)
+            self.manager.schedule_all_layers_show(
+                self.DB,
+                "7",
+                False,
+                layer_uids,
+                restore_authoritative=lambda before=before: visible.update(before),
+                project_value=lambda hidden=hidden: visible.update(hidden),
+            )
+            visible.update(hidden)
+            self.assertTrue(self.manager.flush())
+        for complete in self.service.queued_setting_callbacks:
+            complete(self.ok(MutationOutcomeStatus.REJECTED))
+        self.assertEqual(visible, {"l1": True, "l2": True})
+
     def test_cancel_pages_keeps_scanning_after_keys_of_another_database(self):
         manager = self.manager
         manager.schedule_page_invert("other.mdb", "p1", True)
@@ -6891,9 +7946,12 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
         manager.schedule_page_view_state(self.DB, "b1", "p1", 1.0, 2.0, 3.0)
         manager.schedule_page_invert(self.DB, "p1", True)
         manager.cancel_pages(self.DB, "b1")
-        self.assertEqual(set(manager._pending), {("page_invert", "other.mdb", "p1")})
+        self.assertEqual(
+            set(manager._pending),
+            {("page_invert", "other.mdb", "p1"), ("page_invert", self.DB, "p1")},
+        )
 
-    def test_cancel_pages_drops_in_flight_states_after_states_of_another_database(
+    def test_invalidation_drops_in_flight_states_after_states_of_another_database(
         self,
     ):
         self.service.queue_sql_settings = True
@@ -6903,7 +7961,7 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
             self.assertTrue(manager.flush())
         manager.schedule_page_bitonal(self.DB, "p1", True, bid_uid="b2")
         self.assertTrue(manager.flush())
-        manager.cancel_pages(self.DB, "b1")
+        manager.invalidate_page_visual_revisions(self.DB, None, "b1")
         # Only the other database's state and the other Bid's state survive.
         self.assertEqual(
             set(manager._visual_states),
@@ -6960,24 +8018,6 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
             {("layer_show", self.DB, "l9"), ("all_layers_show", self.DB, "7")},
         )
 
-    def test_a_newer_bulk_write_discards_failed_retries_after_in_flight_states(self):
-        manager = self.manager
-        self.service.queue_sql_settings = True
-        manager.schedule_layer_show(self.DB, "l2", False)
-        self.assertTrue(manager.flush())
-        self.service.queue_sql_settings = False
-        self.service.fail_methods.add("update_layer_show")
-        manager.schedule_layer_show(self.DB, "l1", False)
-        self.assertFalse(manager.flush())
-        self.assertEqual(set(manager._pending), {("layer_show", self.DB, "l1")})
-        manager.schedule_all_layers_show(self.DB, "7", True, ["l1", "l2"])
-        # l2 is in flight (no failed retry to drop); the failed l1 retry is dropped.
-        self.assertEqual(set(manager._pending), {("all_layers_show", self.DB, "7")})
-        self.assertEqual(
-            set(manager._visual_states),
-            {("layer_show", self.DB, "l2"), ("all_layers_show", self.DB, "7")},
-        )
-
     def test_layer_reprojection_scans_past_states_of_another_database(self):
         self.service.queue_sql_settings = True
         manager = self.manager
@@ -7002,50 +8042,6 @@ class DeferredPersistenceManagerThirdPassBoundaryTests(
         projections.clear()
         manager.reproject_newer_layer_visual_revisions(self.DB, ["l1"])
         self.assertEqual(projections, ["bulk"])
-
-    def test_a_retried_layer_write_stays_projected_after_an_older_connected_bulk_write(
-        self,
-    ):
-        events = []
-        manager = self.manager
-        self.service.queue_sql_settings = True
-        manager.schedule_all_layers_show(
-            self.DB,
-            "7",
-            False,
-            ["l1", "l2"],
-            restore_authoritative=lambda: events.append("restore bulk"),
-            project_value=lambda: events.append("project bulk"),
-        )
-        self.assertTrue(manager.flush())
-        self.service.queue_sql_settings = False
-        self.service.fail_methods.add("update_layer_show")
-        manager.schedule_layer_show(
-            self.DB,
-            "l1",
-            True,
-            restore_authoritative=lambda: events.append("restore layer"),
-            project_value=lambda: events.append("project layer"),
-        )
-        self.assertFalse(manager.flush())
-        self.assertEqual(events, ["restore layer"])
-        self.service.fail_methods.clear()
-        self.assertTrue(manager.flush())
-        self.assertEqual(events, ["restore layer", "project layer"])
-        # The retried write keeps its state while the older connected bulk write
-        # is unresolved, so the bulk completion can still order the two intents.
-        self.assertEqual(
-            set(manager._visual_states),
-            {("layer_show", self.DB, "l1"), ("all_layers_show", self.DB, "7")},
-        )
-        self.service.queued_setting_callbacks[0](self.ok())
-        # Oldest intent first, newest last: the display ends on the layer write.
-        self.assertEqual(
-            events,
-            ["restore layer", "project layer", "project bulk", "project layer"],
-        )
-        self.assertEqual(manager._visual_states, {})
-        self.assertEqual(manager.pending_count, 0)
 
     def test_a_rejected_older_layer_write_does_not_hide_a_committed_newer_bulk_write(
         self,

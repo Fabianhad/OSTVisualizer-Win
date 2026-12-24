@@ -623,23 +623,14 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                 *condition_uids,
                 bid_uid,
             )
-        try:
-            if not schema.optional_table_missing(
-                "ConditionSetStyles"
-            ) and schema.column_exists("ConditionSetStyles", "ConditionStyleUID"):
-                cursor.execute(
-                    _DELETE_CONDITION_CASCADE_CHUNK_DELETE_10_SQL.format(
-                        placeholders=placeholders
-                    ),
-                    *condition_uids,
-                )
-        except Exception as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
-            self.logger.warning(
-                "Failed to clear ConditionSetStyles for conditions %s: %s",
-                condition_uids,
-                exc,
+        if not schema.optional_table_missing(
+            "ConditionSetStyles"
+        ) and schema.column_exists("ConditionSetStyles", "ConditionStyleUID"):
+            cursor.execute(
+                _DELETE_CONDITION_CASCADE_CHUNK_DELETE_10_SQL.format(
+                    placeholders=placeholders
+                ),
+                *condition_uids,
             )
         cursor.execute(
             _DELETE_CONDITION_CASCADE_CHUNK_DELETE_11_SQL.format(

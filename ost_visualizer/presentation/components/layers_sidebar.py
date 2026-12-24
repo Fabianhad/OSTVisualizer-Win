@@ -3,6 +3,7 @@ from collections.abc import Callable
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
 
+from ...domain.entities.identity_refs import UsedItems
 from ...domain.entities.layer import BidLayer, is_comments_layer_name
 from ..config import COMPACT_SPACING, NO_MARGINS
 from ..managers.icon_manager import IconId, IconManager
@@ -478,7 +479,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         self._start_edit(row)
 
     def set_used_layer_uids(self, used_uids: set[str] | None) -> None:
-        self._used_uids = None if used_uids is None else set(used_uids)
+        self._used_uids = None if used_uids is None else UsedItems.of(used_uids)
 
     @staticmethod
     def _is_deletable(layer: BidLayer | None) -> bool:

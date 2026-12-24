@@ -19,6 +19,7 @@ from ost_visualizer.domain.services.overlay_alignment import (
 )
 
 PAGE = (0.0, 0.0, 2592.0, 1728.0)
+WIDE_PAGE = (-9000.0, -9000.0, 9000.0, 9000.0)
 CURRENT = OverlayPlacement(100.0, 50.0, 2000.0, 1500.0, 0.0)
 
 
@@ -113,6 +114,23 @@ class ExactSolutionTests(unittest.TestCase):
         result = solve_overlay_alignment(current, _pairs(truth, points, current), PAGE)
         self.assert_placement(result.placement, truth)
 
+    def test_three_pairs_find_any_turn_whatever_points_are_picked(self):
+        for picks in (
+            THREE,
+            ((1700.0, 1300.0), (400.0, 300.0), (1500.0, 250.0)),
+            ((300.0, 1400.0), (1800.0, 1000.0), (900.0, 200.0)),
+            ((300.0, 350.0), (500.0, 650.0), (1650.0, 1450.0)),
+            ((800.0, 1300.0), (800.0, 350.0), (650.0, 550.0)),
+            ((800.0, 350.0), (750.0, 700.0), (1100.0, 100.0)),
+        ):
+            for degrees in (-170.0, -105.0, -90.0, -45.0, 45.0, 75.0, 90.0, 170.0):
+                truth = _truth(dx=12.0, dy=-7.0, angle_deg=degrees, sx=1.0, sy=1.25)
+                with self.subTest(picks=picks, degrees=degrees):
+                    result = solve_overlay_alignment(
+                        CURRENT, _pairs(truth, picks), WIDE_PAGE
+                    )
+                    self.assert_placement(result.placement, truth, places=5)
+
     def test_a_skew_cannot_be_stored_and_shows_as_residual(self):
         pairs = _pairs(CURRENT, THREE)
         sheared = [(o, (t[0] + 0.02 * (t[1] - 50.0), t[1])) for o, t in pairs]
@@ -183,9 +201,9 @@ class ExactSolutionTests(unittest.TestCase):
 
 
 class RejectedInputTests(unittest.TestCase):
-    def assert_rejected(self, pairs, reason, current=CURRENT):
+    def assert_rejected(self, pairs, reason, current=CURRENT, bounds=PAGE):
         with self.assertRaises(OverlayAlignmentError) as caught:
-            solve_overlay_alignment(current, pairs, PAGE)
+            solve_overlay_alignment(current, pairs, bounds)
         self.assertIs(caught.exception.reason, reason)
 
     def test_no_pairs(self):
@@ -201,6 +219,9 @@ class RejectedInputTests(unittest.TestCase):
         )
         self.assert_rejected(
             [((1.0, 1.0), (math.inf, 3.0))], AlignmentRejection.INVALID_POINT
+        )
+        self.assert_rejected(
+            [((1.0, math.nan), (2.0, 3.0))], AlignmentRejection.INVALID_POINT
         )
 
     def test_duplicate_overlay_points(self):
@@ -229,6 +250,18 @@ class RejectedInputTests(unittest.TestCase):
             _pairs(CURRENT, points), AlignmentRejection.POINTS_IN_A_LINE
         )
 
+    def test_nearly_collinear_points_are_rejected_in_every_pick_order(self):
+        first, last, middle = (300.0, 300.0), (1500.0, 300.0), (900.0, 336.0)
+        for order in (
+            (first, last, middle),
+            (middle, first, last),
+            (first, middle, last),
+        ):
+            with self.subTest(order=order):
+                self.assert_rejected(
+                    _pairs(CURRENT, order), AlignmentRejection.POINTS_IN_A_LINE
+                )
+
     def test_collinear_page_points(self):
         pairs = _pairs(CURRENT, THREE)
         pairs[2] = (pairs[2][0], (1100.0, 251.0))
@@ -251,14 +284,34 @@ class RejectedInputTests(unittest.TestCase):
         self.assert_rejected(_pairs(truth, TWO), AlignmentRejection.SCALE_OUT_OF_RANGE)
 
     def test_an_absurd_scale(self):
-        pairs = [((300.0, 200.0), (10.0, 10.0)), ((310.0, 200.0), (2500.0, 10.0))]
-        self.assert_rejected(pairs, AlignmentRejection.SCALE_OUT_OF_RANGE)
+        for end, target in ((310.0, 2500.0), (400.0, 2060.0)):
+            with self.subTest(end=end):
+                self.assert_rejected(
+                    [((300.0, 200.0), (10.0, 10.0)), ((end, 200.0), (target, 10.0))],
+                    AlignmentRejection.SCALE_OUT_OF_RANGE,
+                )
 
     def test_an_absurd_aspect_change(self):
-        truth = _truth(sx=1.0, sy=0.2)
-        self.assert_rejected(
-            _pairs(truth, THREE), AlignmentRejection.SCALE_OUT_OF_RANGE
-        )
+        for sx, sy in (
+            (1.0, 0.2),
+            (1.0, 0.45),
+            (1.6, 0.7),
+            (0.45, 1.0),
+            (0.04, 0.07),
+            (0.07, 0.04),
+        ):
+            with self.subTest(sx=sx, sy=sy):
+                self.assert_rejected(
+                    _pairs(_truth(sx=sx, sy=sy), THREE),
+                    AlignmentRejection.SCALE_OUT_OF_RANGE,
+                    bounds=WIDE_PAGE,
+                )
+
+    def test_a_large_scale_change_of_both_sides_keeps_the_aspect(self):
+        truth = _truth(sx=2.2, sy=2.2)
+        result = solve_overlay_alignment(CURRENT, _pairs(truth, THREE), WIDE_PAGE)
+        self.assertAlmostEqual(result.placement.width, 4400.0, places=5)
+        self.assertAlmostEqual(result.placement.height, 3300.0, places=5)
 
     def test_a_page_point_outside_the_page(self):
         pairs = [((300.0, 200.0), (-40.0, 200.0))]
@@ -267,8 +320,11 @@ class RejectedInputTests(unittest.TestCase):
         self.assert_rejected(pairs, AlignmentRejection.POINT_OUTSIDE_PAGE)
 
     def test_an_overlay_point_outside_the_overlay(self):
-        pairs = [((50.0, 200.0), (300.0, 200.0))]
-        self.assert_rejected(pairs, AlignmentRejection.POINT_OUTSIDE_OVERLAY)
+        for point in ((50.0, 200.0), (2150.0, 200.0), (300.0, 20.0), (300.0, 1600.0)):
+            with self.subTest(point=point):
+                self.assert_rejected(
+                    [(point, (300.0, 200.0))], AlignmentRejection.POINT_OUTSIDE_OVERLAY
+                )
 
     def test_points_on_the_edges_are_accepted(self):
         pairs = [((100.0, 50.0), (0.0, 0.0))]
@@ -286,10 +342,13 @@ class RejectedInputTests(unittest.TestCase):
         )
 
     def test_an_unusable_current_placement(self):
-        broken = OverlayPlacement(0.0, 0.0, 0.0, 100.0, 0.0)
-        self.assert_rejected(
-            [((10.0, 10.0), (20.0, 20.0))], AlignmentRejection.NO_OVERLAY, broken
-        )
+        for width, height in ((0.0, 100.0), (100.0, 0.0)):
+            with self.subTest(width=width, height=height):
+                self.assert_rejected(
+                    [((10.0, 10.0), (20.0, 20.0))],
+                    AlignmentRejection.NO_OVERLAY,
+                    OverlayPlacement(0.0, 0.0, width, height, 0.0),
+                )
 
 
 class LargeCoordinateTests(unittest.TestCase):
@@ -341,9 +400,13 @@ class PageConversionTests(unittest.TestCase):
             page_overlay_placement(_overlay_page(overlay_image_path=None))
         )
         self.assertIsNone(page_overlay_placement(_overlay_page(scale_factor1=0.0)))
-        self.assertIsNone(
-            page_overlay_placement(_overlay_page(overlay_rect=(0.0, 0.0, 0.0, 10.0)))
-        )
+        for values in (
+            {"overlay_rect": (0.0, 0.0, 0.0, 10.0)},
+            {"overlay_rect": (0.0, 0.0, 10.0, 0.0)},
+            {"overlay_rotation": math.nan},
+        ):
+            with self.subTest(values=values):
+                self.assertIsNone(page_overlay_placement(_overlay_page(**values)))
 
     def test_storage_round_trips_the_placement_and_keeps_deskew(self):
         page = _overlay_page(deskew_rotation_overlay=0.05)
@@ -365,6 +428,14 @@ class PageConversionTests(unittest.TestCase):
             self.assertAlmostEqual(
                 getattr(back, name), getattr(placement, name), places=9
             )
+
+    def test_a_change_of_one_side_alone_is_a_resize(self):
+        page = _overlay_page()
+        placement = page_overlay_placement(page)
+        for change in ({"width": 2200.0}, {"height": 1400.0}):
+            with self.subTest(change=change):
+                changed = placement._replace(**change)
+                self.assertTrue(overlay_storage_for(page, changed).resized)
 
     def test_a_move_only_placement_keeps_the_resized_flag(self):
         page = _overlay_page()

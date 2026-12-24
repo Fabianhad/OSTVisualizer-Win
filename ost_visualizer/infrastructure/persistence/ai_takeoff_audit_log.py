@@ -1,15 +1,17 @@
+import contextlib
 import importlib
 import json
 import re
 import threading
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ...application.dtos.ai_takeoff_audit_dtos import AuditEntry
-from ..errors import invalid_audit_key
+from ..errors import audit_folder_not_restricted, invalid_audit_key
 
 AUDIT_MAX_BYTES = 10 * 1024 * 1024
 AUDIT_KEEP_FILES = 5
@@ -110,33 +112,71 @@ class AiTakeoffAuditLog:
         ).encode("utf-8")
         with self._lock:
             if not self._directory.exists():
-                self._directory.mkdir(parents=True)
-                self._secure_directory(self._directory)
+                self._create_directory()
             current = self._directory / f"{name}.jsonl"
             if (
                 current.exists()
                 and current.stat().st_size + len(line) > self._max_bytes
             ):
-                self._rotate(name)
+                with contextlib.suppress(OSError):
+                    self._rotate(name)
             with current.open("ab") as handle:
                 handle.write(line)
             self._prune(name, now)
 
-    def _rotated(self, name: str, index: int) -> Path:
-        return self._directory / f"{name}.{index}.jsonl"
+    def _create_directory(self) -> None:
+        self._directory.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._directory.with_name(
+            f".{self._directory.name}.{uuid.uuid4().hex}.tmp"
+        )
+        temporary.mkdir()
+        try:
+            self._restrict(temporary)
+            temporary.rename(self._directory)
+        except OSError:
+            with contextlib.suppress(OSError):
+                temporary.rmdir()
+            if not self._directory.exists():
+                raise
+
+    def _restrict(self, path: Path) -> None:
+        try:
+            self._secure_directory(path)
+        except Exception as exc:
+            raise audit_folder_not_restricted() from exc
+
+    def _files(self, name: str) -> list[Path]:
+        kept = [f".{index}" for index in range(1, self._keep_files)]
+        return [
+            self._directory / f"{name}{part}.jsonl" for part in ["", *kept, ".dropped"]
+        ]
 
     def _rotate(self, name: str) -> None:
-        oldest = self._rotated(name, self._keep_files - 1)
-        if oldest.exists():
-            oldest.unlink()
-        for index in range(self._keep_files - 2, 0, -1):
-            source = self._rotated(name, index)
-            if source.exists():
-                source.replace(self._rotated(name, index + 1))
-        (self._directory / f"{name}.jsonl").replace(self._rotated(name, 1))
+        files = self._files(name)
+        *_, oldest, dropped = files
+        free = next(
+            (index for index, path in enumerate(files) if not path.exists()),
+            len(files) - 1,
+        )
+        if files[free] == dropped:
+            dropped.unlink(missing_ok=True)
+        moved = []
+        try:
+            for index in range(free, 0, -1):
+                files[index - 1].rename(files[index])
+                moved.append(index)
+        except OSError:
+            with contextlib.suppress(OSError):
+                for index in reversed(moved):
+                    files[index].rename(files[index - 1])
+            raise
+        if dropped.exists():
+            dropped.unlink()
+        elif files[free] != oldest:
+            oldest.unlink(missing_ok=True)
 
     def _prune(self, name: str, now: float) -> None:
-        for index in range(1, self._keep_files):
-            path = self._rotated(name, index)
-            if path.exists() and now - path.stat().st_mtime > self._retention_seconds:
-                path.unlink()
+        for path in self._files(name)[1:]:
+            with contextlib.suppress(OSError):
+                if now - path.stat().st_mtime > self._retention_seconds:
+                    path.unlink()

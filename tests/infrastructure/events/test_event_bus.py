@@ -127,3 +127,22 @@ class DialogLifecycleTests(unittest.TestCase):
         event_bus.unsubscribe(AppEvents.LICENSE_STATUS_CHANGED, target)
         event_bus.publish(AppEvents.LICENSE_STATUS_CHANGED, has_license=True)
         self.assertEqual(delivered, ["target"])
+
+    def test_event_bus_skips_a_removed_subscriber_and_still_calls_the_next(self):
+        event_bus = EventBus()
+        delivered = []
+
+        def second(**_payload):
+            delivered.append("second")
+
+        def first(**_payload):
+            delivered.append("first")
+            event_bus.unsubscribe(AppEvents.LICENSE_STATUS_CHANGED, second)
+
+        def third(**_payload):
+            delivered.append("third")
+
+        for subscriber in (first, second, third):
+            event_bus.subscribe(AppEvents.LICENSE_STATUS_CHANGED, subscriber)
+        event_bus.publish(AppEvents.LICENSE_STATUS_CHANGED, has_license=True)
+        self.assertEqual(delivered, ["first", "third"])

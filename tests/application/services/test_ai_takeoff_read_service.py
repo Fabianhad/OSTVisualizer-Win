@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 from ost_visualizer.application.dtos.ai_takeoff_dtos import PageSnapshot
 from ost_visualizer.application.dtos.pdf_metadata_dtos import (
@@ -57,6 +58,10 @@ ACCESS_PATH = "C:/jobs/tower.mdb"
 
 def _repository_must_not_be_read() -> AssertionError:
     return AssertionError("repository must not be read")
+
+
+def _text(value):
+    return {"value": value, "untrusted": True, "truncated": False}
 
 
 class FakeProjectData:
@@ -1063,19 +1068,35 @@ class SidecarStatusTests(ServiceTestCase):
     def test_ok_returns_levels_and_assumptions(self):
         self.write_sidecar()
         levels, assumptions = self.assert_status("ok", 1, 2)
-        level = levels["data"]["levels"][0]
-        self.assertEqual(level["name"]["value"], "Level 1")
-        self.assertEqual(level["top_elev_in"], 1200.0)
-        self.assertEqual(level["sheet_page_uids"], ["p1"])
-        first = assumptions["data"]["assumptions"][0]
-        self.assertEqual(first["value"]["value"], "8 in")
-        self.assertTrue(first["reason"]["untrusted"])
-        self.assertEqual((first["impact"], first["status"]), ("high", "open"))
+        self.assertEqual((levels["status"], assumptions["status"]), ("ok", "ok"))
+        self.assertEqual(
+            levels["data"]["levels"],
+            [
+                {
+                    "uid": "L1",
+                    "name": _text("Level 1"),
+                    "top_elev_in": 1200.0,
+                    "sheet_page_uids": ["p1"],
+                }
+            ],
+        )
+        self.assertEqual(
+            assumptions["data"]["assumptions"][0],
+            {
+                "uid": "A1",
+                "value": _text("8 in"),
+                "reason": _text("not shown"),
+                "sheet_ref": _text("S-101"),
+                "impact": "high",
+                "status": "open",
+            },
+        )
         accepted = self.service.list_assumptions(status="accepted")
         self.assertEqual([a["uid"] for a in accepted["data"]["assumptions"]], ["A2"])
 
     def test_missing_sidecar_is_empty(self):
-        self.assert_status("empty", 0, 0)
+        levels, assumptions = self.assert_status("empty", 0, 0)
+        self.assertEqual((levels["status"], assumptions["status"]), ("empty",) * 2)
         self.assertFalse(self.sidecar_dir.exists())
 
     def test_other_database_with_same_bid_name_and_page_count_needs_rebind(self):
@@ -1514,6 +1535,314 @@ class QuantityRoundingTests(ServiceTestCase):
         self.assertEqual(row["takeoff_count"], 2)
         self.assertEqual(
             row["quantities"], [{"value": round(expected, 4), "uom": "EA"}]
+        )
+
+
+class WholeAnswerTests(ServiceTestCase):
+    maxDiff = None
+    TEXT_SPACE: ClassVar[dict] = {
+        "bbox_pts": "page_pts_y_down",
+        "bbox_ost": "ost_inches",
+    }
+    SEGMENT_SPACE: ClassVar[dict] = {
+        "p1_pts": "page_pts_y_down",
+        "p2_pts": "page_pts_y_down",
+        "p1_ost": "ost_inches",
+        "p2_ost": "ost_inches",
+    }
+
+    def snapshot(self, page_uid="p1"):
+        return self.service.page_snapshot(page_uid)
+
+    def test_sheets_never_name_a_local_folder(self):
+        self.project.pages = [
+            Page(uid="pdf", name="A", sequence=1, image_path="C:/plans/a.pdf"),
+            Page(uid="image", name="B", sequence=2, image_path=r"D:\plans\b.tif"),
+            Page(uid="share", name="C", sequence=3, image_path="//srv/plans/c.png"),
+        ]
+        result = self.service.list_sheets()
+        self.assertNotIn("plans", json.dumps(result))
+        self.assertEqual(
+            [sheet["source"] for sheet in result["data"]["sheets"]],
+            ["pdf", "image", "image"],
+        )
+
+    def test_a_sheet_is_complete_and_the_total_counts_every_sheet(self):
+        self.project.pages[2] = Page(
+            uid="p3",
+            name="Notes",
+            sheet_no="N-1",
+            sequence=33,
+            image_path="C:/plans/notes.tif",
+            width_pts=720.0,
+            height_pts=360.0,
+            scale_factor1=0.5,
+            scale_factor2=36.0,
+        )
+        self.project.takeoffs.append(Takeoff("t9", "c-wall", "p3"))
+        result = self.service.list_sheets("{BID-1}", cursor="c:2", limit=1)
+        self.assertEqual(
+            result["data"],
+            {
+                "bid_uid": "{BID-1}",
+                "bid_name": _text("Tower"),
+                "sheets": [
+                    {
+                        "page_uid": "p3",
+                        "name": _text("Notes"),
+                        "sheet_no": _text("N-1"),
+                        "sequence": 33,
+                        "size_pts": [720.0, 360.0],
+                        "scale": {"sf1": 0.5, "sf2": 36.0},
+                        "ost_inches_per_page_point": 1.0,
+                        "source": "image",
+                        "takeoff_count": 1,
+                    }
+                ],
+            },
+        )
+        self.assertEqual(result["meta"]["total_count"], 3)
+
+    def test_the_uid_of_the_open_bid_is_accepted_by_every_read(self):
+        for read in (
+            self.service.list_sheets,
+            self.service.get_quantities,
+            self.service.list_levels,
+            self.service.list_assumptions,
+        ):
+            with self.subTest(read=read.__name__):
+                self.assertEqual(read("{BID-1}"), read())
+                self.assert_error("bid_not_open", lambda read=read: read("other"))
+
+    def test_a_text_answer_is_complete(self):
+        self.project.pages[1].scale_factor2 = 36.0
+        self.pdf.runs = [
+            PdfTextRunDto("Door", 10, 712, 50, 700),
+            PdfTextRunDto("Slab", 5, 792, 10, 782),
+            PdfTextRunDto("Slab edge", 10, 712, 50, 700),
+        ]
+        result = self.service.list_text(self.snapshot(), query="slab", limit=1)
+        self.assertEqual(
+            (result["status"], result["meta"]["total_count"]), ("truncated", 2)
+        )
+        self.assertEqual(
+            result["data"],
+            {
+                "page_uid": "p1",
+                "runs": [
+                    {
+                        "text": _text("Slab"),
+                        "bbox_pts": [5.0, 0.0, 10.0, 10.0],
+                        "bbox_ost": [10.0, 0.0, 20.0, 20.0],
+                    }
+                ],
+                "coordinate_space": self.TEXT_SPACE,
+            },
+        )
+
+    def test_a_segment_answer_is_complete(self):
+        self.project.pages[1].scale_factor2 = 36.0
+        self.pdf.segments = [
+            PdfVectorSegmentDto(0, 792, 30, 752),
+            PdfVectorSegmentDto(0, 0, 9, 9),
+        ]
+        result = self.service.list_segments(self.snapshot(), limit=1)
+        self.assertEqual(
+            (result["status"], result["meta"]["total_count"]), ("truncated", 2)
+        )
+        self.assertEqual(
+            result["data"],
+            {
+                "page_uid": "p1",
+                "segments": [
+                    {
+                        "id": "s0",
+                        "p1_pts": [0.0, 0.0],
+                        "p2_pts": [30.0, 40.0],
+                        "p1_ost": [0.0, 0.0],
+                        "p2_ost": [60.0, 80.0],
+                        "length_pts": 50.0,
+                        "width_pts": None,
+                        "dash_pts": [],
+                        "color": None,
+                        "paint": None,
+                        "curve": False,
+                        "kind": "thin",
+                    }
+                ],
+                "new_fields": [
+                    "width_pts",
+                    "dash_pts",
+                    "color",
+                    "paint",
+                    "curve",
+                    "kind",
+                ],
+                "extraction_truncated": False,
+                "extraction_scope": "page",
+                "suggested_min_width": None,
+                "coordinate_space": self.SEGMENT_SPACE,
+            },
+        )
+
+    def test_a_page_that_is_not_a_pdf_has_an_empty_answer(self):
+        snapshot = self.snapshot("p3")
+        for result, expected in (
+            (
+                self.service.list_text(snapshot),
+                {"page_uid": "p3", "runs": [], "coordinate_space": self.TEXT_SPACE},
+            ),
+            (
+                self.service.list_segments(snapshot),
+                {
+                    "page_uid": "p3",
+                    "segments": [],
+                    "coordinate_space": self.SEGMENT_SPACE,
+                },
+            ),
+        ):
+            self.assertEqual((result["status"], result["data"]), ("not_pdf", expected))
+        self.assertEqual(self.service.page_text_lines(snapshot), ("not_pdf", []))
+        self.assertEqual(self.pdf.calls, [])
+
+    def test_a_filter_continues_after_an_item_that_does_not_match(self):
+        self.pdf.runs = [
+            PdfTextRunDto("Wall", 10, 700, 20, 690),
+            PdfTextRunDto("Slab", 500, 100, 520, 90),
+            PdfTextRunDto("Slab", 10, 700, 20, 690),
+        ]
+        result = self.service.list_text(
+            self.snapshot(), bbox_pts=[0, 0, 200, 200], query="slab"
+        )
+        self.assertEqual(
+            [run["bbox_pts"] for run in result["data"]["runs"]],
+            [[10.0, 92.0, 20.0, 102.0]],
+        )
+        self.pdf.segments = [
+            PdfVectorSegmentDto(500, 100, 520, 100),
+            PdfVectorSegmentDto(10, 772, 40, 732),
+        ]
+        self.assertEqual(
+            self.service.page_segments_pts(self.snapshot(), (0, 0, 100, 100)),
+            ("ok", [(10.0, 20.0, 40.0, 60.0)]),
+        )
+
+    def test_scale_hints_have_their_box(self):
+        self.pdf.runs = [
+            PdfTextRunDto("FOUNDATION PLAN", 50, 492, 170, 480),
+            PdfTextRunDto('SCALE: 1/8" = 1\'-0"', 50, 478, 160, 469),
+        ]
+        result = self.service.list_sheets(limit=1, text_hints=True)
+        hints = self.service.sheet_text_hints(
+            result, self.service.sheet_hint_snapshots(result)
+        )["data"]["sheets"][0]["text_hints"]
+        self.assertEqual(
+            [scale["bbox_pts"] for scale in hints["scale_candidates"]],
+            [[50.0, 314.0, 160.0, 323.0]],
+        )
+
+    def test_the_title_block_crop_follows_the_turned_page(self):
+        for rotation, size in (
+            (0, (612.0, 792.0)),
+            (90, (792.0, 612.0)),
+            (180, (612.0, 792.0)),
+            (270, (792.0, 612.0)),
+        ):
+            with self.subTest(rotation=rotation):
+                self.pdf.info = PdfPageInfoDto(
+                    status="ok",
+                    crop_width_pts=612.0,
+                    crop_height_pts=792.0,
+                    intrinsic_rotation=rotation,
+                )
+                result = self.service.list_sheets(limit=1, text_hints=True)
+                hints = self.service.sheet_text_hints(
+                    result, self.service.sheet_hint_snapshots(result)
+                )["data"]["sheets"][0]["text_hints"]
+                x, y, width, height = hints["title_block_crop_pts"]
+                self.assertAlmostEqual(x + width, size[0])
+                self.assertAlmostEqual(y + height, size[1])
+
+    def test_a_styled_line_keeps_both_ends(self):
+        self.pdf.segments = [_styled(10, 20, 30, 45, WALL, "o1s0")]
+        ((_uid, line),) = self.service.page_linework(self.snapshot())[1]
+        self.assertEqual(line.points, (10.0, 20.0, 30.0, 45.0))
+
+    def test_a_crop_outside_the_top_left_corner_starts_at_the_corner(self):
+        plan = self.service.plan_crop(self.snapshot(), crop_pts=[-5, -5, 50, 50])
+        self.assertEqual(plan.frame_pts, (0.0, 0.0, 45.0, 45.0))
+
+    def test_an_outline_cut_by_one_side_of_the_box_is_not_a_symbol(self):
+        self.pdf.truncated = True
+        self.pdf.segments = _styled_square(200, 200, 20, THIN, 14)
+        for side, box, kinds in (
+            ("none", [190, 190, 230, 230], {"symbol"}),
+            ("left", [210, 190, 230, 230], {"thin"}),
+            ("top", [190, 210, 230, 230], {"thin"}),
+            ("right", [190, 190, 210, 230], {"thin"}),
+            ("bottom", [190, 190, 230, 210], {"thin"}),
+        ):
+            with self.subTest(side=side):
+                data = self.service.list_segments(self.snapshot(), bbox_pts=box)["data"]
+                self.assertEqual({row["kind"] for row in data["segments"]}, kinds)
+
+
+class QuantityCountTests(ServiceTestCase):
+    def test_counts_and_type_names_of_every_kind_of_condition(self):
+        square = [0, 0, 120, 0, 120, 120, 0, 120]
+        self.project.conditions = {
+            uid: Condition(uid=uid, name=uid, condition_type=kind, uom2=-1, uom3=-1)
+            for uid, kind in (
+                ("a-area", Condition.TYPE_AREA),
+                ("b-backout", Condition.TYPE_AREA),
+                ("c-line", Condition.TYPE_LINEAR),
+                ("d-attached", Condition.TYPE_ATTACHMENT),
+                ("e-count", Condition.TYPE_COUNT),
+            )
+        }
+        self.project.takeoffs = [
+            Takeoff("1", "b-backout", "p1", position=square, parent_uid="2"),
+            Takeoff("2", "a-area", "p1", position=square),
+            Takeoff("3", "a-area", "p1", position=square),
+            Takeoff("4", "d-attached", "p1", position=[5, 5], parent_uid="2"),
+            Takeoff("5", "gone", "p1", position=square, parent_uid="2"),
+            Takeoff("6", "c-line", "p1", position=[0, 0, 5, 0]),
+            Takeoff("7", "e-count", "p1", position=[0, 0]),
+        ]
+        expected = [
+            ("a-area", "area", 2, 0),
+            ("b-backout", "area", 0, 1),
+            ("c-line", "linear", 1, 0),
+            ("d-attached", "attachment", 1, 0),
+            ("e-count", "count", 1, 0),
+        ]
+        for group_by, page_uid in (("condition", None), ("page", "p1")):
+            with self.subTest(group_by=group_by):
+                result = self.service.get_quantities(group_by=group_by)
+                self.assertEqual(result["status"], "ok")
+                self.assertEqual(result["data"]["group_by"], group_by)
+                self.assertEqual(
+                    [
+                        (
+                            row["condition_uid"],
+                            row["type"],
+                            row["takeoff_count"],
+                            row["hole_count"],
+                        )
+                        for row in result["data"]["rows"]
+                    ],
+                    expected,
+                )
+                self.assertEqual(
+                    {row.get("page_uid") for row in result["data"]["rows"]}, {page_uid}
+                )
+
+    def test_a_bid_without_takeoffs_has_an_empty_answer(self):
+        self.project.takeoffs = []
+        result = self.service.get_quantities()
+        self.assertEqual(
+            (result["status"], result["data"]),
+            ("empty", {"group_by": "condition", "rows": [], "assumption_ids": []}),
         )
 
 

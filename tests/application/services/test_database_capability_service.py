@@ -312,6 +312,19 @@ class DatabaseCapabilityBoundarySecondPassTests(unittest.TestCase):
         service = DatabaseCapabilityService(registry, probe)
         return service, registry, descriptor, probe
 
+    def test_a_second_conflict_keeps_the_first_item_blocked(self):
+        service, _registry, descriptor, _probe = self._sql_service()
+        database_id = descriptor.database_id
+        service.mark_connected(database_id)
+        service.set_collaboration_state(database_id, SynchronizationState.HEALTHY)
+        items = (ResourceRef("condition", "42", 8), ResourceRef("condition", "43", 8))
+        for item in items:
+            self.assertTrue(service.is_editable(database_id, item))
+        for item in items:
+            service.add_collaboration_conflict(database_id, item)
+        for item in items:
+            self.assertFalse(service.is_editable(database_id, item))
+
     def test_unknown_locator_is_denied_with_an_exact_false(self):
         service, _registry, _descriptor, _probe = self._sql_service()
         self.assertIs(service.is_editable("unknown"), False)

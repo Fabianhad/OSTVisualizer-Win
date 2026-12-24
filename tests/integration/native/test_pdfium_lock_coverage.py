@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ost_visualizer.infrastructure import providers
 from ost_visualizer.infrastructure.pdf_metadata_provider import (
@@ -17,10 +18,11 @@ from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
 )
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
+from ost_visualizer.presentation.visualization.pdf.pdfium_lock import pdfium_lock
 from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
     PageRenderer,
 )
-from tests.helpers import skips
+from tests.helpers import native_build
 from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
@@ -43,11 +45,56 @@ class _PdfiumEntries:
         self.unlocked = end[1] - self._start[1]
 
 
+class _LockThatReportsAWait:
+    def __init__(self, waiting: threading.Event):
+        self._waiting = waiting
+        self._owner = None
+
+    def __enter__(self):
+        if not pdfium_lock.acquire(blocking=False):
+            self._waiting.set()
+            pdfium_lock.acquire()
+        self._owner = threading.get_ident()
+
+    def __exit__(self, _exc_type, _exc, _tb):
+        self._owner = None
+        pdfium_lock.release()
+
+    def held_by_this_thread(self):
+        return self._owner == threading.get_ident()
+
+
+class _RendererWithOpenHook:
+    def __init__(self, renderer, lock, after_open):
+        self._renderer = renderer
+        self._lock = lock
+        self._after_open = after_open
+        self.calls = []
+        self.calls_without_the_lock = []
+
+    def is_open(self):
+        return self._renderer.is_open()
+
+    def open(self, path):
+        opened = self.__getattr__("open")(path)
+        self._after_open()
+        return opened
+
+    def __getattr__(self, name):
+        method = getattr(self._renderer, name)
+
+        def call(*args):
+            self.calls.append(name)
+            if not self._lock.held_by_this_thread():
+                self.calls_without_the_lock.append(name)
+            return method(*args)
+
+        return call
+
+
 class _PdfiumLockCase(unittest.TestCase):
     def setUp(self):
-        source_path = REPO_ROOT / "cpp_extensions" / "src" / "pdf" / "pdf_renderer.cpp"
-        if source_path.stat().st_mtime > Path(ost_pdf.__file__).stat().st_mtime:
-            skips.skip_now(skips.NATIVE_BUILD_CURRENT)
+        native_build.require_current_build(ost_pdf)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.pdf_path = str(
@@ -224,6 +271,59 @@ class PythonCallerLockTests(_PdfiumLockCase):
             page_count = renderer.get_page_count(self.pdf_path)
         self.assertEqual(page_count, 1)
         self.assertLockedEntries(probe)
+
+    def _read_while_another_thread_closes(self, read):
+        page_renderer = PageRenderer()
+        closed_or_waiting = threading.Event()
+        closed = threading.Event()
+
+        def close():
+            page_renderer.close()
+            closed.set()
+            closed_or_waiting.set()
+
+        closer = threading.Thread(target=close, daemon=True)
+
+        def close_from_another_thread():
+            closer.start()
+            self.assertTrue(closed_or_waiting.wait(10.0))
+
+        lock = _LockThatReportsAWait(closed_or_waiting)
+        native = _RendererWithOpenHook(
+            ost_pdf.PDFRenderer(), lock, close_from_another_thread
+        )
+        with (
+            mock.patch.object(ost_pdf, "PDFRenderer", return_value=native),
+            mock.patch.object(PageRenderer, "_pdfium_lock", lock),
+        ):
+            result = read(page_renderer)
+            self.assertTrue(closed.wait(10.0))
+            closer.join(10.0)
+        self.assertFalse(native.is_open())
+        self.assertGreaterEqual(len(native.calls), 3)
+        self.assertEqual(native.calls_without_the_lock, [])
+        return result
+
+    def test_a_close_from_another_thread_waits_for_the_running_read(self):
+        reads = {
+            "render": lambda r: r.render(self.pdf_path, 0, 0.5, 0),
+            "render_frame": lambda r: r.render_frame(
+                self.pdf_path, 0, 0.5, 0.0, 0.0, 50.0, 50.0, 0
+            ),
+            "page_count": lambda r: r.get_page_count(self.pdf_path),
+            "page_size": lambda r: r.get_page_size(self.pdf_path, 0),
+            "page_info": lambda r: r.get_page_info(self.pdf_path, 0),
+            "text_runs": lambda r: [
+                run.text for run in r.extract_text_runs(self.pdf_path, 0)
+            ],
+        }
+        undisturbed = PageRenderer()
+        self.addCleanup(undisturbed.close)
+        for name, read in reads.items():
+            with self.subTest(read=name):
+                expected = read(undisturbed)
+                self.assertTrue(expected)
+                self.assertEqual(self._read_while_another_thread_closes(read), expected)
 
     def test_worker_page_cache_dropped_without_clear_releases_under_the_lock(self):
 

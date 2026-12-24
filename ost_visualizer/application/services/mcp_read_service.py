@@ -1,6 +1,8 @@
 import math
+import threading
+import time
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,12 +122,19 @@ from ..dtos.mcp_context_dtos import (
     McpUnplacedTakeoffSummaryDto,
     McpZeroQuantitySummaryDto,
 )
-from ..dtos.pdf_metadata_dtos import PdfPageInfoDto, PdfTextRunDto, PdfVectorSegmentDto
+from ..dtos.pdf_metadata_dtos import (
+    PDF_STATUS_MISSING,
+    PDF_STATUS_PAGE_NOT_FOUND,
+    PdfPageInfoDto,
+    PdfTextRunDto,
+    PdfVectorSegmentDto,
+)
 from ..interfaces.i_pdf_metadata_provider import IPdfMetadataProvider
 from ..use_cases.project.condition_summary_service import ConditionSummaryService
 from .bid_comparison_service import BidComparisonResult, BidComparisonService
 
 _ZERO_LENGTH_EPSILON = 1e-6
+_HIERARCHY_MAX_AGE_SECONDS = 5.0
 _HORIZONTAL_MAX_DEGREES = 10
 _HORIZONTAL_REVERSED_MIN_DEGREES = 170
 _VERTICAL_MIN_DEGREES = 80
@@ -210,11 +219,15 @@ class McpReadService:
         databases: Iterable[McpDatabaseRef],
         pdf_metadata_provider: IPdfMetadataProvider | None = None,
         summary_service: ConditionSummaryService | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self._repository = project_repository
         self._pdf_metadata_provider = pdf_metadata_provider
         self._summary_service = summary_service or ConditionSummaryService()
         self._bid_comparison_service = BidComparisonService()
+        self._clock = clock
+        self._hierarchy_lock = threading.Lock()
+        self._hierarchy_read_at: dict[str, float] = {}
         self._databases: dict[str, McpDatabaseRef] = {
             db.database_id: db for db in databases
         }
@@ -389,7 +402,7 @@ class McpReadService:
         page = bid_data.pages.get(page_uid)
         if page is None:
             raise _unknown_page_uid(page_uid)
-        source_ref = self._resolve_pdf_source(page, source)
+        source_ref = self._resolve_pdf_page_source(page, source)
         clean_limit = self._clean_limit(
             limit,
             default=self.PDF_TEXT_DEFAULT_LIMIT,
@@ -443,7 +456,7 @@ class McpReadService:
         page = bid_data.pages.get(page_uid)
         if page is None:
             raise _unknown_page_uid(page_uid)
-        source_ref = self._resolve_pdf_source(page, source)
+        source_ref = self._resolve_pdf_page_source(page, source)
         clean_limit = self._clean_limit(
             limit,
             default=self.PDF_VECTOR_DEFAULT_LIMIT,
@@ -578,8 +591,12 @@ class McpReadService:
         page = bid_data.pages.get(page_uid)
         if page is None:
             raise _unknown_page_uid(page_uid)
-        source_ref = self._resolve_pdf_source(page, source)
         clean_query = " ".join(str(query or "").split())
+        source_ref = (
+            self._resolve_pdf_page_source(page, source)
+            if clean_query
+            else self._resolve_pdf_source(page, source)
+        )
         clean_limit = self._clean_limit(
             limit,
             default=self.PDF_TEXT_DEFAULT_LIMIT,
@@ -1000,6 +1017,7 @@ class McpReadService:
             areas=list(bid_data.bid_areas.values()),
             project_name=bid.name,
             grouping=grouping,
+            metric=bool(bid.measure_base),
         )
         clean_limit = self._clean_limit(
             limit, default=self.SUMMARY_DEFAULT_LIMIT, max_limit=self.SUMMARY_MAX_LIMIT
@@ -1474,9 +1492,17 @@ class McpReadService:
         )
 
     def _load_file(self, db: McpDatabaseRef) -> FileLoadResult:
-        result = self._repository.load_file(db.file_path)
-        if not result.success:
-            raise McpReadError(result.error_message or "Failed to load database")
+        with self._hierarchy_lock:
+            read_at = self._hierarchy_read_at.get(db.file_path)
+            if read_at is None or self._clock() - read_at < _HIERARCHY_MAX_AGE_SECONDS:
+                result = self._repository.load_file(db.file_path)
+            else:
+                result = self._repository.reload_database(db.file_path)
+                read_at = None
+            if not result.success:
+                raise McpReadError(result.error_message or "Failed to load database")
+            if read_at is None:
+                self._hierarchy_read_at[db.file_path] = self._clock()
         return result
 
     def _load_bid(self, database_id: str, bid_uid: str) -> BidLoadResult:
@@ -1662,15 +1688,12 @@ class McpReadService:
         if not page.overlay_image_path:
             return None
         rect_x, rect_y, rect_w, rect_h = page.overlay_rect
-        scale = 0.0
-        if rect_w > 0 and page.width_pts > 0:
-            scale = rect_w / page.width_pts
         return McpPdfOverlayTransformDto(
             offset_x=page.overlay_offset_x,
             offset_y=page.overlay_offset_y,
             rotation=page.overlay_rotation + page.deskew_rotation_overlay,
             deskew_rotation=page.deskew_rotation_overlay,
-            scale=scale,
+            scale=max(0.0, page.overlay_rect_canvas(1.0, 1.0)[2]),
             rect_x=rect_x,
             rect_y=rect_y,
             rect_width=rect_w,
@@ -1731,6 +1754,20 @@ class McpReadService:
         if overlay[2] == MCP_STATUS_CONFIGURED:
             return overlay
         return main if main[2] != MCP_STATUS_NOT_CONFIGURED else overlay
+
+    def _resolve_pdf_page_source(
+        self, page: Page, source: str
+    ) -> tuple[str, str, str, int]:
+        name, file_path, status, page_index = self._resolve_pdf_source(page, source)
+        if status == MCP_STATUS_CONFIGURED:
+            page_status = self._read_pdf_page_info(file_path, page_index).status
+            if page_status in (
+                PDF_STATUS_MISSING,
+                PDF_STATUS_PAGE_NOT_FOUND,
+                MCP_STATUS_UNAVAILABLE,
+            ):
+                status = page_status
+        return name, file_path, status, page_index
 
     @staticmethod
     def _pdf_source_tuple(

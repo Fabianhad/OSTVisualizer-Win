@@ -8,6 +8,7 @@ from PySide6 import QtWidgets
 from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )
+from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
 from ost_visualizer.presentation.texts import (
@@ -47,6 +48,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 def _database_write_rejected() -> RuntimeError:
     return RuntimeError("Database write rejected")
+
+
+_LAYER_IN_USE = (
+    'Cannot delete "Layer 2" because it is used by conditions in bid "Pier".'
+)
+
+
+def _layer_in_use() -> RuntimeError:
+    return RuntimeError(_LAYER_IN_USE)
 
 
 class LayersDialogRepeatedSaveTests(unittest.TestCase):
@@ -1215,3 +1225,76 @@ class LayersDialogAllOrNothingDeleteTests(unittest.TestCase):
             dialog.close()
             dialog.cleanup()
             dialog.deleteLater()
+
+    def test_the_refusal_names_what_uses_the_layer(self):
+        used = UsedItems({"layer-2": "highlights"})
+        for sources in ({"used_uids": used}, {"used_uids_fn": lambda: used}):
+            with self.subTest(sources=list(sources)):
+                dialog = _master_data_support_MasterLayersDialog(
+                    _master_data_support_FakeIconProvider(),
+                    layers=[BidLayer("layer-2", "bid-1", "Layer 2", True, 2)],
+                    callbacks=LayersDialogCallbacks(delete_many_fn=self.fail),
+                    **sources,
+                )
+                try:
+                    dialog.tree.selectAll()
+                    with patch(
+                        "ost_visualizer.presentation.utils.messagebox.show_warning"
+                    ) as warning:
+                        dialog._on_delete()
+                    self.assertEqual(
+                        warning.call_args.args[2],
+                        'Cannot delete "Layer 2" because it is used by highlights.',
+                    )
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_layer_taken_into_use_before_the_write_stays_in_the_list(self):
+        def raise_in_use(_uids):
+            raise _layer_in_use()
+
+        def refuse_queued(_uids, completed):
+            completed(False)
+            return True
+
+        for callbacks, messages in (
+            (
+                {"delete_many_fn": raise_in_use},
+                [_LAYER_IN_USE],
+            ),
+            ({"delete_many_async_fn": refuse_queued}, []),
+        ):
+            with self.subTest(callbacks=list(callbacks)):
+                dialog = _master_data_support_MasterLayersDialog(
+                    _master_data_support_FakeIconProvider(),
+                    layers=[
+                        BidLayer("layer-1", "bid-1", "Layer 1", True, 1),
+                        BidLayer("layer-2", "bid-1", "Layer 2", True, 2),
+                    ],
+                    callbacks=LayersDialogCallbacks(**callbacks),
+                    used_uids_fn=set,
+                )
+                self.addCleanup(dialog.deleteLater)
+                self.addCleanup(dialog.cleanup)
+                dialog.tree.selectAll()
+                with (
+                    patch(
+                        "ost_visualizer.presentation.dialogs.layers_dialog."
+                        "confirm_all_or_nothing_delete",
+                        return_value=True,
+                    ),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.layers_dialog.show_warning"
+                    ) as warning,
+                ):
+                    dialog.btn_delete.click()
+                self.assertEqual(
+                    [shown.args[2] for shown in warning.call_args_list], messages
+                )
+                self.assertEqual(
+                    [dialog.tree.topLevelItem(row).text(2) for row in range(2)],
+                    ["Layer 1", "Layer 2"],
+                )
+                self.assertTrue(dialog.btn_delete.isEnabled())

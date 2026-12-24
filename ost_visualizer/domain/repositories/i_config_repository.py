@@ -4,6 +4,12 @@ from typing import Protocol
 from ..entities.config import Config
 
 
+class DamagedSettingsNotCopiedError(OSError):
+    def __init__(self, message: str, readable: Config) -> None:
+        super().__init__(message)
+        self.readable = readable
+
+
 class IConfigRepository(Protocol):
     config_path: Path
 

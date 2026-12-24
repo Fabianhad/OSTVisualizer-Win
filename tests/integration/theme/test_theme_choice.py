@@ -5,6 +5,8 @@ import sys
 import textwrap
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,6 +21,9 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.folder import Folder
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.infrastructure.persistence.repositories.json_config_repository import (
+    JsonConfigRepository,
+)
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
 from ost_visualizer.presentation.components.menu_builder import MenuBuilder
 from ost_visualizer.presentation.components.page_combo import (
@@ -361,6 +366,33 @@ class StartupThemeTests(unittest.TestCase):
                 self.assertEqual(
                     read_startup_theme_choice(self._Repository(outcome)), expected
                 )
+
+    def test_a_number_that_is_not_finite_does_not_change_the_startup_theme(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            for number in ("Infinity", "NaN"):
+                path.write_text(
+                    f'{{"theme": "dark", "crosshair_line_thickness": {number}}}',
+                    encoding="utf-8",
+                )
+                repository = JsonConfigRepository(path)
+                with (
+                    self.subTest(number=number),
+                    self.assertLogs(repository.logger, "WARNING"),
+                ):
+                    self.assertEqual(read_startup_theme_choice(repository), "dark")
+
+    def test_without_a_repository_the_settings_folder_of_the_user_is_read(self):
+        with (
+            TemporaryDirectory() as home,
+            patch.dict(os.environ, {"USERPROFILE": home}),
+        ):
+            self.assertEqual(Path.home(), Path(home))
+            self.assertEqual(read_startup_theme_choice(), "system")
+            folder = Path(home) / ".ost_visualizer"
+            folder.mkdir()
+            (folder / "config.json").write_text('{"theme": "nord"}', encoding="utf-8")
+            self.assertEqual(read_startup_theme_choice(), "nord")
 
     def test_main_applies_the_saved_theme_before_the_splash_screen(self):
         source = (REPO_ROOT / "ost_visualizer" / "main.py").read_text(encoding="utf-8")

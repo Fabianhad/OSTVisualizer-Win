@@ -1,5 +1,6 @@
 import inspect
 import json
+import logging
 import re
 import sys
 import types
@@ -8,6 +9,7 @@ from dataclasses import dataclass
 from string import Formatter
 from typing import Any, Union, get_args, get_origin
 
+from ..shared.texts import SERVER_MESSAGE_THE_READ_FAILED
 from .errors import (
     missing_required_argument,
     missing_required_string_parameter,
@@ -18,6 +20,8 @@ from .errors import (
     unsupported_method,
 )
 from .output_artifacts import McpOutputFormatter
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -42,8 +46,10 @@ class OstMcpServer:
         self,
         name: str = "ost-visualizer",
         output_formatter: McpOutputFormatter | None = None,
+        logger: logging.Logger | None = None,
     ):
         self.name = name
+        self._logger = logger or LOGGER
         self._output_formatter = output_formatter
         self._tools: dict[str, _Handler] = {}
         self._prompts: dict[str, _Handler] = {}
@@ -151,8 +157,9 @@ class OstMcpServer:
             return _error_response(request_id, -32601, str(exc).strip("'"))
         except TypeError as exc:
             return _error_response(request_id, -32602, str(exc))
-        except Exception as exc:
-            return _error_response(request_id, -32603, str(exc))
+        except Exception:
+            self._logger.exception("MCP request failed")
+            return _error_response(request_id, -32603, SERVER_MESSAGE_THE_READ_FAILED)
         return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
     def _dispatch(self, method: str, params: dict) -> dict:

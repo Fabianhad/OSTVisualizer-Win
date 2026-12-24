@@ -12,6 +12,7 @@ from ost_visualizer.application.dtos.update_condition_dto import (
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.domain.entities.pattern import SOLID
 from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
 from ost_visualizer.infrastructure.parsers.position_parser import (
@@ -381,6 +382,17 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
         ):
             dialog._open_layers_dialog()
         self.assertEqual(reloads, [True])
+
+    def test_the_layers_dialog_gets_what_uses_each_layer(self):
+        condition = Condition(uid="c1", name="Condition 1", ref_no=1)
+        dialog = self._make_dialog(condition)
+        for used, users in (
+            (UsedItems({"7": "conditions"}), {"7": "conditions"}),
+            ({7}, {"7": ""}),
+        ):
+            with self.subTest(used=used):
+                dialog._layer_used_uids_fn = lambda used=used: used
+                self.assertEqual(dialog._used_layer_uids().users, users)
 
     def test_edit_condition_requires_its_read_service_dependency(self):
         condition = Condition(uid="c1", name="Condition 1", ref_no=1)

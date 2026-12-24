@@ -10,6 +10,7 @@ from PySide6 import QtWidgets
 from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
 )
+from ost_visualizer.domain.entities.ai_changeset import ProposedTakeoff
 from ost_visualizer.domain.services.ai_planar_regions import point_in_ring, ring_area
 from ost_visualizer.presentation.services.ai_region_raster import (
     RASTER_MAX_SIDE_PX,
@@ -20,6 +21,7 @@ from ost_visualizer.presentation.services.ai_region_raster import (
     _perpendicular_distance,
     _simplify,
     _simplify_ring,
+    _untouched_outline,
     raster_fill_region,
 )
 from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
@@ -52,6 +54,50 @@ class RasterFillTests(unittest.TestCase):
         xs = [x for x, _y in region.ring]
         self.assertAlmostEqual(min(xs), 100, delta=1.0)
         self.assertAlmostEqual(max(xs), 460, delta=1.0)
+
+    def test_a_wall_that_ends_in_the_room_gives_an_outline_that_can_be_proposed(self):
+        for label, stub in {
+            "square": (0, 300, 250, 300),
+            "diagonal": (0, 300, 250, 420),
+        }.items():
+            for pen in (0.5, 1.0, 4.0, 18.0):
+                with self.subTest(label=label, pen=pen):
+                    region = raster_fill_region(
+                        [*_rect(0, 0, 600, 600), stub],
+                        (-20, -20, 620, 620),
+                        (100, 100),
+                        pen,
+                    )
+                    flat = tuple(value for point in region.ring for value in point)
+                    ProposedTakeoff("t1", "p1", "c1", flat).validate()
+                    self.assertAlmostEqual(
+                        abs(ring_area(region.ring)), 600 * 600, delta=600 * 600 * 0.01
+                    )
+                    self.assertTrue(point_in_ring((100, 100), region.ring))
+
+    def test_only_an_outline_that_touches_itself_is_traced_again(self):
+        plain = [(0.0, 0.0), (90.0, 0.0), (90.0, 90.0), (0.0, 90.0)]
+        self.assertIs(_untouched_outline(plain), plain)
+        crossed = [
+            (0.0, 0.0),
+            (600.0, 0.0),
+            (600.0, 600.0),
+            (0.0, 600.0),
+            (0.0, 299.0),
+            (250.0, 301.0),
+            (0.0, 301.0),
+        ]
+        for ring in (crossed, crossed[::-1]):
+            outline = _untouched_outline(ring)
+            flat = tuple(value for point in outline for value in point)
+            ProposedTakeoff("t1", "p1", "c1", flat).validate()
+            self.assertAlmostEqual(abs(ring_area(outline)), 360000.0, delta=400.0)
+
+    def test_an_outline_that_would_lose_a_part_is_left_as_it_is(self):
+        halves = [(0.0, 0.0), (90.0, 0.0), (90.0, 90.0), (45.0, 0.0), (0.0, 90.0)]
+        self.assertIs(_untouched_outline(halves), halves)
+        flat = [(0.0, 0.0), (90.0, 0.0), (40.0, 0.0)]
+        self.assertIs(_untouched_outline(flat), flat)
 
     def test_gaps_up_to_the_pen_width_are_closed_and_wider_gaps_leak(self):
         outline = [

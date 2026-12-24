@@ -225,6 +225,22 @@ class TowerCraneMeshPipelineTests(unittest.TestCase):
         geometries = meshes_to_geometries(meshes, colors, _GeometryColors())
         self.assertEqual({g.takeoff_uid: g.tower_crane for g in geometries}, cranes)
 
+    def test_a_section_count_too_long_for_a_number_leaves_every_element_in_place(self):
+        plain = _crane_condition(uid="plain")
+        for argument in ("mast=" + "9" * 309, "jib=" + "9" * 400 + "ft"):
+            with self.subTest(argument[:4]):
+                hostile = _crane_condition(uid="hostile", notes=f"[crane {argument}]")
+                meshes, colors, _ = self._generate(
+                    {plain.uid: plain, hostile.uid: hostile},
+                    [
+                        _takeoff("a", condition_uid="plain"),
+                        _takeoff("b", condition_uid="hostile"),
+                    ],
+                )
+                self.assertEqual(len(meshes), 2)
+                cranes = {e["takeoff_uid"]: e["tower_crane"] for e in colors.values()}
+                self.assertEqual(cranes["b"].spec, cranes["a"].spec)
+
     def test_a_rotated_page_turns_the_crane_with_its_footing(self):
         crane = _crane_condition(width=400.0, depth=100.0, shape=shapes.RECTANGLE)
         takeoff = _takeoff(position=(300.0, 200.0), rotation=0.0)

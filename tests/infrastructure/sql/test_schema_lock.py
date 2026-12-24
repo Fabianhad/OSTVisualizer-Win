@@ -311,3 +311,28 @@ class StrictApplockSemanticsTests(unittest.TestCase):
     def test_empty_resource_set_is_a_valid_complete_batch(self):
         self._locked(lambda cursor: acquire_resource_transaction_locks(cursor, ()))
         self.assertEqual(len(self.server.statements(1)), 1)
+
+    def test_every_lock_waits_ten_seconds_for_its_turn(self):
+        self._locked(acquire_schema_transaction_lock)
+        self._locked(
+            lambda cursor: acquire_operation_transaction_lock(cursor, "operation-1")
+        )
+        self._locked(
+            lambda cursor: acquire_resource_transaction_locks(
+                cursor,
+                (
+                    (ResourceRef("bid", "3", 3), "Shared"),
+                    (ResourceRef("takeoff", "10", 3), "Exclusive"),
+                ),
+            )
+        )
+        self.assertEqual(self.server.applocks.timeouts, [10_000] * 4)
+        self.assertEqual(
+            [entry[1:] for entry in self.server.applocks.log],
+            [
+                (SQL_SCHEMA_LOCK_RESOURCE, "Exclusive", 0),
+                ("OSTV:operation:operation-1", "Exclusive", 0),
+                ("OSTV:bid:3", "Shared", 0),
+                ("OSTV:takeoff:10", "Exclusive", 0),
+            ],
+        )

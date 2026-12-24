@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from ..entities.ai_changeset import polygon_area, ring_within
 from .ai_linework import SegmentGrid
-from .ai_planar_regions import point_in_ring
+from .ai_planar_regions import point_in_ring, ring_area
 
 _MIN_RING_POINTS = 3
 
@@ -75,6 +75,33 @@ def simplify_ring(ring: Flat, tolerance: float = SIMPLIFY_TOLERANCE_IN) -> Flat:
                 return flat
         tolerance /= 2.0
     return tuple(ring)
+
+
+def split_at_repeated_corners(
+    outline: Sequence[Point],
+) -> tuple[tuple[Point, ...], tuple[tuple[Point, ...], ...]]:
+    loops = []
+    walk: list[Point] = []
+    places: dict[Point, int] = {}
+    for point in outline:
+        if point in places:
+            start = places[point]
+            loops.append(tuple(walk[start:]))
+            for left in walk[start + 1 :]:
+                del places[left]
+            del walk[start + 1 :]
+        else:
+            places[point] = len(walk)
+            walk.append(point)
+    loops.append(tuple(walk))
+    loops = [loop for loop in loops if ring_area(loop) != 0.0]
+    if not loops:
+        return tuple(outline), ()
+    outer = max(loops, key=lambda loop: abs(ring_area(loop)))
+    inner = tuple(loop for loop in loops if loop is not outer)
+    if any(ring_area(loop) * ring_area(outer) > 0.0 for loop in inner):
+        return tuple(outline), ()
+    return outer, inner
 
 
 def _net_area(outline: Flat, holes: Sequence[Flat]) -> float:

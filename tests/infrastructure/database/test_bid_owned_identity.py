@@ -125,6 +125,20 @@ class BidOwnedIdentityPersistenceTests(unittest.TestCase):
         )
         self.assertEqual(cursor.parameter_counts, [1, 1])
 
+    def test_a_repeated_target_does_not_hide_the_targets_after_it(self):
+        cursor = _SqliteCursorWrapper(_scope_database((1, 2), ((10, 1), (11, 2))))
+        with self.assertRaises(IncoherentBidOwnedScopeError):
+            require_single_bid_scope_for_uids(cursor, "BidPages", (10, 10, 11))
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError,
+            r"BidPages\.UID=11 does not belong to Bids\.UID=1\.",
+        ):
+            require_existing_bid_scoped_uid_matches(cursor, "BidPages", (10, 10, 11), 1)
+        with self.assertRaisesRegex(
+            MissingBidOwnedUidError, "BidPages has no row for UID 77"
+        ):
+            require_existing_bid_scoped_uid_matches(cursor, "BidPages", (99, 77, 10), 1)
+
 
 class _ColumnSchema:
     def __init__(self, columns):

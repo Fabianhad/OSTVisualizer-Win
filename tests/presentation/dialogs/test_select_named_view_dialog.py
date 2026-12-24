@@ -21,6 +21,9 @@ class SelectNamedViewDialogTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = _ensure_app()
 
+    def _click(self, dialog, button):
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(button).click()
+
     def test_named_view_combo_is_editable_with_contains_completion(self):
         dialog = SelectNamedViewDialog(
             [
@@ -80,7 +83,7 @@ class SelectNamedViewDialogTests(unittest.TestCase):
         self.assertTrue(dialog._new_radio.isChecked())
         self.assertFalse(dialog._existing_radio.isEnabled())
         self.assertFalse(dialog._named_view_combo.isEnabled())
-        dialog.accept()
+        self._click(dialog, QtWidgets.QDialogButtonBox.StandardButton.Ok)
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
         self.assertTrue(dialog.result_data().create_new)
         self.assertEqual(dialog.result_data().named_view_uid, "")
@@ -95,7 +98,7 @@ class SelectNamedViewDialogTests(unittest.TestCase):
         self.addCleanup(delete, dialog)
         self.assertEqual(dialog._named_view_combo.currentIndex(), 0)
         dialog._named_view_combo.setEditText("lobby wall (page b)")
-        dialog.accept()
+        self._click(dialog, QtWidgets.QDialogButtonBox.StandardButton.Ok)
         result = dialog.result_data()
         self.assertFalse(result.create_new)
         self.assertEqual(result.named_view_uid, "nv-2")
@@ -111,11 +114,32 @@ class SelectNamedViewDialogTests(unittest.TestCase):
         self.addCleanup(delete, dialog)
         dialog._named_view_combo.setCurrentIndex(0)
         dialog._named_view_combo.setEditText("Lobby")
-        dialog.accept()
+        self._click(dialog, QtWidgets.QDialogButtonBox.StandardButton.Ok)
         result = dialog.result_data()
         self.assertFalse(result.create_new)
         self.assertEqual(result.named_view_uid, "")
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+    def test_cancel_button_closes_the_dialog_without_a_choice(self):
+        dialog = SelectNamedViewDialog([("nv-1", "p1", "Page A", "Office Ceiling")])
+        self.addCleanup(delete, dialog)
+        finished = []
+        dialog.finished.connect(finished.append)
+        dialog.show()
+        self._click(dialog, QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        self.assertEqual(finished, [QtWidgets.QDialog.DialogCode.Rejected])
+        self.assertFalse(dialog.isVisible())
+        self.assertFalse(dialog.result_data().create_new)
+        self.assertEqual(dialog.result_data().named_view_uid, "")
+
+    def test_named_view_list_is_enabled_only_for_an_existing_named_view(self):
+        dialog = SelectNamedViewDialog([("nv-1", "p1", "Page A", "Office Ceiling")])
+        self.addCleanup(delete, dialog)
+        self.assertTrue(dialog._named_view_combo.isEnabled())
+        dialog._new_radio.click()
+        self.assertFalse(dialog._named_view_combo.isEnabled())
+        dialog._existing_radio.click()
+        self.assertTrue(dialog._named_view_combo.isEnabled())
 
     def test_refocusing_search_reopens_current_filtered_matches(self):
         dialog = SelectNamedViewDialog(

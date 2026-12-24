@@ -4,6 +4,8 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .page_scale_transform import is_standard_scale
+
 _MIN_PAGES_FOR_LOCATION_VOTE = 3
 
 
@@ -36,12 +38,22 @@ _QUOTES = str.maketrans({"”": '"', "″": '"', "\u2019": "'", "\u2032": "'"})
 _FRACTION = r"(?:(\d+)(?:\s+|\s*-\s*))?(\d+)\s*/\s*(\d+)|(\d+(?:\.\d+)?)"
 _INCH = r"\s*(?:\"|''|IN\.?)"
 _FOOT = r"\s*(?:'|FT\.?)"
-_ARCH_SCALE = re.compile(
-    rf"(?:{_FRACTION}){_INCH}\s*=\s*1{_FOOT}(?:\s*-?\s*0{_INCH}?)?", re.IGNORECASE
+_INCH_VALUE_END = r"\s*(?:\"|''|IN(?![A-Z]))(?!\.?\s*[=X\u00d7])"
+_PART = r"(?:\s+|\s*-\s*)\d+\s*/\s*\d+"
+_NOT_ZERO = r"(?=[\d\s/.\-]*[1-9])"
+_UNDER_A_FOOT = r"0*(?:1[01]|\d)"
+_NO_ODD_INCHES = (
+    rf"(?!\s*-\s*{_NOT_ZERO}\d[\d\s/.\-]*{_INCH_VALUE_END}"
+    rf"|\s*{_NOT_ZERO}(?:0\s*-?\s*)?(?:{_UNDER_A_FOOT}(?:\.\d+)?(?:{_PART})?|\d+\s*/\s*\d+)"
+    rf"{_INCH_VALUE_END}"
+    rf"|-0*(?:1[01]|[1-9])(?![\dA-Z])(?!\s*[\"'X\u00d7]))"
 )
+_WHOLE_FEET = rf"{_FOOT}{_NO_ODD_INCHES}(?:\s*-?\s*0{_INCH}?)?"
+_ARCH_SCALE = re.compile(rf"(?:{_FRACTION}){_INCH}\s*=\s*1{_WHOLE_FEET}", re.IGNORECASE)
 _ENGINEER_SCALE = re.compile(
-    rf"\b1{_INCH}\s*=\s*(\d+(?:\.\d+)?){_FOOT}(?:\s*-?\s*0{_INCH}?)?", re.IGNORECASE
+    rf"\b1{_INCH}\s*=\s*(\d+(?:\.\d+)?){_WHOLE_FEET}", re.IGNORECASE
 )
+_SCALE_STARTS = re.compile(r"(?:^|\bSCALE|[:(])\W*$", re.IGNORECASE)
 _NTS = re.compile(r"\bN\.?\s*T\.?\s*S\b\.?|\bNOT\s+TO\s+SCALE\b", re.IGNORECASE)
 _GRAPHIC = re.compile(r"\bGRAPHIC\s+SCALE\b", re.IGNORECASE)
 _SCALE_WORD = re.compile(r"\bSCALE\b", re.IGNORECASE)
@@ -85,6 +97,10 @@ class ScaleCandidate:
         if not self.sf1 or not self.sf2:
             return None
         return self.sf2 / (72.0 * self.sf1)
+
+    @property
+    def is_standard(self) -> bool:
+        return is_standard_scale(self.sf1, self.sf2)
 
 
 @dataclass(frozen=True)
@@ -272,24 +288,34 @@ def consistent_sheet_numbers(
     ]
 
 
-def _fraction(match) -> tuple[float | None, str]:
-    whole, numerator, denominator, decimal = match.groups()[:4]
+def _scale_readings(match: re.Match[str]) -> list[tuple[float, str]]:
+    whole, numerator, denominator, decimal = match.groups()
     if decimal is not None:
-        return float(decimal), decimal
+        return [(float(decimal), decimal)]
     if not float(denominator):
-        return None, ""
-    value = float(numerator) / float(denominator) + (float(whole) if whole else 0.0)
+        return []
+    part = float(numerator) / float(denominator)
     label = f"{numerator}/{denominator}"
-    return value, f"{whole} {label}" if whole else label
+    if not whole:
+        return [(part, label)]
+    before = match.string[: match.start()]
+    mixed = (float(whole) + part, f"{whole} {label}")
+    if _SCALE_STARTS.search(before):
+        return [mixed] if is_standard_scale(mixed[0], 12.0) else [mixed, (part, label)]
+    if before[-1].isalnum():
+        return [(part, label)]
+    return [mixed, (part, label)]
 
 
 def parse_scale_label(text: str) -> list[tuple[str, float | None, float | None]]:
     normalized = text.translate(_QUOTES)
     hits: list[tuple[str, float | None, float | None]] = []
     for match in _ARCH_SCALE.finditer(normalized):
-        value, label = _fraction(match)
-        if value and value > 0.0:
-            hits.append((f'{label}"=1\'-0"', value, 12.0))
+        hits.extend(
+            (f'{label}"=1\'-0"', value, 12.0)
+            for value, label in _scale_readings(match)
+            if value > 0.0
+        )
     ratios = {(sf1, sf2) for _label, sf1, sf2 in hits}
     for match in _ENGINEER_SCALE.finditer(normalized):
         feet = float(match.group(1))
@@ -367,15 +393,13 @@ def scale_candidates(lines: Sequence[TextLine]) -> list[ScaleCandidate]:
 
 
 def plan_scale(candidates: Sequence[ScaleCandidate]) -> PlanScale:
-    if not candidates:
-        return PlanScale("none", None)
     plans = [candidate for candidate in candidates if candidate.view_kind == "plan"]
     if plans:
         numeric = [candidate for candidate in plans if candidate.sf1]
         labels = {candidate.label for candidate in numeric}
-        if len(labels) == 1:
+        if len(labels) == 1 and numeric[0].is_standard:
             return PlanScale("resolved", numeric[0])
-        if len(labels) > 1:
+        if labels:
             return PlanScale("ambiguous", None)
         if any(candidate.label == "NTS" for candidate in plans):
             return PlanScale("nts", None)
@@ -383,6 +407,8 @@ def plan_scale(candidates: Sequence[ScaleCandidate]) -> PlanScale:
     if any(candidate.view_kind for candidate in candidates):
         return PlanScale("no_plan_view", None)
     loose = [candidate for candidate in candidates if candidate.sf1]
+    if not all(candidate.is_standard for candidate in loose):
+        return PlanScale("ambiguous", None)
     if len({candidate.label for candidate in loose}) == 1:
         return PlanScale("sheet", loose[0])
     return PlanScale("none", None)

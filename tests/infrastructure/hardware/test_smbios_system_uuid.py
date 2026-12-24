@@ -329,3 +329,39 @@ class HwidV1Tests(unittest.TestCase):
         raw = _build_raw_smbios(SYSTEM_UUID, extra_system_uuid=OTHER_SYSTEM_UUID)
         with self.assertRaisesRegex(HardwareIdentityError, "conflicting"):
             parse_smbios_system_uuid(raw)
+
+    def test_error_code_of_an_earlier_windows_call_is_not_reported(self):
+        for name, size_result, message in (
+            ("size", 0, "query the SMBIOS firmware table size"),
+            ("read", 64, "read the SMBIOS firmware table"),
+        ):
+
+            class FirmwareTableFunction:
+                def __init__(self, size):
+                    self.argtypes = None
+                    self.restype = None
+                    self.size = size
+
+                def __call__(self, _provider, _table_id, buffer, _buffer_size):
+                    if buffer is not None:
+                        return 0
+                    if self.size:
+                        ctypes.set_last_error(5)
+                    return self.size
+
+            kernel32 = type(
+                "Kernel32",
+                (),
+                {"GetSystemFirmwareTable": FirmwareTableFunction(size_result)},
+            )()
+            with self.subTest(call=name):
+                ctypes.set_last_error(5)
+                with self.assertRaisesRegex(
+                    HardwareIdentityError,
+                    rf"{message} \(Windows did not report an error code\)",
+                ):
+                    SmbiosSystemUuidReader(kernel32).read_system_uuid()
+
+    def test_table_without_an_end_record_is_read_to_its_last_byte(self):
+        raw = _build_raw_table(_build_system_information(SYSTEM_UUID, (3, 2)))
+        self.assertEqual(parse_smbios_system_uuid(raw), SYSTEM_UUID)

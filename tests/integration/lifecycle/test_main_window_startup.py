@@ -221,6 +221,15 @@ class MainWindowStartupTests(unittest.TestCase):
         )
         self.assertEqual(write._apply_requested, window._ai_approval.on_apply_requested)
         self.assertEqual(write._undo, window._ai_applier.undo)
+        check = window._ai_drawing_check
+        self.assertIs(write._check_drawings, check)
+        self.assertIs(window._ai_approval._check_drawings, check)
+        self.assertEqual(check._get_changeset, store.get)
+        token_reader = controller.get_service("ai_takeoff_token_reader")
+        self.assertEqual(check._plan_drawings, token_reader.plan_drawings)
+        self.assertEqual(store._token_reader, token_reader.read_or_refuse)
+        self.assertEqual(write._proposal._look_at_drawing, token_reader.look_at_drawing)
+        self.assertIs(window._ai_applier._tokens, token_reader)
         self.assertEqual(window._ai_applier._undo_refused, window._ai_undo_notice.show)
         window._ai_undo_notice.show("AI: slab", "Edited since.", lambda: True)
         notices = [

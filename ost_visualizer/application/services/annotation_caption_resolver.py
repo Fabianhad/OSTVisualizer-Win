@@ -36,6 +36,10 @@ from ..dtos.annotation_caption_dto import (
 from ..interfaces.i_uom_service import IUOMService
 
 
+def _two_decimals(value: float) -> str:
+    return f"{round(value, 2) + 0.0:,.2f}"
+
+
 class AnnotationCaptionResolver:
     def __init__(self, uom_service: IUOMService):
         self._uom_service = uom_service
@@ -309,7 +313,7 @@ class AnnotationCaptionResolver:
             values[AnnotationCaptionId.HEIGHT] = self._format_distance_mm(height_inches)
         if depth_inches > 0.0 and AnnotationCaptionId.WALL_AREA in selected:
             wall_area_sf = quantities[AnnotationCaptionId.WALL_AREA]
-            if wall_area_sf > 0.0:
+            if wall_area_sf:
                 values[AnnotationCaptionId.WALL_AREA] = (
                     self._format_reduced_decimal_unit(wall_area_sf, "sf")
                 )
@@ -346,7 +350,8 @@ class AnnotationCaptionResolver:
         calc_types: tuple[int, int, int],
         uoms: tuple[int, int, int],
     ) -> tuple[float, float, float]:
-        return self._uom_service.calculate_condition_quantities(
+        sign = -1.0 if takeoff.is_negative else 1.0
+        quantities = self._uom_service.calculate_condition_quantities(
             ConditionQuantityRequest(
                 condition_type=condition.condition_type,
                 calc_type1=calc_types[0],
@@ -371,6 +376,7 @@ class AnnotationCaptionResolver:
                 round_up=0.0,
             )
         )
+        return tuple(sign * quantity for quantity in quantities)
 
     @staticmethod
     def _resolve_slope(
@@ -395,11 +401,11 @@ class AnnotationCaptionResolver:
 
     @staticmethod
     def _format_decimal_unit(value: float, unit: str) -> str:
-        return f"{value:,.2f} {unit}"
+        return f"{_two_decimals(value)} {unit}"
 
     @staticmethod
     def _format_reduced_decimal_unit(value: float, unit: str) -> str:
-        formatted = f"{value:,.2f}".rstrip("0").rstrip(".")
+        formatted = _two_decimals(value).rstrip("0").rstrip(".")
         return f"{formatted} {unit}"
 
     @staticmethod
@@ -420,5 +426,5 @@ class AnnotationCaptionResolver:
     @staticmethod
     def _format_distance_mm(value_inches: float) -> str:
         return ANNOTATION_CAPTION_RESOLVER_LABEL_MM.format(
-            distance_mm=f"{inches_to_mm(value_inches):,.2f}"
+            distance_mm=_two_decimals(inches_to_mm(value_inches))
         )

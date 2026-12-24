@@ -6,6 +6,8 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
 from ...application.dtos.write_reload_result import WriteReloadResult
+from ...application.utils.user_text import user_error_message
+from ...domain.entities.identity_refs import UsedItems
 from ...domain.entities.layer import (
     BidLayer,
     is_comments_layer_name,
@@ -113,7 +115,7 @@ class LayersDialog(QtWidgets.QDialog):
         self.icon_provider = icon_provider
         self._mode = mode
         self._layers = self._filter_layers_for_mode(list(layers or []))
-        self._used_uids = {str(uid) for uid in (used_uids or set())}
+        self._used_uids = UsedItems.of(used_uids or ())
         self._used_uids_fn = used_uids_fn
         self._reload_fn = callbacks.reload_fn
         self._insert_fn = callbacks.insert_fn
@@ -604,7 +606,7 @@ class LayersDialog(QtWidgets.QDialog):
         pairs = [(item.text(2), str(item.data(0, self._UID_ROLE))) for item in selected]
         if self._used_uids_fn is not None:
             try:
-                self._used_uids = {str(uid) for uid in self._used_uids_fn()}
+                self._used_uids = UsedItems.of(self._used_uids_fn())
             except Exception as error:
                 show_warning(
                     self,
@@ -638,7 +640,7 @@ class LayersDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 LAYERS_DIALOG_TITLE_DELETE_LAYER,
-                user_failure_message(exc, LAYERS_DIALOG_MESSAGE_FAILED_TO_DELETE_LAYER),
+                user_error_message(exc, LAYERS_DIALOG_MESSAGE_FAILED_TO_DELETE_LAYER),
                 exc,
             )
             return
@@ -970,5 +972,5 @@ class LayersDialog(QtWidgets.QDialog):
         self._update_show_async_fn = None
         self._update_all_show_async_fn = None
         self._layers.clear()
-        self._used_uids.clear()
+        self._used_uids = UsedItems()
         self._checkboxes.clear()

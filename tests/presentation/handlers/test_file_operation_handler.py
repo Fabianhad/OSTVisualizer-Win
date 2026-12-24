@@ -480,6 +480,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                     (),
                     {
                         "flush_for_file": lambda self, _locator: True,
+                        "has_held_settings": lambda self, _locator: False,
                         "cancel_for_file": lambda self, _locator: None,
                     },
                 )(),
@@ -585,6 +586,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda _locator: True,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda _locator: True,
                     cancel_for_file=lambda _locator: None,
                 ),
@@ -698,6 +700,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda _locator: True,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda _locator: True,
                     cancel_for_file=lambda _locator: None,
                 ),
@@ -1761,6 +1764,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                     "An unavailable SQL database must not be unloaded from the repository"
                 ),
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda _locator: self.fail(
                         "Offline SQL uncheck must abandon deferred writes without flushing"
                     ),
@@ -1832,6 +1836,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda locator: unloads.append(locator) or True,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda locator: flushed.append(locator) or True,
                     cancel_for_file=cancelled.append,
                 ),
@@ -1960,6 +1965,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                             unloads.append(locator) or True
                         ),
                         deferred_persistence_manager=SimpleNamespace(
+                            has_held_settings=lambda _locator: False,
                             flush_for_file=lambda _locator, result=flush_result: result,
                             cancel_for_file=cancelled.append,
                         ),
@@ -2018,6 +2024,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda locator: unloads.append(locator) or True,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda _locator: True,
                     cancel_for_file=lambda _locator: None,
                 ),
@@ -2092,6 +2099,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                     "Offline SQL detach must not call repository unload"
                 ),
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda _locator: self.fail(
                         "Offline SQL detach must not flush deferred writes"
                     ),
@@ -2148,6 +2156,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda locator: unloaded.append(locator) or True,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda locator: flushed.append(locator) or True,
                     cancel_for_file=cancelled.append,
                 ),
@@ -2213,6 +2222,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda _locator: False,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda locator: flushed.append(locator) or True,
                     cancel_for_file=cancelled.append,
                 ),
@@ -2278,6 +2288,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 working_directory_service=None,
                 unload_file_fn=lambda locator: unloads.append(locator) or True,
                 deferred_persistence_manager=SimpleNamespace(
+                    has_held_settings=lambda _locator: False,
                     flush_for_file=lambda _locator: True,
                     cancel_for_file=lambda _locator: None,
                 ),
@@ -3664,6 +3675,7 @@ class _FlowFixture(unittest.TestCase):
         self.window = QtWidgets.QWidget()
         self.addCleanup(lambda: isValid(self.window) and delete(self.window))
         self.deferred = _shared_autospec(DeferredPersistenceManager)
+        self.deferred.has_held_settings.return_value = False
         self.deferred.flush_for_file.side_effect = lambda locator: (
             self.log.append(("flush", locator)) or True
         )
@@ -4560,6 +4572,133 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
                 )
                 self.assertEqual(self.unloads, [])
                 self.assertFalse(handler._file_operation_pending)
+
+    def _held(self, kept):
+        entry = _sql_entry("LOADED")
+        self.loaded.add(entry.runtime_locator)
+        held = {entry.runtime_locator}
+        self.deferred.has_held_settings.side_effect = held.__contains__
+        self.deferred.give_up_held_saves.side_effect = held.discard
+        self.collab.keeps_writes_for_reconnect.side_effect = lambda database_id: (
+            kept and database_id == entry.database_id
+        )
+        return entry, self.handler(_FlowState([entry]))
+
+    def test_held_changes_given_up_after_the_limit_free_the_database(self):
+        for name in ("direct", "open files"):
+            with self.subTest(name):
+                self.setUp()
+                entry, handler = self._held(kept=False)
+                if name == "direct":
+                    handler.unload_file_path(entry.runtime_locator)
+                else:
+                    handler._prepare_open_files_changes(
+                        [entry.with_checked(False)],
+                        {entry.database_id: entry},
+                        [entry],
+                        set(),
+                    )
+                self.deferred.give_up_held_saves.assert_called_once_with(
+                    entry.runtime_locator
+                )
+                self.assertEqual(self.warnings, [])
+                self.drains[0][1](True, "")
+                self.assertEqual(self.unloads, [entry.runtime_locator])
+
+    def test_held_changes_given_up_after_the_limit_let_a_connection_restart(self):
+        entry, handler = self._held(kept=False)
+        handler._restart_sql_connection(entry.database_id)
+        self.deferred.forget_after_hold.assert_called_once_with(entry.runtime_locator)
+        self.deferred.give_up_held_saves.assert_called_once_with(entry.runtime_locator)
+        self.drains[0][1](True, "")
+        self.assertEqual(self.warnings, [])
+        self.assertEqual(
+            [stop[:2] for stop in self.stops], [(entry.database_id, "reconfigured")]
+        )
+
+    def test_held_changes_keep_a_sql_database_open_while_the_drop_may_end(self):
+        message = "A critical database setting could not be submitted before unload."
+        for name in ("direct", "open files"):
+            with self.subTest(name):
+                self.setUp()
+                entry, handler = self._held(kept=True)
+                if name == "direct":
+                    handler.unload_file_path(entry.runtime_locator)
+                else:
+                    handler._prepare_open_files_changes(
+                        [entry.with_checked(False)],
+                        {entry.database_id: entry},
+                        [entry],
+                        set(),
+                    )
+                self.assertEqual(
+                    self.warnings, [(FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, message)]
+                )
+                self.assertEqual((self.unloads, self.drains, self.stops), ([], [], []))
+                self.deferred.cancel_for_file.assert_not_called()
+                self.deferred.give_up_held_saves.assert_not_called()
+
+    def test_held_changes_stop_a_connection_restart_while_the_drop_may_end(self):
+        entry, handler = self._held(kept=True)
+        waiting = {}
+        self.deferred.run_after_hold.side_effect = waiting.__setitem__
+        handler._restart_sql_connection(entry.database_id)
+        self.assertEqual(
+            self.warnings,
+            [
+                (
+                    FILE_OPERATION_HANDLER_TITLE_RECONNECT_SQL_SERVER_DATABASE,
+                    (
+                        "A critical database setting could not be submitted before "
+                        "reconnecting."
+                    ),
+                )
+            ],
+        )
+        self.assertEqual((self.drains, self.stops), ([], []))
+        self.deferred.give_up_held_saves.assert_not_called()
+        self.deferred.has_held_settings.side_effect = lambda _locator: False
+        self.assertEqual(list(waiting), [entry.runtime_locator])
+        waiting[entry.runtime_locator]()
+        self.assertEqual(
+            [database_id for database_id, _callback in self.drains],
+            [entry.database_id],
+        )
+
+    def test_a_failed_save_stops_a_connection_restart_for_good(self):
+        entry = _sql_entry("LOADED")
+        self.loaded.add(entry.runtime_locator)
+        self.deferred.flush_for_file.side_effect = lambda _locator: False
+        self.handler(_FlowState([entry]))._restart_sql_connection(entry.database_id)
+        self.assertEqual(len(self.warnings), 1)
+        self.deferred.run_after_hold.assert_not_called()
+
+    def test_a_corrected_server_reaches_the_reconnecting_worker_with_held_changes(
+        self,
+    ):
+        entry, handler = self._held(kept=True)
+        self.registry.register(entry.descriptor)
+        corrected = dataclasses.replace(
+            entry,
+            descriptor=dataclasses.replace(
+                entry.descriptor,
+                location=dataclasses.replace(
+                    entry.descriptor.sql_location, server="corrected"
+                ),
+            ),
+        )
+        handler._file_state_model.file_entries = [corrected]
+        handler._prepare_open_files_changes(
+            [corrected], {entry.database_id: entry}, [entry], set()
+        )
+        self.assertEqual(
+            self.registry.resolve(entry.database_id).sql_location.server, "corrected"
+        )
+        self.assertEqual(
+            [message for _title, message in self.warnings],
+            ["A critical database setting could not be submitted before reconnecting."],
+        )
+        self.deferred.give_up_held_saves.assert_not_called()
 
     def test_a_failed_critical_flush_blocks_a_direct_unload(self):
         entry = FileEntry("C:/projects/a.mdb")

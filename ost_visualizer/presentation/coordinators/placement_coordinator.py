@@ -41,6 +41,11 @@ class PlacementCoordinator:
     def condition_uid(self) -> str | None:
         return self._ui_state.place_condition_uid
 
+    def uses_any_condition(self, condition_uids: list[str]) -> bool:
+        return self.is_active and not set(condition_uids).isdisjoint(
+            self._ui_state.place_condition_uids
+        )
+
     def set_plan_view(self, view) -> None:
         prev = self._plan_view
         if prev:

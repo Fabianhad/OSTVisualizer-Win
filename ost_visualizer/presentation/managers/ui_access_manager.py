@@ -70,6 +70,7 @@ class PlanSurfaceAccessState:
     can_edit_annotations: bool = False
     can_edit_annotation_text: bool = False
     can_edit_page_settings: bool = False
+    interaction_active: bool = False
 
 
 _OST_BLOCKED: frozenset[Feature] = frozenset(
@@ -507,6 +508,7 @@ class UIAccessManager:
             can_edit_annotations=can_edit_plan,
             can_edit_annotation_text=can_edit_annotation_text,
             can_edit_page_settings=can_edit_page_settings,
+            interaction_active=self.is_plan_interaction_active(),
         )
 
     def is_condition_edit_allowed(self, condition_uid: str) -> bool:
@@ -894,6 +896,9 @@ class UIAccessManager:
         else:
             self._surface_interactions[surface_id] = updated
         self._notify_access_state_changed()
+
+    def is_plan_interaction_active(self) -> bool:
+        return self._has_inline_text_edit() or self._has_area_placement()
 
     def _has_area_placement(self, ignore_surface_id: str | None = None) -> bool:
         return any(

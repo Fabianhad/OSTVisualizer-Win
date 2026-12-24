@@ -122,6 +122,41 @@ class UnloadFileUseCaseTests(unittest.TestCase):
         self.assertEqual(repo.cdn_type_paths, ["inactive.mdb"])
         self.assertEqual(model.cdn_types, {"cdn-for": "inactive.mdb"})
 
+    def test_unloading_one_of_two_files_with_no_bid_open_shows_the_remaining_file(self):
+        for requested_path, remaining in (
+            ("inactive.mdb", "active.mdb"),
+            ("active.mdb", "inactive.mdb"),
+            (None, "inactive.mdb"),
+        ):
+            with self.subTest(requested_path=requested_path):
+                model = FakeModel()
+                model.current_bid_ref = None
+                data_service = FakeDataService()
+                use_case = UnloadFileUseCase(model, data_service, FakeFileManager())
+                self.assertIs(use_case.execute(requested_path), True)
+                self.assertEqual(
+                    [entry.file_path for entry in model.hierarchy.loaded_files],
+                    [remaining],
+                )
+                self.assertEqual(
+                    [project.file_path for project in model.projects], [remaining]
+                )
+                self.assertEqual(model.cdn_types, {"cdn-for": remaining})
+                self.assertEqual(model.clear_bid_count, 0)
+                self.assertEqual(data_service.reset_count, 0)
+
+    def test_the_open_bid_keeps_its_own_condition_types_when_another_file_is_active(
+        self,
+    ):
+        model = FakeModel()
+        file_manager = FakeFileManager(("first.mdb", "active.mdb", "removed.mdb"))
+        file_manager.current_file_path = "removed.mdb"
+        use_case = UnloadFileUseCase(model, FakeDataService(), file_manager)
+        self.assertIs(use_case.execute("removed.mdb"), True)
+        self.assertEqual(file_manager.current_file_path, "first.mdb")
+        self.assertEqual(model.cdn_types, {"cdn-for": "active.mdb"})
+        self.assertEqual(model.current_bid_ref, BidRef("active.mdb", "bid-1"))
+
     def test_unloading_current_file_without_path_or_with_unnormalized_path_clears_bid(
         self,
     ):

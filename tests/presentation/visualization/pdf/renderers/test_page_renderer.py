@@ -477,7 +477,7 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
         )
         with self.assertNoLogs(_RENDERER_LOGGER, "ERROR"):
             self.assertEqual(self.renderer.get_page_info(missing), empty_info)
-            self.assertEqual(self.renderer.get_page_count(missing), 1)
+            self.assertIsNone(self.renderer.get_page_count(missing))
             self.assertEqual(self.renderer.extract_text_runs(missing), [])
         with self.assertLogs(_RENDERER_LOGGER, "WARNING") as captured:
             self.assertIsNone(self.renderer.render(missing, 0, 1.0, 0))
@@ -508,7 +508,7 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
             "intrinsic_rotation": 0,
         }
         with self.assertLogs(_RENDERER_LOGGER, "ERROR") as captured:
-            self.assertEqual(self.renderer.get_page_count(path), 1)
+            self.assertIsNone(self.renderer.get_page_count(path))
             self.assertEqual(self.renderer.get_page_size(path), (0.0, 0.0))
             self.assertEqual(self.renderer.get_page_info(path), empty_info)
             self.assertEqual(self.renderer.extract_text_runs(path), [])
@@ -597,7 +597,12 @@ class PageRendererNativeDocumentTests(unittest.TestCase):
                     )
                 self.assertEqual(
                     [record.getMessage() for record in captured.records],
-                    ["Failed to render PDF page 1"],
+                    [
+                        (
+                            "Failed to render PDF page 1: the render scale must be "
+                            "finite and positive"
+                        )
+                    ],
                 )
 
     def test_raster_loading_lifts_the_image_allocation_limit(self):
@@ -658,16 +663,14 @@ class PageRendererInaccessibleSourceTests(unittest.TestCase):
     picture, one probe warning per path and no exception. A later successful
     probe reads the real document again."""
 
-    PROBE_LOGGER = "ost_visualizer.application.utils.path_probe"
+    PROBE_LOGGER = "ost_visualizer.domain.utils.path_probe"
 
     @classmethod
     def setUpClass(cls):
         cls.app = _preferences_support__app()
 
     def setUp(self):
-        path_probe = importlib.import_module(
-            "ost_visualizer.application.utils.path_probe"
-        )
+        path_probe = importlib.import_module("ost_visualizer.domain.utils.path_probe")
 
         self.path_probe = path_probe
         path_probe._inaccessible_reasons.clear()
@@ -705,7 +708,7 @@ class PageRendererInaccessibleSourceTests(unittest.TestCase):
                     self.assertNoLogs(_RENDERER_LOGGER, "WARNING"),
                 ):
                     self.assertEqual(renderer.get_page_size(self.pdf), (0.0, 0.0))
-                    self.assertEqual(renderer.get_page_count(self.pdf), 1)
+                    self.assertIsNone(renderer.get_page_count(self.pdf))
                     self.assertEqual(renderer.get_page_info(self.pdf), empty_info)
                     self.assertEqual(renderer.extract_text_runs(self.pdf), [])
                     self.assertIsNone(renderer.render(self.pdf, 0, 1.0, 0))
@@ -722,7 +725,7 @@ class PageRendererInaccessibleSourceTests(unittest.TestCase):
         missing = str(Path(self.pdf).with_name("gone.pdf"))
         renderer = PageRenderer()
         with self.assertNoLogs(_RENDERER_LOGGER, "WARNING"):
-            self.assertEqual(renderer.get_page_count(missing), 1)
+            self.assertIsNone(renderer.get_page_count(missing))
             self.assertEqual(renderer.get_page_info(missing)["pdf_width"], 0.0)
             self.assertEqual(renderer.extract_text_runs(missing), [])
             self.assertIsNone(renderer.render_frame(missing, 0, 1.0, 0, 0, 10, 10, 0))

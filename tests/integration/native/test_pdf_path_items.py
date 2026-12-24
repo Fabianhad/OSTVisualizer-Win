@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
+from tests.helpers import native_build
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
 CAP = 100000
@@ -22,6 +23,10 @@ def _circle(cx, cy, r):
 
 
 class PdfPathItemsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -82,6 +87,13 @@ class PdfPathItemsTests(unittest.TestCase):
         self.assertAlmostEqual(item.dash[0], math.sqrt(6.0), places=4)
         self.assertEqual(self.segments(content), [(40.0, 70.0, 40.0, 110.0)])
 
+    def test_a_mirrored_transform_keeps_the_width_and_dash(self):
+        (item,) = self.items("1 0 0 -1 0 792 cm 2 w [3 1] 0 d 10 10 m 50 10 l S")
+        self.assertEqual(
+            (item.x1, item.y1, item.x2, item.y2), (10.0, 782.0, 50.0, 782.0)
+        )
+        self.assertEqual((item.stroke_width, list(item.dash)), (2.0, [3.0, 1.0]))
+
     def test_huge_dash_arrays_are_capped_per_piece(self):
         dash = " ".join("1 2" for _ in range(10000))
         lines = "".join(f"10 {10 + i} m 50 {10 + i} l S " for i in range(3))
@@ -119,6 +131,14 @@ class PdfPathItemsTests(unittest.TestCase):
             [(True, True, 0xFF0000FF, 0x00FF00FF, False)] * 4,
         )
 
+    def test_even_odd_fills_are_marked_as_filled(self):
+        for operator, stroked in (("f*", False), ("B*", True)):
+            with self.subTest(operator=operator):
+                items = self.items(f"10 10 20 30 re {operator}")
+                self.assertEqual(
+                    [(i.filled, i.stroked) for i in items], [(True, stroked)] * 4
+                )
+
     def test_bezier_curves_are_flattened_close_to_the_circle(self):
         items = self.items("1 w " + _circle(200.0, 300.0, 50.0) + "h S")
         self.assertGreaterEqual(len(items), 16)
@@ -148,6 +168,15 @@ class PdfPathItemsTests(unittest.TestCase):
 
     def test_curves_are_still_ignored_by_extract_path_segments(self):
         self.assertEqual(self.segments("1 w " + _circle(200.0, 300.0, 50.0) + "S"), [])
+
+    def test_a_line_after_a_curve_starts_where_the_curve_ends(self):
+        content = "0 0 m 10 0 10 10 20 20 c 30 20 l S"
+        self.assertEqual(self.segments(content), [(20.0, 20.0, 30.0, 20.0)])
+        line = self.items(content)[-1]
+        self.assertEqual(
+            (line.x1, line.y1, line.x2, line.y2, line.curve),
+            (20.0, 20.0, 30.0, 20.0, False),
+        )
 
     def test_path_segments_include_the_closing_line(self):
         self.assertEqual(
@@ -200,6 +229,13 @@ class PdfPathItemsTests(unittest.TestCase):
         )
         self.assertEqual((item.x1, item.y1, item.x2, item.y2), (93.0, 2.0, 93.0, 8.0))
 
+    def test_a_turned_placement_is_composed_with_a_skewed_form_matrix(self):
+        (item,) = self.items(
+            "q 0 1 -1 0 100 0 cm /A Do Q",
+            forms=(("A", "1 2 3 4 5 6", "1 1 m 2 1 l S"),),
+        )
+        self.assertEqual((item.x1, item.y1, item.x2, item.y2), (88.0, 9.0, 86.0, 10.0))
+
     def test_a_box_keeps_only_the_form_pieces_it_touches(self):
         path = write_content_pdf(
             Path(self.directory.name) / "form_box.pdf",
@@ -244,6 +280,52 @@ class PdfPathItemsTests(unittest.TestCase):
         two = self.items("0 0 m 5 0 l 0 10 m 5 10 l 5 15 l 0 10 l S")
         self.assertEqual([item.subpath_index for item in two], [0, 1, 1, 1])
         self.assertEqual([item.closed for item in two], [False, True, True, True])
+
+    def test_a_closed_subpath_stays_closed_when_the_path_goes_on(self):
+        items = self.items("0 0 m 5 0 l 5 5 l h 9 9 l S")
+        self.assertEqual(
+            [(i.x1, i.y1, i.x2, i.y2, i.closed) for i in items[:3]],
+            [
+                (0.0, 0.0, 5.0, 0.0, True),
+                (5.0, 0.0, 5.0, 5.0, True),
+                (5.0, 5.0, 0.0, 0.0, True),
+            ],
+        )
+
+    def test_a_line_after_a_closed_subpath_starts_an_open_one_at_the_same_point(self):
+        for content, closed, subpaths in (
+            ("0 0 m 5 0 l 5 5 l h 9 9 l S", [True] * 3 + [False], [0, 0, 0, 1]),
+            (
+                "0 0 m 5 0 l 5 5 l h 9 9 l 9 0 l h S",
+                [True] * 6,
+                [0, 0, 0, 1, 1, 1],
+            ),
+            (
+                "0 0 m 5 0 l 5 5 l h 9 9 l 20 20 m 30 20 l S",
+                [True] * 3 + [False] * 2,
+                [0, 0, 0, 1, 2],
+            ),
+            (
+                "0 0 m 5 0 l 5 5 l h 20 20 m 30 20 l S",
+                [True] * 3 + [False],
+                [0, 0, 0, 1],
+            ),
+        ):
+            with self.subTest(content=content):
+                items = self.items(content)
+                self.assertEqual([item.closed for item in items], closed)
+                self.assertEqual([item.subpath_index for item in items], subpaths)
+        line = self.items("0 0 m 5 0 l 5 5 l h 9 9 l S")[3]
+        self.assertEqual((line.x1, line.y1, line.x2, line.y2), (0.0, 0.0, 9.0, 9.0))
+        curve = self.items("0 0 m 5 0 l 5 5 l h 0 9 9 9 9 0 c S")[3:]
+        self.assertGreater(len(curve), 1)
+        self.assertEqual(
+            {(item.closed, item.subpath_index) for item in curve}, {(False, 1)}
+        )
+
+    def test_points_scaled_beyond_any_number_give_no_items(self):
+        scale = "2000000000 0 0 2000000000 0 0 cm "
+        self.assertEqual(self.items(scale * 5 + "1 1 m 5 5 l S"), [])
 
     def test_max_items_truncates_and_reports_it(self):
         extraction, _renderer = self.extract(

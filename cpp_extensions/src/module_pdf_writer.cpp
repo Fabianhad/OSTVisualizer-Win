@@ -1,6 +1,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/vector.h>
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 #include "pdf/pdf_writer.hpp"
 namespace nb = nanobind;
@@ -17,7 +18,11 @@ NB_MODULE(ost_pdf_writer, m)
                     "Resolved Bluebeam annotation label")
             .def_rw("measurement_types",
                     &PDFWriter::AnnotationCaptionData::measurement_types,
-                    "Bluebeam MeasurementTypes bit mask");
+                    "Bluebeam MeasurementTypes bit mask")
+            .def_rw("center", &PDFWriter::AnnotationCaptionData::center,
+                    nb::arg("value").none(),
+                    "Centre of the drawn caption in PDF points, or None for the centre "
+                    "of the outline's bounds");
         nb::class_<PDFWriter::PolygonAnnotationData>(m, "PolygonAnnotationData",
                                                      "Data for a single polygon annotation with measurement")
             .def(nb::init<>())
@@ -105,6 +110,10 @@ NB_MODULE(ost_pdf_writer, m)
                     "Formatted measurement label")
             .def_rw("font_size", &PDFWriter::DimensionAnnotationData::font_size,
                     "Font size in PDF points")
+            .def_rw("label_angle", &PDFWriter::DimensionAnnotationData::label_angle,
+                    "Counterclockwise direction of the label text, in degrees")
+            .def_rw("is_mirrored", &PDFWriter::DimensionAnnotationData::is_mirrored,
+                    "Put the label on the right of the line direction instead of the left")
             .def_rw("scale_factor1", &PDFWriter::DimensionAnnotationData::scale_factor1,
                     "Plan scale factor for measurement metadata")
             .def_rw("scale_factor2", &PDFWriter::DimensionAnnotationData::scale_factor2,
@@ -166,7 +175,10 @@ NB_MODULE(ost_pdf_writer, m)
             .def_rw("color", &PDFWriter::TextAnnotationData::color,
                     "RGB font color as [r, g, b] (0-255)")
             .def_rw("text_align", &PDFWriter::TextAnnotationData::text_align,
-                    "Text alignment: 'left', 'center', or 'right'");
+                    "Text alignment: 'left', 'center', or 'right'")
+            .def_rw("angle", &PDFWriter::TextAnnotationData::angle,
+                    "Counterclockwise turn of the box and its text about the box "
+                    "centre, in degrees; the box coordinates are those before the turn");
         nb::class_<PDFWriter::HighlightAnnotationData>(m, "HighlightAnnotationData",
                                                        "Data for a PDF Highlight annotation with canonical filled paths")
             .def(nb::init<>())
@@ -220,6 +232,8 @@ NB_MODULE(ost_pdf_writer, m)
                     "Required non-blank source display width before user rotation")
             .def_rw("source_height", &PDFWriter::PageExportData::source_height,
                     "Required non-blank source display height before user rotation")
+            .def_rw("user_unit", &PDFWriter::PageExportData::user_unit,
+                    "UserUnit of the exported page: 1 for points of 1/72 inch")
             .def_rw("rotation", &PDFWriter::PageExportData::rotation,
                     "Clockwise user rotation applied while placing source content")
             .def_rw("flip_x", &PDFWriter::PageExportData::flip_x,

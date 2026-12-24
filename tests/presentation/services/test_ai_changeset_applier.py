@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import FrozenInstanceError, replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
@@ -25,6 +26,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
@@ -72,9 +74,13 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_SQUARE_FEET,
 )
 from ost_visualizer.presentation.services.ai_changeset_applier import AiChangesetApplier
-from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
+from ost_visualizer.presentation.services.undo_redo_service import (
+    HistoryTargetUnavailableError,
+    UndoRedoService,
+)
 from ost_visualizer.presentation.texts import (
     AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE,
+    AI_CHANGESET_APPLIER_LABEL_AI_TAKEOFFS,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_EXPIRED_BEFORE_IT_WAS_APPLIED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_FAILED_TO_APPLY,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_IS_OUT_OF_DATE,
@@ -152,6 +158,7 @@ class FakeWriteService:
         self.project = project
         self.sql = False
         self.calls = []
+        self.targets = []
         self.next_commit = None
         self.next_undo_commit = None
         self.queue_outcome = None
@@ -204,6 +211,7 @@ class FakeWriteService:
 
     def execute_ai_changeset_local(self, database_id, bid_uid, plan):
         self.calls.append(("apply", database_id, bid_uid, plan))
+        self.targets.append(("apply", database_id, bid_uid))
         self._fail_or_raise()
         if self.next_commit is not None:
             return self.next_commit
@@ -211,6 +219,7 @@ class FakeWriteService:
 
     def queue_ai_changeset(self, database_id, bid_uid, plan, callback):
         self.calls.append(("queue_apply", database_id, bid_uid, plan))
+        self.targets.append(("queue_apply", database_id, bid_uid))
         self._fail_or_raise()
         if self.queue_outcome is not None:
             callback(self.queue_outcome)
@@ -243,12 +252,14 @@ class FakeWriteService:
 
     def execute_ai_changeset_undo_local(self, database_id, bid_uid, plan):
         self.calls.append(("undo", plan))
+        self.targets.append(("undo", database_id, bid_uid))
         if self.next_undo_commit is not None:
             return self.next_undo_commit
         return self._undo_plan(plan)
 
     def queue_ai_changeset_undo(self, database_id, bid_uid, plan, callback):
         self.calls.append(("queue_undo", plan))
+        self.targets.append(("queue_undo", database_id, bid_uid))
         if self.queue_outcome is not None:
             callback(self.queue_outcome)
             return 2
@@ -262,6 +273,7 @@ class FakeWriteService:
         self.calls.append(
             ("queue_scale", page_uid, setting_kind, tuple(values), owning_surface)
         )
+        self.targets.append(("queue_scale", database_id))
         if self.queue_outcome is not None:
             callback(self.queue_outcome)
             return True
@@ -284,6 +296,7 @@ class FakeWriteService:
 
     def save_page_scale(self, database_id, page_uid, sf1, sf2):
         self.calls.append(("scale", page_uid, sf1, sf2))
+        self.targets.append(("scale", database_id))
         if not self.scale_ok:
             return False
         page = self.project.pages[page_uid]
@@ -298,6 +311,7 @@ class FakeWriteService:
 
     def execute_ai_scale_undo_local(self, database_id, bid_uid, plan):
         self.calls.append(("scale_undo", plan))
+        self.targets.append(("scale_undo", database_id, bid_uid))
         page = self.project.pages[plan.page_uid]
         self.project.pages[plan.page_uid] = replace(
             page, scale_factor1=plan.scale_factor1, scale_factor2=plan.scale_factor2
@@ -391,6 +405,131 @@ class ApplierTestCase(unittest.TestCase):
         outcomes = []
         self.applier.undo(uid, outcomes.append)
         return outcomes[0]
+
+
+class WriteArgumentTests(ApplierTestCase):
+    def changeset(self, takeoffs, conditions=None, **fields):
+        return replace(_elements(conditions=conditions), takeoffs=takeoffs, **fields)
+
+    def test_every_takeoff_reaches_the_write_complete(self):
+        self.project.pages["p2"] = replace(self.project.pages["p1"], uid="p2")
+        triangle = (1.0, 2.0, 30.0, 4.0, 5.0, 60.0)
+        second_hole = (300.0, 60.0, 400.0, 70.0, 390.0, 160.0)
+        self.applier = self.asking_applier()
+        _uid, outcome = self.approve_and_apply(
+            self.changeset(
+                (
+                    ProposedTakeoff("t1", "p1", "c1", SQUARE, (HOLE, second_hole)),
+                    ProposedTakeoff("t2", "p2", "existing:42", triangle),
+                    ProposedTakeoff("t3", "p2", "existing:42", SQUARE),
+                )
+            )
+        )
+        self.assertTrue(outcome.success, outcome.message)
+        plan = self.write.calls[0][3]
+        self.assertEqual(
+            plan.takeoffs,
+            (
+                AiTakeoffWrite("c1", "p1", SQUARE, (HOLE, second_hole), "area of p1"),
+                AiTakeoffWrite("42", "p2", triangle, (), "area of p2"),
+                AiTakeoffWrite("42", "p2", SQUARE, (), "area of p2"),
+            ),
+        )
+        self.assertEqual(plan.existing_condition_uids, ("42",))
+
+    def asking_applier(self):
+        self.asked = []
+
+        def ask(question, answer):
+            def answered(value):
+                self.asked.append((question, value))
+                return answer
+
+            return answered
+
+        return AiChangesetApplier(
+            write_service=self.write,
+            project_data=self.project,
+            undo_service=self.undo_service,
+            store=self.store,
+            token_reader=self.tokens,
+            access_check=ask("access", ""),
+            layer_uid=lambda: "L9",
+            area_uid="area of {}".format,
+            session_folder_name="AI 2026-10-07 14:05",
+            apply_blocked=ask("blocked", ""),
+        )
+
+    def test_a_plan_with_only_new_conditions_names_no_existing_one(self):
+        self.approve_and_apply(_elements())
+        self.assertEqual(self.write.calls[0][3].existing_condition_uids, ())
+
+    def test_the_block_and_access_questions_are_about_this_changeset(self):
+        self.applier = self.asking_applier()
+        for changeset in (_elements(), _scale_changeset()):
+            with self.subTest(changeset.kind):
+                self.asked.clear()
+                uid, outcome = self.approve_and_apply(changeset)
+                self.assertTrue(outcome.success, outcome.message)
+                self.assertTrue(self.undo(uid).success)
+                self.assertEqual(
+                    [
+                        (question, getattr(value, "uid", value))
+                        for question, value in self.asked
+                    ],
+                    [("blocked", DB), ("access", uid)] * 2,
+                )
+
+    def test_every_write_names_the_database_and_bid_of_the_changeset(self):
+        for sql, changeset, expected in (
+            (False, _elements(), [("apply", DB, "7"), ("undo", DB, "7")]),
+            (True, _elements(), [("queue_apply", DB, "7"), ("queue_undo", DB, "7")]),
+            (False, _scale_changeset(), [("scale", DB), ("scale_undo", DB, "7")]),
+            (True, _scale_changeset(), [("queue_scale", DB), ("queue_scale", DB)]),
+        ):
+            with self.subTest(changeset.kind, sql=sql):
+                self.setUp()
+                self.write.sql = sql
+                uid, _outcome = self.approve_and_apply(changeset)
+                result = self.undo(uid)
+                self.assertTrue(result.success, result.message)
+                self.assertEqual(self.write.targets, expected)
+
+    def test_a_session_folder_belongs_to_one_bid_of_one_database(self):
+        for bid_ref in (BidRef(DB, "8"), BidRef("C:/jobs/b.mdb", "7")):
+            with self.subTest(bid_ref=bid_ref):
+                self.setUp()
+                self.approve_and_apply(_elements())
+                self.project.bid_ref = bid_ref
+                other = replace(
+                    _elements(),
+                    database_id=bid_ref.file_path,
+                    bid_uid=bid_ref.bid_uid,
+                )
+                self.approve_and_apply(other)
+                self.approve_and_apply(other)
+                self.project.bid_ref = BidRef(DB, "7")
+                self.approve_and_apply(_elements())
+                self.assertEqual(
+                    [call[3].existing_folder_uid for call in self.write.calls],
+                    [None, None, "104", "101"],
+                )
+
+    def test_the_history_and_audit_name_a_changeset_without_a_summary(self):
+        uid, _outcome = self.approve_and_apply(
+            replace(_elements(holes=(HOLE,)), summary="")
+        )
+        self.assertEqual(
+            self.undo_service.undo_label(), AI_CHANGESET_APPLIER_LABEL_AI_TAKEOFFS
+        )
+        self.assertTrue(self.undo(uid).success)
+        self.assertEqual(
+            self.audit,
+            [
+                ("applied", {"changeset_id": uid, "takeoffs": 2, "conditions": 1}),
+                ("undone", {"changeset_id": uid}),
+            ],
+        )
 
 
 class ElementApplyTests(ApplierTestCase):
@@ -501,10 +640,20 @@ class AssumptionPersistenceTests(ApplierTestCase):
         self.assertTrue(outcomes[0].success)
         (recorded,) = self.recorded
         self.assertEqual(
-            [(item.uid, item.value, item.status, item.impact) for item in recorded],
             [
-                (f"{added.uid}-a1", "10", "overridden", "high"),
-                (f"{added.uid}-a2", "flat", "open", "normal"),
+                (
+                    item.uid,
+                    item.value,
+                    item.reason,
+                    item.sheet_ref,
+                    item.status,
+                    item.impact,
+                )
+                for item in recorded
+            ],
+            [
+                (f"{added.uid}-a1", "10", "not shown", "S-101", "overridden", "high"),
+                (f"{added.uid}-a2", "flat", "ramp", "S-102", "open", "normal"),
             ],
         )
 
@@ -565,6 +714,24 @@ class UndoTests(ApplierTestCase):
         self.assertEqual((result.success, result.code), (False, "stale_changeset"))
         self.assertEqual(self.store.get(uid).status, STATUS_APPLIED)
 
+    def test_undo_is_refused_when_the_user_drew_on_a_created_condition(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                self.setUp()
+                self.write.sql = sql
+                uid, outcome = self.approve_and_apply(_elements())
+                (condition_uid,) = outcome.record.condition_uids
+                drawn = Takeoff("t-user", condition_uid, "p1", position=[1.0, 1.0])
+                self.project.takeoffs.append(drawn)
+                writes = len(self.write.calls)
+                result = self.undo(uid)
+                self.assertEqual(
+                    (result.success, result.code), (False, "stale_changeset")
+                )
+                self.assertEqual(len(self.write.calls), writes)
+                self.assertEqual(self.store.get(uid).status, STATUS_APPLIED)
+                self.assertIn(drawn, self.project.takeoffs)
+
     def test_only_applied_changesets_can_be_undone(self):
         uid, _ = self.approve_and_apply(_elements())
         self.assertTrue(self.undo(uid).success)
@@ -601,7 +768,15 @@ class UndoTests(ApplierTestCase):
                     (False, message, "invalid_state"),
                 )
 
+    def record_published(self):
+        published = []
+        self.undo_service._event_bus = SimpleNamespace(
+            publish=lambda event, **values: published.append((event, values))
+        )
+        return published
+
     def test_the_undo_stack_entry_undoes_and_never_redoes(self):
+        published = self.record_published()
         uid, _ = self.approve_and_apply(_elements())
         (entry,) = self.undo_service._undo_stack
         self.undo_service.undo()
@@ -609,12 +784,26 @@ class UndoTests(ApplierTestCase):
         self.assertEqual(self.undo_service._redo_stack, [entry])
         self.assertFalse(self.undo_service.can_undo())
         self.assertTrue(self.undo_service.can_redo())
+        self.assertEqual(published, [])
         before = len(self.write.calls)
         self.undo_service.redo()
         self.assertEqual(len(self.write.calls), before)
         self.assertEqual(self.store.get(uid).status, STATUS_UNDONE)
         self.assertFalse(self.undo_service.can_undo())
-        self.assertTrue(self.undo_service.can_redo())
+        self.assertFalse(self.undo_service.can_redo())
+        self.assertEqual(
+            published,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {
+                        "message": "AI changesets cannot be redone. "
+                        "Ask the AI to propose it again."
+                    },
+                )
+            ],
+        )
+        self.assertEqual(self.refusals, [])
         refusals = []
         entry.redo_action(refusals.append)
         (refusal,) = refusals
@@ -622,10 +811,48 @@ class UndoTests(ApplierTestCase):
             (refusal.database_id, refusal.outcome_status, refusal.commit_attempted),
             (DB, MutationOutcomeStatus.REJECTED, False),
         )
-        self.assertEqual(
-            refusal.message,
-            "AI changesets cannot be redone. Ask the AI to propose it again.",
+
+    def test_a_step_below_a_refused_ai_redo_can_be_redone(self):
+        published = self.record_published()
+        user_calls = []
+        self.approve_and_apply(_elements())
+        self.push_user_entry(user_calls)
+        self.undo_service.undo()
+        self.undo_service.undo()
+        self.undo_service.redo()
+        self.assertEqual(user_calls, ["undo"])
+        self.assertEqual(self.undo_service._redo_stack[-1].label, "Move takeoff")
+        self.undo_service.redo()
+        self.assertEqual(user_calls, ["undo", "redo"])
+        self.assertEqual(self.undo_service.undo_label(), "Move takeoff")
+        self.assertFalse(self.undo_service.can_redo())
+        self.assertEqual(len(published), 1)
+
+    def test_a_step_on_a_removed_ai_takeoff_still_refuses_after_the_ai_redo(self):
+        uid, _ = self.approve_and_apply(_elements())
+
+        def redo(_complete):
+            raise HistoryTargetUnavailableError(uid)
+
+        self.undo_service.push_for_bid(
+            BidRef(DB, "7"),
+            lambda complete: complete(_queued(MutationOutcomeStatus.COMMITTED)),
+            redo,
+            label="Move AI slab",
         )
+        for _step in range(2):
+            self.undo_service.undo()
+        self.undo_service.redo()
+        writes = len(self.write.calls)
+        with patch(
+            "ost_visualizer.presentation.services.undo_redo_service.show_error"
+        ) as dialog:
+            self.assertFalse(self.undo_service.redo())
+        dialog.assert_called_once()
+        self.assertIn("no longer exists", dialog.call_args.args[2])
+        self.assertEqual(self.undo_service._redo_stack[-1].label, "Move AI slab")
+        self.assertFalse(self.undo_service.can_undo())
+        self.assertEqual(len(self.write.calls), writes)
 
     def test_an_undo_from_the_panel_discards_the_history_entry(self):
         older = self.undo_service.push_for_bid(
@@ -715,6 +942,14 @@ class UndoTests(ApplierTestCase):
         self.undo_service.undo()
         self.assertEqual(user_calls, ["undo"])
 
+    def test_a_refused_history_undo_is_told_by_its_own_box_only(self):
+        published = self.record_published()
+        self.approve_and_apply(_elements())
+        self.denial = "AI takeoff is turned off."
+        self.undo_service.undo()
+        self.assertEqual(len(self.refusals), 1)
+        self.assertEqual(published, [])
+
     def test_successful_or_pipe_undos_and_normal_entries_never_offer_a_discard(self):
         user_calls = []
         self.push_user_entry(user_calls, MutationOutcomeStatus.REJECTED)
@@ -801,13 +1036,14 @@ class UndoTests(ApplierTestCase):
         self.assertEqual(self.store.get(uid).status, STATUS_UNDONE)
 
     def test_without_an_open_bid_no_history_entry_is_pushed(self):
-        self.project.bid_ref = None
-        self.undo_service.set_active_bid(None)
         changeset = _elements()
         added = self.proposals.add(changeset)
         self.proposals.request_apply(added.uid)
+        approved = self.store.approve(added.uid)
+        self.project.bid_ref = None
+        self.undo_service.set_active_bid(None)
         outcomes = []
-        self.applier.apply(self.store.approve(added.uid), outcomes.append)
+        self.applier.apply(approved, outcomes.append)
         self.assertTrue(outcomes[0].success)
         self.assertEqual(self.undo_service._undo_stack, [])
 
@@ -839,6 +1075,44 @@ class ScaleTests(ApplierTestCase):
         self.assertTrue(self.undo(uid).success)
         self.assertEqual(self.project.takeoffs[0].position, [1.0, 2.0, 3.0, 4.0])
         self.assertEqual(self.project.pages["p1"].scale_factor1, 0.125)
+
+    def test_scale_undo_is_refused_after_a_later_change_of_the_page(self):
+        def rescale():
+            self.project.pages["p1"] = replace(
+                self.project.pages["p1"], scale_factor1=0.5
+            )
+
+        def move():
+            self.project.takeoffs[0] = replace(
+                self.project.takeoffs[0], position=[9.0, 9.0, 8.0, 8.0]
+            )
+
+        def draw():
+            self.project.takeoffs.append(
+                Takeoff("t-user", "42", "p1", position=[5.0, 5.0])
+            )
+
+        def delete():
+            self.project.takeoffs.clear()
+
+        for sql in (False, True):
+            for change in (rescale, move, draw, delete):
+                with self.subTest(change.__name__, sql=sql):
+                    self.setUp()
+                    self.write.sql = sql
+                    uid, _outcome = self.approve_and_apply(self._scale())
+                    change()
+                    page = self.project.pages["p1"]
+                    takeoffs = list(self.project.takeoffs)
+                    writes = len(self.write.calls)
+                    result = self.undo(uid)
+                    self.assertEqual(
+                        (result.success, result.code), (False, "stale_changeset")
+                    )
+                    self.assertEqual(len(self.write.calls), writes)
+                    self.assertEqual(self.store.get(uid).status, STATUS_APPLIED)
+                    self.assertEqual(self.project.pages["p1"], page)
+                    self.assertEqual(self.project.takeoffs, takeoffs)
 
     def test_a_refused_scale_write_reports_the_lock(self):
         self.write.scale_ok = False

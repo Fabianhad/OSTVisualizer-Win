@@ -1,6 +1,7 @@
 import random
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from ost_visualizer.application.utils.non_cryptographic_random import (
 )
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
+from tests.helpers import native_build
 from tests.presentation.services.ai_takeoff_pdf_support import write_content_pdf
 
 
@@ -109,6 +111,11 @@ def _text_runs(renderer: ost_pdf.PDFRenderer):
 
 
 class PdfPageReuseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf)
+        native_build.require_current_build(ost_pdf_writer)
+
     def setUp(self):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
@@ -198,15 +205,35 @@ class PdfPageReuseTests(unittest.TestCase):
         renderer = _fresh(path)
         self.addCleanup(renderer.close)
         renderer.page_size(0)
-        token = ost_pdf.RenderCancelToken()
-        timer = threading.Timer(0.02, token.cancel)
-        timer.start()
-        self.addCleanup(timer.join)
-        renderer.render_page_frame_cancellable(0, 2.0, 0.0, 0.0, 600.0, 780.0, 0, token)
-        reused = renderer.render_page_frame(0, 1.0, 0.0, 0.0, 600.0, 780.0, 0)
         fresh = _fresh(path)
         self.addCleanup(fresh.close)
-        expected = fresh.render_page_frame(0, 1.0, 0.0, 0.0, 600.0, 780.0, 0)
+        fresh.page_size(0)
+        frame = (0, 1.0, 0.0, 0.0, 600.0, 780.0, 0)
+        started = time.thread_time()
+        expected = fresh.render_page_frame(*frame)
+        full_render_time = time.thread_time() - started
+        token = ost_pdf.RenderCancelToken()
+        entries_before, _unlocked = ost_pdf.pdfium_entry_counts()
+
+        def cancel_once_the_page_is_reached():
+            deadline = time.monotonic() + 10.0
+            while (
+                ost_pdf.pdfium_entry_counts()[0] < entries_before + 2
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.001)
+            time.sleep(0.02)
+            token.cancel()
+
+        canceller = threading.Thread(target=cancel_once_the_page_is_reached)
+        canceller.start()
+        self.addCleanup(canceller.join)
+        started = time.thread_time()
+        cancelled = renderer.render_page_frame_cancellable(*frame, token)
+        cancelled_render_time = time.thread_time() - started
+        self.assertIsNone(cancelled)
+        self.assertLess(cancelled_render_time, full_render_time / 2.0)
+        reused = renderer.render_page_frame(*frame)
         self.assertEqual(_render_bytes(reused), _render_bytes(expected))
         self.assertEqual(renderer.page_loads(), 1)
 

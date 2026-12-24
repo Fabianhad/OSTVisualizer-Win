@@ -752,6 +752,74 @@ class OspExporterProgressTests(unittest.TestCase):
             self.assertEqual(os.listdir(tmp), ["out.osp"])
         self.assertEqual((result.format_name, result.error_message), ("OSP", None))
 
+    def test_failures_are_logged_with_their_cause(self):
+        class RaisingOstExporter:
+            error: ClassVar[Exception]
+
+            def export(self, _raw_data, _output_path):
+                raise self.error
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "bid.osp"
+            with (
+                patch.object(
+                    osp_exporter.ost_cab, "create_cab_with_names", return_value=False
+                ),
+                self.assertLogs(osp_exporter.logger, "ERROR") as logs,
+            ):
+                self._make_osp_exporter(lambda _uom: self._OkOstExporter()).export(
+                    RawBidData(), str(output)
+                )
+            self.assertEqual(
+                [record.getMessage() for record in logs.records],
+                [f"CAB archive creation failed for {output.resolve()}"],
+            )
+            for error in (OSError("disk unplugged"), ValueError("bad data")):
+                RaisingOstExporter.error = error
+                with (
+                    self.subTest(error=error),
+                    self.assertLogs(osp_exporter.logger, "ERROR") as logs,
+                ):
+                    self._make_osp_exporter(lambda _uom: RaisingOstExporter()).export(
+                        RawBidData(), str(output)
+                    )
+                    self.assertEqual(len(logs.records), 1)
+                    self.assertIs(logs.records[0].exc_info[1], error)
+
+    def test_a_finished_export_has_no_temporary_file_to_remove(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(
+                osp_exporter.ost_cab, "create_cab_with_names", return_value=True
+            ),
+            patch.object(osp_exporter.os, "remove") as remove,
+        ):
+            result = self._make_osp_exporter(lambda _uom: self._OkOstExporter()).export(
+                RawBidData(), str(Path(tmp) / "bid.osp")
+            )
+        self.assertTrue(result.success)
+        remove.assert_not_called()
+
+    def test_the_messages_of_the_embedded_ost_are_passed_on(self):
+        class TellingOstExporter:
+            def export(self, _raw_data, output_path):
+                Path(output_path).write_text("ost", encoding="utf-8")
+                return ExportResultDto(
+                    success=True, format_name="OST", warnings=("first", "second")
+                )
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(
+                osp_exporter.ost_cab, "create_cab_with_names", return_value=True
+            ),
+        ):
+            result = self._make_osp_exporter(
+                lambda _uom_service: TellingOstExporter()
+            ).export(RawBidData(), str(Path(tmp) / "out.osp"))
+        self.assertTrue(result.success, result.error_message)
+        self.assertEqual(result.warnings, ("first", "second"))
+
     def test_a_failing_ost_exporter_aborts_the_export_with_its_message(self):
         for message, expected in (
             ("disk full", "disk full"),

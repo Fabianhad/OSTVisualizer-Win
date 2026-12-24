@@ -404,6 +404,7 @@ AREAS_DIALOG_BUTTON_OK = "OK"
 AREAS_DIALOG_TITLE_DUPLICATE_AREA = "Duplicate Area"
 AREAS_DIALOG_MESSAGE_AREA_ALREADY_EXISTS = "Area {name} already exists."
 AREAS_DIALOG_TITLE_DELETE_BID_AREA = "Delete Bid Area"
+AREAS_DIALOG_LABEL_SUB_AREAS = "sub-areas"
 AREAS_DIALOG_BUTTON_SELECT = "Select"
 AREAS_DIALOG_BUTTON_CANCEL = "Cancel"
 AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE = "Failed to validate area usage."
@@ -425,9 +426,6 @@ CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE = (
 )
 CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE = (
     "Failed to delete condition type."
-)
-CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION = (
-    "Failed to validate condition type deletion."
 )
 # Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_PAGE_SIZE = (
@@ -484,6 +482,10 @@ COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT = (
 )
 COVER_SHEET_DIALOG_MESSAGE_THE_COVER_SHEET_COULD_NOT_BE = (
     "The cover sheet could not be saved. Your changes are still in this dialog."
+)
+COVER_SHEET_DIALOG_MESSAGE_THE_EDIT_LOCK_WAS_LOST_SO = (
+    "The edit lock was lost, so the cover sheet cannot be saved right now. "
+    "Your changes are still in the cover sheet. Click OK there to try again."
 )
 COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE = "Bid Areas Unavailable"
 COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE = (
@@ -944,6 +946,10 @@ COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS = (
 COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A = "Do you want to add a new page?"
 COVER_SHEET_HANDLER_TITLE_NEW_PROJECT = "New Project"
 COVER_SHEET_HANDLER_TITLE_BID_AREAS = "Bid Areas"
+COVER_SHEET_HANDLER_MESSAGE_THE_BID_IS_LOCKED_BY_ITS_JOB_STATUS = (
+    "The bid is locked by its job status. These changes were not saved: {fields}. "
+    "To save them, choose a job status that does not lock the bid."
+)
 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA = (
     "Failed to save cover sheet data. {db_locked_hint}"
 )
@@ -1138,6 +1144,9 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED = (
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED = (
     "{takeoff_count} takeoffs were not placed."
 )
+PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_HOTLINK_WAS_NOT_PLACED = (
+    "The hotlink was not placed because the page was reloaded."
+)
 PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE = "Database Write"
 PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED = (
     "The annotations could not be saved. Reload the bid and verify its page and layer "
@@ -1192,6 +1201,27 @@ PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_MOVE_BIDS = (
 PROJECT_WRITE_HANDLER_MESSAGE_THE_BID_WAS_PASTED_BUT_THE = (
     "The bid was pasted, but the project tree could not be refreshed. Reopen the "
     "database to see the pasted bid."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_THE_CHANGE_WAS_SAVED_BUT_THE = (
+    "The change was saved, but the project tree could not be refreshed. Reopen the "
+    "database to see the change."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_MOVED_THE_OTHER_BIDS_WERE_NOT = (
+    "Bids moved: {stored_count} of {bid_count}. The other bids were not moved. "
+    "{db_locked_hint}"
+)
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_MOVED_REOPEN_THE_DATABASE = (
+    "Bids moved: {stored_count} of {bid_count}. The other bids were not moved and "
+    "the project tree could not be refreshed. Reopen the database to see the change."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_DELETED_THE_OTHER_BIDS_WERE_NOT = (
+    "Bids deleted: {stored_count} of {bid_count}. The other bids were not deleted. "
+    "{db_locked_hint}"
+)
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_DELETED_REOPEN_THE_DATABASE = (
+    "Bids deleted: {stored_count} of {bid_count}. The other bids were not deleted "
+    "and the project tree could not be refreshed. Reopen the database to see the "
+    "change."
 )
 PROJECT_WRITE_HANDLER_TITLE_RESTORE_ERROR = "Restore Error"
 PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_RESTORE_BIDS = (
@@ -1446,9 +1476,6 @@ QT_LOG_HANDLER_LOG_QT_COULD_NOT_PAINT_ON_AN_EMPTY_IMAGE = (
 )
 QT_LOG_HANDLER_LOG_NO_APPLICATION_FRAME = "Qt code (no application frame on the stack)"
 MESSAGEBOX_TITLE_DELETE_VERIFICATION = "Delete Verification"
-MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE = (
-    'Cannot delete "{name}" because it is in use.'
-)
 MESSAGEBOX_TITLE_DELETE = 'Delete "{name}"?'
 MESSAGEBOX_MESSAGE_DELETING_THIS_CONDITION_WILL_DELETE_ALL = (
     "Deleting this condition will delete all its takeoffs on all pages within this "
@@ -1461,6 +1488,9 @@ MESSAGEBOX_MESSAGE_YOU_ARE_DELETING_CONDITIONS = (
     "undone.\n\nAre you sure you want to delete this condition?"
 )
 MESSAGEBOX_BUTTON_YES_TO_ALL = "Yes to All"
+MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE = (
+    'Cannot delete "{name}" because it is in use.'
+)
 MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM = "Delete {item_count} item?"
 MESSAGEBOX_MESSAGE_DELETE_ITEMS = "Delete {item_count} items?"
 # Utils, module utils.named_view_validation
@@ -1548,8 +1578,8 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE = (
 UI_EVENT_COORDINATOR_LOG_STALE_SQL_WRITE_WAS_DROPPED = (
     "Stale SQL write of %s:%s was dropped; the change feed catches up: %s"
 )
-UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE = (
-    "Your change was not saved because the connection to the database was interrupted."
+UI_EVENT_COORDINATOR_MESSAGE_A_PAGE_OR_LAYER_CHANGE_COULD_NOT_BE = (
+    "A page or layer change could not be saved."
 )
 UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED = (
     "Your change to {item} was not applied because it was changed in another "
@@ -1567,6 +1597,10 @@ UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED = (
     "Your change was not applied because {item} it uses was deleted in another session."
 )
 
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER = (
+    "Your change was not saved because an earlier change conflicted with a change "
+    "made in another session."
+)
 UI_EVENT_COORDINATOR_LABEL_THIS_ITEM = "this item"
 UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF = "a takeoff"
 UI_EVENT_COORDINATOR_LABEL_AN_ANNOTATION = "an annotation"
@@ -1574,6 +1608,8 @@ UI_EVENT_COORDINATOR_LABEL_A_CONDITION = "a condition"
 UI_EVENT_COORDINATOR_LABEL_A_CONDITION_FOLDER = "a condition folder"
 UI_EVENT_COORDINATOR_LABEL_A_PAGE = "a page"
 UI_EVENT_COORDINATOR_LABEL_A_LAYER = "a layer"
+UI_EVENT_COORDINATOR_LABEL_THE_PAGE = 'the page "{name}"'
+UI_EVENT_COORDINATOR_LABEL_THE_LAYER = 'the layer "{name}"'
 UI_EVENT_COORDINATOR_LABEL_THE_LAYER_ORDER = "the layer order"
 UI_EVENT_COORDINATOR_LABEL_THE_DEFAULT_LAYERS = "the default layers"
 UI_EVENT_COORDINATOR_LABEL_AN_AREA = "an area"
@@ -1698,13 +1734,35 @@ WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING = (
     "the connection comes back. Close Anyway closes now and the changes are not "
     "saved."
 )
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BECAUSE_THE_DATABASE = (
+    "1 change is waiting to be saved because the database must be reloaded "
+    "first.\n\nReload keeps OST Visualizer open, reloads the database and then "
+    "saves the change. Close Anyway closes now and the change is not saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BECAUSE_THE_DATABASE = (
+    "{count} changes are waiting to be saved because the database must be "
+    "reloaded first.\n\nReload keeps OST Visualizer open, reloads the database "
+    "and then saves the changes. Close Anyway closes now and the changes are not "
+    "saved."
+)
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
+WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD = "Reload"
+WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL = "Cancel"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY = "Close Anyway"
 WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED = (
     "Closing with %d changes not saved: the connection to the database was lost"
 )
 WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_THE_CONNECTION = (
     "Close cancelled: %d changes wait for the connection to the database"
+)
+WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_THE_DATABASE_WAS_NOT = (
+    "Closing with %d changes not saved: the database was not reloaded"
+)
+WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_A_RELOAD = (
+    "Close cancelled: %d changes wait for a reload of the database"
+)
+WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED_YET = (
+    "Closing with %d changes not saved yet: a save is still running"
 )
 WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK = (
     "The connection to the database came back while closing; the waiting "
@@ -1803,6 +1861,10 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_BECAUSE_ITS = (
     "The edit was cancelled because its original context changed."
 )
 # Utils, module utils.lock_refusal
+LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE = (
+    "Your change was not saved because the connection to the database was interrupted."
+)
+LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED = "Your change was not saved. {reason}"
 LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED = (
     "The newest changes had not arrived when this editor opened, so some values "
     "may be out of date."
@@ -1824,6 +1886,7 @@ EDIT_CONDITION_DIALOG_PLACEHOLDER_E_G_10_6 = "e.g. 10' 6\""
 # Dialogs, module dialogs.employees_dialog
 EMPLOYEES_DIALOG_BUTTON_OK = "OK"
 EMPLOYEES_DIALOG_BUTTON_SELECT = "Select"
+EMPLOYEES_DIALOG_LABEL_BIDS = "bids"
 # Dialogs, module dialogs.license_dialog
 LICENSE_DIALOG_LABEL_DEACTIVATE = "Deactivate"
 LICENSE_DIALOG_LABEL_ACTIVATE = "Activate"
@@ -1947,6 +2010,9 @@ PROJECT_TREE_VIEW_HEADER_COPY_TIMESTAMP = "Copy Timestamp"
 PROJECT_TREE_VIEW_ACTION_RESTORE = "Restore"
 PROJECT_TREE_VIEW_ACTION_RESTORE_BIDS = "Restore {bid_count} Bids"
 # Components, module components.status_panel
+STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED = (
+    "{message} At least one other change was also not saved."
+)
 STATUS_PANEL_STATUS_NOT_ACTIVATED = "NOT ACTIVATED"
 STATUS_PANEL_STATUS_ACTIVATED = "ACTIVATED"
 STATUS_PANEL_STATUS_SQL_CONNECTING = "SQL: CONNECTING"
@@ -1961,6 +2027,7 @@ STATUS_PANEL_STATUS_SQL_RECOVERING = "SQL: RECOVERING"
 STATUS_PANEL_STATUS_SQL_COMMITTED_SYNCING = "SQL: COMMITTED, SYNCING"
 STATUS_PANEL_STATUS_SQL_SAVING = "SQL: SAVING"
 STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN = "SQL: COMMIT UNKNOWN"
+STATUS_PANEL_STATUS_WAITING_FOR_A_SAVE_TO_FINISH = "Waiting for a save to finish"
 STATUS_PANEL_STATUS_SQL_ONE_CHANGE_WAITING = "{state}, 1 change waiting to be saved"
 STATUS_PANEL_STATUS_SQL_CHANGES_WAITING = "{state}, {count} changes waiting to be saved"
 STATUS_PANEL_STATUS_SQL_VIEWING_EDITING = (
@@ -1971,12 +2038,16 @@ STATUS_PANEL_TOOLTIP_USER_EDITING = "{user_name} (editing, {application_version}
 STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE = (
     "{message}\nClick to reload the database."
 )
+STATUS_PANEL_TOOLTIP_CLICK_TO_HIDE_THIS_MESSAGE = "Click to hide this message."
 # Coordinators, module coordinators.toolbar_state_coordinator
 TOOLBAR_STATE_COORDINATOR_TOOLTIP_CREATE_A_BACKOUT_IN_THE_SELECTED = (
     "Create a backout in the selected area takeoff"
 )
 TOOLBAR_STATE_COORDINATOR_TOOLTIP_SELECT_A_VISIBLE_AREA_TAKEOFF_TO = (
     "Select a visible area takeoff to create a backout."
+)
+TOOLBAR_STATE_COORDINATOR_TOOLTIP_NOT_AVAILABLE_WHILE_A_CHANGE_IS_WAITING = (
+    "{action}\nNot available while a change is waiting to be saved."
 )
 # Coordinators, module coordinators.ui_event_coordinator
 UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED = (
@@ -2054,13 +2125,25 @@ EXPORT_HANDLER_TITLE_EXPORT_PAGES_AS_PDF = "Export {valid_pages_count} Pages as 
 EXPORT_HANDLER_TITLE_EXPORT_PAGE_AS_PDF = "Export Page as PDF"
 EXPORT_HANDLER_FILE_FILTER_ALL_FILES = "{format_name} (*.{extension});;All files (*.*)"
 # Handlers, module handlers.project_write_handler
-PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_REOPEN_THE_DATABASE = (
-    "Some bids were pasted, but the paste did not finish and the project tree "
-    "could not be refreshed. Reopen the database before retrying."
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_PASTED_PASTE_ONLY_THE_MISSING_BIDS = (
+    "Bids pasted: {pasted_count} of {bid_count}. The paste did not finish. Paste "
+    "only the missing bids again."
 )
-PROJECT_WRITE_HANDLER_MESSAGE_SOME_BIDS_WERE_PASTED_REVIEW_THE_PROJECT_TREE = (
-    "Some bids were pasted, but the paste did not finish. Review the refreshed "
-    "project tree before retrying."
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_PASTED_REOPEN_THE_DATABASE = (
+    "Bids pasted: {pasted_count} of {bid_count}. The paste did not finish and the "
+    "project tree could not be refreshed. Reopen the database, then paste only the "
+    "missing bids."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_COPIED_MOVE_THOSE_COPIES = (
+    "Bids copied: {pasted_count} of {bid_count}. The paste did not finish. Copies "
+    "still beside the original bid: {unassigned_count}. Move those copies instead of "
+    "pasting them again."
+)
+PROJECT_WRITE_HANDLER_MESSAGE_BIDS_COPIED_REOPEN_THE_DATABASE = (
+    "Bids copied: {pasted_count} of {bid_count}. The paste did not finish and the "
+    "project tree could not be refreshed. Copies still beside the original bid: "
+    "{unassigned_count}. Reopen the database, then move those copies instead of "
+    "pasting them again."
 )
 PROJECT_WRITE_HANDLER_MESSAGE_MOVE_THIS_BID_TO_DELETED_BIDS = (
     "Move this bid to Deleted Bids?\nYou can permanently delete it from there."
@@ -2139,6 +2222,9 @@ MESSAGEBOX_MESSAGE_THE_PAGE_CONTAINS_TAKEOFF_ANNOTATION_OR = (
 # Utils, module utils.named_view_validation
 NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_SHOULD_HAVE_A_UNIQUE = (
     "Named view should have a unique name."
+)
+NAMED_VIEW_VALIDATION_MESSAGE_NAMED_VIEW_NAME_CANNOT_BE_EMPTY = (
+    "Named view name cannot be empty."
 )
 # Utils, module utils.overlay_context_menu
 OVERLAY_CONTEXT_MENU_FILE_FILTER_IMAGES_PDF_TIF_TIFF_ALL_FILES = (
@@ -2228,7 +2314,23 @@ AI_CHANGESET_REVIEW_DIALOG_LABEL_AN_AI_CLIENT_ASKED_TO_APPLY = (
     "until you accept. Text from the AI and from drawings is shown as it was "
     "received."
 )
+AI_CHANGESET_REVIEW_DIALOG_LABEL_CHECKING_THE_DRAWING_FILE = (
+    "Checking the drawing file..."
+)
 AI_CHANGESET_REVIEW_DIALOG_LABEL_OVERRIDE = "Override"
+AI_CHANGESET_REVIEW_DIALOG_LABEL_OUTLINE_NOT_CHECKED_FOR_GAPS = (
+    "Region {region_number}: {condition_name}, {area_sf:,.2f} SF. This outline was "
+    "not checked for gaps."
+)
+AI_CHANGESET_REVIEW_DIALOG_LABEL_I_CHECKED_THIS_OUTLINE = (
+    "I checked this outline (region {region_number})"
+)
+AI_CHANGESET_REVIEW_DIALOG_LABEL_ONE_REGION_NEEDS_CONFIRMATION = (
+    "1 region still needs your confirmation."
+)
+AI_CHANGESET_REVIEW_DIALOG_LABEL_REGIONS_NEED_CONFIRMATION = (
+    "{region_count} regions still need your confirmation."
+)
 # Dialogs, module dialogs.condition_types_dialog
 CONDITION_TYPES_DIALOG_LABEL_DELETE = "Delete"
 CONDITION_TYPES_DIALOG_LABEL_NEW = "New"
@@ -2242,6 +2344,7 @@ COVER_SHEET_DIALOG_LABEL_ESTIMATOR = "Estimator:"
 COVER_SHEET_DIALOG_LABEL_JOB_NO = "Job No.:"
 COVER_SHEET_DIALOG_LABEL_PROJECT_NAME = "Project name:"
 COVER_SHEET_DIALOG_LABEL_NO = "No.:"
+COVER_SHEET_DIALOG_LABEL_NEW_FOLDER = "New Folder"
 COVER_SHEET_DIALOG_LABEL_JOB_STATUS = "Job status:"
 COVER_SHEET_DIALOG_TOOLTIP_DELETE = "Delete"
 COVER_SHEET_DIALOG_TOOLTIP_DUPLICATE_PAGES = "Duplicate pages"
@@ -2379,6 +2482,7 @@ UI_EVENT_COORDINATOR_TITLE_REPLACE_OVERLAY_IMAGE = "Replace Overlay Image"
 UI_EVENT_COORDINATOR_TITLE_REMOVE_OVERLAY_IMAGE = "Remove Overlay Image"
 # Dialogs, module dialogs.cover_sheet.dialog
 COVER_SHEET_DIALOG_ITEM_CUSTOM = "Custom"
+COVER_SHEET_DIALOG_ITEM_UNKNOWN = "Unknown ({uid})"
 # Dialogs, module dialogs.edit_condition_dialog
 EDIT_CONDITION_DIALOG_MESSAGE_USE_METERS_OR_CENTIMETERS_FOR_EXAMPLE = (
     'Use meters or centimeters, for example "3.2 m" or "320 cm".'
@@ -2697,6 +2801,22 @@ PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY = (
     "kept as lines and text, so it looks less sharp when zoomed and its text "
     "cannot be searched."
 )
+PDF_EXPORTER_MESSAGE_ONE_TAKEOFF_OR_ANNOTATION_ON_PAGE_WAS_LEFT_OUT = (
+    "One takeoff or annotation on page {page_name} was left out of the PDF because "
+    "its position or size is not valid."
+)
+PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT = (
+    "{mark_count} takeoffs or annotations on page {page_name} were left out of the "
+    "PDF because their positions or sizes are not valid."
+)
+PDF_EXPORTER_MESSAGE_A_CUTOUT_ON_PAGE_WAS_LEFT_OUT = (
+    "A cutout on page {page_name} was left out, so the area around it is shown larger "
+    "than it is."
+)
+PDF_EXPORTER_MESSAGE_CUTOUTS_ON_PAGE_WERE_LEFT_OUT = (
+    "{cutout_count} cutouts on page {page_name} were left out, so the areas around "
+    "them are shown larger than they are."
+)
 # Visualization, module visualization.renderers.threejs.threejs_renderer
 THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION = "OST Takeoff 3D Visualization"
 # Visualization, module visualization.renderers.threejs.hover_text
@@ -2713,6 +2833,7 @@ MENU_CONTROLLER_ACTION_DELETE_PAGE = "Delete Page"
 JOB_STATUSES_DIALOG_TITLE_DELETE_JOB_STATUS = "Delete Job Status"
 # Dialogs, module dialogs.payroll_class_dialog
 PAYROLL_CLASS_DIALOG_TITLE_DELETE_PAY_CLASS = "Delete Pay Class"
+PAYROLL_CLASS_DIALOG_LABEL_EMPLOYEES = "employees"
 # Utils, module utils.dialog
 UTILS_DIALOG_BUTTON_SELECT = "Select"
 # Visualization, module visualization.renderers.threejs.mesh_processor

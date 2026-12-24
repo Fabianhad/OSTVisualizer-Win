@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import ssl
@@ -110,6 +111,15 @@ class _Response:
 
     def read(self):
         return self._body
+
+
+class _CutOffBody(io.BytesIO):
+    def __init__(self, error):
+        super().__init__()
+        self._error = error
+
+    def read(self, *_args):
+        raise self._error
 
 
 class LicenseApiAddressTests(unittest.TestCase):
@@ -231,3 +241,89 @@ class LicenseApiTransportTests(unittest.TestCase):
         self.assertEqual(self.client.validate("LIC", None), (False, None))
         self.assertEqual(self.urlopen.call_count, 2)
         self.sleep.assert_called_once_with(1)
+
+    def test_a_broken_answer_is_retried_like_any_other_connection_error(self):
+        for error in (
+            http.client.IncompleteRead(b"{", 20),
+            http.client.BadStatusLine("garbage"),
+            http.client.HTTPException("got more than 100 headers"),
+        ):
+            with self.subTest(error=error):
+                self.urlopen.reset_mock()
+                self.sleep.reset_mock()
+                self.urlopen.side_effect = [error, _Response(b'{"valid": false}')]
+                self.assertEqual(
+                    self.client.validate("LIC", None), (True, {"valid": False})
+                )
+                self.sleep.assert_called_once_with(1)
+                self.urlopen.reset_mock()
+                self.urlopen.side_effect = [error, _CutOffBody(error)]
+                self.assertEqual(self.client.validate("LIC", None), (False, None))
+                self.assertEqual(self.urlopen.call_count, 2)
+
+    def test_json_that_cannot_be_decoded_is_an_invalid_answer(self):
+        for name, value in (
+            ("nested too deep", b"[" * 200_000 + b"]" * 200_000),
+            ("number of 5,000 digits", b"9" * 5_000),
+        ):
+            body = b'{"error": ' + value + b"}"
+            for answer in (
+                _Response(body),
+                urllib.error.HTTPError("url", 403, "Forbidden", {}, io.BytesIO(body)),
+            ):
+                with self.subTest(name=name, answer=type(answer).__name__):
+                    self.urlopen.side_effect = [answer]
+                    with self.assertLogs(self.client.logger, level="WARNING") as logs:
+                        result = self.client.validate("LIC", None)
+                    self.assertEqual(result, (False, None))
+                    self.assertEqual(len(logs.output), 1)
+                    self.assertIn(
+                        "Invalid JSON from license API validate", logs.output[0]
+                    )
+
+    def test_a_refusal_whose_body_cannot_be_read_is_no_answer_and_is_not_retried(self):
+        for error in (
+            OSError("connection reset"),
+            http.client.IncompleteRead(b"{", 20),
+        ):
+            with self.subTest(error=error):
+                self.urlopen.reset_mock()
+                self.urlopen.side_effect = urllib.error.HTTPError(
+                    "url", 403, "Forbidden", {}, _CutOffBody(error)
+                )
+                with self.assertLogs(self.client.logger, level="WARNING") as logs:
+                    result = self.client.validate("LIC", None)
+                self.assertEqual(result, (False, None))
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    ["License API error 403 (no response body)"],
+                )
+                self.assertEqual(self.urlopen.call_count, 1)
+                self.sleep.assert_not_called()
+
+    def test_check_version_reads_the_version_object_with_one_get_request(self):
+        self.urlopen.return_value = _Response(b'{"version": "2.0"}')
+        self.assertEqual(self.client.check_version(), (True, {"version": "2.0"}))
+        self.urlopen.assert_called_once()
+        request = self.urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://example.invalid/api/version")
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(self.urlopen.call_args.kwargs["timeout"], 7)
+        self.urlopen.return_value = _Response(b"[]")
+        with self.assertLogs(self.client.logger, level="WARNING"):
+            self.assertEqual(self.client.check_version(), (False, None))
+
+    def test_check_version_gives_up_after_one_failed_try(self):
+        for error in (
+            urllib.error.HTTPError("url", 404, "Not Found", {}, io.BytesIO(b"{}")),
+            urllib.error.URLError("offline"),
+            TimeoutError(),
+            OSError("connection reset"),
+            http.client.BadStatusLine("garbage"),
+        ):
+            with self.subTest(error=error):
+                self.urlopen.reset_mock()
+                self.urlopen.side_effect = error
+                self.assertEqual(self.client.check_version(), (False, None))
+                self.assertEqual(self.urlopen.call_count, 1)
+                self.sleep.assert_not_called()

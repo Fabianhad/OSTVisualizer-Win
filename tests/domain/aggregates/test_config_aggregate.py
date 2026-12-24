@@ -423,8 +423,8 @@ class ConfigAggregateBoundsTests(unittest.TestCase):
         self.assertEqual(
             logger.messages(),
             [
-                "Invalid mouse snap angle '44' in config; using default '15'",
-                "Invalid snap_to_takeoffs_threshold_px '700' in config; using default '8'",
+                "Invalid mouse_unpressed_snap_angle in config; using default '15'",
+                "Invalid snap_to_takeoffs_threshold_px in config; using default '8'",
             ],
         )
 
@@ -450,7 +450,7 @@ class ConfigAggregateChoiceTests(unittest.TestCase):
         self.assertEqual(len(repository.saved), 1)
         self.assertEqual(
             logger.messages(),
-            ["Invalid display_mode_3d 'Bogus' in config; using default 'Original'"],
+            ["Invalid display_mode_3d in config; using default 'Original'"],
         )
         logger = _RecordingLogger()
         aggregate, repository = _loaded(
@@ -468,7 +468,7 @@ class ConfigAggregateChoiceTests(unittest.TestCase):
         )
         self.assertEqual(
             logger.messages(),
-            ["Invalid display_mode_2d '' in config; using default 'Original'"],
+            ["Invalid display_mode_2d in config; using default 'Original'"],
         )
         self.assertEqual(len(repository.saved), 1)
 
@@ -548,8 +548,8 @@ class ConfigAggregateChoiceTests(unittest.TestCase):
         self.assertEqual(
             logger.messages(),
             [
-                "Invalid roping_selection_method 'Touching' in config; using default 'touching'",
-                "Invalid hotlink_target 'elsewhere' in config; using default 'annotation'",
+                "Invalid roping_selection_method in config; using default 'touching'",
+                "Invalid hotlink_target in config; using default 'annotation'",
             ],
         )
         self.assertEqual(len(repository.saved), 1)
@@ -711,7 +711,7 @@ class ConfigAggregateColorTests(unittest.TestCase):
         self.assertEqual(self.color("#6789aB"), ("#6789ab", 1))
         self.assertEqual(self.color("  #123456\t"), ("#123456", 1))
 
-    def test_everything_else_falls_back_to_the_default_and_logs_the_field_and_value(
+    def test_everything_else_falls_back_to_the_default_and_logs_the_field_without_the_value(
         self,
     ):
         for value in (
@@ -743,7 +743,7 @@ class ConfigAggregateColorTests(unittest.TestCase):
                 self.assertEqual(
                     logger.messages(),
                     [
-                        f"Invalid default_hotlink_color '{value}' in config; using default '#ff0000'"
+                        "Invalid default_hotlink_color in config; using default '#ff0000'"
                     ],
                 )
 
@@ -842,20 +842,14 @@ class ConfigAggregateFontTests(unittest.TestCase):
         )
         self.assertEqual(saved, 1)
 
-    def test_invalid_fonts_are_logged_with_field_name_and_value(self):
+    def test_invalid_fonts_are_logged_with_field_name_and_no_value(self):
         logger = _RecordingLogger()
         aggregate, _ = _loaded(
             replace(Config(), default_style_label_font=self.font(weight=500)), logger
         )
         self.assertEqual(
             logger.messages(),
-            [
-                (
-                    "Invalid default_style_label_font 'FontDefinition(family='Arial', "
-                    "style_name='Bold', point_size=12, weight=500, italic=False, "
-                    "underline=False)' in config; using canonical default"
-                )
-            ],
+            ["Invalid default_style_label_font in config; using canonical default"],
         )
         self.assertEqual(
             aggregate.default_style_label_font, Config.DEFAULT_STYLE_LABEL_FONT
@@ -1085,7 +1079,7 @@ class ThemeChoiceConfigTests(unittest.TestCase):
                 self.assertEqual(aggregate.theme, "system")
                 self.assertEqual(
                     logger.messages(),
-                    [f"Invalid theme '{value}' in config; using default 'system'"],
+                    ["Invalid theme in config; using default 'system'"],
                 )
                 self.assertEqual(repository.saved[-1].theme, "system")
 
@@ -1114,12 +1108,7 @@ class PdfPageNamingConfigTests(unittest.TestCase):
         self.assertEqual(aggregate.snapshot().pdf_page_naming, "extracted")
         self.assertEqual(
             logger.messages(),
-            [
-                (
-                    "Invalid pdf_page_naming 'sheet_title' in config; using default "
-                    "'extracted'"
-                )
-            ],
+            [("Invalid pdf_page_naming in config; using default 'extracted'")],
         )
         self.assertEqual(repository.saved[-1].pdf_page_naming, "extracted")
 
@@ -1149,11 +1138,6 @@ class PlanTextureQualityConfigTests(unittest.TestCase):
         self.assertEqual(aggregate.snapshot().plan_texture_quality, "balanced")
         self.assertEqual(
             logger.messages(),
-            [
-                (
-                    "Invalid plan_texture_quality 'ultra' in config; using default "
-                    "'balanced'"
-                )
-            ],
+            [("Invalid plan_texture_quality in config; using default 'balanced'")],
         )
         self.assertEqual(repository.saved[-1].plan_texture_quality, "balanced")

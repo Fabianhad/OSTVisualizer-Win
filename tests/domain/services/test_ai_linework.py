@@ -11,6 +11,7 @@ from ost_visualizer.application.utils.non_cryptographic_random import (
 )
 from ost_visualizer.domain.services.ai_linework import (
     DASH_GAP_MAX_PTS,
+    DASH_GAP_MIN_PTS,
     DASH_MIN_PIECES,
     DASH_NEIGHBOUR_LIMIT,
     DASH_PIECE_MAX_PTS,
@@ -32,6 +33,7 @@ from ost_visualizer.domain.services.ai_linework import (
     LineSegment,
     SegmentGrid,
     classify_linework,
+    collinear_gap,
     heavy_width_threshold,
     is_symbol_box,
     point_segment_distance,
@@ -41,6 +43,7 @@ from ost_visualizer.domain.services.ai_linework import (
     uncovered_runs,
     width_suggestion,
 )
+from tests.helpers.ai_mat_outline import random_dash_rows, tick_crowd
 from tests.helpers.ai_wall_width_page import (
     HEAVY_WIDTH,
     THIN_WIDTH,
@@ -119,7 +122,50 @@ class ConstantsTests(unittest.TestCase):
         self.assertEqual(rgba_hex(None), "")
 
 
+def _reference_exploded(lines):
+    short = [
+        index
+        for index, line in enumerate(lines)
+        if 0.0 < line.length <= DASH_PIECE_MAX_PTS
+    ]
+    linked = {index: {index} for index in short}
+    solid = set()
+    for position, index in enumerate(short):
+        for other in short[position + 1 :]:
+            gap = collinear_gap(lines[index], lines[other])
+            if gap is None or gap > DASH_GAP_MAX_PTS:
+                continue
+            if gap < DASH_GAP_MIN_PTS:
+                solid.update((index, other))
+            merged = linked[index] | linked[other]
+            for member in merged:
+                linked[member] = merged
+    return {
+        index
+        for index in short
+        if len(linked[index]) >= DASH_MIN_PIECES and not linked[index] & solid
+    }
+
+
 class ClassificationTests(unittest.TestCase):
+    def test_exploded_dashes_equal_a_check_of_every_pair_on_random_pages(self):
+        rng = NonCryptographicRandom(8)
+        found = 0
+        for _ in range(300):
+            lines = [
+                _line(*points, width=0.5, color=color)
+                for points, color in random_dash_rows(rng)
+            ]
+            expected = _reference_exploded(lines)
+            kinds = classify_linework(lines)
+            self.assertEqual(
+                {index for index, kind in enumerate(kinds) if kind == KIND_DASHED},
+                expected,
+                lines,
+            )
+            found += 0 < len(expected) < len(lines)
+        self.assertGreater(found, 60)
+
     def test_heavy_lines_are_walls_and_light_lines_are_thin(self):
         segments = [_line(0, i * 10, 100, i * 10, width=0.5) for i in range(5)]
         segments += [
@@ -179,6 +225,15 @@ class ClassificationTests(unittest.TestCase):
         long_pieces = _exploded(0, 0, 4, dash=18.5, gap=4.0, width=0.5)
         self.assertEqual(classify_linework(long_pieces), [KIND_THIN] * 4)
 
+    def test_the_smallest_dash_gap_is_a_fifth_of_a_point(self):
+        for gap, kind in ((0.1, KIND_THIN), (0.3, KIND_DASHED)):
+            with self.subTest(gap=gap):
+                row = [
+                    _line(x, 100, x + 6, 100, width=0.5)
+                    for x in (index * (6 + gap) for index in range(5))
+                ]
+                self.assertEqual(classify_linework(row), [kind] * 5)
+
     def test_exploded_dashes_follow_slanted_lines_and_ignore_parallel_neighbours(self):
         angle = math.radians(33.0)
         ux, uy = math.cos(angle), math.sin(angle)
@@ -205,6 +260,67 @@ class ClassificationTests(unittest.TestCase):
         dashes = _exploded(0, 0, 2, width=0.5)
         tick = _line(20.0, -0.4, 20.0, 0.4, width=0.5)
         self.assertEqual(classify_linework([*dashes, tick]), [KIND_THIN] * 3)
+
+    def test_three_dashes_alone_are_dashed_and_other_lines_do_not_count(self):
+        row = _exploded(0, 0, 3, width=0.5)
+        self.assertEqual(classify_linework(row), [KIND_DASHED] * 3)
+        point = _line(12.0, 0, 12.0, 0, width=0.5)
+        self.assertEqual(
+            classify_linework([*row, point]), [KIND_DASHED] * 3 + [KIND_THIN]
+        )
+        own = _line(20, 0, 26, 0, width=0.5, dash=(2.0, 1.0))
+        self.assertEqual(
+            classify_linework([*row[:2], own]), [KIND_THIN, KIND_THIN, KIND_DASHED]
+        )
+
+    def test_a_crowd_counts_in_the_cell_of_a_dash_and_the_eight_around_it(self):
+        row = [_line(x, 100, x + 2.0, 100, width=0.5) for x in (95.0, 100.0, 105.0)]
+
+        def crowd(column, line, count):
+            return [_line(*tick, width=0.5) for tick in tick_crowd(column, line, count)]
+
+        around = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+        cases = [(offset, 125, KIND_DASHED) for offset in around]
+        cases += [(offset, 126, KIND_THIN) for offset in around]
+        cases += [
+            (offset, 190, KIND_DASHED) for offset in ((2, 0), (-2, 0), (0, 2), (0, -2))
+        ]
+        for (dx, dy), count, kind in cases:
+            with self.subTest(dx=dx, dy=dy, count=count):
+                kinds = classify_linework(row + crowd(5 + dx, 5 + dy, count))
+                self.assertEqual(kinds[:3], [kind] * 3)
+
+        reaching = [_line(x, 100, x + 2.0, 100, width=0.5) for x in (45, 60, 75)]
+        self.assertEqual(classify_linework(reaching), [KIND_DASHED] * 3)
+        self.assertEqual(
+            classify_linework(reaching + crowd(5, 5, 190))[:3], [KIND_THIN] * 3
+        )
+
+    def test_the_gap_runs_along_the_line_in_every_direction(self):
+        for first, second, gap in (
+            ((0, 0, 10, 0), (13, 0, 18, 0), 3.0),
+            ((0, 0, 0, 10), (0, 13, 0, 18), 3.0),
+            ((0, 0, 6, 8), (9, 12, 15, 20), 5.0),
+            ((0, 0, 6, 8), (3, 4, 15, 20), -5.0),
+        ):
+            for one in (first, first[2:] + first[:2]):
+                for two in (second, second[2:] + second[:2]):
+                    for pair in ((one, two), (two, one)):
+                        with self.subTest(pair=pair):
+                            self.assertAlmostEqual(
+                                collinear_gap(_line(*pair[0]), _line(*pair[1])), gap
+                            )
+
+    def test_dashes_turned_more_than_two_degrees_are_not_in_line(self):
+        first = _line(0, 0, 10, 0)
+        for degrees, in_line in ((1.5, True), (-1.5, True), (2.5, False)):
+            with self.subTest(degrees=degrees):
+                angle = math.radians(degrees)
+                second = _line(13, 0, 13 + 5 * math.cos(angle), 5 * math.sin(angle))
+                gap = collinear_gap(first, second)
+                self.assertEqual(
+                    None if gap is None else round(gap, 9), 3.0 if in_line else None
+                )
 
     def test_two_pieces_are_not_a_dash_line_even_with_other_short_pieces(self):
         pieces = [*_exploded(0, 0, 2, width=0.5), _line(500, 500, 505, 505, width=0.5)]
@@ -335,6 +451,21 @@ class ClassificationTests(unittest.TestCase):
         )
         self.assertEqual(symbol_groups(segments, symbol_max=0.0), {})
 
+    def test_the_box_of_a_shape_does_not_depend_on_its_first_edge(self):
+        edges = [
+            _line(*points, closed=True, group="g")
+            for points in (
+                (20, 30, 5, 30),
+                (5, 30, 5, 4),
+                (5, 4, 20, 4),
+                (20, 4, 20, 30),
+            )
+        ]
+        for first in range(4):
+            with self.subTest(first=first):
+                segments = [_line(0, 0, 1, 1), *edges[first:], *edges[:first]]
+                self.assertEqual(symbol_groups(segments), {"g": (5.0, 4.0, 20.0, 30.0)})
+
     def test_symbol_boxes(self):
         self.assertTrue(is_symbol_box((0, 0, 30, 30), 48.0))
         self.assertFalse(is_symbol_box((0, 0, 48, 30), 48.0))
@@ -342,6 +473,8 @@ class ClassificationTests(unittest.TestCase):
         self.assertFalse(is_symbol_box((0, 0, 12.0, 2.9), 48.0))
         self.assertTrue(is_symbol_box((0, 0, 12.0, 3.0), 48.0))
         self.assertFalse(is_symbol_box((0, 0, 1, 1), 0.0))
+        self.assertTrue(is_symbol_box((30, 30, 0, 0), 48.0))
+        self.assertTrue(is_symbol_box((0, 0, 0.5, 0.5), 1.0))
 
     def test_classification_is_empty_for_no_segments(self):
         self.assertEqual(classify_linework([]), [])
@@ -422,6 +555,45 @@ def _pens(widths_and_lengths, per_line=50.0):
 
 
 class WidthSuggestionTests(unittest.TestCase):
+    def test_lines_without_a_usable_pen_never_change_the_suggestion(self):
+        page = [_line(0, i * 3, 100, i * 3, width=0.25) for i in range(200)]
+        page += [_line(0, 900 + i, 100, 900 + i, width=2.0) for i in range(30)]
+        for name, unusable in (
+            ("not a number", _line(0, 0, 1e6, 0, width=math.nan)),
+            ("endless width", _line(0, 0, 1e6, 0, width=math.inf)),
+            ("negative", _line(0, 0, 1e6, 0, width=-1.0)),
+            ("endless", _line(0, 0, math.inf, 0, width=0.1)),
+            ("point", _line(3, 3, 3, 3, width=0.7)),
+            ("no width", _line(0, 0, 1e6, 0)),
+            ("fill only", _line(0, 0, 1e6, 0, width=0.1, stroked=False)),
+            ("dash array", _line(0, 0, 1e6, 0, width=0.1, dash=(6.0, 3.0))),
+        ):
+            for segments in ([unusable, *page], [*page, unusable]):
+                with self.subTest(name):
+                    self.assertEqual(width_suggestion(segments).width, 2.0)
+
+    def test_twenty_heavy_lines_are_enough(self):
+        thin = [_line(0, i * 3, 100, i * 3, width=0.25) for i in range(100)]
+        for count, reason in ((19, WIDTH_TOO_FEW_HEAVY_LINES), (20, WIDTH_SUGGESTED)):
+            with self.subTest(count=count):
+                heavy = [
+                    _line(0, 900 + i, 100, 900 + i, width=2.0) for i in range(count)
+                ]
+                self.assertEqual(width_suggestion(thin + heavy).reason, reason)
+
+    def test_lines_shorter_than_a_point_count_as_a_pen(self):
+        long = [_line(0, 3 * i, 200, 3 * i, width=0.25) for i in range(20)]
+        short = [_line(300, 2 * i, 300.9, 2 * i, width=1.0) for i in range(500)]
+        suggestion = width_suggestion(long + short)
+        self.assertEqual((suggestion.width, suggestion.reason), (1.0, WIDTH_SUGGESTED))
+
+    def test_widths_that_differ_by_thousandths_are_one_pen(self):
+        segments = [
+            _line(0, i * 3, 100, i * 3, width=width)
+            for i, width in enumerate((0.501, 0.504) * 20)
+        ]
+        self.assertEqual(width_suggestion(segments).reason, WIDTH_SINGLE_PEN)
+
     def test_an_s101_like_sheet_keeps_its_walls(self):
         lines = _styled_lines(wall_width_page())
         suggestion = width_suggestion(lines)
@@ -559,10 +731,11 @@ class SegmentGridTests(unittest.TestCase):
                 (rng.uniform(0, 1000), rng.uniform(0, 1000)) for _ in range(5000)
             )
         ]
-        segments.append((0.0, 0.0, 1000.0, 1000.0))
+        segments.insert(0, (0.0, 0.0, 1000.0, 1000.0))
         grid = SegmentGrid(segments)
 
-        self.assertIn(5000, grid.query(400.0, 400.0, 401.0, 401.0))
+        self.assertIn(0, grid.query(400.0, 400.0, 401.0, 401.0))
+        self.assertEqual(len(grid.query(-1.0, -1.0, 1001.0, 1001.0)), 5001)
         for point in ((600.0, 590.0), (250.0, 262.0), (900.0, 880.0)):
             nearest = min(
                 point_segment_distance(*point, *segment) for segment in segments
@@ -572,6 +745,7 @@ class SegmentGridTests(unittest.TestCase):
     def test_point_distance_to_a_degenerate_segment(self):
 
         self.assertEqual(point_segment_distance(3.0, 4.0, 0.0, 0.0, 0.0, 0.0), 5.0)
+        self.assertEqual(point_segment_distance(5.0, 7.0, 2.0, 3.0, 2.0, 3.0), 5.0)
         self.assertEqual(point_segment_distance(5.0, 1.0, 0.0, 0.0, 10.0, 0.0), 1.0)
 
     def test_nearest_distance(self):
@@ -603,6 +777,22 @@ class UncoveredRunTests(unittest.TestCase):
         self.assertAlmostEqual(end[0], 76.0, delta=1.5)
         self.assertAlmostEqual(start[1], 0.0)
 
+    def test_a_run_starts_and_ends_at_the_last_covered_half_tolerance_steps(self):
+        walls = [
+            (0.0, 0.0, 40.4, 0.0),
+            (59.6, 0.0, 100.0, 0.0),
+            (100.0, 0.0, 0.0, 100.0),
+            (0.0, 100.0, 0.0, 0.0),
+        ]
+        triangle = ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0))
+        self.assertEqual(
+            uncovered_runs(triangle, SegmentGrid(walls), 1.0, 48.0),
+            [((41.0, 0.0), (59.0, 0.0), 18.0)],
+        )
+        self.assertEqual(
+            uncovered_runs(triangle[:2], SegmentGrid(walls), 1.0, 48.0), []
+        )
+
     def test_fully_covered_rings_and_rings_with_nothing_near_give_no_runs(self):
         walls = [
             (0.0, 0.0, 10.0, 0.0),
@@ -628,6 +818,8 @@ class UncoveredRunTests(unittest.TestCase):
         self.assertEqual(uncovered_runs(ring, SegmentGrid(walls), 1.0, 48.0), [])
         wider = [(0.0, 0.0, 40.0, 0.0), (45.0, 0.0, 200.0, 0.0), *walls[2:]]
         self.assertEqual(len(uncovered_runs(ring, SegmentGrid(wider), 1.0, 48.0)), 1)
+        coarse = [(0.0, 0.0, 40.0, 0.0), (47.5, 0.0, 200.0, 0.0), *walls[2:]]
+        self.assertEqual(uncovered_runs(ring, SegmentGrid(coarse), 2.0, 48.0), [])
 
     def test_runs_longer_than_the_closing_distance_are_dropped(self):
         walls = [

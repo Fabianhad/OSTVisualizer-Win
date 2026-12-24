@@ -2178,6 +2178,34 @@ class ImportOperationsWrittenRowTests(unittest.TestCase):
         connection.commit()
         return connection, _import_export_support__SqliteMdbWriter(connection)
 
+    def test_a_stored_folder_without_a_name_is_imported_as_it_is(self):
+        for name in ("", "  ", None):
+            with self.subTest(name=name):
+                connection = sqlite3.connect(":memory:")
+                self.addCleanup(connection.close)
+                connection.execute("CREATE TABLE Bids (UID INTEGER)")
+                connection.execute(
+                    "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, "
+                    "Name TEXT)"
+                )
+                _import_export_support__SqliteMdbWriter(connection)._write_to_db(
+                    _import_export_support__SqliteConnection(connection),
+                    RawBidData(
+                        bid_row={"UID": "5"},
+                        bid_tables={
+                            "BidPageFolders": [
+                                {"UID": "7", "BidUID": "5", "Name": name}
+                            ]
+                        },
+                    ),
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT UID, BidUID, Name FROM BidPageFolders"
+                    ).fetchall(),
+                    [(7, 5, name)],
+                )
+
     def test_every_table_row_is_stored_with_that_tables_own_columns_and_types(self):
         connection, writer = self._database()
         remapped = RawBidData(

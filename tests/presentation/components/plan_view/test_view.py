@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
@@ -43,6 +44,12 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import delete, isValid
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    EditLeaseHandle,
+    EditLeaseResult,
+    MutationOutcomeStatus,
+    QueuedMutationResult,
+)
 from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.render_quality import (
@@ -81,6 +88,7 @@ from ost_visualizer.presentation.components.plan_view.components.graphics_items 
     ClippedTextGraphicsItem,
     ImageBackgroundItem,
     TileGraphicsItem,
+    center_upright_label,
 )
 from ost_visualizer.presentation.components.plan_view.components.page_loader import (
     VISUAL_KIND_COMPOSITE,
@@ -109,6 +117,7 @@ from ost_visualizer.presentation.components.plan_view.view import (
     _OverlayRefreshRequest,
     _PdfTextBoxMapping,
 )
+from ost_visualizer.presentation.managers.icon_manager import IconId
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_ANNOTATION_PLACE,
     CURSOR_MODE_MOVE_OVERLAY,
@@ -196,6 +205,9 @@ from ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_servic
     PDFRenderingService,
     PdfTextRequest,
 )
+from tests.presentation.components.plan_view.components import (
+    test_input_handler as input_fixtures,
+)
 from tests.presentation.components.plan_view.components.interaction_support import (
     FakeCoordinateSystem as _interaction_support_FakeCoordinateSystem,
     FakeCursorViewport as _interaction_support_FakeCursorViewport,
@@ -217,6 +229,9 @@ from tests.presentation.components.plan_view.tracking_support import (
 )
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
+)
+from tests.presentation.handlers import (
+    test_plan_view_action_handler as handler_fixtures,
 )
 from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
@@ -1212,6 +1227,48 @@ class _TakeoffPlanViewOverlayRefreshFixture(unittest.TestCase):
         QApplication.processEvents()
         return item
 
+    def _loaded_view(self, page=None, annotations=()):
+        """A shown page with one area takeoff "1", loaded through load_page."""
+        view = self._make_plan_view()
+        view._scene_builder = SceneBuilder(
+            RecordingPathTakeoffRenderer(), FakeAnnotationRenderer()
+        )
+        view.set_selection_enabled(True)
+        view.resize(300, 300)
+        view.show()
+        QApplication.processEvents()
+        page = page or Page(uid="p1", name="P1", width_pts=612.0, height_pts=792.0)
+        takeoff = Takeoff(
+            uid="1",
+            condition_uid="c1",
+            page_uid="p1",
+            position=[10.0, 10.0, 90.0, 10.0, 90.0, 90.0],
+        )
+        conditions = {"c1": Condition(uid="c1", condition_type=Condition.TYPE_AREA)}
+        self.assertTrue(
+            view.load_page(
+                page,
+                [takeoff],
+                conditions,
+                {"c1": "#112233"},
+                annotations=list(annotations),
+            )
+        )
+        QApplication.processEvents()
+        return view, page
+
+    @staticmethod
+    def _loaded_state(view, **changes):
+        """The arguments that show the same page again, as fresh copies."""
+        return {
+            "page": view._current_page,
+            "takeoffs": [replace(t) for t in view._current_takeoffs.values()],
+            "conditions": dict(view._current_conditions),
+            "color_map": dict(view._current_color_map),
+            "annotations": [replace(a) for a in view._current_annotations.values()],
+            **changes,
+        }
+
     def _add_dimension_label_annotation(self, view, properties=None):
         annotation = BidAnnotation(
             uid="d1",
@@ -1290,8 +1347,10 @@ class _TakeoffPlanViewOverlayRefreshFixture(unittest.TestCase):
         view._takeoff_items = []
         view._hotlink_items = []
         view._uid_to_items = {}
+        view._cursor_mode = CURSOR_MODE_SELECT
         view._selected_uids = set()
         view._pending_mutation_uids = set()
+        view._condition_text_toolbar = None
         view._selected_text_annotation_uid = None
         view._selection_items = []
         view._pdf_text_highlight_items = []
@@ -1316,6 +1375,9 @@ class _TakeoffPlanViewOverlayRefreshFixture(unittest.TestCase):
         view._finishing_text_annotation_edit = False
         view._editing_named_view_uid = None
         view._draft_named_view_uid = None
+        view._backout_mode_active = False
+        view._backout_parent_uid = None
+        view._backout_active_uid = None
         calls = []
         view._sync_page_image_layer_visibility = lambda: calls.append("sync")
         view._update_scene_rect = lambda: calls.append("scene_rect")
@@ -2692,6 +2754,7 @@ class TakeoffPlanViewOverlayRefreshTests(_TakeoffPlanViewOverlayRefreshFixture):
                 "shared_text": "shared",
                 "shared_hotlink": "shared",
             },
+            _current_annotations={},
         )
         annotations = [
             self._text_annotation(uid="shared", text="old"),
@@ -2956,9 +3019,7 @@ class TakeoffPlanViewLoadPageTests(_TakeoffPlanViewOverlayRefreshFixture):
     def test_inaccessible_page_pdf_loads_like_a_missing_file_with_its_reason(self):
         # 2026-11-20: WinError 1326 from the PDF stat escaped load_page
         # (handle_active_page_changed and both SQL reconciliation paths).
-        path_probe = importlib.import_module(
-            "ost_visualizer.application.utils.path_probe"
-        )
+        path_probe = importlib.import_module("ost_visualizer.domain.utils.path_probe")
 
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -3001,7 +3062,7 @@ class TakeoffPlanViewLoadPageTests(_TakeoffPlanViewOverlayRefreshFixture):
                         page_cache_module, "source_file_signature", return_value=None
                     ),
                     self.assertLogs(
-                        "ost_visualizer.application.utils.path_probe", "WARNING"
+                        "ost_visualizer.domain.utils.path_probe", "WARNING"
                     ) as logs,
                 ):
                     self.assertTrue(view.load_page(page, [takeoff], {}, {}))
@@ -5860,6 +5921,50 @@ class TakeoffPlanViewRefreshConditionTextLabelLayoutTests(
         self.assertEqual(view._current_takeoffs["t1"].dimension_font_size, 24)
         view.cleanup()
 
+    def test_the_label_of_an_area_with_a_cut_out_stays_on_the_visible_area(self):
+        path = QPainterPath()
+        for x, y in ((100, 0), (100, 20), (20, 20), (20, 100), (0, 100)):
+            path.lineTo(x, y)
+        path.closeSubpath()
+        centroid = 32.222
+        for name, child, on_visible_area in (
+            ("cut-out", {"parent_uid": "t1", "condition_uid": "area"}, True),
+            ("no child", {"condition_uid": "area"}, False),
+            ("other parent", {"parent_uid": "t9", "condition_uid": "area"}, False),
+            ("attachment", {"parent_uid": "t1", "condition_uid": "count"}, False),
+            ("unknown child", {"parent_uid": "t1", "condition_uid": "gone"}, False),
+        ):
+            with self.subTest(name):
+                view = self._make_plan_view()
+                path_item = self._make_condition_label_path_item("t1")
+                path_item.setPath(path)
+                label = QGraphicsTextItem("1 SF")
+                for key, value in enumerate(
+                    ("t1", "area", "condition_label", "display_dimension")
+                ):
+                    label.setData(key, value)
+                view._scene.addItem(path_item)
+                view._scene.addItem(label)
+                view._uid_to_items = {"t1": [path_item, label]}
+                view._current_takeoffs = {
+                    "t1": Takeoff(uid="t1", condition_uid="area"),
+                    "t2": Takeoff(uid="t2", **child),
+                }
+                view._current_conditions = {
+                    "area": Condition(uid="area", condition_type=Condition.TYPE_AREA),
+                    "count": Condition(
+                        uid="count", condition_type=Condition.TYPE_COUNT
+                    ),
+                }
+                view._refresh_condition_text_label_layout(label)
+                center = label.mapToScene(label.boundingRect()).boundingRect().center()
+                if on_visible_area:
+                    self.assertTrue(path.contains(center))
+                else:
+                    self.assertAlmostEqual(center.x(), centroid, places=2)
+                    self.assertAlmostEqual(center.y(), centroid, places=2)
+                view.cleanup()
+
     def test_area_display_name_stays_below_dimension_after_live_dimension_recompute(
         self,
     ):
@@ -7256,6 +7361,693 @@ class TakeoffPlanViewBeginTextAnnotationEditTests(
         self.assertEqual(item.toPlainText(), "Before")
         self.assertEqual(annotation.properties["Text"], "Before")
         view.cleanup()
+
+
+class TakeoffPlanViewLocalEditsOverReloadTests(_TakeoffPlanViewOverlayRefreshFixture):
+    """2026-12-24: a full reload of the same page keeps showing the newer edit."""
+
+    STORED = (0.0, 0.0, 10.0, 0.0)
+    EDITED = (5.0, 5.0, 15.0, 5.0)
+
+    def models(self, page_uid="p1"):
+        return {
+            "takeoffs": [
+                Takeoff(
+                    uid=uid,
+                    condition_uid="c1",
+                    page_uid=page_uid,
+                    position=list(self.STORED),
+                )
+                for uid in ("1", "2")
+            ],
+            "annotations": [
+                BidAnnotation(
+                    uid="a1",
+                    annotation_type="line",
+                    page_uid=page_uid,
+                    position=list(self.STORED),
+                )
+            ],
+        }
+
+    def load(self, view, *, page_uid="p1", bid_uid="1", **page_options):
+        models = self.models(page_uid)
+        self.assertTrue(
+            view.load_page(
+                Page(uid=page_uid, name=page_uid, **page_options),
+                models["takeoffs"],
+                {"c1": Condition(uid="c1")},
+                {},
+                bid_ref=BidRef("bid.mdb", bid_uid),
+                annotations=models["annotations"],
+            )
+        )
+
+    def view(self):
+        view = self._make_plan_view()
+        self.addCleanup(view.cleanup)
+        self.load(view)
+        return view
+
+    def positions(self, view):
+        return {
+            uid: tuple(item.position)
+            for uid, item in (
+                *view._current_takeoffs.items(),
+                *view._current_annotations.items(),
+            )
+        }
+
+    def edit(self, view):
+        view._current_takeoffs["1"].position = list(self.EDITED)
+        view._current_annotations["a1"].position = list(self.EDITED)
+
+    def test_a_newer_edit_waiting_for_its_save_survives_a_full_reload(self):
+        view = self.view()
+        self.edit(view)
+        view.set_newer_local_edit_uids({"1", "a1"})
+        self.load(view, invert=True)
+        self.assertEqual(
+            self.positions(view),
+            {"1": self.EDITED, "2": self.STORED, "a1": self.EDITED},
+        )
+        view.set_newer_local_edit_uids(())
+        self.load(view)
+        self.assertEqual(set(self.positions(view).values()), {self.STORED})
+
+    def test_a_newer_edit_keeps_its_place_on_a_page_without_a_usable_scale(self):
+        for first, second in ((1.0, 0.0), (0.0, 48.0), (0.0, 0.0)):
+            with self.subTest(scale=(first, second)):
+                scale = {"scale_factor1": first, "scale_factor2": second}
+                view = self._make_plan_view()
+                self.addCleanup(view.cleanup)
+                self.load(view, **scale)
+                self.edit(view)
+                view.set_newer_local_edit_uids({"1", "a1"})
+                self.load(view, **scale)
+                self.assertEqual(
+                    self.positions(view),
+                    {"1": self.EDITED, "2": self.STORED, "a1": self.EDITED},
+                )
+
+    def test_a_newer_edit_is_not_converted_to_or_from_an_unusable_scale(self):
+        usable, half = (0.25, 12.0), (0.125, 12.0)
+        doubled = tuple(value * 2.0 for value in self.EDITED)
+        for before, after, expected in (
+            ((1.0, 0.0), usable, self.STORED),
+            ((0.0, 0.0), usable, self.STORED),
+            (usable, (1.0, 0.0), self.STORED),
+            (usable, (0.0, 48.0), self.STORED),
+            (usable, half, doubled),
+        ):
+            with self.subTest(before=before, after=after):
+                view = self._make_plan_view()
+                self.addCleanup(view.cleanup)
+                self.load(view, scale_factor1=before[0], scale_factor2=before[1])
+                self.edit(view)
+                view.set_newer_local_edit_uids({"1", "a1"})
+                self.load(view, scale_factor1=after[0], scale_factor2=after[1])
+                self.assertEqual(
+                    self.positions(view),
+                    {"1": expected, "2": self.STORED, "a1": expected},
+                )
+                self.assertEqual(bool(view._stored_items), expected == doubled)
+
+    def test_an_edit_not_sent_yet_is_sent_and_survives_a_full_reload(self):
+        view = self.view()
+        self.edit(view)
+        view._current_takeoffs["2"].rotation = 30.0
+        view._dirty_positions["1"] = list(self.EDITED)
+        view._dirty_ann_positions["a1"] = ("line", list(self.EDITED))
+        view._position_before_edit.update(
+            {uid: list(self.STORED) for uid in ("1", "a1")}
+        )
+        view._dirty_rotations["2"] = 30.0
+        view._rotation_before_edit["2"] = 0.0
+        moved = []
+        turned = []
+        view.positions_flushed.connect(lambda *changes: moved.append(changes))
+        view.rotations_flushed.connect(lambda *changes: turned.append(changes))
+        self.load(view, invert=True)
+        self.assertEqual(
+            moved,
+            [
+                (
+                    [("1", list(self.STORED), list(self.EDITED))],
+                    [("a1", "line", list(self.STORED), list(self.EDITED))],
+                )
+            ],
+        )
+        self.assertEqual(turned, [([("2", 0.0, 30.0)],)])
+        self.assertEqual(
+            self.positions(view),
+            {"1": self.EDITED, "2": self.STORED, "a1": self.EDITED},
+        )
+        self.assertEqual(view._current_takeoffs["2"].rotation, 30.0)
+
+    def test_an_edit_refused_while_the_page_reloads_shows_the_database(self):
+        view = self.view()
+        self.edit(view)
+        view._current_takeoffs["2"].rotation = 30.0
+        view._dirty_positions["1"] = list(self.EDITED)
+        view._dirty_ann_positions["a1"] = ("line", list(self.EDITED))
+        view._position_before_edit.update(
+            {uid: list(self.STORED) for uid in ("1", "a1")}
+        )
+        view._dirty_rotations["2"] = 30.0
+        view._rotation_before_edit["2"] = 0.0
+        view.positions_flushed.connect(view.restore_flushed_positions)
+        view.rotations_flushed.connect(view.restore_flushed_rotations)
+        self.load(view, invert=True)
+        self.assertEqual(set(self.positions(view).values()), {self.STORED})
+        self.assertEqual(view._current_takeoffs["2"].rotation, 0.0)
+
+    def test_another_page_or_bid_shows_the_database(self):
+        for name, target in (
+            ("other page", {"page_uid": "p2"}),
+            ("other bid", {"bid_uid": "2"}),
+        ):
+            with self.subTest(name):
+                view = self.view()
+                self.edit(view)
+                view.set_newer_local_edit_uids({"1", "a1"})
+                self.load(view, **target)
+                self.assertEqual(set(self.positions(view).values()), {self.STORED})
+
+
+class TakeoffPlanViewAnsweredEditTests(_TakeoffPlanViewOverlayRefreshFixture):
+    """What the plan shows once the last save of an item was answered."""
+
+    BID_REF = BidRef("bid.mdb", "1")
+    OLD = (0.0, 0.0, 10.0, 0.0)
+    EDITED = (1.0, 0.0, 11.0, 0.0)
+    LOADED = (50.0, 0.0, 60.0, 0.0)
+    KEYS = frozenset({"1", "a1"})
+
+    @staticmethod
+    def models(position, size=8, **colors):
+        return (
+            [
+                Takeoff(
+                    uid="1",
+                    condition_uid="c1",
+                    page_uid="p1",
+                    position=list(position),
+                    rotation=float(size),
+                    name_font_size=size,
+                )
+            ],
+            [
+                BidAnnotation(
+                    uid="a1",
+                    annotation_type="line",
+                    page_uid="p1",
+                    position=list(position),
+                    width=float(size),
+                    properties={"Text": f"size {size}", "FontSize": size},
+                    **colors,
+                )
+            ],
+        )
+
+    def load(self, view, models, *, page_uid="p1", **page_options):
+        takeoffs, annotations = models
+        view.load_page(
+            Page(uid=page_uid, name=page_uid, **page_options),
+            takeoffs,
+            {"c1": Condition(uid="c1")},
+            {},
+            bid_ref=self.BID_REF,
+            annotations=annotations,
+        )
+
+    def edited_view(self):
+        view = self._make_plan_view()
+        self.addCleanup(view.cleanup)
+        self.shared = self.models(self.OLD)
+        self.load(view, self.shared)
+        view._current_takeoffs["1"].position = list(self.EDITED)
+        view._current_annotations["a1"].position = list(self.EDITED)
+        view.set_newer_local_edit_uids(self.KEYS)
+        return view
+
+    def shown(self, view):
+        return {
+            tuple(item.position)
+            for item in (view._current_takeoffs["1"], view._current_annotations["a1"])
+        }
+
+    def test_a_reload_with_an_unsent_move_of_a_removed_item_still_loads(self):
+        for refreshed in (False, True):
+            with self.subTest(refreshed_before_the_reload=refreshed):
+                view = self.edited_view()
+                view.set_newer_local_edit_uids(())
+                view._dirty_positions["1"] = list(self.EDITED)
+                view._dirty_ann_positions["a1"] = ("line", list(self.EDITED))
+                if refreshed:
+                    view._refresh_overlays(
+                        view._current_page, [], {}, {}, [], None, self.BID_REF
+                    )
+                self.load(view, ([], []), invert=True)
+                self.assertEqual(view._current_takeoffs, {})
+                self.assertEqual(view._current_annotations, {})
+                self.load(view, self.models(self.LOADED))
+                self.assertEqual(self.shown(view), {self.LOADED})
+
+    def test_an_answered_edit_gives_way_to_everything_the_reload_read(self):
+        view = self.edited_view()
+        loaded = self.models(self.LOADED, size=20, color="#ff0000")
+        self.load(view, loaded, invert=True)
+        self.assertEqual(self.shown(view), {self.EDITED})
+        view.set_newer_local_edit_uids({"a1"})
+        self.assertEqual(view._current_takeoffs["1"], loaded[0][0])
+        self.assertEqual(tuple(view._current_annotations["a1"].position), self.EDITED)
+        view.set_newer_local_edit_uids(())
+        self.assertEqual(view._current_annotations["a1"], loaded[1][0])
+
+    def test_a_refresh_of_a_waiting_edit_is_shown_once_it_is_answered(self):
+        for name, sent in (("all items", True), ("takeoffs only", False)):
+            with self.subTest(name):
+                view = self.edited_view()
+                page = view._current_page
+                self.load(view, self.models(self.LOADED))
+                takeoffs, annotations = self.models(self.OLD, size=30)
+                view.refresh_current_page_overlays(
+                    page,
+                    takeoffs,
+                    view._current_conditions,
+                    {},
+                    bid_ref=self.BID_REF,
+                    annotations=annotations if sent else None,
+                )
+                self.assertEqual(
+                    view._stored_items[("a1", "line")],
+                    annotations[0] if sent else self.models(self.LOADED)[1][0],
+                )
+                shown = view._current_takeoffs["1"]
+                self.assertEqual(tuple(shown.position), self.EDITED)
+                view.set_newer_local_edit_uids(())
+                self.assertEqual(view._current_takeoffs["1"], takeoffs[0])
+
+    def test_a_reload_of_the_same_models_reads_nothing_new(self):
+        view = self.edited_view()
+        self.load(view, self.shared, invert=True)
+        self.assertIs(view._current_takeoffs["1"], self.shared[0][0])
+        self.assertEqual(view._stored_items, {})
+        view.set_newer_local_edit_uids(())
+        self.assertEqual(self.shown(view), {self.EDITED})
+
+    def test_a_visual_reload_does_not_forget_what_the_database_holds(self):
+        view = self.edited_view()
+        self.load(view, self.models(self.LOADED))
+        view._force_reload_current_page_visuals()
+        self.assertEqual(self.shown(view), {self.EDITED})
+        view.set_newer_local_edit_uids(())
+        self.assertEqual(self.shown(view), {self.LOADED})
+
+    def test_an_answer_during_a_drag_is_shown_when_the_drag_ends(self):
+        view = self.edited_view()
+        self.load(view, self.models(self.LOADED))
+        with patch.object(
+            view, "has_active_remote_projection_blocker", return_value=True
+        ):
+            view.set_newer_local_edit_uids(())
+            view._stored_items_timer.timeout.emit()
+            self.assertEqual(self.shown(view), {self.EDITED})
+        view._dirty_rotations["1"] = 3.0
+        view._stored_items_timer.timeout.emit()
+        self.assertEqual(self.shown(view), {self.EDITED})
+        view._dirty_rotations.clear()
+        self.assertTrue(view._stored_items_timer.isActive())
+        self.assertTrue(view._stored_items_timer.isSingleShot())
+        view._stored_items_timer.timeout.emit()
+        self.assertEqual(self.shown(view), {self.LOADED})
+
+    def test_a_change_that_counts_as_shown_is_not_lost(self):
+        for name, color_map, position in (
+            ("shown", {}, self.LOADED),
+            ("not shown", {"c1": "#123456"}, self.EDITED),
+        ):
+            with self.subTest(name):
+                view = self.edited_view()
+                takeoffs, annotations = self.models(self.LOADED)
+                self.assertIs(
+                    view.shows_overlay_state(
+                        view._current_page,
+                        takeoffs,
+                        view._current_conditions,
+                        color_map,
+                        bid_ref=self.BID_REF,
+                        annotations=annotations,
+                        page_area_selections=None,
+                        hidden_layer_uids=set(),
+                    ),
+                    name == "shown",
+                )
+                view.set_newer_local_edit_uids(())
+                self.assertEqual(self.shown(view), {position})
+
+    def test_an_answer_after_the_page_was_left_changes_nothing(self):
+        view = self.edited_view()
+        self.load(view, self.models(self.LOADED))
+        other = self.models(self.OLD)
+        self.load(view, other, page_uid="p2")
+        view.refresh_current_page_overlays(
+            view._current_page,
+            self.models(self.LOADED)[0],
+            view._current_conditions,
+            {},
+            bid_ref=self.BID_REF,
+            annotations=other[1],
+        )
+        self.assertEqual(self.shown(view), {self.OLD, self.LOADED})
+        view.set_newer_local_edit_uids(())
+        self.assertEqual(self.shown(view), {self.OLD, self.LOADED})
+
+    def test_an_unsent_edit_shows_the_loaded_values_only_when_it_is_refused(self):
+        for refused, position in ((True, self.LOADED), (False, self.EDITED)):
+            with self.subTest(refused=refused):
+                view = self.edited_view()
+                view.set_newer_local_edit_uids(())
+                view._dirty_positions["1"] = list(self.EDITED)
+                view._dirty_ann_positions["a1"] = ("line", list(self.EDITED))
+                view._position_before_edit.update(
+                    {key: list(self.OLD) for key in self.KEYS}
+                )
+                if refused:
+                    view.positions_flushed.connect(view.restore_flushed_positions)
+                self.load(view, self.models(self.LOADED), invert=True)
+                self.assertEqual(self.shown(view), {position})
+                view.set_newer_local_edit_uids(())
+                self.assertEqual(self.shown(view), {position})
+
+    def test_an_unsent_rotation_is_kept_only_while_it_is_not_refused(self):
+        for refused, rotation in ((True, 20.0), (False, 9.0)):
+            with self.subTest(refused=refused):
+                view = self.edited_view()
+                view.set_newer_local_edit_uids(())
+                view._current_takeoffs["1"].rotation = 9.0
+                view._dirty_rotations["1"] = 9.0
+                view._rotation_before_edit["1"] = 8.0
+                if refused:
+                    view.rotations_flushed.connect(view.restore_flushed_rotations)
+                self.load(view, self.models(self.LOADED, size=20), invert=True)
+                self.assertEqual(view._current_takeoffs["1"].rotation, rotation)
+
+    def test_an_answer_redraws_only_the_items_it_is_for(self):
+        view = self.edited_view()
+        areas = {"1": "area"}
+        view._current_page_area_selections = dict(areas)
+        self.load_refresh(view, self.models(self.LOADED), areas)
+        with patch.object(
+            view,
+            "refresh_current_page_overlays",
+            wraps=view.refresh_current_page_overlays,
+        ) as refresh:
+            view.set_newer_local_edit_uids({"a1"})
+            view.set_newer_local_edit_uids(())
+        self.assertEqual(
+            [
+                (
+                    call.kwargs["changed_takeoff_uids"],
+                    call.kwargs["changed_annotation_uids"],
+                    call.kwargs["changed_annotation_types"],
+                )
+                for call in refresh.call_args_list
+            ],
+            [(["1"], [], []), ([], ["a1"], ["line"])],
+        )
+        self.assertEqual(view._current_page_area_selections, areas)
+        self.assertEqual(self.shown(view), {self.LOADED})
+
+    def load_refresh(self, view, models, areas=None):
+        view.refresh_current_page_overlays(
+            view._current_page,
+            models[0],
+            view._current_conditions,
+            {},
+            bid_ref=self.BID_REF,
+            annotations=models[1],
+            page_area_selections=areas,
+        )
+
+    def test_an_answer_is_shown_while_the_page_image_still_loads(self):
+        view = self.edited_view()
+        self.load_refresh(view, self.models(self.LOADED))
+        with patch.object(view, "refresh_current_page_overlays", return_value=False):
+            view.set_newer_local_edit_uids(())
+        self.assertEqual(self.shown(view), {self.LOADED})
+
+    def test_an_answer_after_the_plan_was_cleared_shows_nothing(self):
+        view = self.edited_view()
+        self.load_refresh(view, self.models(self.LOADED))
+        view.clear()
+        view.set_newer_local_edit_uids(())
+        self.assertEqual((view._current_takeoffs, view._current_annotations), ({}, {}))
+
+    def test_an_annotation_with_the_uid_of_a_takeoff_is_answered_on_its_own(self):
+        for answered in ("takeoff", "annotation"):
+            with self.subTest(answered):
+                view = self._make_plan_view()
+                self.addCleanup(view.cleanup)
+                shared, loaded = (
+                    (takeoffs, [replace(annotations[0], uid="1")])
+                    for takeoffs, annotations in (
+                        self.models(self.EDITED),
+                        self.models(self.LOADED),
+                    )
+                )
+                self.load(view, shared)
+                view.set_newer_local_edit_uids({"1", "1_line"})
+                self.load_refresh(view, loaded)
+                waiting = "1_line" if answered == "takeoff" else "1"
+                view.set_newer_local_edit_uids({waiting})
+                (annotation,) = view._current_annotations.values()
+                self.assertEqual(
+                    (
+                        tuple(view._current_takeoffs["1"].position),
+                        tuple(annotation.position),
+                    ),
+                    (self.LOADED, self.EDITED)
+                    if answered == "takeoff"
+                    else (self.EDITED, self.LOADED),
+                )
+
+
+class TakeoffPlanViewShownChangeTests(_TakeoffPlanViewOverlayRefreshFixture):
+    """TakeoffPlanView.shows_plan_change."""
+
+    def view(self):
+        view = self._make_plan_view()
+        self.addCleanup(view.cleanup)
+        view._current_takeoffs = {
+            "t1": Takeoff(
+                uid="t1",
+                condition_uid="c1",
+                page_uid="p1",
+                position=[1.0, 2.0],
+                rotation=30.0,
+                name_font_size=9,
+                name_font_bold=True,
+            )
+        }
+        view._current_annotations = {
+            "key": BidAnnotation(
+                uid="a1",
+                annotation_type="text",
+                page_uid="p1",
+                position=[1.0, 2.0],
+                color="#102030",
+                width=2.0,
+                properties={"Text": "New", "FontSize": 9},
+            )
+        }
+        return view
+
+    def test_a_change_is_shown_only_with_every_value_it_set(self):
+        view = self.view()
+        color = hex_color_to_int("#102030")
+        for kind, identity, shown, others in (
+            ("takeoff_position", ("t1",), (1.0, 2.0), ([1.0, 3.0], [1.0])),
+            ("takeoff_rotation", ("t1",), 30.0, (0.0,)),
+            (
+                "takeoff_text",
+                ("t1", "label"),
+                {"name_font_size": 9, "name_font_bold": True},
+                (
+                    {"name_font_size": 9, "name_font_bold": False},
+                    {"name_font_size": 8, "name_font_bold": True},
+                ),
+            ),
+            ("annotation_position", ("a1", "text"), (1.0, 2.0), ([2.0, 2.0],)),
+            (
+                "annotation_text",
+                ("a1", "text"),
+                {"Text": "New", "FontColor": color},
+                (
+                    {"Text": "Old", "FontColor": color},
+                    {"Text": "New", "FontColor": color + 1},
+                ),
+            ),
+            (
+                "annotation_style",
+                ("a1", "text"),
+                {"Color": "#102030", "Width": 2.0},
+                (
+                    {"Color": "#102030", "Width": 3.0},
+                    {"Color": "#000000", "Width": 2.0},
+                ),
+            ),
+        ):
+            with self.subTest(kind):
+                self.assertIs(
+                    view.shows_plan_change(kind, (*identity, None, shown)), True
+                )
+                for other in (*others, None):
+                    self.assertIs(
+                        view.shows_plan_change(kind, (*identity, None, other)), False
+                    )
+                gone = ("gone", *identity[1:])
+                self.assertIs(view.shows_plan_change(kind, (*gone, None, shown)), False)
+
+
+class TakeoffPlanViewBlankTextTests(_TakeoffPlanViewOverlayRefreshFixture):
+    """2026-12-24: blank drafts do not stay behind and saved text never goes blank."""
+
+    CORNERS = (10.0, 20.0, 50.0, 20.0, 50.0, 60.0, 10.0, 60.0)
+    BOX = (100.0, 100.0, 80.0, 24.0)
+
+    def view(self):
+        view = self._make_plan_view()
+        self.addCleanup(view.cleanup)
+        _annotation, self.text_item = self._add_text_annotation(view, text="Before")
+        named = self._named_view_annotation()
+        view._current_annotations["view-1"] = named
+        items = view._named_view_draft_items(named)
+        for item in items:
+            view._scene.addItem(item)
+        view._uid_to_items["view-1"] = items
+        self.created = []
+        self.flushed = []
+        view.text_annotation_created.connect(lambda *made: self.created.append(made))
+        view.named_view_created.connect(lambda *made: self.created.append(made))
+        view.annotation_text_properties_flushed.connect(self.record_flush)
+        return view
+
+    def record_flush(self, changes):
+        self.flushed.extend(changes)
+
+    def begin_text_draft(self, view):
+        self.assertTrue(view.begin_text_annotation_draft(list(self.BOX), "page-1"))
+        return view._draft_text_annotation_uid
+
+    def begin_named_draft(self, view):
+        self.assertTrue(view.begin_named_view_draft(list(self.CORNERS), "page-1"))
+        return view._draft_named_view_uid
+
+    def edits(self):
+        return {
+            "text draft": self.begin_text_draft,
+            "named view draft": self.begin_named_draft,
+            "text edit": lambda view: (
+                self.assertTrue(view._begin_text_annotation_edit("a1")) or "a1"
+            ),
+            "named view rename": lambda view: (
+                self.assertTrue(view._begin_named_view_rename("view-1")) or "view-1"
+            ),
+        }
+
+    def test_a_blank_draft_is_discarded_when_another_edit_begins(self):
+        for draft in ("text draft", "named view draft"):
+            for typed in ("", "   "):
+                for following, begin in self.edits().items():
+                    with self.subTest(draft=draft, typed=typed, following=following):
+                        view = self.view()
+                        uid = self.edits()[draft](view)
+                        items = list(view._uid_to_items[uid])
+                        view._active_inline_text_item().setPlainText(typed)
+                        editing_uid = begin(view)
+                        self.assertNotIn(uid, view._current_annotations)
+                        self.assertNotIn(uid, view._uid_to_items)
+                        self.assertNotIn(uid, view._selected_uids)
+                        self.assertEqual(
+                            [item for item in items if item.scene() is not None], []
+                        )
+                        drafts = {
+                            view._draft_text_annotation_uid,
+                            view._draft_named_view_uid,
+                        } - {None}
+                        self.assertEqual(
+                            drafts, {editing_uid} if "draft" in following else set()
+                        )
+                        self.assertIn(editing_uid, view._current_annotations)
+                        self.assertTrue(view.is_text_annotation_inline_edit_active())
+                        self.assertIs(
+                            view._active_inline_text_item(),
+                            view._text_annotation_item(editing_uid)
+                            if "text" in following
+                            else view._named_view_label_item(editing_uid),
+                        )
+                        self.assertEqual((self.created, self.flushed), ([], []))
+
+    def test_a_named_draft_is_created_when_another_edit_begins(self):
+        for draft in ("text draft", "named view draft"):
+            with self.subTest(draft):
+                view = self.view()
+                uid = self.edits()[draft](view)
+                view._active_inline_text_item().setPlainText("Typed")
+                self.assertTrue(
+                    view._begin_named_view_rename("view-1")
+                    if draft == "text draft"
+                    else view._begin_text_annotation_edit("a1")
+                )
+                ((_position, _page_uid, properties),) = self.created
+                self.assertEqual(properties["Text"], "Typed")
+                self.assertNotIn(uid, view._current_annotations)
+
+    def test_a_typed_name_that_is_refused_is_not_thrown_away(self):
+        view = self.view()
+        uid = self.begin_named_draft(view)
+        view._active_inline_text_item().setPlainText("Lobby")
+        view.set_named_view_name_validator(lambda _name, _uid=None: False)
+        self.assertTrue(view._begin_text_annotation_edit("a1"))
+        self.assertIn(uid, view._current_annotations)
+        self.assertEqual(view._named_view_label_item(uid).toPlainText(), "Lobby")
+
+    def test_the_selected_item_keeps_its_handles_when_a_blank_draft_goes(self):
+        view = self.view()
+        self.begin_text_draft(view)
+        view._selected_uids = {"view-1"}
+        redrawn = []
+        view.update_selection_visuals = lambda: redrawn.append(
+            view._draft_text_annotation_uid
+        )
+        self.assertTrue(view._begin_named_view_rename("view-1"))
+        self.assertEqual(redrawn, [None])
+
+    def test_blank_text_on_a_saved_text_annotation_keeps_the_old_text(self):
+        for typed in ("", "  \n "):
+            with self.subTest(typed=typed):
+                view = self.view()
+                self.assertTrue(view._begin_text_annotation_edit("a1"))
+                self.text_item.setPlainText(typed)
+                view._finish_text_annotation_edit(commit=True)
+                self.assertEqual(self.text_item.toPlainText(), "Before")
+                self.assertEqual(
+                    view._current_annotations["a1"].properties["Text"], "Before"
+                )
+                self.assertFalse(view.is_text_annotation_inline_edit_active())
+                self.assertEqual(self.flushed, [])
+
+    def test_changed_text_on_a_saved_text_annotation_is_still_saved(self):
+        view = self.view()
+        self.assertTrue(view._begin_text_annotation_edit("a1"))
+        self.text_item.setPlainText(" After ")
+        view._finish_text_annotation_edit(commit=True)
+        ((uid, kind, old, new),) = self.flushed
+        self.assertEqual(
+            (uid, kind, old["Text"], new["Text"]), ("a1", "text", "Before", " After ")
+        )
 
 
 class TakeoffPlanViewBeginTextAnnotationDraftTests(
@@ -9352,6 +10144,32 @@ class PdfTextSelectionTests(unittest.TestCase):
         view._on_pdf_text_extracted(RenderResult("current", False, None, "boom"))
         self.assertIsNone(view._pdf_text_request_id)
         self.assertEqual(view._pdf_text_runs, [])
+
+    def test_pdf_text_extracted_from_the_overlay_is_placed_on_the_overlay(self):
+        view = self._make_view()
+        page = view._current_page
+        page.overlay_image_path = "overlay.pdf"
+        page.image_show_mode = SHOW_BOTH
+        page.overlay_rect = (64.0, 32.0, 200 / 72 * 64, 100 / 72 * 64)
+        view._pdf_text_request_id = "current"
+        view._pdf_text_request_source = ("overlay", "overlay.pdf", 0)
+        char = _pdf_text_support__raw_char("H", 10.0, 12.0, 70.0, 80.0)
+        run = _pdf_text_support__raw_run("H", 10.0, 20.0, 70.0, 80.0, [char])
+        view._on_pdf_text_extracted(
+            RenderResult(
+                "current",
+                True,
+                {"text_runs": [run], "page_info": _pdf_text_support__page_info()},
+                None,
+            )
+        )
+        (run,) = view._pdf_text_runs
+        for actual, expected in zip(
+            (run.left, run.top, run.right, run.bottom),
+            (164.0, 112.0, 184.0, 132.0),
+            strict=True,
+        ):
+            self.assertAlmostEqual(actual, expected)
 
 
 class NamedViewInlineLifecycleTests(unittest.TestCase):
@@ -12474,6 +13292,53 @@ class TakeoffPlanViewStateAndFlushTests(_TakeoffPlanViewOverlayRefreshFixture):
         cs.scale_ratio = 4.0
         self.assertEqual(view._ost_to_scene_pos(3.0, 5.0), QtCore.QPointF(108.0, 180.0))
 
+    # ---- listeners that act while an edit is being reported
+    def test_a_position_flush_refused_by_its_listener_is_undone(self):
+        view, _page = self._loaded_view()
+        view.positions_flushed.connect(view.restore_flushed_positions)
+        takeoff = view._current_takeoffs["1"]
+        old, new = list(takeoff.position), [value + 5.0 for value in takeoff.position]
+        takeoff.position = list(new)
+        view._dirty_positions = {"1": new}
+        view._position_before_edit = {"1": old}
+        view._flush_dirty_positions()
+        self.assertEqual(view._current_takeoffs["1"].position, old)
+
+    def test_a_rotation_is_reported_once_when_its_listener_reloads_the_page(self):
+        view, page = self._loaded_view()
+        reported = []
+
+        def reload_page(changes):
+            reported.append(changes)
+            if len(reported) == 1:
+                view.load_page(
+                    **self._loaded_state(view, page=replace(page, rotation=90))
+                )
+
+        view.rotations_flushed.connect(reload_page)
+        view._dirty_rotations = {"1": 0.5}
+        view._rotation_before_edit = {"1": 0.0}
+        view._flush_dirty_rotations()
+        self.assertEqual(reported, [[("1", 0.0, 0.5)]])
+
+    def test_a_lease_request_answered_with_pending_does_not_allow_the_edit(self):
+        view, _page = self._loaded_view()
+        view.geometry_edit_lease_requested.connect(
+            lambda uids: view.set_geometry_edit_lease_pending(set(uids))
+        )
+        self.assertIs(view.request_geometry_edit_lease({"1"}), False)
+
+    def test_releasing_ctrl_takes_the_zoom_cursor_away(self):
+        view, _page = self._loaded_view()
+        view.set_advanced_mouse_controls_enabled(True)
+        zoom = QtCore.Qt.CursorShape.CrossCursor
+        view.set_zoom_cursor(QtGui.QCursor(zoom))
+        view._ctrl_held = True
+        view._update_cursor()
+        self.assertEqual(view.viewport().cursor().shape(), zoom)
+        view.reset_ctrl_held()
+        self.assertNotEqual(view.viewport().cursor().shape(), zoom)
+
 
 class _ScriptedCurveGeometry:
     def __init__(self, processed):
@@ -14288,6 +15153,42 @@ class TakeoffPlanViewRestoreModelEditsSweepTests(_TakeoffPlanViewOverlayRefreshF
         )
         self.assertEqual(len(rebuilds), 1)
 
+    def test_restoring_a_label_without_a_stored_font_takes_the_font_away_again(self):
+        for prefix in ("dimension_font", "name_font"):
+            with self.subTest(prefix):
+                view, rebuilds = self._view()
+                takeoff = Takeoff(uid="t1", condition_uid="c1", position=[0.0, 0.0])
+                view._current_takeoffs = {"t1": takeoff}
+                stored = {
+                    f"{prefix}_{field}": getattr(takeoff, f"{prefix}_{field}")
+                    for field in (
+                        "name",
+                        "color",
+                        "size",
+                        "bold",
+                        "italic",
+                        "underline",
+                    )
+                }
+                self.assertIsNone(stored[f"{prefix}_name"])
+                view._apply_takeoff_text_style_values(
+                    takeoff,
+                    {
+                        f"{prefix}_name": "Arial",
+                        f"{prefix}_color": 7,
+                        f"{prefix}_size": 9,
+                        f"{prefix}_bold": True,
+                        f"{prefix}_italic": True,
+                        f"{prefix}_underline": True,
+                    },
+                )
+                view.restore_condition_text_properties([("t1", "label", stored, {})])
+                self.assertEqual(
+                    takeoff,
+                    Takeoff(uid="t1", condition_uid="c1", position=[0.0, 0.0]),
+                )
+                self.assertEqual(len(rebuilds), 1)
+
     def test_restoring_condition_text_properties_skips_empty_values_and_unknown_takeoffs(
         self,
     ):
@@ -15932,6 +16833,7 @@ class TakeoffPlanViewConstructionTests(_TakeoffPlanViewOverlayRefreshFixture):
         "_load_geometry_ready": False,
         "_load_view_applied": False,
         "_load_user_view_changed": False,
+        "_load_start_view_shown": False,
         "_load_waiting_for_visibility": False,
         "_load_geometry_notified": False,
         "_applying_pending_visible_view_state": False,
@@ -16447,6 +17349,28 @@ class TakeoffPlanViewTextToolbarBuildTests(_TakeoffPlanViewOverlayRefreshFixture
         view._condition_text_toolbar = None
         view._position_condition_text_toolbar()
 
+    def test_each_format_button_shows_its_own_icon(self):
+        icons = {}
+        apply = view_module.IconManager.apply
+
+        def recording_apply(widget, icon, *args, **options):
+            icons[widget] = icon
+            return apply(widget, icon, *args, **options)
+
+        with patch.object(view_module.IconManager, "apply", recording_apply):
+            view = self._make_plan_view()
+        for name, icon in (
+            ("bold", IconId.FORMAT_BOLD),
+            ("italic", IconId.FORMAT_ITALIC),
+            ("underline", IconId.FORMAT_UNDERLINE),
+            ("align_left", IconId.FORMAT_ALIGN_LEFT),
+            ("align_center", IconId.FORMAT_ALIGN_CENTER),
+            ("align_right", IconId.FORMAT_ALIGN_RIGHT),
+        ):
+            with self.subTest(name):
+                button = getattr(view, f"_condition_text_{name}_btn")
+                self.assertEqual(icons[button], icon)
+
 
 class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFixture):
     """Viewport overlay bars: placement, missing-file status text and loading tokens."""
@@ -16748,6 +17672,25 @@ class TakeoffPlanViewOverlayBarAndLoadingTests(_TakeoffPlanViewOverlayRefreshFix
             view.scrollContentsBy(0, 0)
         self.assertEqual(seen, [(3, 0), (0, -4), (0, 0)])
         self.assertEqual(handle_calls, [(), ()])
+
+    def test_the_reason_of_an_inaccessible_overlay_is_shown(self):
+        view = self._make_plan_view()
+        page = Page(
+            uid="p",
+            name="P",
+            image_path="base.pdf",
+            overlay_image_path="over.png",
+        )
+        message = "Page image/PDF or overlay image cannot be accessed."
+        with patch.object(
+            view_module,
+            "known_inaccessible_reason",
+            lambda path: "No access" if path == "over.png" else "",
+        ):
+            self.assertEqual(
+                view._missing_page_file_status_text({"page": page}, "composite", None),
+                (message, f"{message}\nNo access\nbase.pdf\nover.png"),
+            )
 
 
 class PlanViewModuleHelperSweepTests(unittest.TestCase):
@@ -18032,6 +18975,17 @@ class TakeoffPlanViewTextLabelToolbarTests(_TakeoffPlanViewOverlayRefreshFixture
         view._condition_label_text_item = lambda uid, kind: None
         view._restore_selected_condition_text_label_toolbar(("12", "name"))
         self.assertEqual(calls, [])
+
+    def test_setting_the_alignment_keeps_the_wrap_mode_of_the_label(self):
+        view, item, _calls = self._alignment_view()
+        wrap = QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere
+        option = item.document().defaultTextOption()
+        option.setWrapMode(wrap)
+        item.document().setDefaultTextOption(option)
+        view._set_condition_text_alignment(QtCore.Qt.AlignmentFlag.AlignRight)
+        option = item.document().defaultTextOption()
+        self.assertEqual(option.alignment(), QtCore.Qt.AlignmentFlag.AlignRight)
+        self.assertEqual(option.wrapMode(), wrap)
 
 
 class TakeoffPlanViewInlineEditTests(_TakeoffPlanViewOverlayRefreshFixture):
@@ -19495,6 +20449,43 @@ class TakeoffPlanViewInlineEditTests(_TakeoffPlanViewOverlayRefreshFixture):
         self.assertIsNone(view._editing_named_view_uid)
         self.assertEqual(annotation.properties["Text"], "Lobby")
 
+    # ---- removing an item that really has the keyboard focus
+    def _focused_view(self):
+        patcher = patch.object(
+            QtGui.QCursor, "pos", staticmethod(lambda: QtCore.QPoint(-5000, -5000))
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        view = self._editable_view()
+        view.resize(400, 300)
+        view.show()
+        view.activateWindow()
+        QApplication.processEvents()
+        view.setFocus()
+        QApplication.processEvents()
+        return view
+
+    def test_removing_a_focused_draft_does_not_create_the_annotation(self):
+        view = self._focused_view()
+        created = []
+        view.text_annotation_created.connect(lambda *args: created.append(args))
+        view.begin_text_annotation_draft([100.0, 100.0, 80.0, 24.0], "p1")
+        item = view._active_inline_text_item()
+        item.setPlainText("typed")
+        self.assertTrue(item.hasFocus())
+        view._remove_text_annotation_draft()
+        self.assertEqual(created, [])
+
+    def test_removing_a_focused_annotation_does_not_save_the_typed_text(self):
+        view = self._focused_view()
+        _annotation, item = self._add_text_annotation(view, text="Before")
+        flushed, _positions = self._capture_annotation_flushes(view)
+        self.assertTrue(view._begin_text_annotation_edit("a1"))
+        item.setPlainText("typed")
+        self.assertTrue(item.hasFocus())
+        view._remove_annotation_overlay_items({"a1"})
+        self.assertEqual(flushed, [])
+
 
 class _UpdateRecordingTextItem(QGraphicsTextItem):
     """Text item that counts the repaint requests made on it."""
@@ -19657,9 +20648,12 @@ class TakeoffPlanViewConditionLabelLayoutTests(_TakeoffPlanViewOverlayRefreshFix
 
     def test_an_area_name_label_sits_below_its_dimension_label(self):
         view, path_item, dimension, name = self._layout_view(Condition.TYPE_AREA)
-        dimension.setPos(40.0, 10.0)
         dim_bounds = dimension.boundingRect()
         name_bounds = name.boundingRect()
+        center_upright_label(
+            dimension,
+            (40.0 + dim_bounds.width() / 2.0, 10.0 + dim_bounds.height() / 2.0),
+        )
         view._position_condition_text_label(
             name, path_item.path(), view._current_conditions["c1"]
         )
@@ -20607,6 +21601,47 @@ class TakeoffPlanViewTextStylePersistenceTests(_TakeoffPlanViewOverlayRefreshFix
         view.set_overlay_display_mode(1)
         self.assertEqual(page.image_show_mode, 2)
 
+    def test_a_text_change_refused_while_it_is_reported_is_undone(self):
+        view, text, item, flushed = self._persist_view()
+        dimension = self._dimension_annotation()
+        named_view = BidAnnotation(
+            uid="n1",
+            annotation_type=ANNOTATION_TYPE_NAMED_VIEW,
+            position=[0.0] * 8,
+            properties={"Text": "Lobby"},
+        )
+        view._current_annotations.update({"d1": dimension, "n1": named_view})
+        view.annotation_text_properties_flushed.connect(
+            view.restore_annotation_text_properties
+        )
+        label = QGraphicsTextItem("21'")
+        label.setDefaultTextColor(QColor("#336699"))
+        for annotation, persist in (
+            (text, lambda: view._persist_text_annotation("t1", item, "New text")),
+            (
+                dimension,
+                lambda: view._persist_selected_dimension_text_label("d1", label),
+            ),
+            (named_view, lambda: view._persist_named_view_name("n1", "New name")),
+        ):
+            with self.subTest(annotation.annotation_type):
+                flushed.clear()
+                before = deepcopy((annotation.properties, annotation.color))
+                persist()
+                self.assertEqual(len(flushed), 1)
+                self.assertEqual((annotation.properties, annotation.color), before)
+        with self.subTest("condition label"):
+            view = self._make_plan_view()
+            item = self._condition_label(view, "display_name")
+            flushed = []
+            view.condition_text_properties_flushed.connect(flushed.extend)
+            view.condition_text_properties_flushed.connect(
+                view.restore_condition_text_properties
+            )
+            view._persist_selected_condition_text_label(item)
+            self.assertEqual(len(flushed), 1)
+            self.assertEqual(view._current_takeoffs["t1"], self._styled_takeoff())
+
 
 class TakeoffPlanViewNamedViewRenameFinishTests(_TakeoffPlanViewOverlayRefreshFixture):
     """Committing, rejecting and cancelling named-view renames and their drafts."""
@@ -20982,10 +22017,8 @@ class TakeoffPlanViewNamedViewRenameFinishTests(_TakeoffPlanViewOverlayRefreshFi
             (QtCore.QRectF(2.0, 3.0, 3.0, 3.0), QtCore.QRectF(13.0, 24.0, 7.0, 7.0)),
         ):
             with self.subTest(bounds=bounds):
-                label = SimpleNamespace(
-                    boundingRect=lambda bounds=bounds: bounds,
-                    pos=lambda: QtCore.QPointF(10.0, 20.0),
-                )
+                label = ClippedTextGraphicsItem("Name", bounds)
+                label.setPos(10.0, 20.0)
                 view._named_view_label_item = lambda uid, label=label: label
                 view._refresh_named_view_label_background("n1")
                 self.assertEqual(background.rect(), expected)
@@ -21279,19 +22312,33 @@ class TakeoffPlanViewLayerVisibilityTests(_TakeoffPlanViewOverlayRefreshFixture)
         view.apply_layer_visibility("L1", True)
         self.assertIs(view._current_conditions, original)
 
-    def test_hiding_the_empty_layer_leaves_unlayered_items_visible(self):
+    def test_the_empty_layer_hides_unlayered_annotations_like_all_layers(self):
+        for name, change in (
+            ("empty layer", lambda view, show: view.apply_layer_visibility("", show)),
+            ("all layers", TakeoffPlanView.apply_all_layer_visibility),
+        ):
+            with self.subTest(name):
+                view = self._layered_view()
+                for items in view._uid_to_items.values():
+                    items[0].setVisible(True)
+                change(view, False)
+                self.assertFalse(view._current_annotations["a3"].visible)
+                visible = self._visible(view)
+                self.assertFalse(visible["a3"])
+                self.assertTrue(visible["t4"])
+                change(view, True)
+                self.assertTrue(view._current_annotations["a3"].visible)
+                self.assertTrue(self._visible(view)["a3"])
+
+    def test_the_empty_layer_leaves_the_items_of_other_layers_alone(self):
         view = self._layered_view()
-        view._current_annotations["a3"].visible = True
         view.apply_layer_visibility("", False)
         self.assertEqual(view._hidden_layer_uids, {""})
-        self.assertTrue(view._current_annotations["a3"].visible)
+        self.assertTrue(view._current_annotations["a1"].visible)
+        self.assertTrue(view._current_annotations["a2"].visible)
         visible = self._visible(view)
-        self.assertTrue(visible["t4"])
-        self.assertFalse(visible["t1"])
-        self.assertFalse(visible["t2"])
-        self.assertFalse(visible["a1"])
-        self.assertFalse(visible["a2"])
-        self.assertTrue(visible["a3"])
+        self.assertTrue(visible.pop("t4"))
+        self.assertEqual(set(visible.values()), {False})
 
     def test_layer_changes_need_a_loaded_page(self):
         view = self._layered_view()
@@ -22204,6 +23251,141 @@ class TakeoffPlanViewShownOverlayStateTests(_TakeoffPlanViewOverlayRefreshFixtur
             True,
         )
 
+    def test_newer_local_edits_follow_the_scale_of_the_incoming_page(self):
+        view = self._view()
+        view._current_annotations["ann-1"].position = [2.0, 4.0]
+        shown_annotation = deepcopy(view._current_annotations["ann-1"])
+        shown_position = list(view._current_takeoffs["1"].position)
+        ratio = self.page.scale_factor2 / self.page.scale_factor1
+        incoming = replace(self.page, scale_factor1=1.0, scale_factor2=ratio * 3.0)
+        view.set_newer_local_edit_uids(["1", "ann-1"])
+        takeoffs, annotations = view._keep_newer_local_edits(
+            incoming, [self._moved_takeoff()], [self._text_annotation(text="stale")]
+        )
+        for actual, expected in (
+            (takeoffs[0].position, shown_position),
+            (annotations[0].position, shown_annotation.position),
+        ):
+            self.assertEqual(len(actual), len(expected))
+            for value, shown in zip(actual, expected, strict=True):
+                self.assertAlmostEqual(value, shown * 3.0)
+        self.assertEqual(annotations[0].properties, shown_annotation.properties)
+        self.assertEqual(view._current_takeoffs["1"].position, shown_position)
+
+    def test_a_kept_note_keeps_its_angle_and_font_size_at_another_scale(self):
+        view = self._view()
+        view._current_annotations["ann-1"].position = [2.0, 4.0, 6.0, 8.0, 0.5, 12.0]
+        view._current_page = replace(self.page, scale_factor1=1.0, scale_factor2=2.0)
+        view.set_newer_local_edit_uids(["ann-1"])
+        _takeoffs, annotations = view._keep_newer_local_edits(
+            replace(self.page, scale_factor1=1.0, scale_factor2=4.0),
+            [],
+            [self._text_annotation(text="stale")],
+        )
+        self.assertEqual(annotations[0].position, [4.0, 8.0, 12.0, 16.0, 0.5, 12.0])
+
+    def test_a_drawn_position_is_converted_only_for_the_shown_page(self):
+        view = self._view()
+        view._current_page = replace(self.page, scale_factor1=1.0, scale_factor2=2.0)
+        target = (1.0, 4.0)
+        self.assertEqual(
+            view.drawn_position_at_scale(self.page.uid, [1.0, 2.0], target), [2.0, 4.0]
+        )
+        for page, uid in ((view._current_page, "other"), (None, self.page.uid)):
+            with self.subTest(uid=uid):
+                view._current_page = page
+                self.assertEqual(
+                    view.drawn_position_at_scale(uid, [1.0, 2.0], target), [1.0, 2.0]
+                )
+
+    def test_the_drawn_scale_is_known_only_for_the_shown_page(self):
+        view = self._view()
+        uid = self.page.uid
+        for first, second, expected in (
+            (0.25, 12.0, (0.25, 12.0)),
+            (0.0, None, (1.0, 1.0)),
+        ):
+            with self.subTest(first=first):
+                view._current_page = replace(
+                    self.page, scale_factor1=first, scale_factor2=second
+                )
+                self.assertEqual(view.drawn_scale(uid), expected)
+        self.assertIsNone(view.drawn_scale("other"))
+        view._current_page = None
+        self.assertIsNone(view.drawn_scale(uid))
+
+    def test_a_page_fits_the_drawn_scale_when_both_scales_are_usable(self):
+        view = self._view()
+        self.assertIs(view.drawn_scale_fits(self.page), True)
+        for drawn, target, expected in (
+            ((1.0, 4.0), (1.0, 2.0), True),
+            ((1.0, 0.0), (1.0, 0.0), True),
+            ((1.0, 0.0), (1.0, 2.0), False),
+            ((1.0, 2.0), (0.0, 2.0), False),
+        ):
+            with self.subTest(drawn=drawn, target=target):
+                view._current_page, page = (
+                    replace(self.page, scale_factor1=first, scale_factor2=second)
+                    for first, second in (drawn, target)
+                )
+                self.assertIs(view.drawn_scale_fits(page), expected)
+                other = replace(page, uid="other")
+                self.assertIs(view.drawn_scale_fits(other), True)
+        view._current_page = None
+        self.assertIs(view.drawn_scale_fits(page), True)
+
+    def test_an_earlier_position_moves_to_the_scale_of_the_new_drawing(self):
+        view = self._view()
+        uid = self.page.uid
+        view._current_page = replace(self.page, scale_factor1=1.0, scale_factor2=4.0)
+        for page_uid, before, expected in (
+            (uid, (1.0, 2.0), [2.0, 4.0]),
+            (uid, (1.0, 4.0), [1.0, 2.0]),
+            (uid, None, [1.0, 2.0]),
+            ("other", (1.0, 2.0), [1.0, 2.0]),
+        ):
+            with self.subTest(page_uid=page_uid, before=before):
+                self.assertEqual(
+                    view.redrawn_position(page_uid, [1.0, 2.0], before), expected
+                )
+
+    def test_pasted_items_take_the_present_size_of_their_source_page(self):
+        view = self._view()
+        uid = self.page.uid
+        view._current_bid_page_uid = uid
+        view._current_page = replace(self.page, scale_factor1=1.0, scale_factor2=2.0)
+        note = self._text_annotation(text="note")
+        note.page_uid = "source"
+        note.position = [1.0, 2.0, 3.0, 4.0, 0.5, 12.0]
+        takeoff = replace(self._moved_takeoff(), page_uid="source", position=[1.0, 2.0])
+        shown = {uid: (1.0, 2.0), "source": (1.0, 4.0)}
+        for label, copied, scales, factor in (
+            ("source rescaled", (1.0, 1.0), shown, 4.0),
+            ("source as copied", (1.0, 4.0), shown, 1.0),
+            ("copy scale unknown", None, shown, 1.0),
+            ("source not loaded", (1.0, 1.0), {uid: (1.0, 2.0)}, 1.0),
+            ("shown page not loaded", (1.0, 1.0), {"source": (1.0, 4.0)}, 4.0),
+            ("older drawing", (1.0, 4.0), {**shown, uid: (1.0, 4.0)}, 0.5),
+            (
+                "rescaled and older drawing",
+                (1.0, 1.0),
+                {**shown, uid: (1.0, 4.0)},
+                2.0,
+            ),
+        ):
+            with self.subTest(label):
+                pasted_takeoff, pasted_note = view.pasted_items_at_drawn_scale(
+                    [takeoff, note], copied, scales.get
+                )
+                self.assertEqual(pasted_takeoff.position, [factor, 2.0 * factor])
+                self.assertEqual(
+                    pasted_note.position,
+                    [factor, 2 * factor, 3 * factor, 4 * factor, 0.5, 12.0],
+                )
+                self.assertIs(pasted_takeoff is takeoff, factor == 1.0)
+        self.assertEqual(takeoff.position, [1.0, 2.0])
+        self.assertEqual(note.position, [1.0, 2.0, 3.0, 4.0, 0.5, 12.0])
+
     def test_newer_local_edits_replace_only_their_own_incoming_copies(self):
         view = self._view()
         shown_takeoff = view._current_takeoffs["1"]
@@ -22214,7 +23396,9 @@ class TakeoffPlanViewShownOverlayStateTests(_TakeoffPlanViewOverlayRefreshFixtur
         other_type = self._hotlink_annotation(uid="ann-1")
         view.set_newer_local_edit_uids(["1", "2", "ann-1", "gone"])
         takeoffs, annotations = view._keep_newer_local_edits(
-            [stale_takeoff, other_takeoff], [stale_annotation, other_type]
+            view._current_page,
+            [stale_takeoff, other_takeoff],
+            [stale_annotation, other_type],
         )
         self.assertEqual(takeoffs[0], shown_takeoff)
         self.assertIsNot(takeoffs[0], shown_takeoff)
@@ -22223,7 +23407,8 @@ class TakeoffPlanViewShownOverlayStateTests(_TakeoffPlanViewOverlayRefreshFixtur
         self.assertIsNot(annotations[0], shown_annotation)
         self.assertIs(annotations[1], other_type)
         self.assertEqual(
-            view._keep_newer_local_edits([stale_takeoff], None), ([shown_takeoff], None)
+            view._keep_newer_local_edits(view._current_page, [stale_takeoff], None),
+            ([shown_takeoff], None),
         )
         for uids, kept_takeoff, kept_annotation in (
             (["1"], shown_takeoff, stale_annotation),
@@ -22231,9 +23416,14 @@ class TakeoffPlanViewShownOverlayStateTests(_TakeoffPlanViewOverlayRefreshFixtur
             ([], stale_takeoff, stale_annotation),
         ):
             with self.subTest(uids=uids):
+                view = self._view()
+                view._current_takeoffs = {"1": shown_takeoff}
+                view._current_annotations = {"ann-1": shown_annotation}
                 view.set_newer_local_edit_uids(uids)
                 self.assertEqual(
-                    view._keep_newer_local_edits([stale_takeoff], [stale_annotation]),
+                    view._keep_newer_local_edits(
+                        view._current_page, [stale_takeoff], [stale_annotation]
+                    ),
                     ([kept_takeoff], [kept_annotation]),
                 )
 
@@ -23305,6 +24495,71 @@ class TakeoffPlanViewBackoutContextTests(_TakeoffPlanViewOverlayRefreshFixture):
         self.assertIs(view.get_takeoff("a1"), view._current_takeoffs["a1"])
         self.assertIsNone(view.get_takeoff("missing"))
 
+    # ---- a running backout and its listeners
+    def test_backout_listeners_already_see_the_new_state(self):
+        view = self._make_plan_view()
+        seen = []
+        view.backout_mode_changed.connect(
+            lambda active: seen.append(
+                (
+                    active,
+                    view.backout_mode_active,
+                    view._backout_parent_uid,
+                    view._backout_active_uid,
+                )
+            )
+        )
+        view._set_backout_state("a1", "area")
+        view._clear_backout_state()
+        self.assertEqual(seen, [(True, True, "a1", "area"), (False, False, None, None)])
+
+    def _drawing_view(self):
+        view, _page = self._loaded_view()
+        self.assertTrue(view.enter_backout_mode("1"))
+        self.assertTrue(view.activate_place_for_condition("c1"))
+        announced = []
+        view.backout_mode_changed.connect(announced.append)
+        return view, announced
+
+    def test_a_forced_reload_keeps_a_valid_backout_and_ends_an_orphaned_one(self):
+        view, announced = self._drawing_view()
+        self.assertTrue(
+            view._load_page_impl(**self._loaded_state(view), force_visual_reload=True)
+        )
+        self.assertEqual((view.backout_mode_active, announced), (True, []))
+        state = self._loaded_state(view, takeoffs=[])
+        self.assertTrue(view._load_page_impl(**state, force_visual_reload=True))
+        self.assertEqual((view.backout_mode_active, announced), (False, [False]))
+
+    def test_a_full_refresh_ends_a_backout_whose_condition_was_hidden(self):
+        view, announced = self._drawing_view()
+        state = self._loaded_state(view)
+        view.refresh_current_page_overlays(**state, force_overlay_refresh=True)
+        self.assertEqual((view.backout_mode_active, announced), (True, []))
+        state["conditions"] = {"c1": replace(state["conditions"]["c1"])}
+        state["conditions"]["c1"].layer_visible = False
+        view.refresh_current_page_overlays(**state, force_overlay_refresh=True)
+        self.assertEqual((view.backout_mode_active, announced), (False, [False]))
+
+    def test_a_changed_takeoff_refresh_ends_a_backout_only_without_its_parent(self):
+        view, announced = self._drawing_view()
+        state = self._loaded_state(view)
+        hole = replace(
+            state["takeoffs"][0],
+            uid="2",
+            parent_uid="1",
+            position=[60.0, 20.0, 80.0, 20.0, 80.0, 40.0],
+        )
+        view._refresh_overlays = lambda *_args: self.fail("not a partial refresh")
+        state["takeoffs"].append(hole)
+        view.refresh_current_page_overlays(**state, changed_takeoff_uids=["2"])
+        self.assertEqual(set(view._current_takeoffs), {"1", "2"})
+        self.assertEqual((view.backout_mode_active, announced), (True, []))
+        state["takeoffs"] = []
+        view.refresh_current_page_overlays(**state, changed_takeoff_uids=["1", "2"])
+        self.assertEqual(view._current_takeoffs, {})
+        self.assertEqual((view.backout_mode_active, announced), (False, [False]))
+
 
 class TakeoffPlanViewPlacementAndBackoutSweepTests(
     _TakeoffPlanViewOverlayRefreshFixture
@@ -24241,6 +25496,20 @@ class TakeoffPlanViewToolModeSweepTests(_TakeoffPlanViewOverlayRefreshFixture):
         view._set_palette_background()
         self.assertEqual(view.backgroundBrush().color(), QColor("#123456"))
 
+    def test_mouse_tracking_follows_the_tool_just_applied(self):
+        view = self._make_plan_view()
+        for mode, tracked in (
+            ("pan", False),
+            ("place", True),
+            ("zoom", False),
+            ("paste_backout", True),
+            ("pan", False),
+            ("select", True),
+        ):
+            with self.subTest(mode):
+                view._apply_cursor_mode(mode)
+                self.assertIs(view.viewport().hasMouseTracking(), tracked)
+
 
 class _AreaColorService:
     """Colour service double: a takeoff is inactive when its uid is a key of the selections."""
@@ -24322,6 +25591,35 @@ class TakeoffPlanViewOverlayIdentitySweepTests(_TakeoffPlanViewOverlayRefreshFix
         self.assertEqual(oval.position, [0.0, 0.0, 1.0, 1.0])
         view._dirty_ann_positions = {}
         self.assertIs(view._annotations_with_dirty_positions(annotations), annotations)
+
+    def test_an_item_that_shows_its_unsent_position_itself_is_not_copied(self):
+        view = self._view()
+        takeoff = self._takeoff("t1", [9.0, 8.0])
+        note = self._annotation("a", "oval")
+        note.position = [5.0, 5.0, 6.0, 6.0]
+        view._current_takeoffs = {"t1": takeoff}
+        view._current_annotations = {"a_oval": note}
+        view._ann_db_uid_map = {"a_oval": "a"}
+        view._dirty_positions = {"t1": [9.0, 8.0]}
+        view._dirty_ann_positions = {"a_oval": ("oval", [5.0, 5.0, 6.0, 6.0])}
+        self.assertIs(view._takeoffs_with_dirty_positions([takeoff])[0], takeoff)
+        self.assertIs(view._annotations_with_dirty_positions([note])[0], note)
+        other, other_note = replace(takeoff), replace(note)
+        self.assertIsNot(view._takeoffs_with_dirty_positions([other])[0], other)
+        self.assertIsNot(
+            view._annotations_with_dirty_positions([other_note])[0], other_note
+        )
+        takeoff.position, note.position = [0.0, 0.0], [0.0, 0.0, 1.0, 1.0]
+        for item, (shown,), unsent in (
+            (takeoff, view._takeoffs_with_dirty_positions([takeoff]), [9.0, 8.0]),
+            (
+                note,
+                view._annotations_with_dirty_positions([note]),
+                [5.0, 5.0, 6.0, 6.0],
+            ),
+        ):
+            self.assertIsNot(shown, item)
+            self.assertEqual(shown.position, unsent)
 
     def test_a_refresh_marks_itself_active_and_feeds_the_dirty_adjusted_model_to_the_unflushed_pass(
         self,
@@ -26229,6 +27527,47 @@ class TakeoffPlanViewChangedOverlayRefreshSweepTests(
         view._ann_db_uid_map = {"x": "y"}
         self.assertIs(self._skip_call(view), False)
 
+    # ---- visibility of the items added to a loaded page
+    def _item_visibility(self, view, uid):
+        self.assertTrue(view._uid_to_items[uid])
+        return {item.isVisible() for item in view._uid_to_items[uid]}
+
+    def test_an_annotation_added_on_a_hidden_layer_stays_hidden(self):
+        shown = BidAnnotation(
+            uid="a1",
+            annotation_type="text",
+            page_uid="p1",
+            position=[100.0, 100.0, 80.0, 24.0],
+            properties={"Text": "Note", "FontName": "Arial", "FontSize": 12},
+        )
+        view, _page = self._loaded_view(annotations=[shown])
+        view._hidden_layer_uids = {"L"}
+        view._refresh_overlays = lambda *_args: self.fail("not a partial refresh")
+        state = self._loaded_state(view)
+        state["annotations"].append(replace(shown, uid="a2", layer_uid="L"))
+        view.refresh_current_page_overlays(
+            **state,
+            hidden_layer_uids={"L"},
+            changed_annotation_uids=["a2"],
+            changed_annotation_types=["text"],
+        )
+        self.assertEqual(self._item_visibility(view, "a2"), {False})
+        self.assertEqual(self._item_visibility(view, "a1"), {True})
+
+    def test_a_takeoff_moved_to_a_visible_condition_appears(self):
+        view, _page = self._loaded_view()
+        state = self._loaded_state(view)
+        state["conditions"]["c2"] = Condition(
+            uid="c2", condition_type=Condition.TYPE_AREA, layer_visible=False
+        )
+        hidden = replace(state["takeoffs"][0], uid="2", condition_uid="c2")
+        state["takeoffs"].append(hidden)
+        view.refresh_current_page_overlays(**state, force_overlay_refresh=True)
+        view._refresh_overlays = lambda *_args: self.fail("not a partial refresh")
+        state["takeoffs"][1] = replace(hidden, condition_uid="c1")
+        view.refresh_current_page_overlays(**state, changed_takeoff_uids=["2"])
+        self.assertEqual(self._item_visibility(view, "2"), {True})
+
 
 class TakeoffPlanViewFullOverlayRebuildSweepTests(
     _TakeoffPlanViewOverlayRefreshFixture
@@ -26663,6 +28002,61 @@ class TakeoffPlanViewFullOverlayRebuildSweepTests(
         self._rebuild(view)
         self.assertEqual(modes, [])
         self.assertEqual(self.log[-1], "cursor")
+
+    # ---- the rebuilt items of a loaded page, without stubs
+    @staticmethod
+    def _note():
+        return BidAnnotation(
+            uid="a1",
+            annotation_type="text",
+            page_uid="p1",
+            position=[100.0, 100.0, 80.0, 24.0],
+            properties={"Text": "Note", "FontName": "Arial", "FontSize": 12},
+        )
+
+    def _rebuild_loaded(self, view):
+        old = list(view._takeoff_items)
+        view.refresh_current_page_overlays(
+            **self._loaded_state(view), force_overlay_refresh=True
+        )
+        self.assertEqual(len(view._takeoff_items), len(old))
+        self.assertFalse(set(view._takeoff_items) & set(old))
+
+    def test_rebuilt_items_are_turned_with_a_rotated_page(self):
+        page = Page(uid="p1", name="P1", width_pts=612.0, height_pts=792.0, rotation=90)
+        view, _page = self._loaded_view(page, [self._note()])
+        transform = view._current_page_transform()
+        self.assertFalse(transform.isIdentity())
+        self._rebuild_loaded(view)
+        notes = []
+        for item in view._takeoff_items:
+            if isinstance(item, QGraphicsTextItem):
+                notes.append(item)
+            else:
+                self.assertEqual(item.transform(), transform)
+        (note,) = notes
+        plain, _page = self._loaded_view(annotations=[self._note()])
+        plain_note = plain._text_annotation_item("a1")
+        center = plain_note.mapToScene(plain_note.boundingRect().center())
+        shown = note.mapToScene(note.boundingRect().center())
+        self.assertAlmostEqual(shown.x(), transform.map(center).x(), places=6)
+        self.assertAlmostEqual(shown.y(), transform.map(center).y(), places=6)
+        self.assertEqual(note.rotation(), 270.0)
+
+    def test_rebuilt_items_wait_for_a_deferred_page(self):
+        view, _page = self._loaded_view(annotations=[self._note()])
+        view._defer_page_visual_reveal = True
+        self._rebuild_loaded(view)
+        self.assertEqual({item.isVisible() for item in view._takeoff_items}, {False})
+
+    def test_the_text_toolbar_moves_to_the_rebuilt_item(self):
+        view, _page = self._loaded_view(annotations=[self._note()])
+        view.set_selected_uids({"a1"})
+        self.assertTrue(view._select_text_annotation_label("a1"))
+        self._rebuild_loaded(view)
+        self.assertFalse(view._condition_text_toolbar.isHidden())
+        self.assertEqual(view._selected_text_annotation_uid, "a1")
+        self.assertIs(view._selected_text_item, view._text_annotation_item("a1"))
 
 
 class _ScriptedLoadCoordinator:
@@ -27556,6 +28950,21 @@ class TakeoffPlanViewRotationGroupFlushSweepTests(
         view._flush_rotation_group()
         self.assertEqual(emitted, [([], [], [])])
 
+    def test_a_rotation_group_refused_by_its_listener_is_undone(self):
+        view, _page = self._loaded_view()
+        view.group_rotation_flushed.connect(
+            lambda takeoffs, annotations, _rotations: view.restore_flushed_positions(
+                takeoffs, annotations
+            )
+        )
+        takeoff = view._current_takeoffs["1"]
+        old, new = list(takeoff.position), [value + 5.0 for value in takeoff.position]
+        takeoff.position = list(new)
+        view._dirty_positions = {"1": new}
+        view._position_before_edit = {"1": old}
+        view._flush_rotation_group()
+        self.assertEqual(view._current_takeoffs["1"].position, old)
+
 
 class TakeoffPlanViewOverlayMoveCommitSweepTests(_TakeoffPlanViewOverlayRefreshFixture):
     """_commit_overlay_move sequencing, failure rollback and the small overlay-move item helpers."""
@@ -27784,6 +29193,55 @@ class TakeoffPlanViewOverlayMoveCommitSweepTests(_TakeoffPlanViewOverlayRefreshF
             QtCore.qInstallMessageHandler(previous)
         self.assertEqual(messages, [])
         self.assertEqual((pixmap.width(), pixmap.height()), (26, 26))
+
+    # ---- the same steps on a loaded page, without stubs
+    def _loaded_move_view(self):
+        view, _page = self._loaded_view(
+            Page(
+                uid="p1",
+                name="P1",
+                width_pts=612.0,
+                height_pts=792.0,
+                scale_factor1=0.1875,
+                scale_factor2=12.0,
+                overlay_image_path="overlay.pdf",
+                overlay_rect=(0.0, 0.0, 544.0, 704.0),
+            )
+        )
+        return view
+
+    def test_showing_the_move_handle_announces_an_empty_selection(self):
+        view = self._loaded_move_view()
+        view.set_selected_uids({"1"})
+        announced = []
+        view.takeoff_selection_changed.connect(announced.append)
+        self.assertTrue(view.show_overlay_move_handle())
+        self.assertEqual(announced, [[]])
+
+    def test_the_move_handle_returns_to_the_centre_after_a_drag(self):
+        view = self._loaded_move_view()
+        self.assertTrue(view.show_overlay_move_handle())
+        centre = view.viewport().rect().center()
+        self.assertTrue(view._begin_overlay_move(centre))
+        view._finish_overlay_move_drag(view.mapToScene(centre + QtCore.QPoint(40, 30)))
+        handle = view.mapFromScene(view._overlay_move_handle_item.pos())
+        self.assertLessEqual((handle - centre).manhattanLength(), 1)
+
+    def test_a_failed_save_is_undone_before_the_warning_opens(self):
+        view = self._loaded_move_view()
+        self.assertTrue(view.show_overlay_move_handle())
+        view._overlay_move_preview_rect = (64.0, 32.0, 544.0, 704.0)
+        view.set_overlay_rect_save_handler(lambda _rect: False)
+        behind_the_dialog = []
+        with patch.object(
+            plan_view_module,
+            "show_warning",
+            lambda *_args, **_options: behind_the_dialog.append(
+                (view._cursor_mode, view._overlay_move_preview_rect)
+            ),
+        ):
+            view._commit_overlay_move()
+        self.assertEqual(behind_the_dialog, [(CURSOR_MODE_SELECT, None)])
 
 
 class AiChangesetPreviewTests(_TakeoffPlanViewOverlayRefreshFixture):
@@ -28644,3 +30102,501 @@ class TakeoffPlanViewA3GapTests(_TakeoffPlanViewOverlayRefreshFixture):
         self.assertIs(view._pdf_snap_index_complete, False)
         self.assertIsNone(view._pdf_snap_request_key)
         self.assertIsNone(view._pdf_snap_request_id)
+
+
+class LoadedPlanViewRotateToolRefreshTests(input_fixtures._LoadedPlanViewFixture):
+    """The rotate tool stays with its selection when a saved change comes back."""
+
+    def _refresh(self, view, takeoffs=None, annotations=None, **changed):
+        self.assertTrue(
+            view.refresh_current_page_overlays(
+                view._current_page,
+                list(view._current_takeoffs.values() if takeoffs is None else takeoffs),
+                view._current_conditions,
+                view._current_color_map,
+                annotations=list(
+                    view._current_annotations.values()
+                    if annotations is None
+                    else annotations
+                ),
+                **changed,
+            )
+        )
+
+    def _rotate_tool(self, view, uids):
+        view.set_selected_uids(uids)
+        self._key(view, QtCore.Qt.Key.Key_R, QtCore.Qt.KeyboardModifier.ControlModifier)
+        return view._rotate_ost_center
+
+    def test_the_rotation_center_follows_a_takeoff_moved_by_a_refresh(self):
+        view = self._loaded_view(
+            [self._line("41"), self._line("42", 1000.0)], center=(950.0, 420.0)
+        )
+        view._refresh_overlays = lambda *_args: self.fail("full refresh")
+        center = self._rotate_tool(view, {"41", "42"})
+        self.assertEqual(center, (950.0, 420.0))
+        self._refresh(
+            view,
+            [self._line("41", 740.0), self._line("42", 1040.0)],
+            changed_takeoff_uids=["41", "42"],
+        )
+        self.assertEqual(view._rotate_ost_center, (990.0, 420.0))
+        scene_center = view._ost_to_scene_pos(990.0, 420.0)
+        self.assertAlmostEqual(view._rotate_center_scene.x(), scene_center.x())
+        self.assertAlmostEqual(view._rotate_center_scene.y(), scene_center.y())
+
+    def test_the_rotation_center_follows_an_annotation_moved_by_a_refresh(self):
+        def rect(x):
+            return BidAnnotation(
+                "7", "rect", "p1", position=[x, 400.0, x + 100.0, 440.0]
+            )
+
+        view = self._loaded_view(annotations=[rect(700.0)], center=(750.0, 420.0))
+        view._refresh_overlays = lambda *_args: self.fail("full refresh")
+        center = self._rotate_tool(view, set(view._current_annotations))
+        self.assertEqual(center, (750.0, 420.0))
+        self._refresh(
+            view,
+            annotations=[rect(800.0)],
+            changed_annotation_uids=["7"],
+            changed_annotation_types=["rect"],
+        )
+        self.assertEqual(view._rotate_ost_center, (850.0, 420.0))
+
+    def test_a_refresh_of_another_takeoff_does_not_end_a_rotation_drag(self):
+        view = self._loaded_view(
+            [self._line("41"), self._line("42", 1000.0)], center=(800.0, 420.0)
+        )
+        self._begin_rotation(view, {"41"})
+        turned = self._drawn_rects(view, "41")
+        self._refresh(
+            view,
+            [view._current_takeoffs["41"], self._line("42", 1040.0)],
+            changed_takeoff_uids=["42"],
+        )
+        self.assertTrue(view._rotation_drag_active)
+        self.assertEqual(self._drawn_rects(view, "41"), turned)
+
+    def test_choosing_another_tool_during_a_rotation_drag_undoes_the_preview(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        drawn = self._drawn_rects(view, "40")
+        self._begin_rotation(view, {"40"})
+        self.assertNotEqual(self._drawn_rects(view, "40"), drawn)
+        view.set_cursor_mode("pan")
+        self.assertEqual(self._drawn_rects(view, "40"), drawn)
+        self.assertFalse(view._rotation_drag_active)
+        self.assertEqual(self.saved, [])
+
+
+class LoadedPlanViewDeleteAndLoadTests(input_fixtures._LoadedPlanViewFixture):
+    def test_delete_with_an_arrow_key_held_saves_the_move_before_the_delete(self):
+        view = self._loaded_view(
+            [self._line()],
+            [BidAnnotation("7", "rect", "p1", position=[700.0, 500.0, 800.0, 540.0])],
+            center=(800.0, 420.0),
+        )
+        view._snap_increments = 20.0
+        annotation_key = next(iter(view._current_annotations))
+        view.set_selected_uids({"40", annotation_key})
+        view.elements_deleted.connect(
+            lambda uids: self.saved.append(("deleted", sorted(uids)))
+        )
+        self._key(view, QtCore.Qt.Key.Key_Right)
+        self.assertEqual(self.saved, [])
+        self._key(view, QtCore.Qt.Key.Key_Delete)
+        expected = [
+            (
+                [("40", [700.0, 420.0, 900.0, 420.0], [720.0, 420.0, 920.0, 420.0])],
+                [
+                    (
+                        "7",
+                        "rect",
+                        [700.0, 500.0, 800.0, 540.0],
+                        [720.0, 500.0, 820.0, 540.0],
+                    )
+                ],
+            ),
+            ("deleted", sorted(["40", annotation_key])),
+        ]
+        self.assertEqual(self.saved, expected)
+        self._key_release(view, QtCore.Qt.Key.Key_Right)
+        self.assertEqual(self.saved, expected)
+
+    def test_delete_during_a_rotation_drag_leaves_the_rotate_tool(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        target = self._begin_rotation(view, {"40"})
+        view.elements_deleted.connect(
+            lambda uids: self.saved.append(("deleted", sorted(uids)))
+        )
+        self._key(view, QtCore.Qt.Key.Key_Delete)
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
+        self._release(view, target)
+        self.assertEqual(self.saved, [("deleted", ["40"])])
+
+    def test_delete_during_a_move_does_not_save_the_deleted_item(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        view.elements_deleted.connect(
+            lambda uids: self.saved.append(("deleted", sorted(uids)))
+        )
+        start = self._viewport_pos(view, (780.0, 420.0))
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(40, 0))
+        self._key(view, QtCore.Qt.Key.Key_Delete)
+        self._release(view, start + QtCore.QPoint(40, 0))
+        self.assertEqual(self.saved, [("deleted", ["40"])])
+
+    def test_an_item_whose_delete_is_refused_is_back_at_its_place(self):
+        view = self._loaded_view([self._line()], center=(800.0, 420.0))
+        view.set_selected_uids({"40"})
+        items = view._uid_to_items["40"]
+        before = [item.sceneBoundingRect() for item in items]
+        start = self._viewport_pos(view, (780.0, 420.0))
+        self._press(view, start)
+        self._move(view, start + QtCore.QPoint(40, 0))
+        self.assertNotEqual([item.sceneBoundingRect() for item in items], before)
+        self._key(view, QtCore.Qt.Key.Key_Delete)
+        self.assertEqual([item.sceneBoundingRect() for item in items], before)
+
+    def test_a_page_load_during_a_selection_band_removes_the_band(self):
+        view = self._loaded_view([self._line()], center=(800.0, 600.0))
+        self._press(view, QtCore.QPoint(300, 300))
+        self._move(view, QtCore.QPoint(400, 400))
+        self.assertTrue(view._rubber_band.isVisible())
+        self.assertTrue(
+            view.load_page(self._page("p2"), [], view._current_conditions, {})
+        )
+        self.assertFalse(view._rubber_band.isVisible())
+
+
+class LoadedPlanViewSqlGeometryTests(input_fixtures._LoadedPlanViewFixture):
+    """A loaded plan with the real action handler and a recorded SQL write queue."""
+
+    REFUSAL = "This item is being edited by Alice on PC-7."
+    MOVED: ClassVar[list[float]] = [720.0, 420.0, 920.0, 420.0]
+    SECOND: ClassVar[list[float]] = [1000.0, 420.0, 1200.0, 420.0]
+    SECOND_TURNED: ClassVar[list[float]] = [1100.0, 320.0, 1100.0, 520.0]
+
+    HOTLINK: ClassVar[list[float]] = [1000.0, 700.0]
+
+    def _hotlink_view(self, *, sql):
+        hotlink = BidAnnotation(
+            "7",
+            ANNOTATION_TYPE_HOTLINK,
+            "p1",
+            position=list(self.HOTLINK),
+            properties={"BidPageViewUID": "5"},
+        )
+        view = self._sql_view(sql=sql, annotations=[hotlink], center=self.HOTLINK)
+        self.followed = []
+        view.hotlink_clicked.connect(self.followed.append)
+        key = next(iter(view._current_annotations))
+        view.set_selected_uids({key})
+        self.assertEqual(len(view._handle_infos), 1)
+        return view, key
+
+    def _drag_the_centre_handle(self, view):
+        start = view.mapFromScene(view._handle_infos[0].item.pos())
+        self._drag(view, start, 160, 100)
+
+    def test_a_hotlink_moved_by_its_handle_waits_for_the_lock_like_any_drag(self):
+        view, key = self._hotlink_view(sql=True)
+        self._drag_the_centre_handle(view)
+        self.assertEqual(self.write.queued_geometry, [])
+        self.assertEqual(view._current_annotations[key].position, self.HOTLINK)
+        self.assertEqual(len(self.write.edit_lease_requests), 1)
+        self._refuse()
+        self.assertEqual(view._selected_uids, set())
+        self.assertIn(
+            self.REFUSAL,
+            [payload.get("message") for _event, payload in self.bus.events],
+        )
+        view.set_selected_uids({key})
+        self._drag_the_centre_handle(view)
+        self.assertEqual(len(self.write.edit_lease_requests), 2)
+        self._grant()
+        self._drag_the_centre_handle(view)
+        self.assertEqual(len(self.write.queued_geometry), 1)
+        self.assertNotEqual(view._current_annotations[key].position, self.HOTLINK)
+        self.assertEqual(self.followed, [])
+
+    def test_a_hotlink_moved_by_its_handle_is_one_undo_step(self):
+        view, key = self._hotlink_view(sql=False)
+        self._drag_the_centre_handle(view)
+        moved = list(view._current_annotations[key].position)
+        self.assertNotEqual(moved, self.HOTLINK)
+        self.assertEqual(self.data.annotations[0].position, moved)
+        self.assertEqual(self.undo.count, 1)
+        self.undo.undo()
+        self.assertEqual(self.data.annotations[0].position, self.HOTLINK)
+        self.undo.redo()
+        self.assertEqual(self.data.annotations[0].position, moved)
+        self.assertEqual(self.followed, [])
+
+    def _sql_view(self, *, sql=True, annotations=(), center=(1000.0, 420.0)):
+        lines = [
+            self._line("40"),
+            self._line("41", 1000.0),
+            self._line("42", 1300.0),
+        ]
+        view = self._loaded_view(lines, annotations, center=center)
+        view._snap_increments = 20.0
+        data = handler_fixtures.FakeProjectData()
+        data.annotations = [
+            replace(annotation, position=list(annotation.position))
+            for annotation in annotations
+        ]
+        self.data = data
+        data.takeoffs = {
+            line.uid: replace(line, position=list(line.position)) for line in lines
+        }
+        self.write = handler_fixtures.FakeWriteService()
+        self.write.sql_collaboration_mutations = sql
+        self.write.annotation_write_service = (
+            handler_fixtures.FakeAnnotationWriteService()
+        )
+        self.access = handler_fixtures.FakeAccess(set(handler_fixtures.Feature))
+        self.bid_ref = BidRef(file_path="bid.mdb", bid_uid="7")
+        ui_state = handler_fixtures.FakeUiState()
+        ui_state.get_selected_bid_ref = lambda: self.bid_ref
+        self.bus = handler_fixtures.FakeEventBus()
+        self.undo = handler_fixtures.FakeUndoService()
+        self.handler = handler_fixtures.PlanViewActionHandler(
+            plan_view=view,
+            ui_state_manager=ui_state,
+            project_data_svc=data,
+            project_write_svc=self.write,
+            annotation_write_svc=handler_fixtures.FakeAnnotationWriteService(),
+            settings_bar=handler_fixtures.FakeSettingsBar(),
+            undo_svc=self.undo,
+            event_bus=self.bus,
+            deferred_persistence_manager=handler_fixtures.FakeDeferredPersistence(),
+            ui_access_manager=self.access,
+        )
+        view.geometry_edit_lease_requested.connect(
+            self.handler.on_geometry_edit_lease_requested
+        )
+        view.plan_item_selection_changed.connect(
+            self.handler.on_plan_item_selection_changed
+        )
+        view.positions_flushed.connect(self.handler.on_positions_flushed)
+        view.group_rotation_flushed.connect(self.handler.on_group_rotation_flushed)
+        view.elements_deleted.connect(self.handler.on_elements_deleted)
+        self.granted = []
+        self.handler._release_geometry_edit_lease()
+        return view
+
+    def _grant(self, index=-1):
+        database_id, resources, dependencies, options, answer = (
+            self.write.edit_lease_requests[index]
+        )
+        handle = EditLeaseHandle(
+            database_id=database_id,
+            draft_id=f"draft-{len(self.granted)}",
+            runtime_generation=3,
+            operation_id=options["operation_id"],
+            owning_surface="main-plan",
+            resources=resources,
+            dependency_resources=dependencies,
+        )
+        self.granted.append(handle)
+        answer(EditLeaseResult(True, handle=handle))
+
+    def _refuse(self, index=-1):
+        self.write.edit_lease_requests[index][-1](EditLeaseResult(False, self.REFUSAL))
+
+    def _finish_save(self, index=0, status=MutationOutcomeStatus.COMMITTED):
+        database_id, *_queued, complete = self.write.queued_geometry[index]
+        complete(
+            QueuedMutationResult(
+                database_id=database_id,
+                runtime_generation=3,
+                operation_id=str(uuid.UUID(int=index + 1)),
+                outcome_status=status,
+            )
+        )
+
+    def _open_leases(self):
+        return [
+            handle
+            for handle in self.granted
+            if handle not in self.write.ended_edit_leases
+        ]
+
+    def _move_first_line(self, view):
+        view.set_selected_uids({"40"})
+        view.request_geometry_edit_lease({"40"})
+        self._grant()
+        self._key(view, QtCore.Qt.Key.Key_Right)
+        self._key_release(view, QtCore.Qt.Key.Key_Right)
+        self.assertEqual(len(self.write.queued_geometry), 1)
+
+    def _turn_second_line_during_the_save(self, view):
+        self._move_first_line(view)
+        view.set_selected_uids({"41"})
+        view.rotate_selected_takeoffs(90.0)
+        self.assertEqual(len(self.write.edit_lease_requests), 1)
+        self.assertEqual(view._current_takeoffs["41"].position, self.SECOND)
+
+    def _assert_second_line_turned_once(self, view):
+        self.assertEqual(len(self.write.queued_geometry), 2)
+        for value, wanted in zip(
+            view._current_takeoffs["41"].position, self.SECOND_TURNED, strict=True
+        ):
+            self.assertAlmostEqual(value, wanted)
+
+    def _assert_nothing_turned(self, view, saves=1):
+        self.assertEqual(len(self.write.queued_geometry), saves)
+        self.assertEqual(view._current_takeoffs["41"].position, self.SECOND)
+        self.assertEqual(
+            view._current_takeoffs["42"].position, [1300.0, 420.0, 1500.0, 420.0]
+        )
+
+    def test_delete_with_a_held_arrow_key_queues_the_move_and_the_delete(self):
+        for uids in ({"40"}, {"40", "41"}):
+            for leave in ("key", "command"):
+                with self.subTest(selected=sorted(uids), leave=leave):
+                    view = self._sql_view()
+                    view.set_selected_uids(uids)
+                    view.request_geometry_edit_lease(uids)
+                    self._grant()
+                    self._key(view, QtCore.Qt.Key.Key_Right)
+                    if leave == "key":
+                        self._key(view, QtCore.Qt.Key.Key_Delete)
+                    else:
+                        view.delete_selected()
+                    self._key_release(view, QtCore.Qt.Key.Key_Right)
+                    self.assertEqual(len(self.write.queued_geometry), 1)
+                    self.assertEqual(len(self.write.queued_deletes), 1)
+                    self.assertEqual(set(self.write.queued_deletes[0][2]), uids)
+                    self.assertEqual(view._selected_uids, set())
+
+    def test_a_turn_asked_for_during_another_save_runs_once_after_it(self):
+        for status in (MutationOutcomeStatus.COMMITTED, MutationOutcomeStatus.REJECTED):
+            with self.subTest(status=status):
+                view = self._sql_view()
+                self._turn_second_line_during_the_save(view)
+                self._finish_save(status=status)
+                self.assertEqual(len(self.write.edit_lease_requests), 2)
+                self._assert_nothing_turned(view)
+                self.assertEqual(self._open_leases(), [])
+                self._grant()
+                self._assert_second_line_turned_once(view)
+                self.assertEqual(self._open_leases(), [self.granted[1]])
+                self._finish_save(1)
+                view.set_selected_uids(set())
+                view.set_selected_uids({"41"})
+                view.request_geometry_edit_lease({"41"})
+                self._grant()
+                self.assertEqual(len(self.write.queued_geometry), 2)
+                view.set_selected_uids(set())
+                self.assertEqual(self._open_leases(), [])
+
+    def test_a_waiting_turn_is_kept_when_the_same_item_is_selected_again(self):
+        view = self._sql_view()
+        self._turn_second_line_during_the_save(view)
+        revision = view.selection_revision
+        view._on_selection_changed()
+        self.assertGreater(view.selection_revision, revision)
+        self._finish_save()
+        self._grant()
+        self._assert_second_line_turned_once(view)
+
+    def test_the_lock_is_kept_until_the_last_of_two_saves_ends(self):
+        view = self._sql_view()
+        self._move_first_line(view)
+        self.handler.on_positions_flushed(
+            [("40", [700.0, 420.0, 900.0, 420.0], self.MOVED)], []
+        )
+        self.assertEqual(len(self.write.queued_geometry), 2)
+        view.set_selected_uids({"41"})
+        self._finish_save()
+        self.assertEqual(self._open_leases(), [self.granted[0]])
+        self.assertEqual(len(self.write.edit_lease_requests), 1)
+        self._finish_save(1)
+        self.assertEqual(self._open_leases(), [])
+        self.assertEqual(len(self.write.edit_lease_requests), 2)
+
+    def test_a_refused_turn_after_another_save_changes_nothing_and_says_why(self):
+        view = self._sql_view()
+        self._turn_second_line_during_the_save(view)
+        self._finish_save()
+        self._refuse()
+        self._assert_nothing_turned(view)
+        self.assertIn(
+            self.REFUSAL,
+            [payload.get("message") for _event, payload in self.bus.events],
+        )
+        view.set_selected_uids({"41"})
+        view.request_geometry_edit_lease({"41"})
+        self._grant()
+        self._assert_nothing_turned(view)
+
+    def test_a_turn_waiting_for_another_save_is_dropped_when_its_target_is_left(self):
+        def other_selection(view):
+            view.set_selected_uids({"42"})
+
+        def other_selection_and_back(view):
+            view.set_selected_uids({"42"})
+            view.set_selected_uids({"41"})
+
+        def no_selection_and_back(view):
+            view.clear_selection()
+            view.set_selected_uids({"41"})
+
+        def page_reload(view):
+            lines = list(view._current_takeoffs.values())
+            view.load_page(
+                self._page("p2"), [], view._current_conditions, {}, bid_ref=self.bid_ref
+            )
+            view.load_page(
+                self._page(), lines, self.conditions, {}, bid_ref=self.bid_ref
+            )
+            view.set_selected_uids({"41"})
+
+        def other_bid(view):
+            lines = list(view._current_takeoffs.values())
+            self.bid_ref = BidRef(file_path="other.mdb", bid_uid="8")
+            view.load_page(
+                self._page(), lines, self.conditions, {}, bid_ref=self.bid_ref
+            )
+            view.set_selected_uids({"41"})
+
+        def lost_access(_view):
+            self.access.allowed_features.clear()
+            self.handler.reconcile_geometry_edit_access(False)
+
+        def refreshed(_view):
+            self.handler.prepare_for_authoritative_refresh()
+
+        for leave in (
+            other_selection,
+            other_selection_and_back,
+            no_selection_and_back,
+            page_reload,
+            other_bid,
+            lost_access,
+            refreshed,
+        ):
+            with self.subTest(leave=leave.__name__):
+                view = self._sql_view()
+                self.conditions = view._current_conditions
+                self._turn_second_line_during_the_save(view)
+                leave(view)
+                self._finish_save()
+                for index in range(1, len(self.write.edit_lease_requests)):
+                    self._grant(index)
+                self._assert_nothing_turned(view)
+
+    def test_a_first_turn_after_a_selection_change_still_waits_for_its_own_lock(self):
+        view = self._sql_view()
+        view.set_selected_uids({"40"})
+        view.request_geometry_edit_lease({"40"})
+        self._grant()
+        view.set_selected_uids({"41"})
+        self.assertEqual(self._open_leases(), [])
+        view.rotate_selected_takeoffs(90.0)
+        self._assert_nothing_turned(view, saves=0)
+        self._grant()
+        self.assertEqual(len(self.write.queued_geometry), 1)
+        self.assertEqual(self._open_leases(), [self.granted[1]])

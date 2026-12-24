@@ -1,7 +1,7 @@
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 
 from ...domain.entities.ai_changeset import (
@@ -12,10 +12,14 @@ from ...domain.entities.ai_changeset import (
     ERROR_APPROVAL_REQUIRED,
     ERROR_CHANGESET_NOT_FOUND,
     ERROR_CHANGESET_TOO_LARGE,
+    ERROR_DRAWING_UNREADABLE,
     ERROR_INVALID_STATE,
+    ERROR_OUTLINE_UNCONFIRMED,
     ERROR_STALE_CHANGESET,
+    IMPACT_HIGH,
     KIND_SCALE,
     MAX_OPEN_CHANGESETS_PER_BID,
+    PAGE_DRAWING_PREFIX,
     STATUS_APPLIED,
     STATUS_APPLYING,
     STATUS_DISCARDED,
@@ -35,6 +39,8 @@ from ...domain.entities.ai_changeset import (
 from ...shared.texts import (
     AI_CHANGESET_STORE_MESSAGE_A_PAGE_OR_CONDITION_THIS_CHANGESET,
     AI_CHANGESET_STORE_MESSAGE_AT_MOST_CHANGESETS_CAN_BE_OPEN,
+    AI_CHANGESET_STORE_MESSAGE_CONFIRM_EVERY_OUTLINE_THAT_WAS_NOT_CHECKED,
+    AI_CHANGESET_STORE_MESSAGE_GIVE_LENGTH_IN_ONLY_FOR_SUBJECT_CLOSING,
     AI_CHANGESET_STORE_MESSAGE_THE_AI_CHANGED_THIS_CHANGESET_WHILE,
     AI_CHANGESET_STORE_MESSAGE_THE_AI_HAS_NOT_ASKED_TO,
     AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_CANNOT_DO_THAT_IN_ITS_CURRENT_STATE,
@@ -47,11 +53,16 @@ from ...shared.texts import (
     AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_WAS_DISCARDED,
     AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_WAS_REJECTED,
     AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_WAS_UNDONE,
+    AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+    AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_OF_THIS_PROPOSAL,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_ID,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_SUBJECT,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_CHANGESET_ID,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN,
 )
 from ..dtos.ai_changeset_write_dtos import AppliedChangeset
+from ..dtos.ai_takeoff_dtos import ERROR_INVALID_ARGUMENT
+from .ai_takeoff_tokens import DIGEST_CLOSED, DIGEST_MISSING
 
 TokenReader = Callable[[str, str, tuple[str, ...]], dict[str, str]]
 _CLOSED_STATUS_MESSAGES = {
@@ -98,24 +109,25 @@ class AiChangesetStore:
         self._applied_order: list = []
         self._closed_order: dict[str, None] = {}
 
-    def add(self, changeset: AiChangeset) -> AiChangeset:
+    def add(
+        self, changeset: AiChangeset, drawings: Mapping[str, str] | None = None
+    ) -> AiChangeset:
         changeset.validate_caps()
         for takeoff in changeset.takeoffs:
             takeoff.validate()
+        self._require_room(changeset)
+        resources = changeset.touched_resources
+        known = drawings or {}
+        tokens = {
+            **self._token_reader(
+                changeset.database_id,
+                changeset.bid_uid,
+                tuple(resource for resource in resources if resource not in known),
+            ),
+            **known,
+        }
         with self._lock:
-            if len(self.open_for_bid(changeset.database_id, changeset.bid_uid)) >= (
-                MAX_OPEN_CHANGESETS_PER_BID
-            ):
-                raise ChangesetError(
-                    ERROR_CHANGESET_TOO_LARGE,
-                    AI_CHANGESET_STORE_MESSAGE_AT_MOST_CHANGESETS_CAN_BE_OPEN.format(
-                        max_open_changesets_per_bid=MAX_OPEN_CHANGESETS_PER_BID
-                    ),
-                )
-            resources = changeset.touched_resources
-            tokens = self._token_reader(
-                changeset.database_id, changeset.bid_uid, resources
-            )
+            self._require_room(changeset)
             stored = replace(
                 changeset,
                 uid=self._uid_factory(),
@@ -127,6 +139,17 @@ class AiChangesetStore:
             )
             self._changesets[stored.uid] = stored
             return stored
+
+    def _require_room(self, changeset: AiChangeset) -> None:
+        if len(self.open_for_bid(changeset.database_id, changeset.bid_uid)) >= (
+            MAX_OPEN_CHANGESETS_PER_BID
+        ):
+            raise ChangesetError(
+                ERROR_CHANGESET_TOO_LARGE,
+                AI_CHANGESET_STORE_MESSAGE_AT_MOST_CHANGESETS_CAN_BE_OPEN.format(
+                    max_open_changesets_per_bid=MAX_OPEN_CHANGESETS_PER_BID
+                ),
+            )
 
     def get(self, uid: str) -> AiChangeset:
         with self._lock:
@@ -162,17 +185,28 @@ class AiChangesetStore:
             )
             return self._put(replace(changeset, status=STATUS_DISCARDED))
 
-    def request_apply(self, uid: str) -> AiChangeset:
+    def request_apply(
+        self, uid: str, drawings: Mapping[str, str] | None = None
+    ) -> AiChangeset:
+        current = self._current_tokens(uid, drawings)
         with self._lock:
             changeset = self._require_status(
                 uid, (STATUS_PROPOSED, STATUS_PENDING_APPROVAL)
             )
-            self._ensure_fresh(changeset)
+            changeset = self._ensure_fresh(changeset, current)
             if changeset.status == STATUS_PENDING_APPROVAL:
                 return changeset
             return self._put(replace(changeset, status=STATUS_PENDING_APPROVAL))
 
-    def approve(self, uid: str, expected_revision: int | None = None) -> AiChangeset:
+    def approve(
+        self,
+        uid: str,
+        expected_revision: int | None = None,
+        confirmed_outlines: Iterable[str] = (),
+        drawings: Mapping[str, str] | None = None,
+    ) -> AiChangeset:
+        confirmed = set(confirmed_outlines)
+        current = self._current_tokens(uid, drawings)
         with self._lock:
             changeset = self.get(uid)
             if changeset.status != STATUS_PENDING_APPROVAL:
@@ -183,7 +217,12 @@ class AiChangesetStore:
                     )
                 self._raise_closed(changeset)
             self._require_revision(changeset, expected_revision)
-            self._ensure_fresh(changeset)
+            changeset = self._ensure_fresh(changeset, current)
+            if any(item.key not in confirmed for item in changeset.unchecked_outlines):
+                raise ChangesetError(
+                    ERROR_OUTLINE_UNCONFIRMED,
+                    AI_CHANGESET_STORE_MESSAGE_CONFIRM_EVERY_OUTLINE_THAT_WAS_NOT_CHECKED,
+                )
             if changeset.kind == KIND_SCALE:
                 changeset.resolved_scale()
             else:
@@ -263,6 +302,18 @@ class AiChangesetStore:
                 ERROR_INVALID_STATE,
                 AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_SUBJECT,
             )
+        if closing_length_in is not None:
+            if subject != SUBJECT_CLOSING_SEGMENT:
+                raise ChangesetError(
+                    ERROR_INVALID_ARGUMENT,
+                    AI_CHANGESET_STORE_MESSAGE_GIVE_LENGTH_IN_ONLY_FOR_SUBJECT_CLOSING,
+                )
+            label = AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN
+            shown_length = label.format(length_in=closing_length_in)
+            if shown_length == label.format(length_in=0.0):
+                closing_length_in = None
+            else:
+                value = shown_length
         with self._lock:
             changeset = self._require_status(
                 uid, (STATUS_PROPOSED, STATUS_PENDING_APPROVAL)
@@ -274,10 +325,7 @@ class AiChangesetStore:
                 value=str(value),
                 reason=str(reason),
                 sheet_ref=str(sheet_ref),
-                impact=assumption_impact(
-                    subject,
-                    closing_length_in if subject == SUBJECT_CLOSING_SEGMENT else None,
-                ),
+                impact=assumption_impact(subject, closing_length_in),
             )
             return self._put(
                 replace(
@@ -301,6 +349,11 @@ class AiChangesetStore:
                         item,
                         value=str(value),
                         reason=str(reason),
+                        impact=(
+                            IMPACT_HIGH
+                            if item.subject == SUBJECT_CLOSING_SEGMENT
+                            else item.impact
+                        ),
                         status=ASSUMPTION_OPEN,
                         override_value=None,
                     )
@@ -372,7 +425,11 @@ class AiChangesetStore:
         if changeset.status in (STATUS_EXPIRED, STATUS_STALE):
             raise ChangesetError(
                 ERROR_STALE_CHANGESET,
-                AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_EXPIRED_OR_THE_OBJECTS,
+                (
+                    AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE
+                    if changeset.drawing_replaced
+                    else AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_EXPIRED_OR_THE_OBJECTS
+                ),
             )
         raise ChangesetError(
             ERROR_INVALID_STATE,
@@ -382,18 +439,77 @@ class AiChangesetStore:
             ),
         )
 
-    def _current_tokens(self, changeset: AiChangeset) -> dict[str, str]:
-        resources = tuple(resource for resource, _token in changeset.base_tokens)
+    def _current_tokens(
+        self, uid: str, drawings: Mapping[str, str] | None
+    ) -> dict[str, str]:
+        changeset = self.get(uid)
+        if changeset.status not in (STATUS_PROPOSED, STATUS_PENDING_APPROVAL):
+            return {}
+        resources = tuple(
+            resource
+            for resource, _token in changeset.base_tokens
+            if drawings is None or not resource.startswith(PAGE_DRAWING_PREFIX)
+        )
         tokens = self._token_reader(changeset.database_id, changeset.bid_uid, resources)
-        return {resource: str(tokens.get(resource, "")) for resource in resources}
+        current = {resource: str(tokens.get(resource, "")) for resource in resources}
+        for resource, _token in changeset.base_tokens:
+            if resource not in current:
+                current[resource] = drawings.get(resource, DIGEST_MISSING)
+        return current
 
-    def _ensure_fresh(self, changeset: AiChangeset) -> None:
-        if self._current_tokens(changeset) != dict(changeset.base_tokens):
+    def _with_first_looks(
+        self, changeset: AiChangeset, current: dict[str, str]
+    ) -> AiChangeset:
+        tokens = tuple(
+            (
+                resource,
+                current.get(resource, token)
+                if resource.startswith(PAGE_DRAWING_PREFIX) and token == DIGEST_MISSING
+                else token,
+            )
+            for resource, token in changeset.base_tokens
+        )
+        if tokens == changeset.base_tokens:
+            return changeset
+        return self._put(replace(changeset, base_tokens=tokens))
+
+    def _ensure_fresh(
+        self, changeset: AiChangeset, current: dict[str, str]
+    ) -> AiChangeset:
+        changeset = self._with_first_looks(changeset, current)
+        base = dict(changeset.base_tokens)
+        drawings = {
+            resource for resource in current if resource.startswith(PAGE_DRAWING_PREFIX)
+        }
+        changed = {
+            resource
+            for resource, token in current.items()
+            if token != base[resource] or token == DIGEST_CLOSED
+        }
+        if any(
+            current[resource] not in (DIGEST_CLOSED, DIGEST_MISSING)
+            for resource in changed & drawings
+        ):
+            self._raise_closed(
+                self._put(
+                    replace(changeset, status=STATUS_STALE, drawing_replaced=True)
+                )
+            )
+        unreadable = {
+            resource for resource in drawings if current[resource] == DIGEST_MISSING
+        }
+        if changed - unreadable:
             self._put(replace(changeset, status=STATUS_STALE))
             raise ChangesetError(
                 ERROR_STALE_CHANGESET,
                 AI_CHANGESET_STORE_MESSAGE_A_PAGE_OR_CONDITION_THIS_CHANGESET,
             )
+        if unreadable:
+            raise ChangesetError(
+                ERROR_DRAWING_UNREADABLE,
+                AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_OF_THIS_PROPOSAL,
+            )
+        return changeset
 
     def _put(self, changeset: AiChangeset) -> AiChangeset:
         self._changesets[changeset.uid] = changeset
@@ -411,8 +527,10 @@ class AiChangesetProposals:
     def __init__(self, store: AiChangesetStore):
         self._store = store
 
-    def add(self, changeset: AiChangeset) -> AiChangeset:
-        return self._store.add(changeset)
+    def add(
+        self, changeset: AiChangeset, drawings: Mapping[str, str] | None = None
+    ) -> AiChangeset:
+        return self._store.add(changeset, drawings)
 
     def get(self, uid: str) -> AiChangeset:
         return self._store.get(uid)
@@ -420,8 +538,10 @@ class AiChangesetProposals:
     def discard(self, uid: str) -> AiChangeset:
         return self._store.discard(uid)
 
-    def request_apply(self, uid: str) -> AiChangeset:
-        return self._store.request_apply(uid)
+    def request_apply(
+        self, uid: str, drawings: Mapping[str, str] | None = None
+    ) -> AiChangeset:
+        return self._store.request_apply(uid, drawings)
 
     def add_assumption(
         self,

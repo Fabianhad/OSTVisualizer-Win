@@ -333,6 +333,97 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         manager.close()
         self.assert_all_resources_released()
 
+    def test_every_outermost_write_starts_with_a_fresh_connection(self):
+        manager = MdbConnectionManager()
+        writer = MdbWriter(conn_manager=manager)
+        path = "fresh.mdb"
+        with manager.connection(path) as lease:
+            reader = lease._conn
+        earlier = []
+        for _index in range(3):
+            with writer._connection(path) as outer:
+                self.assertNotIn(outer._conn, [reader, *earlier])
+                self.assertFalse(outer._conn.autocommit)
+                self.assertTrue(all(handle.closed for handle in earlier))
+                with writer._connection(path) as inner:
+                    self.assertIs(inner._conn, outer._conn)
+                self.assertFalse(outer._conn.closed)
+                self.assertEqual(self.connect.counts.active_connections, 2)
+                earlier.append(outer._conn)
+            with manager.connection(path) as lease:
+                self.assertIs(lease._conn, earlier[-1])
+        self.assertEqual(self.connect.counts.connections_opened, 4)
+        self.assertEqual(self.connect.counts.commits, 3)
+        manager.close()
+        self.assert_all_resources_released()
+
+    def test_the_fresh_connection_is_open_before_the_earlier_one_closes(self):
+        manager = MdbConnectionManager()
+        path = "overlap.mdb"
+        with manager.connection(path, autocommit=False) as lease:
+            earlier = lease._conn
+        open_at_close = []
+        close = earlier.close
+
+        def closing():
+            open_at_close.append(self.connect.counts.active_connections)
+            close()
+
+        earlier.close = closing
+        with manager.connection(path, autocommit=False):
+            pass
+        self.assertEqual(open_at_close, [2])
+        manager.close()
+        self.assert_all_resources_released()
+
+    def test_a_write_without_a_fresh_connection_is_refused_once_and_reads_continue(
+        self,
+    ):
+        manager = MdbConnectionManager()
+        writer = MdbWriter(conn_manager=manager)
+        path = "unreachable.mdb"
+        with writer._connection(path) as lease:
+            earlier = lease._conn
+        attempts = self.connect.connect_attempts
+        self.connect.max_opens = self.connect.counts.connections_opened
+        with (
+            self.assertRaises(DatabaseConnectionUnavailableError),
+            writer._connection(path),
+        ):
+            self.fail()
+        self.assertEqual(self.connect.connect_attempts, attempts + 1)
+        self.assertEqual(manager._active_leases, {})
+        with manager.connection(path) as lease:
+            self.assertIs(lease._conn, earlier)
+        self.connect.max_opens = None
+        with writer._connection(path) as lease:
+            self.assertIsNot(lease._conn, earlier)
+        self.assertEqual(self.connect.counts.commits, 2)
+        manager.close()
+        self.assert_all_resources_released()
+
+    def test_a_failed_close_of_the_earlier_connection_leaks_no_fresh_one(self):
+        for error in (pyodbc.Error("HY000", "close refused"), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                manager = MdbConnectionManager()
+                path = f"close-{type(error).__name__}.mdb"
+                with manager.connection(path, autocommit=False) as lease:
+                    earlier = lease._conn
+                with (
+                    patch.object(earlier, "close", side_effect=error),
+                    self.assertRaises(type(error)) as raised,
+                    manager.connection(path, autocommit=False),
+                ):
+                    self.fail()
+                self.assertIs(raised.exception, error)
+                self.assertEqual(self.connect.counts.active_connections, 1)
+                self.assertEqual(manager._active_leases, {})
+                with manager.connection(path, autocommit=False) as lease:
+                    self.assertIsNot(lease._conn, earlier)
+                self.assertTrue(earlier.closed)
+                manager.close()
+        self.assert_all_resources_released()
+
     def test_failed_write_rolls_back_and_releases_cursor_and_connection(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
@@ -345,7 +436,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         self.assertEqual(self.connect.counts.rollbacks, 1)
         self.assert_all_resources_released()
 
-    def test_schema_error_rolls_back_and_reuses_healthy_writer(self):
+    def test_schema_error_rolls_back_and_the_next_write_commits(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
         with (
@@ -355,13 +446,13 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             connection.cursor().execute("RAISE_SCHEMA_ERROR")
         with writer._connection("schema-error.mdb") as connection:
             connection.cursor().execute("UPDATE")
-        self.assertEqual(self.connect.counts.connections_opened, 1)
+        self.assertEqual(self.connect.counts.connections_opened, 2)
         self.assertEqual(self.connect.counts.rollbacks, 1)
         self.assertEqual(self.connect.counts.commits, 1)
         manager.close()
         self.assert_all_resources_released()
 
-    def test_transient_statement_error_reuses_writer_after_successful_rollback(self):
+    def test_transient_statement_error_rolls_back_and_the_next_write_commits(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
         with (
@@ -371,7 +462,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             connection.cursor().execute("RAISE_TRANSIENT_STATEMENT_ERROR")
         with writer._connection("transient-error.mdb") as connection:
             connection.cursor().execute("UPDATE")
-        self.assertEqual(self.connect.counts.connections_opened, 1)
+        self.assertEqual(self.connect.counts.connections_opened, 2)
         self.assertEqual(self.connect.counts.rollbacks, 1)
         self.assertEqual(self.connect.counts.commits, 1)
         manager.close()
@@ -395,13 +486,12 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
     def test_failed_rollback_evicts_writer_before_next_mutation(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with writer._connection("rollback-error.mdb") as connection:
-            first_connection = connection._conn
-        first_connection.fail_rollback_once = True
         with (
             self.assertRaisesRegex(pyodbc.OperationalError, "rollback failed"),
             writer._connection("rollback-error.mdb") as connection,
         ):
+            first_connection = connection._conn
+            first_connection.fail_rollback_once = True
             connection.cursor().execute("INSERT_PENDING")
             raise _validation_failed_after_statement()
         with writer._connection("rollback-error.mdb") as connection:
@@ -414,7 +504,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         manager.close()
         self.assert_all_resources_released()
 
-    def test_successful_rollback_clears_pending_state_before_writer_reuse(self):
+    def test_successful_rollback_clears_pending_state_before_the_next_write(self):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
         with (
@@ -426,7 +516,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         with writer._connection("rollback-reuse.mdb") as connection:
             visible = connection.cursor().execute("SELECT_VISIBLE_ROWS").fetchall()
             self.assertEqual(visible, [])
-        self.assertEqual(self.connect.counts.connections_opened, 1)
+        self.assertEqual(self.connect.counts.connections_opened, 2)
         self.assertEqual(self.connect.counts.rollbacks, 1)
         manager.close()
         self.assert_all_resources_released()
@@ -756,7 +846,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
         )
         with writer._connection("first.mdb"):
             pass
-        self.assertEqual(self.connect.counts.connections_opened, 5)
+        self.assertEqual(self.connect.counts.connections_opened, 6)
         manager.close()
         self.assert_all_resources_released()
 
@@ -796,9 +886,11 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             manager.connection(path) as connection,
         ):
             connection.cursor().execute("RAISE_QUERY_ERROR")
+        self.assertIs(manager._write_conns[path_key], original_writer)
+        self.assertFalse(original_writer.closed)
         with writer._connection(path) as connection:
-            self.assertIs(connection._conn, original_writer)
-        self.assertEqual(self.connect.counts.connections_opened, 2)
+            connection.cursor().execute("UPDATE")
+        self.assertEqual(self.connect.counts.connections_opened, 3)
         manager.close()
         self.assert_all_resources_released()
 
@@ -827,7 +919,7 @@ class MdbConnectionManagerLifecycleTests(unittest.TestCase):
             pass
         with writer._connection(path):
             pass
-        self.assertEqual(self.connect.counts.connections_opened, 4)
+        self.assertEqual(self.connect.counts.connections_opened, 103)
         manager.close()
         self.assert_all_resources_released()
 
@@ -1139,14 +1231,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         # would ride along with the next mutation's commit.
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
-        with writer._connection("rollback-hy000.mdb") as connection:
-            first_connection = connection._conn
         failure = pyodbc.Error("HY000", "rollback refused")
-        first_connection.rollback_error = failure
         with (
             self.assertRaises(pyodbc.Error) as raised,
             writer._connection("rollback-hy000.mdb") as connection,
         ):
+            first_connection = connection._conn
+            first_connection.rollback_error = failure
             connection.cursor().execute("INSERT_PENDING")
             raise _validation_failed_after_statement()
         self.assertIs(raised.exception, failure)
@@ -1224,16 +1315,15 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         manager = MdbConnectionManager()
         writer = MdbWriter(conn_manager=manager)
         path = "interrupt-rollback-hy000.mdb"
-        with writer._connection(path) as connection:
-            first_connection = connection._conn
         failure = pyodbc.OperationalError("HY000", "rollback refused")
-        first_connection.rollback_error = failure
         interrupt = KeyboardInterrupt()
         with (
             self.assertLogs(writer.logger, level="ERROR") as logged,
             self.assertRaises(KeyboardInterrupt) as raised,
             writer._connection(path) as connection,
         ):
+            first_connection = connection._conn
+            first_connection.rollback_error = failure
             connection.cursor().execute("INSERT_PENDING")
             raise interrupt
         self.assertIs(raised.exception, interrupt)
@@ -1306,10 +1396,6 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         manager.close()
         self.assert_all_resources_released()
 
-    def _warm_writer_handle(self, writer, path):
-        with writer._connection(path) as connection:
-            return connection._conn
-
     def _committed_by_next_write(self, writer, path):
         before = len(self.connect.counts.committed_rows)
         with writer._connection(path) as connection:
@@ -1328,12 +1414,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 writer = MdbWriter(conn_manager=manager)
                 path = f"rollback-interrupted-{type(first).__name__}.mdb"
-                handle = self._warm_writer_handle(writer, path)
-                handle.rollback_error = second
                 with (
                     self.assertRaises(type(second)) as raised,
                     writer._connection(path) as connection,
                 ):
+                    handle = connection._conn
+                    handle.rollback_error = second
                     connection.cursor().execute("INSERT_PENDING")
                     raise first
                 self.assertIs(raised.exception, second)
@@ -1350,13 +1436,13 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 writer = MdbWriter(conn_manager=manager)
                 path = f"ordinary-rollback-{interrupt_type.__name__}.mdb"
-                handle = self._warm_writer_handle(writer, path)
                 interrupt = interrupt_type()
-                handle.rollback_error = interrupt
                 with (
                     self.assertRaises(interrupt_type) as raised,
                     writer._connection(path) as connection,
                 ):
+                    handle = connection._conn
+                    handle.rollback_error = interrupt
                     connection.cursor().execute("INSERT_PENDING")
                     raise _validation_failed()
                 self.assertIs(raised.exception, interrupt)
@@ -1376,15 +1462,15 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 writer = MdbWriter(conn_manager=manager)
                 path = f"baseexception-{exception_type.__name__}.mdb"
-                handle = self._warm_writer_handle(writer, path)
                 failure = pyodbc.OperationalError("HY000", "rollback refused")
-                handle.rollback_error = failure
                 abort = exception_type()
                 with (
                     self.assertLogs(writer.logger, level="ERROR") as logged,
                     self.assertRaises(exception_type) as raised,
                     writer._connection(path) as connection,
                 ):
+                    handle = connection._conn
+                    handle.rollback_error = failure
                     connection.cursor().execute("INSERT_PENDING")
                     raise abort
                 self.assertIs(raised.exception, abort)
@@ -1470,11 +1556,11 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
                 manager = MdbConnectionManager()
                 writer = MdbWriter(conn_manager=manager)
                 path = f"dead-{interrupt_type.__name__}.mdb"
-                handle = self._warm_writer_handle(writer, path)
                 with (
                     self.assertRaises(interrupt_type),
-                    manager.connection(path, autocommit=False),
+                    manager.connection(path, autocommit=False) as lease,
                 ):
+                    handle = lease._conn
                     handle.unhealthy = True
                     raise interrupt_type()
                 self.assertFalse(handle.closed)
@@ -1516,13 +1602,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         for error_type in (ValueError, RuntimeError, KeyError):
             with self.subTest(error=error_type.__name__):
                 manager = MdbConnectionManager()
-                writer = MdbWriter(conn_manager=manager)
                 path = f"ordinary-after-failed-rollback-{error_type.__name__}.mdb"
-                handle = self._warm_writer_handle(writer, path)
                 with (
                     self.assertRaises(error_type),
                     manager.connection(path, autocommit=False) as connection,
                 ):
+                    handle = connection._conn
                     handle.rollback_error = pyodbc.OperationalError("HY000", "refused")
                     with contextlib.suppress(pyodbc.Error):
                         connection.rollback()
@@ -1549,13 +1634,12 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
     def test_a_non_driver_ordinary_error_does_not_run_the_replacement_handler(self):
         # Control: a ValueError never evicts the handle, even with a dead probe.
         manager = MdbConnectionManager()
-        writer = MdbWriter(conn_manager=manager)
         path = "ordinary-valueerror.mdb"
-        handle = self._warm_writer_handle(writer, path)
         with (
             self.assertRaises(ValueError),
-            manager.connection(path, autocommit=False),
+            manager.connection(path, autocommit=False) as lease,
         ):
+            handle = lease._conn
             handle.unhealthy = True
             raise _not_a_driver_error()
         self.assertFalse(handle.closed)
@@ -1700,11 +1784,10 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
         path_key = os.path.normcase(os.path.abspath(path))
         with writer._connection(path):
             pass
-        writer_connection = manager._write_conns[path_key]
         self.assertIn(path_key, manager._writer_read_paths)
         rollbacks = self.connect.counts.rollbacks
         with manager.connection(path, autocommit=False) as connection:
-            self.assertIs(connection._conn, writer_connection)
+            writer_connection = connection._conn
         # A writer is not a borrowed reader: no rollback at exit, same pool.
         self.assertEqual(self.connect.counts.rollbacks, rollbacks)
         self.assertIs(manager._write_conns[path_key], writer_connection)
@@ -2170,12 +2253,6 @@ class MdbConnectionManagerEvictionCloseFailureTests(unittest.TestCase):
                     path = (
                         f"condemn-{interrupt_type.__name__}-{type(error).__name__}.mdb"
                     )
-                    with writer._connection(path) as connection:
-                        handle = connection._conn
-                    handle.rollback_error = pyodbc.OperationalError(
-                        "HY000", "rollback refused"
-                    )
-                    attempts = self._fail_closes(handle, error, times=1)
                     interrupt = interrupt_type()
                     with (
                         self.assertLogs(writer.logger, level="ERROR"),
@@ -2183,6 +2260,11 @@ class MdbConnectionManagerEvictionCloseFailureTests(unittest.TestCase):
                         self.assertRaises(interrupt_type) as raised,
                         writer._connection(path) as connection,
                     ):
+                        handle = connection._conn
+                        handle.rollback_error = pyodbc.OperationalError(
+                            "HY000", "rollback refused"
+                        )
+                        attempts = self._fail_closes(handle, error, times=1)
                         connection.cursor().execute("INSERT_PENDING")
                         raise interrupt
                     self.assertIs(raised.exception, interrupt)
@@ -3413,7 +3495,7 @@ class MdbConnectionManagerConnectContractTests(unittest.TestCase):
         self.assertFalse(manager.is_write_blocked())
         self.assertFalse(writer.closed)
         self.assertIs(manager._write_conns[key], writer)
-        with manager.connection("keep.mdb", autocommit=False) as again:
+        with manager.connection("keep.mdb") as again:
             self.assertIs(again._conn, writer)
         self.assertEqual(self.connect.counts.connections_opened, 1)
         manager.close()

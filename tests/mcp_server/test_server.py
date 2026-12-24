@@ -39,6 +39,7 @@ from ost_visualizer.mcp_server import server as server_module
 from ost_visualizer.mcp_server.internal_server import OstMcpServer
 from ost_visualizer.mcp_server.registry import DatabaseRegistry
 from ost_visualizer.mcp_server.server import build_mcp_server
+from ost_visualizer.shared.texts import SERVER_MESSAGE_THE_READ_FAILED
 from tools.console import echo
 
 _MIN_TEXT_LENGTH = 3
@@ -399,7 +400,10 @@ class McpServerToolWiringTests(unittest.TestCase):
                 )
 
     def test_unexpected_read_failures_are_logged_and_reported_not_raised(self):
-        self.read_service.get_bid_summary.side_effect = RuntimeError("disk exploded")
+        path = "D:/Private Jobs/Tower/bid.mdb"
+        self.read_service.get_bid_summary.side_effect = FileNotFoundError(
+            2, "No such file", path
+        )
         with self.assertLogs(self.logger, level="ERROR") as logged:
             result = self.call(
                 "get_bid_summary", {"database_id": "db", "bid_uid": "bid"}
@@ -407,9 +411,12 @@ class McpServerToolWiringTests(unittest.TestCase):
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["status"], "unexpected_error")
         self.assertEqual(
-            result["structuredContent"]["error"]["message"], "disk exploded"
+            result["structuredContent"]["error"],
+            {"code": "unexpected_error", "message": SERVER_MESSAGE_THE_READ_FAILED},
         )
+        self.assertNotIn("Private Jobs", json.dumps(result))
         self.assertEqual(logged.records[0].getMessage(), "MCP read failed")
+        self.assertIn(path, str(logged.records[0].exc_info[1]))
         self.assertEqual(logged.records[0].name, "test_mcp_server_wiring")
 
     def test_a_server_built_without_a_logger_logs_failures_to_the_module_logger(self):
@@ -948,6 +955,51 @@ class McpServerHelperTests(unittest.TestCase):
         self.assertEqual(clean("25"), 25)
         self.assertEqual(clean("many"), 500)
         self.assertEqual(clean(None), 500)
+
+    def test_a_database_the_system_refuses_to_look_up_is_not_named_to_the_client(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        db_path = folder / "Private Jobs" / "demo.mdb"
+        db_path.parent.mkdir()
+        db_path.write_text("", encoding="utf-8")
+        (folder / "file_state.json").write_text(
+            json.dumps(
+                {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
+            ),
+            encoding="utf-8",
+        )
+        logger = logging.getLogger("test_mcp_server_refused_lookup")
+        server = build_mcp_server(DatabaseRegistry(app_data_dir=folder), logger)
+        real_stat = Path.stat
+        for winerror in (5, 64, 1219, 1326):
+
+            def refused(path, *args, winerror=winerror, **kwargs):
+                if path.name == "demo.mdb":
+                    raise OSError(22, "refused", str(path), winerror)
+                return real_stat(path, *args, **kwargs)
+
+            for tool in ("list_databases", "get_current_context"):
+                with (
+                    self.subTest(tool=tool, winerror=winerror),
+                    patch.object(Path, "stat", refused),
+                    self.assertLogs(logger, "ERROR") as logged,
+                ):
+                    response = server._handle_request(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {"name": tool, "arguments": {}},
+                        }
+                    )
+                    self.assertEqual(
+                        response["error"],
+                        {"code": -32603, "message": SERVER_MESSAGE_THE_READ_FAILED},
+                    )
+                    self.assertEqual(
+                        logged.records[0].exc_info[1].filename, str(db_path)
+                    )
 
     def test_with_database_id_strips_path_and_adds_id_and_basename(self):
         tmp = tempfile.TemporaryDirectory()

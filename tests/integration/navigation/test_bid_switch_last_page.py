@@ -206,6 +206,23 @@ class BidSwitchLastPageTests(unittest.TestCase):
             self.select(ui, "A")
             self.assertEqual(saved_page(self.db_path, self.b_uid), self.b_pages[0])
 
+    def test_going_back_to_the_first_page_in_the_same_visit_saves_it(self):
+        if self.skip_body:
+            return
+        self.open_two_bids()
+        with self.window(self.a_uid) as (win, _controller):
+            ui = self.start(win)
+            combo = ui.takeoff_sidebar
+            clear_saved_page(self.db_path, self.b_uid)
+            self.select(ui, "B")
+            self.assertEqual(combo.get_active_page_uid(), self.b_pages[0])
+            combo._set_active(self.b_pages[1])
+            self.pump()
+            combo._set_active(self.b_pages[0])
+            self.pump()
+            self.select(ui, "A")
+            self.assertEqual(saved_page(self.db_path, self.b_uid), self.b_pages[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -148,6 +148,8 @@ namespace ost_pdf
             int rotation,
             RenderCancelToken *cancel_token);
         void *acquire_page(int page_index) const;
+        void *open_page(int page_index) const;
+        std::nullopt_t fail(const char *reason) const;
         void close_pages() const;
         void *doc_ = nullptr;
         mutable std::vector<std::pair<int, void *>> pages_;

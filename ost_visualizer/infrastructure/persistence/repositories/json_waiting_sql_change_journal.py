@@ -6,7 +6,7 @@ import threading
 import uuid
 from typing import TYPE_CHECKING
 
-from ....application.dtos.collaboration_dtos import ResourceRef
+from ....application.dtos.collaboration_dtos import ConcurrencyToken, ResourceRef
 from ....application.dtos.waiting_sql_change_dtos import (
     WaitingSqlChange,
     WaitingSqlChangeJournal,
@@ -16,7 +16,7 @@ from ....application.interfaces.i_waiting_sql_change_journal import (
 )
 from ...app_paths import get_app_data_dir
 from ...errors import waiting_sql_change_journal_data
-from .json_repository_base import JsonRepositoryBase
+from .json_repository_base import JsonSqlJournalBase
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,13 +57,13 @@ class JsonWaitingSqlChangeJournal(IWaitingSqlChangeJournal):
     def save(self, journal: WaitingSqlChangeJournal) -> None:
         with self._lock:
             if not journal.changes:
-                self._path(journal.database_id).unlink(missing_ok=True)
+                self._repository(journal.database_id)._remove_file()
                 return
             self._repository(journal.database_id)._save_json(_journal_to_dict(journal))
 
     def remove(self, database_id: str) -> None:
         with self._lock:
-            self._path(database_id).unlink(missing_ok=True)
+            self._repository(database_id)._remove_file()
 
     def keep_aside(self, database_id: str) -> str:
         with self._lock:
@@ -80,8 +80,8 @@ class JsonWaitingSqlChangeJournal(IWaitingSqlChangeJournal):
         key = hashlib.sha256(database_id.encode("utf-8")).hexdigest()[:16]
         return self._folder / f"waiting_sql_changes-{key}.json"
 
-    def _repository(self, database_id: str) -> JsonRepositoryBase:
-        return JsonRepositoryBase(
+    def _repository(self, database_id: str) -> JsonSqlJournalBase:
+        return JsonSqlJournalBase(
             self._path(database_id), "waiting SQL changes", self._logger
         )
 
@@ -152,10 +152,18 @@ def _change_from_dict(item) -> WaitingSqlChange:
     texts = ("operation_id", "mutation_type", "owning_surface", "page_uid")
     if not all(isinstance(item[name], str) for name in texts):
         raise waiting_sql_change_journal_data()
+    try:
+        uuid.UUID(item["operation_id"])
+    except ValueError as exc:
+        raise waiting_sql_change_journal_data() from exc
     if not (item["bid_uid"] is None or type(item["bid_uid"]) is int):
         raise waiting_sql_change_journal_data()
     if type(item["saved_at"]) not in {int, float}:
         raise waiting_sql_change_journal_data()
+    try:
+        saved_at = float(item["saved_at"])
+    except OverflowError as exc:
+        raise waiting_sql_change_journal_data() from exc
     lists = ("resources", "dependency_resources", "base_versions")
     if not all(isinstance(item[name], list) for name in lists):
         raise waiting_sql_change_journal_data()
@@ -166,6 +174,10 @@ def _change_from_dict(item) -> WaitingSqlChange:
         resource, token = entry
         if not isinstance(token, str):
             raise waiting_sql_change_journal_data()
+        try:
+            ConcurrencyToken(bytes.fromhex(token))
+        except ValueError as exc:
+            raise waiting_sql_change_journal_data() from exc
         base_versions.append((_resource_from_list(resource), token))
     return WaitingSqlChange(
         operation_id=item["operation_id"],
@@ -179,5 +191,5 @@ def _change_from_dict(item) -> WaitingSqlChange:
         ),
         payload=item["payload"],
         base_versions=tuple(base_versions),
-        saved_at=float(item["saved_at"]),
+        saved_at=saved_at,
     )

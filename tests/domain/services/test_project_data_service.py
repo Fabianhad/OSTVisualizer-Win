@@ -2079,6 +2079,19 @@ class ProjectDataServiceTakeoffUpdateTests(unittest.TestCase):
         shared["name_font_size"] = 99
         self.assertEqual((self.t2.name_font_size, self.t3.name_font_size), (3, 3))
 
+    def test_a_takeoff_can_lose_the_font_of_its_labels(self):
+        fonts = [
+            f"{label}_font_{part}"
+            for label in ("dimension", "name")
+            for part in ("name", "color", "size")
+        ]
+        self.service.update_takeoff_text_properties([("t1", dict.fromkeys(fonts, 5))])
+        for font in fonts:
+            with self.subTest(font):
+                self.assertIsNotNone(getattr(self.t1, font))
+                self.service.update_takeoff_text_properties([("t1", {font: None})])
+                self.assertIsNone(getattr(self.t1, font))
+
     def test_transient_takeoffs_are_added_to_their_page_and_removable_by_uid(self):
         new = Takeoff(uid="n1", condition_uid="c1", page_uid="p1")
         orphan = Takeoff(uid="n2", condition_uid="c1", page_uid="unknown-page")
@@ -2905,7 +2918,40 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
                 BidAnnotation(uid="b", annotation_type="rect", layer_uid=None),
             ]
         )
-        self.assertEqual(self.service.get_layer_uids_in_use(), {"L1", "L3", "L9"})
+        used = self.service.get_layer_uids_in_use()
+        self.assertEqual(used, {"L1", "L3", "L9"})
+        self.assertEqual(
+            used.users, {"L1": "conditions", "L3": "conditions", "L9": "rectangles"}
+        )
+
+    def test_layer_usage_names_every_kind_once_and_in_one_order(self):
+        self.aggregate.bid_conditions = {
+            uid: Condition(uid=uid, layer_uid="L1") for uid in ("c1", "c2")
+        }
+        self.aggregate.set_pages({"p": Page("p", "P")})
+        self.aggregate.set_annotations(
+            [
+                BidAnnotation(uid=str(uid), annotation_type=kind, layer_uid=layer)
+                for uid, (kind, layer) in enumerate(
+                    (
+                        ("callout", "L1"),
+                        ("text", "L1"),
+                        ("text", "L1"),
+                        ("cloud", "L2"),
+                        ("oval", "L2"),
+                        ("line", "L3"),
+                    )
+                )
+            ]
+        )
+        self.assertEqual(
+            self.service.get_layer_uids_in_use().users,
+            {
+                "L1": "conditions, texts and callouts",
+                "L2": "clouds and ovals",
+                "L3": "",
+            },
+        )
 
     def test_updating_one_layer_changes_conditions_layers_names_and_only_image_layers_touch_pages(
         self,

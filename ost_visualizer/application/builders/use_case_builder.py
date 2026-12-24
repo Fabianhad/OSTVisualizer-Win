@@ -1,6 +1,7 @@
 import logging
 
 from ...domain.aggregates.ost_aggregate import OstAggregate
+from ..dtos.collaboration_resource_catalog import CollaborationResourceType
 from ..interfaces.i_api_client_provider import IApiClientProvider
 from ..service_container import ServiceContainer
 from ..services.active_bid_write_guard import ActiveBidWriteGuard
@@ -246,6 +247,12 @@ class UseCaseBuilder:
                 condition_type_uids_in_use_provider=(
                     project_read_service.get_condition_type_uids_in_use
                 ),
+                stored_setting_readers={
+                    CollaborationResourceType.PAGE.value: mdb_writer.read_page_settings,
+                    CollaborationResourceType.LAYER.value: (
+                        mdb_writer.read_layer_settings
+                    ),
+                },
             ),
         )
         self.container.register_instance(
@@ -266,6 +273,7 @@ class UseCaseBuilder:
                         "database_capability_service"
                     ),
                 ),
+                self.container.get("project_write_service"),
             ),
         )
 

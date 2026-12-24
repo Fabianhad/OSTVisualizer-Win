@@ -145,6 +145,24 @@ namespace ost_pdf
                 text.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
             }
         }
+        const char *describe_open_error(unsigned long code)
+        {
+            switch (code)
+            {
+            case FPDF_ERR_FILE:
+                return "the file was not found or could not be opened";
+            case FPDF_ERR_FORMAT:
+                return "the file is not a PDF or is damaged";
+            case FPDF_ERR_PASSWORD:
+                return "the file needs a password";
+            case FPDF_ERR_SECURITY:
+                return "the file uses an unsupported security scheme";
+            case FPDF_ERR_PAGE:
+                return "a page was not found or is damaged";
+            default:
+                return "PDFium could not read the file";
+            }
+        }
         struct DecodedCodepoint
         {
             unsigned int value;
@@ -344,7 +362,35 @@ namespace ost_pdf
         {
             return true;
         }
+        last_error_ = describe_open_error(FPDF_GetLastError());
         return false;
+    }
+    void *PDFRenderer::open_page(int page_index) const
+    {
+        last_error_.clear();
+        if (!doc_)
+        {
+            last_error_ = "no PDF is open";
+            return nullptr;
+        }
+        const int count = page_count();
+        if (page_index < 0 || page_index >= count)
+        {
+            last_error_ = "page index " + std::to_string(page_index) +
+                          " is out of range (" + std::to_string(count) + " pages)";
+            return nullptr;
+        }
+        void *page = acquire_page(page_index);
+        if (!page)
+        {
+            last_error_ = "page " + std::to_string(page_index) + " could not be loaded";
+        }
+        return page;
+    }
+    std::nullopt_t PDFRenderer::fail(const char *reason) const
+    {
+        last_error_ = reason;
+        return std::nullopt;
     }
     void PDFRenderer::close()
     {
@@ -407,6 +453,7 @@ namespace ost_pdf
     }
     std::string PDFRenderer::get_last_error() const
     {
+        const std::lock_guard<PdfiumLock> guard(pdfium_lock());
         return last_error_;
     }
     int PDFRenderer::page_count() const
@@ -422,11 +469,7 @@ namespace ost_pdf
     std::pair<double, double> PDFRenderer::page_size(int page_index) const
     {
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
-        if (!doc_ || page_index < 0 || page_index >= page_count())
-        {
-            return {0.0, 0.0};
-        }
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
         if (!page)
         {
             return {0.0, 0.0};
@@ -479,6 +522,7 @@ namespace ost_pdf
     std::optional<PageInfo> PDFRenderer::page_info(int page_index) const
     {
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
         if (!doc_ || page_index < 0 || page_index >= page_count())
         {
             return std::nullopt;
@@ -487,14 +531,13 @@ namespace ost_pdf
         note_pdfium_entry();
         if (!FPDF_GetPageSizeByIndex(DOC(), page_index, &media_w, &media_h))
         {
-            return std::nullopt;
+            return fail("the page size could not be read");
         }
         int intrinsic_rotation = 0;
         double effective_w = media_w;
         double effective_h = media_h;
         double crop_w = 0.0;
         double crop_h = 0.0;
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
         if (page)
         {
             int raw = FPDFPage_GetRotation(page);
@@ -557,11 +600,7 @@ namespace ost_pdf
     {
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
         std::vector<std::tuple<float, float, float, float>> result;
-        if (!doc_ || page_index < 0 || page_index >= page_count())
-        {
-            return result;
-        }
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
         if (!page)
         {
             return result;
@@ -837,7 +876,16 @@ namespace ost_pdf
                 int emitted = 0;
                 std::size_t subpath_first = out_.items.size();
                 bool subpath_closed = false;
+                bool starts_after_close = false;
                 std::vector<std::pair<float, float>> controls;
+                auto begin_subpath_after_close = [&]()
+                {
+                    if (starts_after_close)
+                    {
+                        ++subpath;
+                        starts_after_close = false;
+                    }
+                };
                 auto finish_subpath = [&]()
                 {
                     if (subpath_first < out_.items.size())
@@ -910,6 +958,7 @@ namespace ost_pdf
                     if (type == FPDF_SEGMENT_MOVETO)
                     {
                         finish_subpath();
+                        starts_after_close = false;
                         controls.clear();
                         ++subpath;
                         current_x = start_x = mapped_x;
@@ -919,6 +968,7 @@ namespace ost_pdf
                     else if (type == FPDF_SEGMENT_LINETO)
                     {
                         controls.clear();
+                        begin_subpath_after_close();
                         if (has_current)
                         {
                             emit(current_x, current_y, mapped_x, mapped_y, false);
@@ -934,6 +984,7 @@ namespace ost_pdf
                         {
                             continue;
                         }
+                        begin_subpath_after_close();
                         if (has_current)
                         {
                             flatten(current_x, current_y, controls, emit);
@@ -959,6 +1010,8 @@ namespace ost_pdf
                         current_x = start_x;
                         current_y = start_y;
                         subpath_closed = true;
+                        finish_subpath();
+                        starts_after_close = true;
                     }
                 }
                 finish_subpath();
@@ -1009,11 +1062,7 @@ namespace ost_pdf
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
         PDFPathExtraction result{{}, false};
         PathCollector collector(result, max_items, box);
-        if (!doc_ || page_index < 0 || page_index >= page_count())
-        {
-            return result;
-        }
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
         if (!page)
         {
             return result;
@@ -1034,11 +1083,7 @@ namespace ost_pdf
     {
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
         std::vector<PDFTextRun> result;
-        if (!doc_ || page_index < 0 || page_index >= page_count())
-        {
-            return result;
-        }
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
         if (!page)
         {
             return result;
@@ -1046,6 +1091,7 @@ namespace ost_pdf
         FPDF_TEXTPAGE text_page = FPDFText_LoadPage(page);
         if (!text_page)
         {
+            last_error_ = "the page text could not be read";
             return result;
         }
         PDFTextRun current;
@@ -1167,24 +1213,20 @@ namespace ost_pdf
         RenderCancelToken *cancel_token)
     {
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
-        if (!doc_ || page_index < 0 || page_index >= page_count())
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
+        if (!page)
         {
             return std::nullopt;
         }
         if (!std::isfinite(scale) || scale <= 0.0f)
         {
-            return std::nullopt;
+            return fail("the render scale must be finite and positive");
         }
         if (cancel_token && cancel_token->is_cancelled())
         {
-            return std::nullopt;
+            return fail("the render was cancelled");
         }
         rotation = normalize_user_rotation_deg(rotation);
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
-        if (!page)
-        {
-            return std::nullopt;
-        }
         double pdf_width = FPDF_GetPageWidth(page);
         double pdf_height = FPDF_GetPageHeight(page);
         int render_width = 0;
@@ -1192,7 +1234,7 @@ namespace ost_pdf
         if (!checked_pixel_dimension(pdf_width * scale, false, render_width) ||
             !checked_pixel_dimension(pdf_height * scale, false, render_height))
         {
-            return std::nullopt;
+            return fail("the rendered page would have an invalid size");
         }
         if (rotation == 1 || rotation == 3)
         {
@@ -1203,7 +1245,7 @@ namespace ost_pdf
         if (!allocate_bitmap_pixels(
                 render_width, render_height, stride, pixels))
         {
-            return std::nullopt;
+            return fail("there is not enough memory for the rendered page");
         }
         FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(
             render_width, render_height,
@@ -1212,7 +1254,7 @@ namespace ost_pdf
             stride);
         if (!bitmap)
         {
-            return std::nullopt;
+            return fail("PDFium could not create the image");
         }
         FPDFBitmap_FillRect(bitmap, 0, 0, render_width, render_height, 0xFFFFFFFF);
         bool rendered = render_page_bitmap_progressive(
@@ -1227,7 +1269,9 @@ namespace ost_pdf
         FPDFBitmap_Destroy(bitmap);
         if (!rendered)
         {
-            return std::nullopt;
+            return fail(cancel_token && cancel_token->is_cancelled()
+                            ? "the render was cancelled"
+                            : "PDFium could not render the page");
         }
         RenderedPage result;
         result.pixels = std::move(pixels);
@@ -1286,7 +1330,8 @@ namespace ost_pdf
         RenderCancelToken *cancel_token)
     {
         const std::lock_guard<PdfiumLock> guard(pdfium_lock());
-        if (!doc_ || page_index < 0 || page_index >= page_count())
+        FPDF_PAGE page = static_cast<FPDF_PAGE>(open_page(page_index));
+        if (!page)
         {
             return std::nullopt;
         }
@@ -1299,24 +1344,19 @@ namespace ost_pdf
             frame_w_pts <= 0.0 ||
             frame_h_pts <= 0.0)
         {
-            return std::nullopt;
+            return fail("the render frame must be finite and positive");
         }
         const double frame_right = frame_x_pts + frame_w_pts;
         const double frame_bottom = frame_y_pts + frame_h_pts;
         if (!std::isfinite(frame_right) || !std::isfinite(frame_bottom))
         {
-            return std::nullopt;
+            return fail("the render frame must be finite and positive");
         }
         if (cancel_token && cancel_token->is_cancelled())
         {
-            return std::nullopt;
+            return fail("the render was cancelled");
         }
         rotation = normalize_user_rotation_deg(rotation);
-        FPDF_PAGE page = static_cast<FPDF_PAGE>(acquire_page(page_index));
-        if (!page)
-        {
-            return std::nullopt;
-        }
         double page_w = FPDF_GetPageWidth(page);
         double page_h = FPDF_GetPageHeight(page);
         if (!std::isfinite(page_w) ||
@@ -1324,7 +1364,7 @@ namespace ost_pdf
             page_w <= 0.0 ||
             page_h <= 0.0)
         {
-            return std::nullopt;
+            return fail("the page has an invalid size");
         }
         double canvas_w = (rotation == 1 || rotation == 3) ? page_h : page_w;
         double canvas_h = (rotation == 1 || rotation == 3) ? page_w : page_h;
@@ -1336,7 +1376,7 @@ namespace ost_pdf
         double clipped_h = bottom - top;
         if (clipped_w <= 0.0 || clipped_h <= 0.0)
         {
-            return std::nullopt;
+            return fail("the render frame is outside the page");
         }
         int render_width = 0;
         int render_height = 0;
@@ -1347,7 +1387,7 @@ namespace ost_pdf
             !checked_pixel_dimension(page_w * scale, false, full_w) ||
             !checked_pixel_dimension(page_h * scale, false, full_h))
         {
-            return std::nullopt;
+            return fail("the rendered page would have an invalid size");
         }
         if (rotation == 1 || rotation == 3)
         {
@@ -1362,7 +1402,7 @@ namespace ost_pdf
             !allocate_bitmap_pixels(
                 render_width, render_height, stride, pixels))
         {
-            return std::nullopt;
+            return fail("there is not enough memory for the rendered page");
         }
         FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(
             render_width, render_height,
@@ -1371,7 +1411,7 @@ namespace ost_pdf
             stride);
         if (!bitmap)
         {
-            return std::nullopt;
+            return fail("PDFium could not create the image");
         }
         FPDFBitmap_FillRect(bitmap, 0, 0, render_width, render_height, 0xFFFFFFFF);
         bool rendered = render_page_bitmap_progressive(
@@ -1386,7 +1426,9 @@ namespace ost_pdf
         FPDFBitmap_Destroy(bitmap);
         if (!rendered)
         {
-            return std::nullopt;
+            return fail(cancel_token && cancel_token->is_cancelled()
+                            ? "the render was cancelled"
+                            : "PDFium could not render the page");
         }
         RenderedPage result;
         result.pixels = std::move(pixels);

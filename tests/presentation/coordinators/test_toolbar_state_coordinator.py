@@ -28,6 +28,7 @@ from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_PLACE,
     CURSOR_MODE_SELECT,
 )
+from ost_visualizer.presentation.services.undo_redo_service import UndoRedoService
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.domain.entities.takeoff import Takeoff
@@ -527,7 +528,12 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
             type(
                 "Undo",
                 (),
-                {"can_undo": lambda self: True, "can_redo": lambda self: True},
+                {
+                    "can_undo": lambda self: True,
+                    "can_redo": lambda self: True,
+                    "undo_waits_for_save": lambda self: False,
+                    "redo_waits_for_save": lambda self: False,
+                },
             )()
         )
         coordinator.set_plan_view_handler(
@@ -623,6 +629,12 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
                 return True
 
             def can_redo(self):
+                return False
+
+            def undo_waits_for_save(self):
+                return False
+
+            def redo_waits_for_save(self):
                 return False
 
         coordinator.set_select_action(actions.select)
@@ -870,6 +882,12 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
             def can_redo(self):
                 return self.redo
 
+            def undo_waits_for_save(self):
+                return False
+
+            def redo_waits_for_save(self):
+                return False
+
         undo_service = Undo()
         undo_action = QtGui.QAction()
         redo_action = QtGui.QAction()
@@ -896,6 +914,86 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
         coordinator.refresh()
         self.assertFalse(undo_action.isEnabled())
         self.assertFalse(redo_action.isEnabled())
+
+    def _history_buttons(self, tab=TAB_INDEX_TAKEOFF, access=None):
+        _app()
+        bid_ref = BidRef("database", "7")
+        service = UndoRedoService()
+        service.set_active_bid(bid_ref)
+        toolbar = QtWidgets.QToolBar()
+        self.addCleanup(toolbar.deleteLater)
+        actions = [toolbar.addAction(name) for name in ("Undo", "Redo")]
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid="p1"), access or _Access(), _ProjectData()
+        )
+        coordinator.set_undo_action(actions[0])
+        coordinator.set_redo_action(actions[1])
+        coordinator.set_undo_service(service)
+        coordinator.set_tab_widget(_IndexWidget(tab))
+        coordinator.set_plan_view(_PlanView())
+        service.set_change_callback(coordinator.refresh)
+        toolbar.show()
+        coordinator.refresh()
+        return service, bid_ref, [toolbar.widgetForAction(action) for action in actions]
+
+    def _hover(self, button):
+        point = button.rect().center()
+        event = QtGui.QHelpEvent(
+            QtCore.QEvent.Type.ToolTip, point, button.mapToGlobal(point)
+        )
+        QtWidgets.QApplication.sendEvent(button, event)
+        shown = QtWidgets.QToolTip.text()
+        QtWidgets.QToolTip.hideText()
+        return shown
+
+    def test_grey_history_buttons_say_that_a_change_waits_to_be_saved(self):
+        service, bid_ref, (undo, redo) = self._history_buttons()
+        reason = "Not available while a change is waiting to be saved."
+        for _entry in range(2):
+            service.push_local(lambda: True, lambda: True)
+        service.undo()
+        self.assertEqual([undo.toolTip(), redo.toolTip()], ["Undo", "Redo"])
+        self.assertTrue(undo.isEnabled() and redo.isEnabled())
+        token = service.begin_forward_mutation(bid_ref)
+        self.assertFalse(undo.isEnabled() or redo.isEnabled())
+        self.assertEqual(self._hover(undo), f"Undo\n{reason}")
+        self.assertEqual(self._hover(redo), f"Redo\n{reason}")
+        service.finish_forward_mutation(token)
+        self.assertTrue(undo.isEnabled())
+        self.assertEqual([self._hover(undo), self._hover(redo)], ["Undo", "Redo"])
+
+    def test_the_reason_shows_while_a_lost_connection_forbids_every_edit(self):
+        service, bid_ref, (undo, _redo) = self._history_buttons(
+            access=_SelectiveAccess(set())
+        )
+        self.assertEqual(self._hover(undo), "Undo")
+        service.begin_forward_mutation(bid_ref)
+        self.assertFalse(undo.isEnabled())
+        self.assertIn("waiting to be saved", self._hover(undo))
+
+    def test_a_button_that_is_grey_for_another_reason_gives_none(self):
+        service, _bid_ref, (undo, redo) = self._history_buttons()
+        self.assertFalse(undo.isEnabled() or redo.isEnabled())
+        self.assertEqual([undo.toolTip(), redo.toolTip()], ["Undo", "Redo"])
+        service, bid_ref, (undo, redo) = self._history_buttons(TAB_INDEX_PROJECTS)
+        service.push_local(lambda: True, lambda: True)
+        service.undo()
+        service.begin_forward_mutation(bid_ref)
+        self.assertTrue(service.undo_waits_for_save() and service.redo_waits_for_save())
+        self.assertEqual([undo.toolTip(), redo.toolTip()], ["Undo", "Redo"])
+
+    def test_history_buttons_without_a_history_have_plain_tooltips(self):
+        _app()
+        undo, redo = QtGui.QAction(), QtGui.QAction()
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid="p1"), _Access(), _ProjectData()
+        )
+        coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+        coordinator.set_undo_action(undo)
+        coordinator.set_redo_action(redo)
+        coordinator.refresh()
+        self.assertFalse(undo.isEnabled() or redo.isEnabled())
+        self.assertEqual([undo.toolTip(), redo.toolTip()], ["Undo", "Redo"])
 
     def test_move_overlay_action_enabled_for_editable_2d_overlay_page(self):
         _app()

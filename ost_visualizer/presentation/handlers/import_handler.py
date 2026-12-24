@@ -274,7 +274,10 @@ class ImportHandler:
                 ),
             )
             return
-        if result.outcome_status == MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED:
+        if (
+            result.outcome_status == MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
+            or result.outlasted_a_close
+        ):
             return
         if result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
             show_warning(

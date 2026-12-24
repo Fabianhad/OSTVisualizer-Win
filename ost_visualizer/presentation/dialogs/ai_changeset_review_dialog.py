@@ -27,8 +27,13 @@ from ..texts import (
     AI_CHANGESET_REVIEW_DIALOG_HEADER_VOLUME_CY,
     AI_CHANGESET_REVIEW_DIALOG_LABEL_ACCEPT,
     AI_CHANGESET_REVIEW_DIALOG_LABEL_AN_AI_CLIENT_ASKED_TO_APPLY,
+    AI_CHANGESET_REVIEW_DIALOG_LABEL_CHECKING_THE_DRAWING_FILE,
+    AI_CHANGESET_REVIEW_DIALOG_LABEL_I_CHECKED_THIS_OUTLINE,
     AI_CHANGESET_REVIEW_DIALOG_LABEL_LEVELS_AND_ASSUMPTIONS_ARE_STORED_ON,
+    AI_CHANGESET_REVIEW_DIALOG_LABEL_ONE_REGION_NEEDS_CONFIRMATION,
+    AI_CHANGESET_REVIEW_DIALOG_LABEL_OUTLINE_NOT_CHECKED_FOR_GAPS,
     AI_CHANGESET_REVIEW_DIALOG_LABEL_OVERRIDE,
+    AI_CHANGESET_REVIEW_DIALOG_LABEL_REGIONS_NEED_CONFIRMATION,
     AI_CHANGESET_REVIEW_DIALOG_LABEL_REJECT,
     AI_CHANGESET_REVIEW_DIALOG_MESSAGE_ENTER_A_VALID_NUMBER,
     AI_CHANGESET_REVIEW_DIALOG_MESSAGE_ENTER_A_VALID_VALUE_IN_INCHES,
@@ -44,6 +49,7 @@ from ..texts import (
 SQL_PER_MACHINE_NOTE = (
     AI_CHANGESET_REVIEW_DIALOG_LABEL_LEVELS_AND_ASSUMPTIONS_ARE_STORED_ON
 )
+_OUTLINE_AREA_HEIGHT_PX = 120
 REVIEW_DIALOG_TITLE = AI_CHANGESET_REVIEW_DIALOG_TITLE_REVIEW_AI_CHANGESET
 _ASSUMPTION_COLUMNS = (
     AI_CHANGESET_REVIEW_DIALOG_HEADER_SUBJECT,
@@ -54,6 +60,8 @@ _ASSUMPTION_COLUMNS = (
     AI_CHANGESET_REVIEW_DIALOG_HEADER_STATUS,
     "",
 )
+_REASON_COLUMN = _ASSUMPTION_COLUMNS.index(AI_CHANGESET_REVIEW_DIALOG_HEADER_REASON)
+_ACTIONS_COLUMN = len(_ASSUMPTION_COLUMNS) - 1
 _QUANTITY_COLUMNS = (
     AI_CHANGESET_REVIEW_DIALOG_HEADER_CONDITION,
     AI_CHANGESET_REVIEW_DIALOG_HEADER_TAKEOFFS,
@@ -120,7 +128,11 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
         self.setModal(False)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self._changeset = changeset
+        self._checking = False
         self._row_widgets: list[tuple] = []
+        self._outline_keys: list[str] = []
+        self.outline_labels: list[QtWidgets.QLabel] = []
+        self.outline_checkboxes: list[QtWidgets.QCheckBox] = []
         layout = QtWidgets.QVBoxLayout(self)
         intro = _plain_label(
             AI_CHANGESET_REVIEW_DIALOG_LABEL_AN_AI_CLIENT_ASKED_TO_APPLY,
@@ -133,15 +145,33 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
         self.quantity_table.setHorizontalHeaderLabels(list(_QUANTITY_COLUMNS))
         self.quantity_table.verticalHeader().setVisible(False)
         layout.addWidget(self.quantity_table)
+        self.outline_area = QtWidgets.QScrollArea(self)
+        self.outline_area.setWidgetResizable(True)
+        self.outline_area.setFixedHeight(_OUTLINE_AREA_HEIGHT_PX)
+        layout.addWidget(self.outline_area)
+        self.outline_count_label = _plain_label("", self)
+        layout.addWidget(self.outline_count_label)
         self.assumption_table = QtWidgets.QTableWidget(
             0, len(_ASSUMPTION_COLUMNS), self
         )
         self.assumption_table.setHorizontalHeaderLabels(list(_ASSUMPTION_COLUMNS))
         self.assumption_table.verticalHeader().setVisible(False)
+        header = self.assumption_table.horizontalHeader()
+        header.setSectionResizeMode(
+            _REASON_COLUMN, QtWidgets.QHeaderView.ResizeMode.Stretch
+        )
+        header.setSectionResizeMode(
+            _ACTIONS_COLUMN, QtWidgets.QHeaderView.ResizeMode.ResizeToContents
+        )
         layout.addWidget(self.assumption_table)
         self.sql_note_label = _plain_label(SQL_PER_MACHINE_NOTE, self)
         self.sql_note_label.setVisible(bool(is_sql))
         layout.addWidget(self.sql_note_label)
+        self.checking_label = _plain_label(
+            AI_CHANGESET_REVIEW_DIALOG_LABEL_CHECKING_THE_DRAWING_FILE, self
+        )
+        self.checking_label.setVisible(False)
+        layout.addWidget(self.checking_label)
         self.error_label = _plain_label("", self)
         self.error_label.setVisible(False)
         layout.addWidget(self.error_label)
@@ -155,6 +185,21 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
         self.reject_button.clicked.connect(self.reject_requested.emit)
         self.accept_button.clicked.connect(self.accept_requested.emit)
         self.refresh(changeset)
+        self.resize(self._opening_width(), self.sizeHint().height())
+
+    def _opening_width(self) -> int:
+        table = self.assumption_table
+        text_width = _ACTIONS_COLUMN * table.horizontalHeader().defaultSectionSize()
+        margins = self.layout().contentsMargins()
+        wanted = (
+            text_width
+            + max(0, table.sizeHintForColumn(_ACTIONS_COLUMN))
+            + 2 * table.frameWidth()
+            + table.verticalScrollBar().sizeHint().width()
+            + margins.left()
+            + margins.right()
+        )
+        return min(wanted, self.screen().availableGeometry().width())
 
     @property
     def changeset_uid(self) -> str:
@@ -164,14 +209,87 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
     def shown_revision(self) -> int:
         return self._changeset.revision
 
-    def refresh(self, changeset: AiChangeset) -> None:
+    @property
+    def confirmed_outlines(self) -> tuple[str, ...]:
+        return tuple(
+            key
+            for key, checkbox in zip(
+                self._outline_keys, self.outline_checkboxes, strict=True
+            )
+            if checkbox.isChecked()
+        )
+
+    def refresh(self, changeset: AiChangeset, *, keep_confirmed: bool = False) -> None:
+        confirmed = self.confirmed_outlines if keep_confirmed else ()
         self._changeset = changeset
         self.summary_label.setText(
             _shown(changeset.summary) or self._default_summary(changeset)
         )
         self._fill_quantities(changeset)
         self._fill_assumptions(changeset)
-        self.accept_button.setEnabled(not changeset.blocking_assumptions)
+        self._fill_outlines(changeset, confirmed)
+        self._update_accept()
+
+    def set_checking(self, checking: bool) -> None:
+        self._checking = checking
+        self.checking_label.setVisible(checking)
+        self.outline_area.setEnabled(not checking)
+        self.assumption_table.setEnabled(not checking)
+        self._update_accept()
+
+    def _update_accept(self) -> None:
+        open_count = len(self.outline_checkboxes) - len(self.confirmed_outlines)
+        self.outline_count_label.setText(
+            AI_CHANGESET_REVIEW_DIALOG_LABEL_ONE_REGION_NEEDS_CONFIRMATION
+            if open_count == 1
+            else AI_CHANGESET_REVIEW_DIALOG_LABEL_REGIONS_NEED_CONFIRMATION.format(
+                region_count=open_count
+            )
+        )
+        self.outline_count_label.setVisible(bool(open_count))
+        self.accept_button.setEnabled(
+            not self._checking
+            and not open_count
+            and not self._changeset.blocking_assumptions
+        )
+
+    def _fill_outlines(
+        self, changeset: AiChangeset, confirmed: tuple[str, ...]
+    ) -> None:
+        self._outline_keys = []
+        self.outline_labels = []
+        self.outline_checkboxes = []
+        names = {delta.key: delta.name for delta in quantity_delta(changeset)}
+        rows = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(rows)
+        for number, takeoff in enumerate(changeset.takeoffs, start=1):
+            if takeoff.gaps_checked:
+                continue
+            label = _plain_label(
+                AI_CHANGESET_REVIEW_DIALOG_LABEL_OUTLINE_NOT_CHECKED_FOR_GAPS.format(
+                    region_number=number,
+                    condition_name=_shown(names[takeoff.condition_key]),
+                    area_sf=takeoff.area_sf,
+                ),
+                rows,
+            )
+            checkbox = QtWidgets.QCheckBox(
+                AI_CHANGESET_REVIEW_DIALOG_LABEL_I_CHECKED_THIS_OUTLINE.format(
+                    region_number=number
+                ),
+                rows,
+            )
+            checkbox.setAccessibleName(checkbox.text())
+            checkbox.setAccessibleDescription(label.text())
+            checkbox.setChecked(takeoff.key in confirmed)
+            checkbox.toggled.connect(self._update_accept)
+            layout.addWidget(label)
+            layout.addWidget(checkbox)
+            self._outline_keys.append(takeoff.key)
+            self.outline_labels.append(label)
+            self.outline_checkboxes.append(checkbox)
+        self.outline_area.setWidget(rows)
+        self.outline_area.setVisible(bool(self.outline_checkboxes))
 
     def show_error(self, message: str) -> None:
         self.error_label.setText(str(message))
@@ -275,7 +393,10 @@ class AiChangesetReviewDialog(QtWidgets.QDialog):
                     self._override(uid, subject, edit) if enabled else None
                 )
             )
-            table.setCellWidget(row, len(_ASSUMPTION_COLUMNS) - 1, actions)
+            table.setCellWidget(row, _ACTIONS_COLUMN, actions)
+            table.setRowHeight(
+                row, max(table.rowHeight(row), actions.sizeHint().height() + 1)
+            )
             self._row_widgets.append((accept_button, override_edit, override_button))
         table.setVisible(bool(changeset.assumptions))
 

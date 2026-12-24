@@ -7,7 +7,10 @@ from ..config import TAB_INDEX_SUMMARY, TAB_INDEX_TAKEOFF
 from ..managers.ui_access_manager import Feature, PlanSurfaceAccessState
 from ..services.bid_clipboard_service import BidClipboardService
 from ..texts import (
+    COMPONENT_BUILDER_TOOLTIP_REDO,
+    COMPONENT_BUILDER_TOOLTIP_UNDO,
     TOOLBAR_STATE_COORDINATOR_TOOLTIP_CREATE_A_BACKOUT_IN_THE_SELECTED,
+    TOOLBAR_STATE_COORDINATOR_TOOLTIP_NOT_AVAILABLE_WHILE_A_CHANGE_IS_WAITING,
     TOOLBAR_STATE_COORDINATOR_TOOLTIP_SELECT_A_VISIBLE_AREA_TAKEOFF_TO,
 )
 
@@ -18,6 +21,14 @@ _BACKOUT_DISABLED_TOOLTIP = (
     TOOLBAR_STATE_COORDINATOR_TOOLTIP_SELECT_A_VISIBLE_AREA_TAKEOFF_TO
 )
 logger = logging.getLogger(__name__)
+
+
+def _history_tooltip(action: str, waits_for_save: bool) -> str:
+    if not waits_for_save:
+        return action
+    return TOOLBAR_STATE_COORDINATOR_TOOLTIP_NOT_AVAILABLE_WHILE_A_CHANGE_IS_WAITING.format(
+        action=action
+    )
 
 
 @dataclass(frozen=True)
@@ -396,9 +407,25 @@ class ToolbarStateCoordinator:
             self._undo_action.setEnabled(
                 undo_redo_allowed and self.undo_service.can_undo()
             )
+            self._undo_action.setToolTip(
+                _history_tooltip(
+                    COMPONENT_BUILDER_TOOLTIP_UNDO,
+                    on_takeoff_tab
+                    and bool(self.undo_service)
+                    and self.undo_service.undo_waits_for_save(),
+                )
+            )
         if self._redo_action:
             self._redo_action.setEnabled(
                 undo_redo_allowed and self.undo_service.can_redo()
+            )
+            self._redo_action.setToolTip(
+                _history_tooltip(
+                    COMPONENT_BUILDER_TOOLTIP_REDO,
+                    on_takeoff_tab
+                    and bool(self.undo_service)
+                    and self.undo_service.redo_waits_for_save(),
+                )
             )
         if self._duplicate_action:
             if on_takeoff_tab:

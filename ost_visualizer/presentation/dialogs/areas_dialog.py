@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
+from ...application.dtos.write_reload_result import WriteReloadResult
 from ...domain.entities.area import BidArea, BidAreaChangeset
 from ...domain.entities.identity_refs import BidRef
 from ...domain.services.file_error_reasons import user_failure_message
+from ...shared.texts import BULK_WRITE_HELPERS_LABEL_TAKEOFFS
 from ..config import (
     BID_AREAS_BUTTON_WIDTH,
     BID_AREAS_WINDOW_HEIGHT,
@@ -27,12 +29,15 @@ from ..texts import (
     AREAS_DIALOG_BUTTON_SELECT,
     AREAS_DIALOG_HEADER_AREA_NAME,
     AREAS_DIALOG_ITEM_EMPTY,
+    AREAS_DIALOG_LABEL_SUB_AREAS,
     AREAS_DIALOG_MESSAGE_AREA_ALREADY_EXISTS,
     AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
     AREAS_DIALOG_TITLE_BID_AREAS,
     AREAS_DIALOG_TITLE_DELETE_BID_AREA,
     AREAS_DIALOG_TITLE_DUPLICATE_AREA,
+    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
 )
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.deferred_dialog_save import DeferredDialogSaveController
@@ -42,7 +47,11 @@ from ..utils.dialog import (
     save_result_refresh_failed,
     save_result_succeeded,
 )
-from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
+from ..utils.messagebox import (
+    confirm_all_or_nothing_delete,
+    save_failure_message,
+    show_warning,
+)
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
 from ..utils.windows import PersistentDialogWindowState
@@ -81,6 +90,11 @@ class BidAreasDialog(BaseListDialog):
         self._initial_areas: list[BidArea] = bid_areas or []
         self._new_uids: set[str] = set()
         self._deleted_uids: list[str] = []
+        self._removed_items: list[
+            tuple[
+                QtWidgets.QTreeWidgetItem | None, int, QtWidgets.QTreeWidgetItem, bool
+            ]
+        ] = []
         self._used_uids: set[str] = used_uids or set()
         self._used_uids_fn = used_uids_fn
         self._on_saved_fn = save_callbacks.on_saved_fn
@@ -90,6 +104,7 @@ class BidAreasDialog(BaseListDialog):
         self._has_saved_changes = False
         self._save_async_fn = save_callbacks.save_async_fn
         self._save_in_progress = False
+        self._save_was_refused = False
         self._requested_done_result: int | None = None
         self._save_controller = DeferredDialogSaveController(
             self._live_save, parent=self
@@ -456,12 +471,23 @@ class BidAreasDialog(BaseListDialog):
         if self._save_in_progress:
             self._requested_done_result = result
             return
+        if self._discards_refused_change(result):
+            self._save_controller.cancel()
         if not self.flush_pending_save():
             return
         if self._save_in_progress:
             self._requested_done_result = result
             return
         QtWidgets.QDialog.done(self, result)
+
+    def _discards_refused_change(self, result: int | None) -> bool:
+        return (
+            self._save_was_refused and result == QtWidgets.QDialog.DialogCode.Rejected
+        )
+
+    def _keep_refused_change(self) -> None:
+        self._save_was_refused = True
+        self._restore_deleted_areas()
 
     def cleanup(self) -> None:
         if not self._save_in_progress:
@@ -508,20 +534,26 @@ class BidAreasDialog(BaseListDialog):
             (item.text(0) or AREAS_DIALOG_ITEM_EMPTY, item.data(0, self._UID_ROLE))
             for item in items
         ]
-        blocked = self._used_uids | {
-            str(uid)
+        used_by = {
+            str(uid): AREAS_DIALOG_LABEL_SUB_AREAS
             for item, (_name, uid) in zip(items, pairs, strict=False)
             if item.childCount()
-        }
+        } | dict.fromkeys(self._used_uids, BULK_WRITE_HELPERS_LABEL_TAKEOFFS)
         if not confirm_all_or_nothing_delete(
-            self, AREAS_DIALOG_TITLE_DELETE_BID_AREA, pairs, blocked
+            self,
+            AREAS_DIALOG_TITLE_DELETE_BID_AREA,
+            pairs,
+            set(used_by),
+            used_by=used_by,
         ):
             return
         next_item = self._item_after_removal(items)
-        for item, (_name, uid) in zip(items, pairs, strict=False):
-            if not str(uid).startswith("new_"):
-                self._deleted_uids.append(uid)
-            self._take_item(item)
+        stored_uids = [uid for _name, uid in pairs if not str(uid).startswith("new_")]
+        self._deleted_uids.extend(stored_uids)
+        for item in items:
+            self._removed_items.append(
+                (item.parent(), self._take_item(item), item, bool(stored_uids))
+            )
         self.tree.clearSelection()
         if next_item is not None:
             self.tree.setCurrentItem(next_item)
@@ -549,6 +581,25 @@ class BidAreasDialog(BaseListDialog):
             if candidate is not None:
                 return candidate
         return None
+
+    def _restore_deleted_areas(self) -> None:
+        if not self._deleted_uids:
+            return
+        for parent, index, item, _is_stored_deletion in reversed(self._removed_items):
+            shown_parent = (
+                parent if parent is not None and parent.treeWidget() else None
+            )
+            count = (
+                shown_parent.childCount()
+                if shown_parent
+                else self.tree.topLevelItemCount()
+            )
+            self._insert_item(shown_parent, min(index, count), item)
+        for _parent, _index, item, is_stored_deletion in self._removed_items:
+            if not is_stored_deletion and not item.childCount():
+                self._take_item(item)
+        self._removed_items.clear()
+        self._deleted_uids.clear()
 
     def _on_indent(self) -> None:
         if not self._is_interactive:
@@ -675,14 +726,20 @@ class BidAreasDialog(BaseListDialog):
                 if requested_result is not None:
                     QtWidgets.QDialog.done(self, requested_result)
                 return
+            requested_result = self._requested_done_result
+            discards = self._discards_refused_change(requested_result)
             self._requested_done_result = None
+            self._keep_refused_change()
             self.set_interactive(True)
             self._save_controller.mark_pending()
+            if discards:
+                self.done(requested_result)
 
         try:
             started = self._save_async_fn(changeset, completed)
         except Exception as exc:
             self._save_in_progress = False
+            self._keep_refused_change()
             self.set_interactive(True)
             self._save_controller.mark_pending()
             show_warning(
@@ -696,6 +753,7 @@ class BidAreasDialog(BaseListDialog):
             return False
         if not started:
             self._save_in_progress = False
+            self._keep_refused_change()
             self.set_interactive(True)
             self._save_controller.mark_pending()
             return False
@@ -704,8 +762,27 @@ class BidAreasDialog(BaseListDialog):
     def _save_area_changeset(
         self, changeset: BidAreaChangeset, new_areas: list[BidArea]
     ) -> bool:
-        result = self._save_fn(changeset)
+        try:
+            result = self._save_fn(changeset)
+        except Exception as exc:
+            self._keep_refused_change()
+            show_warning(
+                self, AREAS_DIALOG_TITLE_BID_AREAS, save_failure_message(exc), exc
+            )
+            return False
         if not save_result_succeeded(result):
+            self._keep_refused_change()
+            reason = (
+                result.user_message if isinstance(result, WriteReloadResult) else ""
+            )
+            show_warning(
+                self,
+                AREAS_DIALOG_TITLE_BID_AREAS,
+                LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                    reason=reason
+                    or UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED
+                ),
+            )
             return False
         uid_map = save_result_mapping(result)
         return self._apply_saved_result(
@@ -725,6 +802,7 @@ class BidAreasDialog(BaseListDialog):
         if missing_new_uids:
             return False
         self._deleted_uids.clear()
+        self._removed_items.clear()
         if uid_map:
             self.tree.blockSignals(True)
             try:
@@ -737,6 +815,7 @@ class BidAreasDialog(BaseListDialog):
         self._mark_saved_names()
         self._mark_saved_state()
         self._has_saved_changes = True
+        self._save_was_refused = False
         return True
 
     def _on_uid_map_applied(self, _uid_map: dict[str, str]) -> None:
@@ -757,6 +836,7 @@ class BidAreasDialog(BaseListDialog):
         self._save_controller.cleanup()
         self._initial_areas.clear()
         self._new_uids.clear()
+        self._removed_items.clear()
         self._saved_area_state.clear()
         self._save_async_fn = None
 

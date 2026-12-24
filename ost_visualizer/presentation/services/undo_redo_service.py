@@ -9,6 +9,7 @@ from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
     MutationOutcomeStatus,
     QueuedMutationResult,
+    SynchronizationConflictKind,
 )
 from ...application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
@@ -24,6 +25,7 @@ from ..texts import (
     UNDO_REDO_SERVICE_TITLE_REDO,
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
+from ..utils.lock_refusal import lost_edit_message, publish_lost_edit
 from ..utils.messagebox import show_error
 
 _HISTORY_TYPE_BY_FAMILY = {
@@ -106,6 +108,7 @@ class MutationHistoryEntry:
     annotation_targets: tuple[AnnotationHistoryTarget, ...] = ()
     label: str = ""
     dependencies: tuple[tuple[str, str], ...] = ()
+    tells_refusals: bool = False
 
     def identities(self) -> set[tuple[str, str]]:
         return {
@@ -141,6 +144,7 @@ class UndoRedoService:
         self._max_size = max_size
         self._active_bid_ref: BidRef | None = None
         self._is_write_allowed: Callable[[], bool] | None = None
+        self._before_transition: Callable[[BidRef], bool] | None = None
         self._dialog_parent = None
         self._on_change: Callable[[], None] | None = None
         self._history_transition_pending = False
@@ -151,6 +155,9 @@ class UndoRedoService:
 
     def set_write_guard(self, guard: Callable[[], bool]) -> None:
         self._is_write_allowed = guard
+
+    def set_before_transition(self, settle: Callable[[BidRef], bool] | None) -> None:
+        self._before_transition = settle
 
     def set_dialog_parent(self, parent) -> None:
         self._dialog_parent = parent
@@ -183,6 +190,12 @@ class UndoRedoService:
             and self._redo_stack[-1].bid_ref == self._active_bid_ref
             and self._redo_stack[-1].state == MutationHistoryState.READY
         )
+
+    def undo_waits_for_save(self) -> bool:
+        return bool(self._forward_mutations or self._history_transition_pending)
+
+    def redo_waits_for_save(self) -> bool:
+        return bool(self._redo_stack) and self.undo_waits_for_save()
 
     def push(
         self,
@@ -217,10 +230,11 @@ class UndoRedoService:
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
         dependencies: tuple[tuple[str, str], ...] = (),
+        tells_refusals: bool = False,
     ) -> MutationHistoryEntry | None:
         if bid_ref != self._active_bid_ref:
             return None
-        return self._push_entry(
+        entry = self._push_entry(
             bid_ref,
             undo_submit,
             redo_submit,
@@ -229,6 +243,8 @@ class UndoRedoService:
             label,
             dependencies,
         )
+        entry.tells_refusals = tells_refusals
+        return entry
 
     def discard_entry(self, entry: MutationHistoryEntry) -> bool:
         if entry.state != MutationHistoryState.READY:
@@ -539,10 +555,21 @@ class UndoRedoService:
         self._forward_mutations.pop(token.token_id, None)
         self._notify_change()
 
-    def undo(self, user_initiated: bool = True) -> bool:
-        if self._forward_mutations or not self._undo_stack:
+    def _transition_may_start(self, stack: list[MutationHistoryEntry]) -> bool:
+        if self._history_transition_pending or self._forward_mutations or not stack:
             return False
         if self._is_write_allowed and not self._is_write_allowed():
+            return False
+        if self._active_bid_ref is None or self._before_transition is None:
+            return True
+        return bool(
+            self._before_transition(self._active_bid_ref)
+            and stack
+            and not self._forward_mutations
+        )
+
+    def undo(self, user_initiated: bool = True) -> bool:
+        if not self._transition_may_start(self._undo_stack):
             return False
         entry = self._undo_stack[-1]
         if entry.bid_ref != self._active_bid_ref:
@@ -558,9 +585,7 @@ class UndoRedoService:
         )
 
     def redo(self, user_initiated: bool = True) -> bool:
-        if self._forward_mutations or not self._redo_stack:
-            return False
-        if self._is_write_allowed and not self._is_write_allowed():
+        if not self._transition_may_start(self._redo_stack):
             return False
         entry = self._redo_stack[-1]
         if entry.bid_ref != self._active_bid_ref:
@@ -593,11 +618,37 @@ class UndoRedoService:
         self._history_transition_pending = True
         history_generation = self._history_generation
         terminal_delivered = False
+        undoing = pending_state == MutationHistoryState.UNDO_PENDING
         self._notify_change()
+
+        def tell_loss(outcome: QueuedMutationResult, wording: str = "") -> None:
+            refused_by_the_action = (
+                outcome.outcome_status == MutationOutcomeStatus.REJECTED
+                and not outcome.message
+            )
+            if (
+                not user_initiated
+                or self._event_bus is None
+                or refused_by_the_action
+                or (entry.tells_refusals and undoing)
+            ):
+                return
+            if entry.tells_refusals:
+                self._event_bus.publish(
+                    AppEvents.STATUS_NOTICE, message=outcome.message
+                )
+                return
+            publish_lost_edit(
+                self._event_bus, outcome, sorted(entry.identities()), wording
+            )
 
         def complete(outcome: QueuedMutationResult) -> None:
             nonlocal terminal_delivered
-            if history_generation != self._history_generation or terminal_delivered:
+            if terminal_delivered:
+                return
+            if history_generation != self._history_generation:
+                terminal_delivered = bool(lost_edit_message(outcome))
+                tell_loss(outcome)
                 return
             status = outcome.outcome_status
             if status in {
@@ -609,10 +660,15 @@ class UndoRedoService:
                 return
             terminal_delivered = True
             self._history_transition_pending = False
-            if status == MutationOutcomeStatus.CONFLICT or outcome.conflict is not None:
+            held = (
+                outcome.conflict is not None
+                and outcome.conflict.kind == SynchronizationConflictKind.LEASE
+            )
+            if status == MutationOutcomeStatus.CONFLICT and not held:
                 entry.state = MutationHistoryState.READY
                 for stack in (source_stack, destination_stack):
                     stack[:] = [item for item in stack if item is not entry]
+                tell_loss(outcome)
             elif status == MutationOutcomeStatus.COMMITTED:
                 entry.state = MutationHistoryState.READY
                 if source_stack and source_stack[-1] is entry:
@@ -620,6 +676,7 @@ class UndoRedoService:
                     destination_stack.append(entry)
             else:
                 entry.state = MutationHistoryState.READY
+                tell_loss(outcome, self._history_failure_message(undoing))
             self._notify_change()
 
         try:
@@ -632,7 +689,6 @@ class UndoRedoService:
             return False
         except Exception as exc:
             if user_initiated:
-                undoing = pending_state == MutationHistoryState.UNDO_PENDING
                 show_error(
                     self._dialog_parent,
                     (
@@ -654,7 +710,7 @@ class UndoRedoService:
         return True
 
     @staticmethod
-    def _history_failure_message(undoing: bool, exc: Exception) -> str:
+    def _history_failure_message(undoing: bool, exc: Exception | None = None) -> str:
         if isinstance(exc, HistoryTargetUnavailableError):
             return (
                 UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE_BECAUSE

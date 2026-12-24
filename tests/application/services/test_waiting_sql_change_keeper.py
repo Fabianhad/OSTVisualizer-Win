@@ -5,16 +5,20 @@ next start hands back the ones at most 10 minutes old; an unusable journal is
 kept aside with one WARNING that names no change data."""
 
 import logging
+import msvcrt
 import tempfile
 import unittest
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationMutationType,
     ConcurrencyToken,
+    ExpectedResourceVersion,
     QueuedMutationRequest,
     ResourceRef,
+    canonical_mutation_payload,
 )
 from ost_visualizer.application.dtos.waiting_sql_change_dtos import (
     WAITING_SQL_CHANGES_MAX_COUNT,
@@ -29,6 +33,7 @@ from ost_visualizer.application.services.waiting_sql_change_keeper import (
 from ost_visualizer.infrastructure.persistence.repositories.json_waiting_sql_change_journal import (
     JsonWaitingSqlChangeJournal,
 )
+from tests.helpers.lock_guard import guard_mapping
 
 _DATABASE = "sql:4c1d7a52-0d0e-4bb4-9e1f-3a9b5f2c8e11"
 
@@ -42,6 +47,7 @@ def _name(operation_id, names=("op-1", "op-2", "old", "new", "big", "odd")):
 
 
 _GUID = "4C1D7A52-0D0E-4BB4-9E1F-3A9B5F2C8E11"
+_OTHER_GUID = "0b5e0a6f-1111-2222-3333-444455556666"
 _NOTE_TEXT = "Secret note 9137"
 
 
@@ -57,8 +63,14 @@ class _BrokenJournal:
     def __init__(self, journal):
         self.journal = journal
         self.broken = False
+        self.refused = set()
+
+    def _use(self, operation, database_id):
+        if operation in self.refused and database_id == _DATABASE:
+            raise PermissionError(13, "in use")
 
     def load(self, database_id):
+        self._use("load", database_id)
         return self.journal.load(database_id)
 
     def save(self, journal):
@@ -70,6 +82,7 @@ class _BrokenJournal:
         self.journal.remove(database_id)
 
     def keep_aside(self, database_id):
+        self._use("keep_aside", database_id)
         return self.journal.keep_aside(database_id)
 
 
@@ -94,7 +107,7 @@ def _base(uid="1001", version=7):
     )
 
 
-class WaitingSqlChangeKeeperTests(unittest.TestCase):
+class WaitingSqlChangeKeeperFixture(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -108,6 +121,8 @@ class WaitingSqlChangeKeeperTests(unittest.TestCase):
             _BrokenJournal(JsonWaitingSqlChangeJournal(self.folder)), clock=self.clock
         )
 
+
+class WaitingSqlChangeKeeperTests(WaitingSqlChangeKeeperFixture):
     def test_a_kept_change_survives_a_restart_with_its_versions(self):
         self.assertTrue(self.keeper.keep(_GUID, _request("op-1"), _base()))
         fresh, expired = self.restarted().restore(_DATABASE, _GUID.lower())
@@ -132,6 +147,72 @@ class WaitingSqlChangeKeeperTests(unittest.TestCase):
         self.keeper.forget(_id("op-unknown"))
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_a_group_of_changes_is_written_once_with_all_of_them(self):
+        self.keeper.keep(_GUID, _request("op-0"), ())
+        group = [
+            (_request(f"op-{index}"), _base())
+            for index in range(WAITING_SQL_CHANGES_MAX_COUNT + 2)
+        ]
+        saved = []
+        save = self.journal.save
+        self.journal.save = lambda journal: (saved.append(journal), save(journal))
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.assertFalse(self.keeper.keep_all(_GUID, group))
+        self.assertEqual(len(logs.records), 2)
+        self.assertEqual(len(saved), 1)
+        fresh, _expired = self.restarted().restore(_DATABASE, _GUID)
+        self.assertEqual(
+            [change.operation_id for change in fresh],
+            [_id(f"op-{index}") for index in range(WAITING_SQL_CHANGES_MAX_COUNT)],
+        )
+        self.assertTrue(self.keeper.keep_all(_GUID, group[:2]))
+        self.assertTrue(self.keeper.keep_all(_GUID, ()))
+        self.assertEqual(len(saved), 1)
+
+    def test_a_group_that_could_not_be_written_is_written_with_the_next_change(self):
+        self.journal.broken = True
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.assertTrue(
+                self.keeper.keep_all(
+                    _GUID, [(_request(name), _base()) for name in ("op-1", "op-2")]
+                )
+            )
+        self.assertEqual(len(logs.records), 1)
+        self.journal.broken = False
+        self.keeper.keep(_GUID, _request("new"), _base())
+        fresh, _expired = self.restarted().restore(_DATABASE, _GUID)
+        self.assertEqual(
+            [_name(change.operation_id) for change in fresh], ["op-1", "op-2", "new"]
+        )
+
+    def test_the_kept_versions_follow_own_saves(self):
+        follows = [
+            (lambda follow: self.keeper.forget(_id("op-1"), follow), 9),
+            (lambda follow: self.keeper.follow_own_saves(_DATABASE, follow), 11),
+        ]
+        self.keeper.keep(_GUID, _request("op-1"), _base())
+        self.keeper.keep(_GUID, _request("op-2"), _base())
+        asked = []
+        for follow, version in follows:
+            with self.subTest(version=version):
+
+                def after_own_saves(database_id, versions, version=version):
+                    asked.append((database_id, versions))
+                    ((resource, token),) = _base(version=version)
+                    return (ExpectedResourceVersion(resource, token),)
+
+                follow(after_own_saves)
+                (change,) = self.restarted().restore(_DATABASE, _GUID)[0]
+                self.assertEqual(_name(change.operation_id), "op-2")
+                self.assertEqual(change.base_versions[0][1], f"{version:016x}")
+        self.assertEqual(
+            [database_id for database_id, _versions in asked], [_DATABASE] * 2
+        )
+        self.assertEqual(
+            asked[0][1],
+            tuple(ExpectedResourceVersion(*item) for item in _base()),
+        )
+
     def test_the_journal_refuses_a_change_past_the_bound(self):
         for index in range(WAITING_SQL_CHANGES_MAX_COUNT):
             self.assertTrue(self.keeper.keep(_GUID, _request(f"op-{index}"), ()))
@@ -149,6 +230,9 @@ class WaitingSqlChangeKeeperTests(unittest.TestCase):
         fresh, expired = restarted.restore(_DATABASE, _GUID)
         self.assertEqual([_name(change.operation_id) for change in fresh], ["new"])
         self.assertEqual([_name(change.operation_id) for change in expired], ["old"])
+        fresh, expired = self.restarted().restore(_DATABASE, _GUID)
+        self.assertEqual([_name(change.operation_id) for change in expired], ["old"])
+        restarted.forget(_id("old"))
         fresh, expired = self.restarted().restore(_DATABASE, _GUID)
         self.assertEqual(
             ([_name(c.operation_id) for c in fresh], expired), (["new"], ())
@@ -195,7 +279,7 @@ class WaitingSqlChangeKeeperTests(unittest.TestCase):
             (
                 "another database guid",
                 _DATABASE,
-                "0b5e0a6f-1111-2222-3333-444455556666",
+                _OTHER_GUID,
             ),
             ("corrupt", _DATABASE, _GUID),
         ):
@@ -237,6 +321,373 @@ class WaitingSqlChangeKeeperTests(unittest.TestCase):
             ),
             "move, delete, project change",
         )
+
+    def test_a_database_without_a_journal_restores_nothing_and_says_nothing(self):
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_restored_change_equals_the_kept_request(self):
+        request = QueuedMutationRequest(
+            database_id=_DATABASE,
+            operation_id=_id("op-1"),
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+            owning_surface="detached-plan",
+            resources=(ResourceRef("takeoff", "1001", 8),),
+            dependency_resources=(ResourceRef("page", "20", 8),),
+            bid_uid=8,
+            page_uid="20",
+            payload=ResourceRef("takeoff", "1001", 8),
+        )
+        self.keeper.keep(_GUID, request, ())
+        ((change,), _expired) = self.restarted().restore(_DATABASE, _GUID)
+        for name in (
+            "operation_id",
+            "owning_surface",
+            "bid_uid",
+            "page_uid",
+            "resources",
+            "dependency_resources",
+        ):
+            with self.subTest(name):
+                self.assertEqual(getattr(change, name), getattr(request, name))
+        self.assertEqual(change.mutation_type, "plan_geometry")
+        self.assertEqual(change.saved_at, self.clock.now)
+        self.assertEqual(change.payload, canonical_mutation_payload(request.payload))
+
+    def test_the_journal_names_its_database_after_a_restore(self):
+        for kept, given in ((_GUID, _GUID), (_GUID, ""), ("", _GUID)):
+            with self.subTest(kept=kept, given=given):
+                WaitingSqlChangeKeeper(self.journal, clock=self.clock).keep(
+                    kept, _request("op-1"), _base()
+                )
+                fresh, _expired = self.restarted().restore(_DATABASE, given)
+                self.assertEqual([_name(c.operation_id) for c in fresh], ["op-1"])
+                with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+                    self.assertEqual(
+                        self.restarted().restore(_DATABASE, _OTHER_GUID), ((), ())
+                    )
+
+    def test_a_journal_that_names_another_database_id_is_kept_aside(self):
+        self.keeper.keep(_GUID, _request("op-1"), _base())
+        (path,) = self.folder.iterdir()
+        original = path.read_bytes().replace(_DATABASE.encode(), b"sql:other")
+        path.write_bytes(original)
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.assertEqual(self.restarted().restore(_DATABASE, _GUID), ((), ()))
+        self.assertEqual(len(logs.records), 1)
+        self.assertFalse(path.exists())
+        self.assertEqual([p.read_bytes() for p in self.folder.iterdir()], [original])
+
+    def test_a_change_saved_later_than_now_comes_back_as_expired(self):
+        self.keeper.keep(_GUID, _request("op-1"), _base())
+        self.clock.now -= 3600
+        fresh, expired = self.restarted().restore(_DATABASE, _GUID)
+        self.assertEqual(fresh, ())
+        self.assertEqual([_name(change.operation_id) for change in expired], ["op-1"])
+
+    def test_the_kept_changes_are_touched_only_under_the_lock(self):
+        self.keeper._changes = guard_mapping(self.keeper._lock, {})
+        self.keeper.keep(_GUID, _request("op-1"), _base())
+        self.keeper.restore(_DATABASE, _GUID)
+        self.keeper.forget(_id("op-1"))
+        self.assertEqual(list(self.folder.iterdir()), [])
+        with self.assertRaisesRegex(AssertionError, "without the lock"):
+            self.keeper._changes.get(_DATABASE)
+
+
+class UnmovedWaitingSqlChangeFileTests(WaitingSqlChangeKeeperFixture):
+    """2026-12-24: a journal that another program held could be neither read
+    nor moved aside, and the next kept change was written over it, so the
+    changes from before the crash were lost."""
+
+    def setUp(self):
+        super().setUp()
+        self.keeper.keep(_GUID, _request("old"), _base())
+        (self.path,) = self.folder.iterdir()
+        self.original = self.path.read_bytes()
+        self.keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+
+    def aside(self):
+        return [
+            path.read_bytes()
+            for path in self.folder.iterdir()
+            if ".unreadable-" in path.name
+        ]
+
+    def restored_names(self, database_id=_DATABASE):
+        fresh, _expired = self.restarted().restore(database_id, _GUID)
+        return [_name(change.operation_id) for change in fresh]
+
+    @contextmanager
+    def one_warning(self):
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            yield
+        self.assertEqual(len(logs.records), 1)
+        for private in (_NOTE_TEXT, self.path.name, str(self.folder)):
+            self.assertNotIn(private, logs.output[0])
+
+    def restore_while_unmovable(self, reason="unreadable"):
+        self.journal.refused = {"keep_aside"}
+        if reason == "unreadable":
+            self.journal.refused.add("load")
+        with self.one_warning():
+            self.assertEqual(
+                self.keeper.restore(
+                    _DATABASE, _GUID if reason == "unreadable" else _OTHER_GUID
+                ),
+                ((), ()),
+            )
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_it_is_not_overwritten_and_a_later_save_moves_it_aside_first(self):
+        for reason in ("unreadable", "another database"):
+            with self.subTest(reason):
+                self.path.write_bytes(self.original)
+                self.keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+                self.restore_while_unmovable(reason)
+                with self.one_warning():
+                    self.assertTrue(self.keeper.keep(_GUID, _request("op-1"), ()))
+                self.assertEqual(self.path.read_bytes(), self.original)
+                self.assertEqual(self.aside(), [])
+                self.journal.refused = set()
+                with self.assertLogs(
+                    waiting_sql_change_keeper.logger, "WARNING"
+                ) as logs:
+                    self.keeper.keep(_GUID, _request("op-2", "1002"), ())
+                self.assertEqual(len(logs.records), 1)
+                self.assertIn(reason, logs.output[0])
+                self.assertEqual(self.aside(), [self.original])
+                self.assertEqual(self.restored_names(), ["op-1", "op-2"])
+                with self.assertNoLogs(waiting_sql_change_keeper.logger):
+                    self.keeper.forget(_id("op-1"))
+                self.assertEqual(self.restored_names(), ["op-2"])
+                for path in self.folder.iterdir():
+                    path.unlink()
+
+    def test_forgetting_the_last_change_does_not_remove_it(self):
+        self.restore_while_unmovable()
+        with self.one_warning():
+            self.keeper.keep(_GUID, _request("op-1"), ())
+        with self.one_warning():
+            self.keeper.forget(_id("op-1"))
+        self.assertEqual(self.path.read_bytes(), self.original)
+        self.assertEqual(self.aside(), [])
+
+    def test_changes_of_another_database_are_still_saved(self):
+        self.restore_while_unmovable()
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            self.keeper.keep(_GUID, _request("op-1", database_id="sql:other"), ())
+        self.assertEqual(self.restored_names("sql:other"), ["op-1"])
+        self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_a_later_restore_that_can_read_it_brings_its_changes_back(self):
+        self.restore_while_unmovable()
+        self.journal.refused = {"keep_aside"}
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            fresh, _expired = self.keeper.restore(_DATABASE, _GUID)
+            self.keeper.keep(_GUID, _request("op-1"), ())
+        self.assertEqual([_name(change.operation_id) for change in fresh], ["old"])
+        self.assertEqual(self.restored_names(), ["old", "op-1"])
+        self.assertEqual(self.aside(), [])
+
+    def test_a_file_that_is_gone_no_longer_stops_the_saving(self):
+        self.restore_while_unmovable()
+        self.path.unlink()
+        self.journal.refused = set()
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+            self.keeper.keep(_GUID, _request("op-1"), ())
+        self.assertEqual(self.restored_names(), ["op-1"])
+
+    def test_a_file_really_held_by_another_handle_is_kept(self):
+        with self.path.open("r+b") as held:
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+            with self.one_warning():
+                self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+            with self.one_warning():
+                self.keeper.keep(_GUID, _request("op-1"), ())
+            held.seek(0)
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
+        self.assertEqual(self.path.read_bytes(), self.original)
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.keep(_GUID, _request("op-2", "1002"), ())
+        self.assertEqual(self.aside(), [self.original])
+        self.assertEqual(self.restored_names(), ["op-1", "op-2"])
+
+
+class _CountingJournal(_BrokenJournal):
+    def __init__(self, journal):
+        super().__init__(journal)
+        self.loads = 0
+
+    def load(self, database_id):
+        self.loads += 1
+        return super().load(database_id)
+
+
+class KeptBeforeTheFirstRestoreTests(WaitingSqlChangeKeeperFixture):
+    """2026-12-24: a change kept before the first restore of its database was
+    written over the older file, so the changes from before the crash were
+    lost without a word."""
+
+    def setUp(self):
+        super().setUp()
+        self.keeper.keep(_GUID, _request("old"), _base())
+        (self.path,) = self.folder.iterdir()
+        self.original = self.path.read_bytes()
+        self.journal = _CountingJournal(JsonWaitingSqlChangeJournal(self.folder))
+        self.keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+
+    def file_names(self):
+        journal = JsonWaitingSqlChangeJournal(self.folder).load(_DATABASE)
+        return [_name(change.operation_id) for change in journal.changes]
+
+    def restored(self, keeper=None, guid=_GUID):
+        return tuple(
+            [_name(change.operation_id) for change in changes]
+            for changes in (keeper or self.keeper).restore(_DATABASE, guid)
+        )
+
+    def aside(self):
+        return [
+            path.read_bytes()
+            for path in self.folder.iterdir()
+            if ".unreadable-" in path.name
+        ]
+
+    def test_the_older_change_stays_in_the_file_before_the_new_one(self):
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            self.assertTrue(self.keeper.keep(_GUID, _request("op-1"), ()))
+        self.assertEqual(self.file_names(), ["old", "op-1"])
+        self.assertEqual(self.restored(self.restarted()), (["old", "op-1"], []))
+
+    def test_only_the_older_change_is_handed_out_because_the_new_one_is_queued(self):
+        self.keeper.keep(_GUID, _request("op-1"), ())
+        for _session in range(2):
+            self.assertEqual(self.restored(), (["old"], []))
+            self.assertEqual(self.file_names(), ["old", "op-1"])
+
+    def test_a_change_handed_out_and_queued_again_is_not_handed_out_twice(self):
+        self.assertEqual(self.restored(), (["old"], []))
+        self.keeper.keep(_GUID, _request("old"), ())
+        self.assertEqual(self.restored(), ([], []))
+        self.assertEqual(self.file_names(), ["old"])
+
+    def test_an_expired_older_change_stays_until_it_is_forgotten(self):
+        self.clock.now += WAITING_SQL_CHANGES_MAX_SECONDS + 1
+        self.keeper.keep(_GUID, _request("op-1"), ())
+        for _attempt in range(2):
+            self.assertEqual(self.restored(), ([], ["old"]))
+            self.assertEqual(self.file_names(), ["old", "op-1"])
+        self.keeper.forget(_id("old"))
+        self.assertEqual(self.file_names(), ["op-1"])
+        self.assertEqual(self.restored(), ([], []))
+
+    def test_a_queued_change_past_the_age_bound_is_left_to_the_queue(self):
+        self.keeper.keep(_GUID, _request("op-1"), ())
+        self.clock.now += WAITING_SQL_CHANGES_MAX_SECONDS + 1
+        self.assertEqual(self.restored(), ([], ["old"]))
+        self.assertEqual(self.file_names(), ["old", "op-1"])
+
+    def test_an_unusable_older_file_is_moved_aside_and_never_overwritten(self):
+        for label, data, guid in (
+            ("unreadable", self.original[:-7], _GUID),
+            ("another database", self.original, _OTHER_GUID),
+        ):
+            for movable in (True, False):
+                with self.subTest(label, movable=movable):
+                    self.path.write_bytes(data)
+                    self.journal.refused = set() if movable else {"keep_aside"}
+                    keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+                    with self.assertLogs(
+                        waiting_sql_change_keeper.logger, "WARNING"
+                    ) as logs:
+                        self.assertTrue(keeper.keep(guid, _request("op-1"), ()))
+                    self.assertIn(label, logs.output[0])
+                    if movable:
+                        self.assertEqual(len(logs.records), 1)
+                        self.assertEqual(self.aside(), [data])
+                        self.assertEqual(self.file_names(), ["op-1"])
+                        self.assertEqual(self.restored(keeper, guid), ([], []))
+                    else:
+                        self.assertEqual(self.path.read_bytes(), data)
+                        self.assertEqual(self.aside(), [])
+                    for path in self.folder.iterdir():
+                        path.unlink()
+
+    def test_a_file_only_in_use_at_the_first_keep_is_read_by_the_restore(self):
+        self.journal.refused = {"load", "keep_aside"}
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.keep(_GUID, _request("op-1"), ())
+        self.assertEqual(self.path.read_bytes(), self.original)
+        self.journal.refused = set()
+        self.assertEqual(self.restored(), (["old"], []))
+        self.assertEqual(self.file_names(), ["old", "op-1"])
+
+    def test_a_guid_learned_later_still_refuses_the_file_of_another_database(self):
+        for movable in (True, False):
+            with self.subTest(movable=movable):
+                self.path.write_bytes(self.original)
+                self.journal.refused = set()
+                keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+                keeper.keep("", _request("op-1"), ())
+                both = self.path.read_bytes()
+                self.journal.refused = set() if movable else {"keep_aside"}
+                with self.assertLogs(
+                    waiting_sql_change_keeper.logger, "WARNING"
+                ) as logs:
+                    self.assertEqual(self.restored(keeper, _OTHER_GUID), ([], []))
+                self.assertEqual(len(logs.records), 1)
+                self.assertIn("another database", logs.output[0])
+                if movable:
+                    self.assertEqual(self.aside(), [both])
+                    self.assertEqual(self.file_names(), ["op-1"])
+                    self.assertEqual(
+                        self.restored(self.restarted(), _OTHER_GUID), (["op-1"], [])
+                    )
+                else:
+                    self.assertEqual(self.path.read_bytes(), both)
+                self.journal.refused = set()
+                for path in self.folder.iterdir():
+                    path.unlink()
+
+    def test_a_guid_learned_by_a_later_keep_refuses_the_file_as_well(self):
+        self.keeper.keep("", _request("op-1"), ())
+        both = self.path.read_bytes()
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.keeper.keep(_OTHER_GUID, _request("op-2", "1002"), ())
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(self.aside(), [both])
+        self.assertEqual(self.file_names(), ["op-1", "op-2"])
+        self.assertEqual(self.restored(guid=_OTHER_GUID), ([], []))
+
+    def test_forgetting_the_new_change_leaves_the_older_one_in_the_file(self):
+        self.keeper.keep(_GUID, _request("op-1"), ())
+        self.keeper.forget(_id("op-1"))
+        self.assertEqual(self.file_names(), ["old"])
+        self.assertEqual(self.restored(), (["old"], []))
+
+    def test_a_full_older_file_keeps_every_change_and_the_new_one_is_not_silent(self):
+        writer = self.restarted()
+        writer.restore(_DATABASE, _GUID)
+        for index in range(WAITING_SQL_CHANGES_MAX_COUNT - 1):
+            self.assertTrue(writer.keep(_GUID, _request(f"n-{index}"), ()))
+        before = self.path.read_bytes()
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.assertFalse(self.keeper.keep(_GUID, _request("op-1"), ()))
+        self.assertEqual(len(logs.records), 1)
+        self.assertNotIn(_NOTE_TEXT, logs.output[0])
+        self.assertEqual(self.path.read_bytes(), before)
+        fresh, expired = self.keeper.restore(_DATABASE, _GUID)
+        self.assertEqual((len(fresh), expired), (WAITING_SQL_CHANGES_MAX_COUNT, ()))
+
+    def test_the_file_is_read_once_for_every_keep_and_the_first_restore(self):
+        for name in ("op-1", "op-2"):
+            self.keeper.keep(_GUID, _request(name), ())
+        self.keeper.restore(_DATABASE, _GUID)
+        self.keeper.keep(_GUID, _request("new"), ())
+        self.assertEqual(self.journal.loads, 1)
 
 
 if __name__ == "__main__":

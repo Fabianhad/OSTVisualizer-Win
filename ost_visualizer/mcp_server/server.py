@@ -39,6 +39,7 @@ from ..infrastructure.persistence.repositories.file_project_repository import (
     FileProjectRepository,
     MdbFileParser,
 )
+from ..shared.texts import SERVER_MESSAGE_THE_READ_FAILED
 from .bridge_client import McpBridgeClient
 from .internal_server import OstMcpServer
 from .output_artifacts import McpOutputFormatter
@@ -947,6 +948,7 @@ def build_mcp_server(
     mcp = OstMcpServer(
         name,
         output_formatter=McpOutputFormatter(registry.output_artifacts_dir),
+        logger=log,
     )
 
     def run_safely(read) -> dict:
@@ -954,9 +956,9 @@ def build_mcp_server(
             return read()
         except McpReadError as exc:
             return error(str(exc), code=_read_error_code(str(exc)))
-        except Exception as exc:
+        except Exception:
             log.exception("MCP read failed")
-            return error(str(exc), code="unexpected_error")
+            return error(SERVER_MESSAGE_THE_READ_FAILED, code="unexpected_error")
 
     def run_read(fn, *args, **call_options) -> dict:
         return run_safely(lambda: ok(fn(*args, **call_options)))

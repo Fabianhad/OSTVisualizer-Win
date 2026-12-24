@@ -1,8 +1,9 @@
 import queue
 import threading
+import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshGeometry,
@@ -14,6 +15,7 @@ from ost_visualizer.application.interfaces.i_mesh_generator import IMeshGenerato
 from ost_visualizer.application.interfaces.i_visualization_provider import (
     IVisualizationProvider,
 )
+from ost_visualizer.application.services import visualization_service
 from ost_visualizer.application.services.visualization_service import (
     VisualizationService,
 )
@@ -36,6 +38,8 @@ from ost_visualizer.domain.services.project_data_service import (
 )
 
 _CANCEL_ACTION = 2
+_WAIT_LIMIT_S = 10
+_MIN_IDLE_WAIT_S = 0.05
 
 
 def _test_did_not_release_mesh_generation() -> RuntimeError:
@@ -131,13 +135,51 @@ class _SceneNotifier:
         self.scenes.put((geometries, generation, failed))
 
     def deliver_scene(self):
-        self.on_scene_ready(*self.scenes.get(timeout=2))
+        self.on_scene_ready(*self.scenes.get(timeout=_WAIT_LIMIT_S))
 
     def cleanup(self):
         self.cleanup_calls += 1
 
     def notify_full_refresh(self, locator: str) -> None:
         self.refreshes.append(locator)
+
+
+def _worker_never_reached(step: str) -> AssertionError:
+    return AssertionError(f"The worker did not {step} within {_WAIT_LIMIT_S} s")
+
+
+def _worker_waits_too_briefly(timeout: float) -> AssertionError:
+    return AssertionError(f"The idle worker waits only {timeout} s")
+
+
+class _ObservedEvent(threading.Event):
+    """An event that reports when the worker clears it and when it waits again."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.steps = queue.Queue()
+        self.wait_timeout = None
+
+    def wait(self, timeout=None):
+        self.wait_timeout = timeout
+        self.steps.put("wait")
+        return super().wait(timeout)
+
+    def clear(self) -> None:
+        super().clear()
+        self.steps.put("clear")
+
+    def run_one_idle_wake(self) -> None:
+        deadline = time.monotonic() + _WAIT_LIMIT_S
+        for _ in range(self.steps.qsize()):
+            self.steps.get_nowait()
+        self.set()
+        for step in ("clear", "wait"):
+            while self.steps.get(timeout=_WAIT_LIMIT_S) != step:
+                if time.monotonic() > deadline:
+                    raise _worker_never_reached(step)
+        if self.wait_timeout is not None and self.wait_timeout < _MIN_IDLE_WAIT_S:
+            raise _worker_waits_too_briefly(self.wait_timeout)
 
 
 class _CallbackBridge:
@@ -203,6 +245,8 @@ class FakeCleanupObject:
 class VisualizationServiceLifecycleTests(unittest.TestCase):
     def _live_service(self):
         data = Mock(spec=ProjectDataService)
+        data.has_loaded_files.return_value = True
+        data.get_current_file_path.return_value = "db.mdb"
         data.get_current_bid_ref.return_value = BidRef("db.mdb", "bid-1")
         data.collect_takeoffs_for_pages.return_value = CollectedTakeoffsResult(
             takeoffs=[Takeoff("t1", "c1", page_uid="p1")], valid_page_uids=["p1"]
@@ -222,17 +266,21 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
         notifier = _SceneNotifier()
         monitor = _TransactionMonitor()
         bus = Mock(spec=IEventBus)
-        service = VisualizationService(
-            Config(),
-            data,
-            _ProjectOperations(),
-            bus,
-            monitor,
-            _DescriptorRegistry({"db.mdb": DatabaseBackend.ACCESS}),
-            _CallbackBridge(),
-            provider,
-            notifier,
+        observed_threading = SimpleNamespace(
+            Event=_ObservedEvent, Lock=threading.Lock, Thread=threading.Thread
         )
+        with patch.object(visualization_service, "threading", observed_threading):
+            service = VisualizationService(
+                Config(),
+                data,
+                _ProjectOperations(),
+                bus,
+                monitor,
+                _DescriptorRegistry({"db.mdb": DatabaseBackend.ACCESS}),
+                _CallbackBridge(),
+                provider,
+                notifier,
+            )
         self.addCleanup(
             lambda: service.cleanup() if service.event_bus is not None else None
         )
@@ -297,6 +345,107 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
         self.assertEqual((monitor.cleanup_calls, notifier.cleanup_calls), (1, 1))
         notifier.on_scene_ready(*result)
         self.assertEqual(bus.publish.call_count, 1)
+
+    def test_the_worker_survives_idle_wakes_and_generates_each_refresh_once(self):
+        service, _data, _provider, generator, notifier, _monitor, bus = (
+            self._live_service()
+        )
+        self.assertIsNone(service.get_pending_mesh_scene_identity())
+        for refresh_count in (1, 2):
+            service._mesh_task_event.run_one_idle_wake()
+            service.refresh_mesh_view(["p1"])
+            notifier.deliver_scene()
+            service._mesh_task_event.run_one_idle_wake()
+            self.assertEqual(generator.generate_meshes.call_count, refresh_count)
+            self.assertEqual(bus.publish.call_count, refresh_count)
+            self.assertTrue(notifier.scenes.empty())
+
+    def test_a_cancelled_scene_never_arrives_and_the_next_refresh_still_does(self):
+        for stage, generated, converted in (
+            ("before generation", 1, 1),
+            ("after generation", 2, 1),
+            ("after conversion", 2, 2),
+        ):
+            with self.subTest(stage=stage):
+                service, _data, provider, generator, notifier, _monitor, bus = (
+                    self._live_service()
+                )
+                is_current = service._is_current_mesh_generation
+                checks_left = [
+                    "after conversion",
+                    "after generation",
+                    "before generation",
+                ]
+
+                def cancel_at_stage(
+                    generation,
+                    *,
+                    service=service,
+                    is_current=is_current,
+                    checks_left=checks_left,
+                    stage=stage,
+                ):
+                    if checks_left and checks_left.pop() == stage:
+                        checks_left.clear()
+                        service.cancel_mesh_view_refresh()
+                    return is_current(generation)
+
+                service._is_current_mesh_generation = cancel_at_stage
+                service.refresh_mesh_view(["cancelled"])
+                service._mesh_task_event.run_one_idle_wake()
+                self.assertTrue(notifier.scenes.empty())
+                service.refresh_mesh_view(["wanted"])
+                identity = service.get_pending_mesh_scene_identity()
+                notifier.deliver_scene()
+                bus.publish.assert_called_once_with(
+                    AppEvents.NATIVE_SCENE_UPDATED,
+                    geometries=[],
+                    scene_identity=identity,
+                    scene_failed=False,
+                )
+                self.assertEqual(identity.page_uids, ("wanted",))
+                self.assertEqual(generator.generate_meshes.call_count, generated)
+                self.assertEqual(
+                    provider.convert_meshes_to_geometries.call_count, converted
+                )
+
+    def test_the_generator_gets_each_page_scale_and_skips_a_deleted_page(self):
+        service, data, _provider, generator, notifier, _monitor, _bus = (
+            self._live_service()
+        )
+        scaled = _page("p1")
+        scaled.scale_factor1 = 0.25
+        scaled.scale_factor2 = 48.0
+        unscaled = _page("p2")
+        unscaled.scale_factor1 = 0.0
+        unscaled.scale_factor2 = 0.0
+        pages = {"p1": scaled, "p2": unscaled}
+        data.get_page.side_effect = pages.get
+        service.refresh_mesh_view(["deleted", "p1", "p2"])
+        notifier.deliver_scene()
+        page_infos = generator.generate_meshes.call_args.kwargs["page_infos"]
+        self.assertEqual(
+            {
+                uid: (info["scale_factor1"], info["scale_factor2"])
+                for uid, info in page_infos.items()
+            },
+            {"p1": (0.25, 48.0), "p2": (1.0, 1.0)},
+        )
+
+    def test_a_companion_commit_reloads_the_database_and_reports_the_refresh(self):
+        service, _data, _provider, _generator, notifier, monitor, bus = (
+            self._live_service()
+        )
+        service.start_database_monitoring()
+        monitor.callback()
+        self.assertEqual(service.project_operations.reloads, [])
+        service._callback_bridge.run_pending()
+        self.assertEqual(service.project_operations.reloads, ["db.mdb"])
+        self.assertEqual(notifier.refreshes, ["db.mdb"])
+        notifier.on_full_refresh("db.mdb")
+        bus.publish.assert_called_once_with(
+            AppEvents.DATABASE_REFRESHED, file_path="db.mdb", external_change=True
+        )
 
     def test_cancellation_during_worker_generation_discards_result_before_conversion(
         self,
@@ -439,12 +588,14 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
         notifier = FakeCleanupObject()
         service = VisualizationService.__new__(VisualizationService)
         retained = object()
+        join_limits = []
+
+        def join(timeout=None):
+            join_limits.append(timeout)
+
         service._mesh_shutdown = threading.Event()
         service._mesh_task_event = threading.Event()
-        service._mesh_worker = SimpleNamespace(
-            join=lambda *, timeout=None: None,
-            is_alive=lambda: True,
-        )
+        service._mesh_worker = SimpleNamespace(join=join, is_alive=lambda: True)
         service._mesh_generation_lock = threading.Lock()
         service._mesh_generation_id = 4
         service._mesh_generation_identity = retained
@@ -464,6 +615,7 @@ class VisualizationServiceLifecycleTests(unittest.TestCase):
         service.event_bus = retained
         with self.assertRaisesRegex(RuntimeError, "worker did not stop"):
             VisualizationService.cleanup(service)
+        self.assertEqual(join_limits, [3.0])
         self.assertEqual(monitor.cleanup_calls, 1)
         self.assertEqual(notifier.cleanup_calls, 0)
         self.assertIs(service._transaction_monitor, monitor)

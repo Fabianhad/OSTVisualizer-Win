@@ -19,9 +19,11 @@ NB_MODULE(ost_pdf, m)
                              "in degrees (0/90/180/270). effective_* match PDFium's "
                              "loaded page width/height, which are already rotation-aware.")
             .def_ro("media_width_pts", &PageInfo::media_width_pts,
-                    "Unrotated mediabox width in points")
+                    "Displayed page width in points: the MediaBox clipped by the CropBox, "
+                    "after /Rotate; the same value as effective_width_pts")
             .def_ro("media_height_pts", &PageInfo::media_height_pts,
-                    "Unrotated mediabox height in points")
+                    "Displayed page height in points: the MediaBox clipped by the CropBox, "
+                    "after /Rotate; the same value as effective_height_pts")
             .def_ro("crop_width_pts", &PageInfo::crop_width_pts,
                     "Crop/bounding-box width in points, or 0 if unavailable")
             .def_ro("crop_height_pts", &PageInfo::crop_height_pts,
@@ -139,7 +141,8 @@ NB_MODULE(ost_pdf, m)
             .def("is_open", &PDFRenderer::is_open,
                  "Check if a PDF is currently open")
             .def("get_last_error", &PDFRenderer::get_last_error,
-                 "Get the last error message from PDFium")
+                 nb::call_guard<nb::gil_scoped_release>(),
+                 "Say why the last call failed, without the file path; empty after a success")
             .def("page_count", &PDFRenderer::page_count,
                  nb::call_guard<nb::gil_scoped_release>(),
                  "Get the number of pages in the PDF")
@@ -158,10 +161,11 @@ NB_MODULE(ost_pdf, m)
                  nb::call_guard<nb::gil_scoped_release>(),
                  R"doc(
 Resolve all PDF metadata for a single page in one call.
-Returns a PageInfo with media_*_pts (raw mediabox), crop_*_pts
-(page bounding/crop box), effective_*_pts (PDFium loaded page
-dimensions, already rotation-aware), intrinsic_rotation in degrees,
-and page_label. Returns None if the page index is invalid.
+Returns a PageInfo with media_*_pts (the displayed page size: cropped
+and rotated, not the raw MediaBox), crop_*_pts (page bounding/crop
+box, unrotated), effective_*_pts (PDFium loaded page dimensions,
+already rotation-aware), intrinsic_rotation in degrees, and
+page_label. Returns None if the page index is invalid.
 )doc")
             .def("all_page_info", &PDFRenderer::all_page_info,
                  nb::call_guard<nb::gil_scoped_release>(),

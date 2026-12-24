@@ -2,6 +2,7 @@ import logging
 import math
 import os
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any, TypedDict
 
@@ -11,6 +12,7 @@ from PySide6.QtGui import (
     QPageLayout,
     QPageSize,
     QPainter,
+    QPainterPath,
     QPdfWriter,
     QTransform,
 )
@@ -37,6 +39,7 @@ from ....application.render_quality import (
     baseline_render_scale,
 )
 from ....domain.dtos.page_render_info_dto import PageRenderInfo
+from ....domain.entities import shape as shapes
 from ....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -51,6 +54,7 @@ from ....domain.entities.annotation import (
     BidAnnotation,
     annotation_rotation_index,
 )
+from ....domain.entities.annotation_caption import AnnotationCaptionId
 from ....domain.entities.condition import Condition
 from ....domain.entities.config import Config
 from ....domain.entities.elevation_callout import (
@@ -68,12 +72,17 @@ from ....shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
     PAGE_LABEL_PAGE,
 )
+from ...components.plan_view.components.geometry_utils import visible_area_anchor
 from ...texts import (
     EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
     IMAGE_SHOW_MODE_ITEM_ORIGINAL,
     IMAGE_SHOW_MODE_ITEM_OVERLAY,
     PDF_EXPORTER_LABEL_TAKEOFF,
+    PDF_EXPORTER_MESSAGE_A_CUTOUT_ON_PAGE_WAS_LEFT_OUT,
+    PDF_EXPORTER_MESSAGE_CUTOUTS_ON_PAGE_WERE_LEFT_OUT,
+    PDF_EXPORTER_MESSAGE_ONE_TAKEOFF_OR_ANNOTATION_ON_PAGE_WAS_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY,
+    PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
@@ -97,6 +106,8 @@ from ..pdf.renderers.annotation_renderer import (
     canonical_highlight_quads,
     format_dimension_distance,
     highlight_position_coordinates,
+    text_angle_on_page,
+    upright_label_angle,
 )
 from ..pdf.services.composite_renderer import CompositeRenderer
 from . import ost_pdf_writer
@@ -115,7 +126,33 @@ _TWO_POINT_POSITION_LENGTH = 4
 _QUAD_CORNER_COUNT = 4
 _MIN_SEGMENT_POINTS = 2
 _QUAD_POSITION_LENGTH = 8
+_TEXT_POSITION_WITH_ROTATION_LENGTH = 5
 _MIN_DIMENSION_DISTANCE = 1e-9
+_EXPORTED_ANNOTATION_TYPES = (
+    ANNOTATION_TYPE_ARROW,
+    ANNOTATION_TYPE_CLOUD,
+    ANNOTATION_TYPE_DIMENSION,
+    ANNOTATION_TYPE_HIGHLIGHT,
+    ANNOTATION_TYPE_INK,
+    ANNOTATION_TYPE_LINE,
+    ANNOTATION_TYPE_OVAL,
+    ANNOTATION_TYPE_POLYGON,
+    ANNOTATION_TYPE_RECT,
+    ANNOTATION_TYPE_TEXT,
+)
+_SHAPES_DRAWN_WITHOUT_DEPTH = (
+    shapes.SQUARE,
+    shapes.CIRCLE,
+    shapes.RHOMBUS,
+    shapes.HEXAGON,
+    shapes.OCTAGON,
+)
+_CALCULATED_CAPTION_IDS = (
+    AnnotationCaptionId.LENGTH,
+    AnnotationCaptionId.AREA,
+    AnnotationCaptionId.VOLUME,
+    AnnotationCaptionId.WALL_AREA,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -182,6 +219,7 @@ class _PDFExportPageInfo(TypedDict):
     view_scale: float
     export_width: float
     export_height: float
+    user_unit: float
 
 
 def _log_stopped_export(error: _SourcePageUnavailable) -> None:
@@ -202,6 +240,89 @@ class _TakeoffCollection:
     elevation_callout_color: str
     polygons: list[Any] = field(default_factory=list)
     elevation_callouts: list[Any] = field(default_factory=list)
+
+
+def _all_finite(values: Iterable[float]) -> bool:
+    return all(math.isfinite(value) for value in values)
+
+
+def _points_per_unit(page_info: PageRenderInfo) -> float:
+    scale_factor1 = page_info["scale_factor1"]
+    scale_factor2 = page_info["scale_factor2"]
+    if not (0.0 < scale_factor1 < math.inf and 0.0 < scale_factor2 < math.inf):
+        return math.nan
+    return _PDF_POINTS_PER_INCH * scale_factor1 / scale_factor2
+
+
+def _plan_area_path(position: list[float], pixels_per_unit: float) -> QPainterPath:
+    points = [value * pixels_per_unit for value in position]
+    path = QPainterPath()
+    path.moveTo(*points[:_POINT_COORDINATE_COUNT])
+    for index in range(_POINT_COORDINATE_COUNT, len(points), _POINT_COORDINATE_COUNT):
+        path.lineTo(points[index], points[index + 1])
+    return path
+
+
+def _has_finite_squares(values: Iterable[float]) -> bool:
+    return _all_finite(value * value for value in values)
+
+
+def _drawn_sizes(takeoff: Takeoff, condition: Condition) -> tuple[float, ...]:
+    sizes = ()
+    if condition.is_linear:
+        sizes = (condition.thickness,)
+    elif condition.is_count or condition.is_attachment:
+        sizes = (condition.width, takeoff.rotation)
+        if condition.is_count:
+            sizes = (*sizes, condition.display_size)
+        if condition.shape not in _SHAPES_DRAWN_WITHOUT_DEPTH:
+            sizes = (*sizes, condition.depth)
+    return tuple(size for size in sizes if size)
+
+
+def _usable_size(size: float) -> float:
+    if size and not _has_finite_squares((size,)):
+        return 0.0
+    return size
+
+
+def _without_invalid_sizes(
+    condition: Condition, collection: _TakeoffCollection
+) -> tuple[Condition, _TakeoffCollection]:
+    usable = replace(
+        condition,
+        thickness=_usable_size(condition.thickness),
+        height=_usable_size(condition.height),
+        depth=_usable_size(condition.depth),
+        rise=_usable_size(condition.rise),
+        run=_usable_size(condition.run),
+        round_up=_usable_size(condition.round_up),
+    )
+    if condition.is_area or condition.is_linear:
+        is_calculable = (usable.rise, usable.run) == (condition.rise, condition.run)
+    else:
+        is_calculable = usable.depth == condition.depth
+    caption_settings = collection.caption_settings
+    if not is_calculable:
+        caption_settings = replace(
+            caption_settings,
+            selected_ids=tuple(
+                caption_id
+                for caption_id in caption_settings.selected_ids
+                if caption_id not in _CALCULATED_CAPTION_IDS
+            ),
+        )
+    is_rounding_usable = (
+        not condition.round_quantity or usable.round_up == condition.round_up
+    )
+    callout_settings = collection.elevation_callout_settings
+    if not (is_calculable and is_rounding_usable):
+        callout_settings = replace(callout_settings, include_cubic_yards=False)
+    return usable, replace(
+        collection,
+        caption_settings=caption_settings,
+        elevation_callout_settings=callout_settings,
+    )
 
 
 def _visible_condition(
@@ -317,6 +438,7 @@ class PDFExporter:
                 total = len(pages_data)
                 page_exports = []
                 layered_pages = []
+                warnings: list[str] = []
                 for idx, page_data in enumerate(pages_data):
                     page: Page = page_data.page
                     if on_progress:
@@ -325,9 +447,14 @@ class PDFExporter:
                             total,
                             page.name or PAGE_LABEL_PAGE.format(uid=idx + 1),
                         )
-                    bid_takeoffs = page_data.bid_takeoffs
                     bid_conditions = page_data.bid_conditions
                     page_info = self._build_page_info(page)
+                    bid_takeoffs, page_annotations, left_out_warnings = (
+                        self._split_invalid_marks(
+                            page_data, bid_annotations or [], page_info
+                        )
+                    )
+                    warnings.extend(left_out_warnings)
                     _, color_map = self._color_service.get_color_mapping(
                         bid_conditions, bid_takeoffs, display_mode, grayscale_enabled
                     )
@@ -344,32 +471,30 @@ class PDFExporter:
                         elevation_callout_color=elevation_callouts.color,
                     )
                     arrow_data = self._collect_arrows(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     rect_data = self._collect_rects(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     line_data = self._collect_lines(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     dimension_data = self._collect_dimensions(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     oval_data = self._collect_ovals(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     polygon_data = self._collect_polygons(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
-                    ink_data = self._collect_inks(
-                        page.uid, bid_annotations or [], page_info
-                    )
+                    ink_data = self._collect_inks(page.uid, page_annotations, page_info)
                     text_data = self._collect_texts(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     text_data.extend(elevation_callout_data)
                     highlight_data = self._collect_highlights(
-                        page.uid, bid_annotations or [], page_info
+                        page.uid, page_annotations, page_info
                     )
                     export_data = ost_pdf_writer.PageExportData()
                     self._configure_export_geometry(export_data, page_info)
@@ -399,7 +524,6 @@ class PDFExporter:
                 merged = self._writer.merge_pages_with_annotations(
                     page_exports, output_path
                 )
-                warnings: tuple[str, ...] = ()
                 if not merged and layered_pages:
                     logger.warning(
                         "Vector overlay merge failed for %d page(s), retrying "
@@ -407,8 +531,8 @@ class PDFExporter:
                         len(layered_pages),
                         self._writer.get_last_error(),
                     )
-                    warnings = self._use_raster_overlay_backgrounds(
-                        layered_pages, temp_dir
+                    warnings.extend(
+                        self._use_raster_overlay_backgrounds(layered_pages, temp_dir)
                     )
                     merged = self._writer.merge_pages_with_annotations(
                         page_exports, output_path
@@ -426,7 +550,7 @@ class PDFExporter:
                     success=True,
                     format_name="PDF",
                     page_count=len(page_exports),
-                    warnings=warnings,
+                    warnings=tuple(warnings),
                 )
         except _SourcePageUnavailable as exc:
             _log_stopped_export(exc)
@@ -478,6 +602,7 @@ class PDFExporter:
         export_data.page_height = float(page_info["export_height"])
         export_data.source_width = float(page_info["width"])
         export_data.source_height = float(page_info["height"])
+        export_data.user_unit = float(page_info["user_unit"])
         export_data.rotation = int(page_info["rotation"])
         export_data.flip_x = bool(page_info["flip_x"])
         export_data.flip_y = bool(page_info["flip_y"])
@@ -919,6 +1044,129 @@ class PDFExporter:
     def _use_blank_background(export_data: Any) -> None:
         export_data.is_blank = True
 
+    def _split_invalid_marks(
+        self,
+        page_data: PageExportData,
+        bid_annotations: list[BidAnnotation],
+        page_info: PageRenderInfo,
+    ) -> tuple[list[Takeoff], list[BidAnnotation], list[str]]:
+        points_per_unit = _points_per_unit(page_info)
+        takeoffs, invalid_takeoffs, invalid_cutouts = self._split_invalid_takeoffs(
+            page_data, points_per_unit
+        )
+        annotations = []
+        invalid_annotations = []
+        for annotation in bid_annotations:
+            if not self._is_annotation_exportable(
+                annotation, page_data.page.uid, _EXPORTED_ANNOTATION_TYPES
+            ):
+                continue
+            if self._is_annotation_finite(annotation, points_per_unit):
+                annotations.append(annotation)
+            else:
+                invalid_annotations.append(annotation.uid)
+        left_out = invalid_cutouts + invalid_takeoffs + invalid_annotations
+        if left_out:
+            logger.warning(
+                "PDF export left out marks with an invalid position or size on page "
+                "%s: %s",
+                page_data.page.uid,
+                ", ".join(left_out),
+            )
+        return (
+            takeoffs,
+            annotations,
+            self._left_out_warnings(
+                page_data.page,
+                len(invalid_takeoffs) + len(invalid_annotations),
+                len(invalid_cutouts),
+            ),
+        )
+
+    def _split_invalid_takeoffs(
+        self, page_data: PageExportData, points_per_unit: float
+    ) -> tuple[list[Takeoff], list[str], list[str]]:
+        bid_conditions = page_data.bid_conditions
+        parent_takeoffs, cutouts_map = (
+            self._takeoff_service.group_area_takeoffs_with_holes(
+                page_data.bid_takeoffs, bid_conditions
+            )
+        )
+        invalid_takeoffs = []
+        invalid_cutouts = []
+        for takeoff in parent_takeoffs:
+            condition = _visible_condition(takeoff, bid_conditions)
+            if condition is None:
+                continue
+            if not self._is_takeoff_finite(
+                takeoff, _drawn_sizes(takeoff, condition), points_per_unit
+            ):
+                invalid_takeoffs.append(takeoff.uid)
+                continue
+            invalid_cutouts.extend(
+                cutout.uid
+                for cutout in cutouts_map.get(takeoff.uid, [])
+                if not self._is_takeoff_finite(cutout, (), points_per_unit)
+            )
+        left_out = set()
+        pending = invalid_takeoffs + invalid_cutouts
+        while pending:
+            uid = pending.pop()
+            left_out.add(uid)
+            pending.extend(cutout.uid for cutout in cutouts_map.get(uid, []))
+        takeoffs = [
+            takeoff for takeoff in page_data.bid_takeoffs if takeoff.uid not in left_out
+        ]
+        return takeoffs, invalid_takeoffs, invalid_cutouts
+
+    def _is_takeoff_finite(
+        self, takeoff: Takeoff, sizes: tuple[float, ...], points_per_unit: float
+    ) -> bool:
+        values = [*self._coord_system.parse_position(takeoff.position), *sizes]
+        return _all_finite(
+            value * points_per_unit for value in values
+        ) and _has_finite_squares(values)
+
+    @staticmethod
+    def _is_annotation_finite(
+        annotation: BidAnnotation, points_per_unit: float
+    ) -> bool:
+        sizes = (annotation.width, annotation.properties.get("FontSize"))
+        return _all_finite(float(size) for size in sizes if size) and _all_finite(
+            value * points_per_unit for value in annotation.position
+        )
+
+    def _left_out_warnings(
+        self, page: Page, mark_count: int, cutout_count: int
+    ) -> list[str]:
+        page_name = self._page_display_name(page)
+        warnings = []
+        if mark_count == 1:
+            warnings.append(
+                PDF_EXPORTER_MESSAGE_ONE_TAKEOFF_OR_ANNOTATION_ON_PAGE_WAS_LEFT_OUT.format(
+                    page_name=page_name
+                )
+            )
+        elif mark_count:
+            warnings.append(
+                PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT.format(
+                    mark_count=mark_count, page_name=page_name
+                )
+            )
+        if cutout_count == 1:
+            warnings.append(
+                PDF_EXPORTER_MESSAGE_A_CUTOUT_ON_PAGE_WAS_LEFT_OUT.format(
+                    page_name=page_name
+                )
+            )
+        elif cutout_count:
+            warnings.append(
+                PDF_EXPORTER_MESSAGE_CUTOUTS_ON_PAGE_WERE_LEFT_OUT.format(
+                    cutout_count=cutout_count, page_name=page_name
+                )
+            )
+        return warnings
+
     @staticmethod
     def _is_annotation_exportable(
         annotation: BidAnnotation,
@@ -950,6 +1198,7 @@ class PDFExporter:
         page_width_pts = page.width_pts
         page_height_pts = page.height_pts
         image_path = page.image_path or ""
+        user_unit = 1.0
         if is_pdf_suffix(image_path):
             geometries = self._writer.get_page_geometries(image_path)
             page_idx = page.page_index or 0
@@ -963,8 +1212,8 @@ class PDFExporter:
             geometry = geometries[page_idx]
             min_x, min_y, max_x, max_y = geometry.visible_box
             user_unit = float(geometry.user_unit)
-            native_width = (max_x - min_x) * user_unit
-            native_height = (max_y - min_y) * user_unit
+            native_width = max_x - min_x
+            native_height = max_y - min_y
             if native_width <= 0.0 or native_height <= 0.0:
                 raise _native_pdf_page_geometry_is_invalid(
                     page_idx,
@@ -997,6 +1246,7 @@ class PDFExporter:
             "export_width": export_width,
             "export_height": export_height,
             "view_scale": INTERACTIVE_PDF_RENDER_SCALE,
+            "user_unit": user_unit,
         }
 
     def _collect_takeoffs(
@@ -1039,7 +1289,9 @@ class PDFExporter:
             ):
                 continue
             self._collect_area_takeoff(
-                takeoff, condition, holes_map.get(takeoff.uid, []), collection
+                takeoff,
+                holes_map.get(takeoff.uid, []),
+                *_without_invalid_sizes(condition, collection),
             )
         for takeoff in bid_takeoffs:
             condition = _visible_condition(takeoff, bid_conditions)
@@ -1047,14 +1299,16 @@ class PDFExporter:
                 Condition.TYPE_AREA
             ):
                 continue
-            self._collect_shape_takeoff(takeoff, condition, collection)
+            self._collect_shape_takeoff(
+                takeoff, *_without_invalid_sizes(condition, collection)
+            )
         return collection.polygons, collection.elevation_callouts
 
     def _collect_area_takeoff(
         self,
         takeoff: Takeoff,
-        condition: Condition,
         hole_takeoff_list: list[Takeoff],
+        condition: Condition,
         collection: _TakeoffCollection,
     ) -> None:
         page_info = collection.page_info
@@ -1091,6 +1345,36 @@ class PDFExporter:
             caption=(hole_positions, label),
             callout=(hole_takeoff_list, pdf_vertices),
         )
+        if polygon_data.caption.lines:
+            polygon_data.caption.center = self._visible_area_center(
+                position, hole_positions, page_info
+            )
+
+    def _visible_area_center(
+        self,
+        position: list[float],
+        hole_positions: list[list[float]],
+        page_info: PageRenderInfo,
+    ) -> tuple[float, float] | None:
+        cutouts = [
+            cutout
+            for cutout in map(self._coord_system.parse_position, hole_positions)
+            if len(cutout) >= _MIN_AREA_POSITION_LENGTH
+            and len(cutout) % _POINT_COORDINATE_COUNT == 0
+        ]
+        if not cutouts or len(position) % _POINT_COORDINATE_COUNT:
+            return None
+        pixels_per_unit = _points_per_unit(page_info) * page_info["view_scale"]
+        path = _plan_area_path(position, pixels_per_unit)
+        for cutout in cutouts:
+            path = path.subtracted(_plan_area_path(cutout, pixels_per_unit))
+        anchor = visible_area_anchor(path)
+        if anchor is None:
+            return None
+        ((center_x, center_y),) = self._coord_system.ost_to_pdf_coordinates(
+            [value / pixels_per_unit for value in anchor], page_info
+        )
+        return center_x, center_y
 
     def _pdf_hole_vertices(
         self, hole_takeoff_list: list[Takeoff], page_info: PageRenderInfo
@@ -1440,6 +1724,10 @@ class PDFExporter:
             dimension_data.width = annotation.width
             dimension_data.content = label
             dimension_data.font_size = font_size
+            dimension_data.label_angle = -upright_label_angle(
+                pdf_x2 - pdf_x1, pdf_y1 - pdf_y2
+            )
+            dimension_data.is_mirrored = page_info["flip_x"] != page_info["flip_y"]
             dimension_data.scale_factor1 = scale_factor1
             dimension_data.scale_factor2 = scale_factor2
             dimensions.append(dimension_data)
@@ -1595,6 +1883,7 @@ class PDFExporter:
         page_info: PageRenderInfo,
     ) -> list[Any]:
         texts = []
+        points_per_unit = _points_per_unit(page_info)
         for annotation in bid_annotations:
             if not self._is_annotation_exportable(
                 annotation, page_uid, ANNOTATION_TYPE_TEXT
@@ -1603,31 +1892,33 @@ class PDFExporter:
             position = annotation.position
             if len(position) < _TWO_POINT_POSITION_LENGTH:
                 continue
-            center_x = position[0]
-            center_y = position[1]
-            box_width = position[2]
-            box_height = position[3]
-            min_x_ost = center_x - box_width / 2
-            min_y_ost = center_y - box_height / 2
-            max_x_ost = center_x + box_width / 2
-            max_y_ost = center_y + box_height / 2
             pdf_coords = self._coord_system.ost_to_pdf_coordinates(
-                [min_x_ost, min_y_ost, max_x_ost, max_y_ost], page_info
+                position[:_POINT_COORDINATE_COUNT], page_info
             )
-            if len(pdf_coords) < _MIN_SEGMENT_POINTS:
+            if not pdf_coords:
                 continue
-            pdf_x1, pdf_y1 = pdf_coords[0]
-            pdf_x2, pdf_y2 = pdf_coords[1]
+            center_x, center_y = pdf_coords[0]
+            half_width = abs(position[2]) * points_per_unit / 2.0
+            half_height = abs(position[3]) * points_per_unit / 2.0
+            rotation = 0.0
+            if len(position) >= _TEXT_POSITION_WITH_ROTATION_LENGTH:
+                rotation = math.degrees(position[4])
             content = annotation.get_text_content()
             font_size = float(annotation.properties.get("FontSize") or 12.0)
             text_align = self._text_align_to_pdf_value(
                 annotation.properties.get("TextAlign", 0)
             )
             text_data = ost_pdf_writer.TextAnnotationData()
-            text_data.min_x = min(pdf_x1, pdf_x2)
-            text_data.min_y = min(pdf_y1, pdf_y2)
-            text_data.max_x = max(pdf_x1, pdf_x2)
-            text_data.max_y = max(pdf_y1, pdf_y2)
+            text_data.min_x = center_x - half_width
+            text_data.min_y = center_y - half_height
+            text_data.max_x = center_x + half_width
+            text_data.max_y = center_y + half_height
+            text_data.angle = -text_angle_on_page(
+                rotation,
+                page_info["rotation"],
+                flip_x=page_info["flip_x"],
+                flip_y=page_info["flip_y"],
+            )
             text_data.content = content
             text_data.font_size = font_size
             text_data.color = self._color_service.hex_to_rgb_int(annotation.color)

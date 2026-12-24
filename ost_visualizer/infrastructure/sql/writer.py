@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 import pyodbc
 
+from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
     COLLABORATION_LOCK_SECONDS,
@@ -392,6 +393,16 @@ class _OptimisticConflict(SqlInfrastructureError):
         self.actual = actual
 
 
+class _HeldItem(SqlInfrastructureError):
+    def __init__(self, resource: ResourceRef, holder: LockHolder | None) -> None:
+        super().__init__(
+            SqlErrorDetails(
+                SqlErrorCode.LOCKED, lock_holder_message(holder), lock_holder=holder
+            )
+        )
+        self.resource = resource
+
+
 _BID_OWNER_MESSAGES = {
     "bid_owner": (
         WRITER_MESSAGE_THIS_BID_IS_BEING_CHANGED_BY_ON,
@@ -409,25 +420,26 @@ _BID_OWNER_MESSAGES = {
         WRITER_MESSAGE_THIS_BID_IS_ACTIVELY_BEING_EDITED_BY_ANOTHER_USER,
     ),
 }
-_OWNER_KINDS = frozenset({"item_owner", *_BID_OWNER_MESSAGES})
 
 
-def _held_by_another_session(kind: str, owner, computer) -> SqlInfrastructureError:
+def _known_holder(owner, computer) -> LockHolder | None:
     holder = LockHolder(
         str(owner) if owner is not None else "",
         str(computer) if computer is not None else "",
     )
-    known = holder if holder.user else None
-    if kind == "item_owner":
-        message = lock_holder_message(known)
+    return holder if holder.user else None
+
+
+def _bid_held_by_another_session(
+    kind: str, known: LockHolder | None
+) -> SqlInfrastructureError:
+    with_computer, by_user, unknown = _BID_OWNER_MESSAGES[kind]
+    if known is None:
+        message = unknown
+    elif known.computer:
+        message = with_computer.format(owner=known.user, computer=known.computer)
     else:
-        with_computer, by_user, unknown = _BID_OWNER_MESSAGES[kind]
-        if known is None:
-            message = unknown
-        elif holder.computer:
-            message = with_computer.format(owner=holder.user, computer=holder.computer)
-        else:
-            message = by_user.format(owner=holder.user)
+        message = by_user.format(owner=known.user)
     return SqlInfrastructureError(
         SqlErrorDetails(SqlErrorCode.LOCKED, message, lock_holder=known)
     )
@@ -500,6 +512,10 @@ class SqlProjectWriter(MdbWriter):
     @staticmethod
     def _global_settings_write_table_sql() -> str:
         return "[dbo].[Settings]"
+
+    @staticmethod
+    def _held_rows_table_sql(table: str) -> str:
+        return f"[dbo].{bracketed(table)} WITH (UPDLOCK, HOLDLOCK)"
 
     @contextmanager
     def _connection(
@@ -682,7 +698,7 @@ class SqlProjectWriter(MdbWriter):
     ) -> DatabaseMutationResult[T]:
         try:
             return self._execute_mutation_transaction(request, operation)
-        except _BidLockedRefusal as exc:
+        except (_BidLockedRefusal, ActiveBidLockedError) as exc:
             self.logger.warning("SQL write refused: %s", exc)
             return DatabaseMutationResult(
                 operation_id=request.operation_id,
@@ -698,7 +714,7 @@ class SqlProjectWriter(MdbWriter):
                 raise
             resource = (
                 exc.resource
-                if isinstance(exc, _OptimisticConflict)
+                if isinstance(exc, (_OptimisticConflict, _HeldItem))
                 else (
                     request.resources[0]
                     if request.resources and exc.details.code == SqlErrorCode.LOCKED
@@ -1000,7 +1016,8 @@ class SqlProjectWriter(MdbWriter):
             "[ResourceId] nvarchar(128) '$.resource_id'); "
             "WITH Violations AS ("
             "SELECT resources.[Ordinal]*10 AS [Priority], N'item_owner' AS [Kind], "
-            "sessions.[DisplayName] AS [Owner], NULL AS [ExpectedOrdinal], "
+            "sessions.[DisplayName] AS [Owner], "
+            "resources.[Ordinal] AS [ExpectedOrdinal], "
             "CONVERT(varbinary(8), NULL) AS [ActualToken], "
             "sessions.[MachineName] AS [Computer] "
             "FROM @MutationResources resources "
@@ -1141,8 +1158,15 @@ class SqlProjectWriter(MdbWriter):
                 else None
             )
             raise _OptimisticConflict(expected.resource, expected.expected, actual)
-        if kind in _OWNER_KINDS:
-            raise _held_by_another_session(kind, violation[1], violation[4])
+        if kind == "item_owner":
+            raise _HeldItem(
+                sorted(resources)[int(violation[2])],
+                _known_holder(violation[1], violation[4]),
+            )
+        if kind in _BID_OWNER_MESSAGES:
+            raise _bid_held_by_another_session(
+                kind, _known_holder(violation[1], violation[4])
+            )
         messages = {
             "token_expired": WRITER_MESSAGE_A_REQUIRED_SQL_EDIT_LOCK_EXPIRED,
             "token_resource": WRITER_MESSAGE_A_SQL_EDIT_LOCK_DOES_NOT,

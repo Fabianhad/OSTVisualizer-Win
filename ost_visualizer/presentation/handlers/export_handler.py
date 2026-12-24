@@ -554,14 +554,13 @@ class ExportHandler:
                 and result
                 and result.success
             ):
-                show_info(
-                    self.window,
-                    EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
-                    EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO.format(
-                        filename=filename,
-                        elevation_collision_note=_elevation_collision_note(collisions),
-                    ),
+                msg = EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO.format(
+                    filename=filename,
+                    elevation_collision_note=_elevation_collision_note(collisions),
                 )
+                if result.warnings:
+                    msg = "\n\n".join((msg, *result.warnings))
+                show_info(self.window, EXPORT_HANDLER_TITLE_EXPORT_COMPLETE, msg)
                 return
             self._report_export_failure(format_name, result, worker_error)
         except Exception as exc:

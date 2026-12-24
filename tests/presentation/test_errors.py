@@ -78,6 +78,10 @@ EXPECTED = {
             ),
         ),
     ),
+    "condition_type_usage_could_not_be_read": (
+        (),
+        Raised(RuntimeError, "Condition type usage could not be read"),
+    ),
     "copied_annotation_sources_and_specs": (
         (),
         Raised(ValueError, "Copied annotation sources and specs must stay aligned"),

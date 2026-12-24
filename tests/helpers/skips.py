@@ -113,10 +113,6 @@ ADMIN_SHARE = (
     "Requires the local administrative share (\\\\localhost\\C$): enable it to "
     "check the UNC path forms."
 )
-NATIVE_BUILD_CURRENT = (
-    "Requires a native build newer than its C++ sources: rebuild ost_pdf and "
-    "ost_pdf_writer (AGENTS.md, C++ extensions) and run it again."
-)
 
 REASONS = frozenset(
     value
@@ -129,7 +125,6 @@ RUNTIME_REASONS = frozenset(
         ACCESS_DAO,
         ACCESS_BUSY,
         ADMIN_SHARE,
-        NATIVE_BUILD_CURRENT,
     }
 )
 

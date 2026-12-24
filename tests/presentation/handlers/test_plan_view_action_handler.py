@@ -8,6 +8,7 @@ import os
 import unittest
 import uuid
 import weakref
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtWidgets import QApplication, QWidget
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
@@ -73,6 +74,7 @@ from ost_visualizer.domain.entities.file_state import normalize_path
 from ost_visualizer.domain.entities.font_definition import FontDefinition
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.overlay import initial_overlay_placement
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
@@ -81,6 +83,9 @@ from ost_visualizer.presentation.handlers import (
 )
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
+)
+from ost_visualizer.presentation.managers.deferred_persistence_manager import (
+    DeferredPersistenceManager,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
@@ -113,6 +118,7 @@ from ost_visualizer.presentation.texts import (
 from ost_visualizer.presentation.utils import (
     lock_refusal as lock_refusal_module,
     messagebox as messagebox_module,
+    named_view_validation as validation_module,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
@@ -124,6 +130,7 @@ from ost_visualizer.presentation.utils.font_catalog import resolve_font_definiti
 from ost_visualizer.presentation.utils.plan_edit_saves import PlanChangeRestore
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
 from tests.application.services.write_permission_support import (
     _DatabaseCapability,
@@ -132,6 +139,14 @@ from tests.application.services.write_permission_support import (
     _TransactionMonitor,
 )
 from tests.helpers.raised import Raised
+from tests.presentation.components.plan_view.overlay_support import (
+    FakeAnnotationRenderer,
+    FakeColorService,
+    FakeLinearGeometry,
+    FakeLoadCoordinator,
+    FakeRenderingService,
+    FakeTakeoffRenderer,
+)
 from tests.presentation.managers.permission_support import _License
 
 _FIRST_PARENT_MAX_X = 20.0
@@ -189,6 +204,16 @@ def _unexpected_message_box() -> AssertionError:
     return AssertionError("the test does not expect a message box")
 
 
+def forbid_message_boxes(test: unittest.TestCase) -> None:
+    for name in ("critical", "warning", "information", "question"):
+        patcher = patch.object(
+            QtWidgets.QMessageBox, name, side_effect=_unexpected_message_box()
+        )
+        message_box = patcher.start()
+        test.addCleanup(patcher.stop)
+        test.addCleanup(message_box.assert_not_called)
+
+
 def _named_view_annotation(uid: str, name: str) -> BidAnnotation:
     return BidAnnotation(
         uid=uid,
@@ -233,6 +258,13 @@ def _status_notices(handler):
 
 
 class FakePlanView:
+    _current_page = None
+    drawn_scale = TakeoffPlanView.drawn_scale
+    drawn_scale_fits = TakeoffPlanView.drawn_scale_fits
+    drawn_position_at_scale = TakeoffPlanView.drawn_position_at_scale
+    redrawn_position = TakeoffPlanView.redrawn_position
+    pasted_items_at_drawn_scale = TakeoffPlanView.pasted_items_at_drawn_scale
+
     def __init__(self, data=None):
         self._is_cleaning_up = False
         self.selected = set()
@@ -262,7 +294,11 @@ class FakePlanView:
         self.geometry_lease_pending = set()
         self.geometry_lease_granted = set()
         self.projected_overlay_rects = []
+        self.shows_refused_changes = False
         self.clipboard_changed = SimpleNamespace(emit=lambda: None)
+
+    def shows_plan_change(self, _kind, _change):
+        return self.shows_refused_changes
 
     def set_selected_uids(self, uids):
         if self.selected != set(uids):
@@ -1609,6 +1645,28 @@ class FakeEventBus:
 class FakeAccess:
     def __init__(self, allowed_features):
         self.allowed_features = set(allowed_features)
+        self.interaction_active = False
+        self.listeners = []
+
+    def is_plan_interaction_active(self):
+        return self.interaction_active
+
+    def subscribe_access_state_changed(self, callback):
+        if callback not in self.listeners:
+            self.listeners.append(callback)
+
+    def unsubscribe_access_state_changed(self, callback):
+        if callback in self.listeners:
+            self.listeners.remove(callback)
+
+    def set_interaction(self, active):
+        self.interaction_active = active
+        for change in (Feature.EDIT_PLAN_ITEMS, Feature.SELECT_PLAN_ITEMS):
+            (self.allowed_features.discard if active else self.allowed_features.add)(
+                change
+            )
+        for listener in list(self.listeners):
+            listener()
 
     def is_allowed(self, feature, resource=None):
         return feature in self.allowed_features and resource not in getattr(
@@ -1633,13 +1691,7 @@ class _PlanViewActionHandlerFixture(unittest.TestCase):
 
     def setUp(self):
         apply_config_owned_annotation_defaults(Config())
-        for name in ("critical", "warning", "information", "question"):
-            patcher = patch.object(
-                QtWidgets.QMessageBox, name, side_effect=_unexpected_message_box()
-            )
-            message_box = patcher.start()
-            self.addCleanup(patcher.stop)
-            self.addCleanup(message_box.assert_not_called)
+        forbid_message_boxes(self)
 
     def tearDown(self):
         for annotation_type in (
@@ -2552,14 +2604,16 @@ class PlanViewActionHandlerTests(_PlanViewActionHandlerFixture):
                 first(handler)
                 second(handler)
                 self.assertEqual(len(write.queued_geometry), 2)
-                self.assertEqual(plan_view.newer_local_edit_calls, [{key}])
+                self.assertEqual(plan_view.newer_local_edit_calls, [{key}] * 2)
                 handler._event_bus.events.clear()
                 write.queued_geometry[0][-1](_committed())
                 self.assertEqual(plan_view.pending_mutation_uids, {key})
-                self.assertEqual(plan_view.newer_local_edit_calls, [{key}, set()])
+                self.assertEqual(plan_view.newer_local_edit_calls, [{key}] * 3)
                 write.queued_geometry[1][-1](_committed())
                 self.assertEqual(plan_view.pending_mutation_uids, set())
-                self.assertEqual(plan_view.newer_local_edit_calls, [{key}, set()])
+                self.assertEqual(
+                    plan_view.newer_local_edit_calls, [{key}] * 3 + [set()]
+                )
                 self.assertEqual(
                     [
                         (payload["takeoff_uids"], payload["pending"])
@@ -2569,7 +2623,7 @@ class PlanViewActionHandlerTests(_PlanViewActionHandlerFixture):
                     [([], False), (takeoff_uids, False)],
                 )
 
-    def test_a_single_move_never_reports_a_newer_local_edit(self):
+    def test_a_single_move_stays_a_local_edit_until_it_is_answered(self):
         data = FakeProjectData()
         data.takeoffs["t1"] = Takeoff(
             uid="t1", condition_uid="c1", page_uid="p1", rotation=0.0
@@ -2582,7 +2636,7 @@ class PlanViewActionHandlerTests(_PlanViewActionHandlerFixture):
         write.queued_geometry[0][-1](_failed())
         handler.on_rotations_flushed([("t1", 0.0, 90.0)])
         write.queued_geometry[1][-1](_committed())
-        self.assertFalse(hasattr(plan_view, "newer_local_edit_calls"))
+        self.assertEqual(plan_view.newer_local_edit_calls, [{"t1"}, set()] * 2)
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_rotation_and_position_edits_of_queued_previews_or_denied_are_restored(
@@ -3269,6 +3323,17 @@ class PlanViewActionHandlerOnAnnotationCreatedTests(_PlanViewActionHandlerFixtur
                 self.assertEqual(undo.count, 0)
                 self.assertEqual(event_bus.events, [])
 
+    def test_a_sql_annotation_in_a_bid_without_an_annotation_layer_names_no_layer(self):
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = True
+        data = FakeProjectData()
+        data.annotation_layer_uid = None
+        handler = self._paste_handler(write=write, data=data)
+        handler.on_annotation_created("rect", [1.0, 2.0, 3.0, 4.0], "p1")
+        ((_database_id, payload, options, _settle),) = write.queued_pastes
+        self.assertEqual(len(payload.annotation_specs), 1)
+        self.assertEqual(options["dependency_resources"], ())
+
 
 class PlanViewActionHandlerSaveCurrentPageOverlayRectTests(
     _PlanViewActionHandlerFixture
@@ -3367,6 +3432,39 @@ class PlanViewActionHandlerSaveCurrentPageOverlayRectTests(
         self.assertEqual(deferred.overlay_rect_calls, [])
         self.assertEqual(data.get_page("p1").overlay_rect, original_rect)
 
+    def test_a_rect_drawn_before_a_scale_refresh_is_saved_at_the_page_scale(self):
+        data = FakeProjectData()
+        data.get_page("p1").overlay_rect = (0.0, 0.0, 20.0, 20.0)
+        data.get_page("p1").scale_factor2 = 2.0
+        deferred = FakeDeferredPersistence()
+        handler = self._overlay_handler(data, deferred)
+        handler._plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=1.0, scale_factor2=1.0
+        )
+        self.assertTrue(handler.save_current_page_overlay_rect((1, 2, 3, 4)))
+        self.assertEqual(
+            deferred.overlay_rect_calls, [("bid.mdb", "p1", (2.0, 4.0, 6.0, 8.0))]
+        )
+        self.assertEqual(data.get_page("p1").overlay_rect, (2.0, 4.0, 6.0, 8.0))
+        deferred.overlay_rect_callbacks[0]["restore_authoritative"]()
+        self.assertEqual(data.get_page("p1").overlay_rect, (0.0, 0.0, 20.0, 20.0))
+        deferred.overlay_rect_callbacks[0]["project_value"]()
+        self.assertEqual(data.get_page("p1").overlay_rect, (2.0, 4.0, 6.0, 8.0))
+        self.assertEqual(
+            handler._plan_view.projected_overlay_rects,
+            [("p1", (0.0, 0.0, 10.0, 10.0)), ("p1", (1.0, 2.0, 3.0, 4.0))],
+        )
+
+    def test_a_restored_page_without_an_overlay_rect_is_shown_without_one(self):
+        data = FakeProjectData()
+        data.get_page("p1").overlay_rect = None
+        deferred = FakeDeferredPersistence()
+        handler = self._overlay_handler(data, deferred)
+        self.assertTrue(handler.save_current_page_overlay_rect((1, 2, 3, 4)))
+        deferred.overlay_rect_callbacks[0]["restore_authoritative"]()
+        self.assertIsNone(data.get_page("p1").overlay_rect)
+        self.assertEqual(handler._plan_view.projected_overlay_rects, [("p1", None)])
+
 
 class _PlacementDeferred:
     def __init__(self, accepts=True, flushes=True):
@@ -3375,6 +3473,9 @@ class _PlacementDeferred:
         self.calls = []
         self.callbacks = []
         self.flushed = []
+
+    def holds_file(self, _db_path):
+        return False
 
     def schedule_page_overlay_placement(
         self,
@@ -3401,7 +3502,14 @@ class _PlacementDeferred:
 
     def flush_for_file(self, db_path):
         self.flushed.append(db_path)
+        if self.flushes and self.callbacks:
+            self.settle(True)
         return self.flushes
+
+    def settle(self, committed):
+        settle = self.callbacks[-1].pop("on_settled", None)
+        if settle is not None:
+            settle(committed)
 
 
 class _PlacementUndo:
@@ -3413,6 +3521,15 @@ class _PlacementUndo:
         self.entries.append((bid_ref, undo_submit, redo_submit, label))
         self.dependencies.append(targets.get("dependencies", ()))
         return object()
+
+    def begin_forward_mutation(self, _bid_ref):
+        return None
+
+    def bind_latest_history_to_forward_mutation(self, _token):
+        return None
+
+    def finish_forward_mutation(self, _token):
+        return None
 
     def run(self, index, which):
         results = []
@@ -3464,6 +3581,28 @@ class _PlacementWrite(FakeWriteService):
         return WriteReloadResult(
             write_success=self.save_succeeds, reload_success=self.save_succeeds
         )
+
+
+class _DelayedPlacementWrite(_PlacementWrite):
+    def __init__(self, *, sql, sql_accepts=True):
+        super().__init__(sql=sql, sql_accepts=sql_accepts)
+        self.sql_collaboration_mutations = sql
+        self.blocked = False
+        self.raises = False
+
+    def capture_setting_bases(self, *_args):
+        return ()
+
+    def is_expected_deferred_write_blocked(self, *_args):
+        return self.blocked
+
+    def locked_bid_refusal(self, *_args):
+        return None
+
+    def queue_page_setting_if_sql(self, *args, **options):
+        if self.raises:
+            raise OSError
+        return super().queue_page_setting_if_sql(*args, **options)
 
 
 class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
@@ -3526,6 +3665,386 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
             self.undo.entries[0][3], texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL
         )
         self.assertEqual(self.undo.dependencies, [(("page", "p1"),)])
+
+    def saving_handler(self, *, sql, **write_options):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        write = _DelayedPlacementWrite(sql=sql, **write_options)
+        undo = UndoRedoService()
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        manager = DeferredPersistenceManager(
+            write,
+            SimpleNamespace(),
+            logger_=SimpleNamespace(warning=lambda *_args, **_options: None),
+        )
+        self.addCleanup(manager.cancel_for_file, "bid.mdb")
+        handler = self.handler(deferred=manager, write=write, undo=undo)
+        undo.set_before_transition(handler.settle_overlay_saves)
+        return handler
+
+    def placement_result(self, status):
+        return QueuedMutationResult(
+            database_id="bid.mdb",
+            runtime_generation=1,
+            operation_id=str(uuid.uuid4()),
+            outcome_status=status,
+        )
+
+    def undo_labels(self):
+        return [entry.label for entry in self.undo._undo_stack]
+
+    def test_a_queued_placement_is_an_undo_step_only_after_its_commit(self):
+        starts = {
+            texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL: lambda handler: (
+                handler.save_current_page_overlay_placement(*self.NEW)
+            ),
+            texts.ACTION_RESET_OVERLAY_IMAGE_LABEL: (
+                PlanViewActionHandler.reset_current_page_overlay_image
+            ),
+        }
+        for label, start in starts.items():
+            for status, steps in (
+                (MutationOutcomeStatus.COMMITTED, [label]),
+                (MutationOutcomeStatus.REJECTED, []),
+                (MutationOutcomeStatus.CONFLICT, []),
+                (MutationOutcomeStatus.FAILED_BEFORE_COMMIT, []),
+            ):
+                with self.subTest(label=label, status=status.name):
+                    handler = self.saving_handler(sql=True)
+                    self.assertTrue(start(handler))
+                    answer = self.write.queued_placements[0][4]
+                    answer(
+                        self.placement_result(
+                            MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+                        )
+                    )
+                    self.assertEqual(self.undo_labels(), [])
+                    answer(self.placement_result(status))
+                    answer(self.placement_result(status))
+                    self.assertEqual(self.undo_labels(), steps)
+                    self.assertIs(self.undo.can_undo(), bool(steps))
+                    self.assertEqual(self.page_state() == self.OLD, not steps)
+
+    def test_undo_and_redo_of_a_placement_follow_a_later_scale(self):
+        handler = self.saving_handler(sql=True)
+        handler.save_current_page_overlay_placement(*self.NEW)
+        page = self.data.get_page("p1")
+        page.scale_factor2 = 2.0
+        committed = self.placement_result(MutationOutcomeStatus.COMMITTED)
+        self.write.queued_placements[0][4](committed)
+        self.undo.undo()
+        *_ids, values, answer = self.write.queued_placements[1]
+        self.assertEqual(values, [[0.0, 0.0, 20.0, 20.0], *self.OLD[1:]])
+        answer(committed)
+        self.assertEqual(self.page_state()[0], (0.0, 0.0, 20.0, 20.0))
+        page.scale_factor2 = 4.0
+        self.undo.redo()
+        self.assertEqual(
+            self.write.queued_placements[2][3],
+            [[4.0, 8.0, 120.0, 80.0], *self.NEW[1:]],
+        )
+
+    def test_a_placement_drawn_before_a_scale_refresh_is_saved_at_the_page_scale(self):
+        handler = self.handler()
+        self.plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=1.0, scale_factor2=1.0
+        )
+        page = self.data.get_page("p1")
+        page.scale_factor2 = 2.0
+        page.overlay_rect = (0.0, 0.0, 20.0, 20.0)
+        self.assertTrue(handler.save_current_page_overlay_placement(*self.NEW))
+        saved = ((2.0, 4.0, 60.0, 40.0), *self.NEW[1:])
+        self.assertEqual(self.deferred.calls, [("bid.mdb", "p1", *saved)])
+        self.assertEqual(self.page_state(), saved)
+        self.deferred.callbacks[0]["project_value"]()
+        self.assertEqual(
+            self.plan_view.projected_overlay_rects,
+            [("p1", self.NEW[0], self.NEW[1], self.NEW[3])],
+        )
+        self.undo.run(0, "undo")
+        self.assertEqual(self.write.placement_saves[0][2], (0.0, 0.0, 20.0, 20.0))
+        self.assertEqual(
+            self.plan_view.projected_overlay_rects[1:], [("p1", *self._shown(self.OLD))]
+        )
+
+    @staticmethod
+    def _shown(placement):
+        rect, rotation, _resized, deskew = placement
+        return rect, rotation, deskew
+
+    def test_a_reset_during_a_scale_refresh_uses_the_page_scale(self):
+        handler = self.handler()
+        self.plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=1.0, scale_factor2=1.0
+        )
+        self.data.get_page("p1").scale_factor2 = 2.0
+        self.assertTrue(handler.reset_current_page_overlay_image())
+        saved = ((0.0, 0.0, 72.0, 48.0), *self.INITIAL[1:])
+        self.assertEqual(self.deferred.calls, [("bid.mdb", "p1", *saved)])
+        self.assertEqual(self.page_state(), saved)
+
+    def test_nothing_older_is_undone_while_a_placement_waits_for_its_answer(self):
+        handler = self.saving_handler(sql=True)
+        self.undo.push_for_bid(BidRef("bid.mdb", "7"), self.fail, self.fail)
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.assertIs(self.undo.can_undo(), False)
+        self.write.queued_placements[0][4](
+            self.placement_result(MutationOutcomeStatus.REJECTED)
+        )
+        self.assertIs(self.undo.can_undo(), True)
+        self.assertEqual(self.undo_labels(), [""])
+
+    def test_placements_answered_out_of_order_keep_their_undo_order(self):
+        handler = self.saving_handler(sql=True)
+        handler.save_current_page_overlay_placement(*self.NEW)
+        handler.save_current_page_overlay_placement(*self.OLD, label="later")
+        for index in (1, 0):
+            self.write.queued_placements[index][4](
+                self.placement_result(MutationOutcomeStatus.COMMITTED)
+            )
+        self.assertEqual(
+            self.undo_labels(), [texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL, "later"]
+        )
+
+    def test_undo_of_a_placement_made_over_a_refused_one_skips_the_refused_one(self):
+        third = ((5.0, 5.0, 40.0, 40.0), 0.0, True, 0.0)
+        for statuses, expected in (
+            (("REJECTED", "COMMITTED"), self.OLD),
+            (("COMMITTED", "COMMITTED"), self.NEW),
+        ):
+            with self.subTest(statuses):
+                handler = self.saving_handler(sql=True)
+                handler.save_current_page_overlay_placement(*self.NEW)
+                handler.save_current_page_overlay_placement(*third)
+                for index, status in enumerate(statuses):
+                    self.write.queued_placements[index][4](
+                        self.placement_result(MutationOutcomeStatus[status])
+                    )
+                self.assertEqual(self.page_state(), third)
+                self.assertEqual(
+                    handler._overlay_restore_saves.pending(BidRef("bid.mdb", "7")),
+                    set(),
+                )
+                self.undo.undo()
+                self.assertEqual(
+                    self.write.queued_placements[2][3],
+                    [list(expected[0]), *expected[1:]],
+                )
+
+    def test_an_answer_after_the_history_was_cleared_adds_no_step(self):
+        handler = self.saving_handler(sql=True)
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.undo.clear()
+        self.write.queued_placements[0][4](
+            self.placement_result(MutationOutcomeStatus.COMMITTED)
+        )
+        self.assertEqual(self.undo_labels(), [])
+
+    def test_a_placement_from_before_a_bid_change_does_not_hold_up_undo(self):
+        here, other = BidRef("bid.mdb", "7"), BidRef("bid.mdb", "8")
+        handler = self.saving_handler(sql=True)
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.undo.set_active_bid(other)
+        self.undo.set_active_bid(here)
+        undone = []
+        self.undo.push_local(lambda: undone.append(True) or True, self.fail)
+        self.assertIs(self.undo.can_undo(), True)
+        self.assertIs(self.undo.undo(), True)
+        self.assertEqual(undone, [True])
+        self.write.queued_placements[0][4](
+            self.placement_result(MutationOutcomeStatus.COMMITTED)
+        )
+        self.assertEqual(self.undo_labels(), [])
+        self.assertIs(handler.settle_overlay_saves(here), True)
+
+    def test_a_placement_that_is_never_sent_leaves_the_undo_history_usable(self):
+        for name, options, blocked, closing in (
+            ("not queued", {"sql_accepts": False}, False, False),
+            ("blocked", {}, True, False),
+            ("application closing", {}, False, True),
+        ):
+            with self.subTest(name):
+                handler = self.saving_handler(sql=True, **options)
+                self.undo.push_for_bid(BidRef("bid.mdb", "7"), self.fail, self.fail)
+                self.write.blocked = blocked
+                self.deferred._shutdown_started = closing
+                handler.save_current_page_overlay_placement(*self.NEW)
+                self.deferred._shutdown_started = False
+                self.assertIs(
+                    handler.settle_overlay_saves(BidRef("bid.mdb", "7")), True
+                )
+                self.assertEqual(self.undo_labels(), [""])
+                self.assertIs(self.undo.can_undo(), True)
+
+    def test_placements_held_by_a_lost_connection_become_steps_when_they_commit(self):
+        for ending in ("committed", "given up", "file closed"):
+            with self.subTest(ending):
+                handler = self.saving_handler(sql=True)
+                self.undo.push_for_bid(BidRef("bid.mdb", "7"), self.fail, self.fail)
+                self.deferred.hold_file("bid.mdb")
+                self.assertTrue(handler.save_current_page_overlay_placement(*self.NEW))
+                self.assertTrue(
+                    handler.save_current_page_overlay_placement(
+                        *self.INITIAL, label="later"
+                    )
+                )
+                self.assertEqual(self.undo_labels(), [""])
+                self.assertIs(self.undo.can_undo(), False)
+                if ending == "committed":
+                    self.deferred.release_file("bid.mdb")
+                    self.deferred.flush()
+                    ((*_sent, answer),) = self.write.queued_placements
+                    answer(self.placement_result(MutationOutcomeStatus.COMMITTED))
+                    self.assertEqual(
+                        self.undo_labels(),
+                        ["", texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL, "later"],
+                    )
+                    continue
+                if ending == "given up":
+                    self.deferred.give_up_held_saves("bid.mdb")
+                else:
+                    self.deferred.cancel_for_file("bid.mdb")
+                self.assertEqual(self.undo_labels(), [""])
+                self.assertIs(self.undo.can_undo(), True)
+
+    def test_an_access_placement_saved_by_a_later_attempt_becomes_an_undo_step(self):
+        handler = self.saving_handler(sql=False)
+        self.write.save_succeeds = False
+        self.assertIs(handler.save_current_page_overlay_placement(*self.NEW), False)
+        self.assertEqual(self.undo_labels(), [])
+        self.assertEqual(self.page_state(), self.OLD)
+        self.write.save_succeeds = True
+        self.assertTrue(self.deferred.flush())
+        self.assertEqual(self.page_state(), self.NEW)
+        self.assertEqual(self.undo_labels(), [texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL])
+        self.assertTrue(self.undo.undo())
+        self.assertEqual(self.page_state(), self.OLD)
+        self.assertTrue(self.undo.redo())
+        self.assertEqual(self.page_state(), self.NEW)
+
+    def test_a_queued_placement_sent_by_a_later_attempt_becomes_an_undo_step(self):
+        handler = self.saving_handler(sql=True)
+        self.write.raises = True
+        self.assertIs(handler.save_current_page_overlay_placement(*self.NEW), False)
+        self.undo.push_for_bid(BidRef("bid.mdb", "7"), self.fail, self.fail)
+        self.assertIs(self.undo.can_undo(), True)
+        self.write.raises = False
+        self.assertTrue(self.deferred.flush())
+        self.write.queued_placements[-1][4](
+            self.placement_result(MutationOutcomeStatus.COMMITTED)
+        )
+        self.assertEqual(
+            self.undo_labels(), ["", texts.ACTION_ALIGN_OVERLAY_IMAGE_LABEL]
+        )
+
+    def placement(self, number):
+        return ((float(number), 0.0, 10.0 + number, 10.0), 0.0, True, 0.0)
+
+    def align(self, handler, number):
+        return handler.save_current_page_overlay_placement(
+            *self.placement(number), label=str(number)
+        )
+
+    def answer_placement(self, status=MutationOutcomeStatus.COMMITTED):
+        if self.write.sql:
+            self.write.queued_placements[-1][4](self.placement_result(status))
+
+    def history(self):
+        return (
+            self.page_state()[0][0],
+            self.undo_labels(),
+            [entry.label for entry in self.undo._redo_stack],
+        )
+
+    def saving_error(self, active):
+        self.write.raises = active and self.write.sql
+        self.write.save_succeeds = not active
+
+    def walk(self, transition):
+        states = []
+        while transition():
+            self.answer_placement()
+            states.append(self.history())
+        return states
+
+    def test_an_undo_first_saves_an_alignment_that_failed_before(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                handler = self.saving_handler(sql=sql)
+                self.align(handler, 1)
+                self.answer_placement()
+                self.saving_error(True)
+                self.assertIs(self.align(handler, 2), False)
+                unsaved = self.history()
+                self.assertEqual(unsaved, (2.0 if sql else 1.0, ["1"], []))
+                self.assertIs(self.undo.undo(), False)
+                self.assertEqual(self.history(), unsaved)
+                self.saving_error(False)
+                if sql:
+                    self.assertIs(self.undo.undo(), False)
+                    self.assertIs(self.undo.undo(), False)
+                    self.assertEqual(self.history(), (2.0, ["1"], []))
+                    self.assertEqual(len(self.write.queued_placements), 2)
+                    self.answer_placement()
+                    self.assertEqual(self.history(), (2.0, ["1", "2"], []))
+                self.assertEqual(
+                    self.walk(self.undo.undo),
+                    [(1.0, ["1"], ["2"]), (0.0, [], ["2", "1"])],
+                )
+                self.assertEqual(
+                    self.walk(self.undo.redo),
+                    [(1.0, ["1"], ["2"]), (2.0, ["1", "2"], [])],
+                )
+
+    def test_a_redo_first_saves_an_alignment_that_failed_before(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                handler = self.saving_handler(sql=sql)
+                for number in (1, 3):
+                    self.align(handler, number)
+                    self.answer_placement()
+                self.undo.undo()
+                self.answer_placement()
+                self.assertEqual(self.history(), (1.0, ["1"], ["3"]))
+                self.saving_error(True)
+                self.assertIs(self.align(handler, 2), False)
+                self.saving_error(False)
+                self.assertIs(self.undo.redo(), False)
+                self.answer_placement()
+                self.assertEqual(self.history(), (2.0, ["1", "2"], []))
+                self.assertIs(self.undo.redo(), False)
+                self.assertEqual(
+                    self.walk(self.undo.undo),
+                    [(1.0, ["1"], ["2"]), (0.0, [], ["2", "1"])],
+                )
+
+    def test_a_refused_retry_leaves_the_older_step_to_the_next_undo(self):
+        handler = self.saving_handler(sql=True)
+        self.align(handler, 1)
+        self.answer_placement()
+        self.saving_error(True)
+        self.align(handler, 2)
+        self.saving_error(False)
+        self.assertIs(self.undo.undo(), False)
+        self.answer_placement(MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(self.history(), (1.0, ["1"], []))
+        self.assertEqual(self.walk(self.undo.undo), [(0.0, [], ["1"])])
+
+    def test_an_alignment_held_by_a_lost_connection_is_undone_before_older_ones(self):
+        handler = self.saving_handler(sql=True)
+        self.align(handler, 1)
+        self.answer_placement()
+        self.deferred.hold_file("bid.mdb")
+        self.align(handler, 2)
+        self.assertIs(self.undo.undo(), False)
+        self.assertEqual(len(self.write.queued_placements), 1)
+        self.deferred.release_file("bid.mdb")
+        self.deferred.flush()
+        self.assertIs(self.undo.undo(), False)
+        self.answer_placement()
+        self.assertEqual(self.history(), (2.0, ["1", "2"], []))
+        self.assertEqual(
+            self.walk(self.undo.undo), [(1.0, ["1"], ["2"]), (0.0, [], ["2", "1"])]
+        )
 
     def test_undo_and_redo_rewrite_the_placements_on_an_access_bid(self):
         handler = self.handler()
@@ -3623,6 +4142,37 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         self.assertEqual(self.undo.entries, [])
         self.assertEqual(self.page_state(), self.NEW)
 
+    def test_a_save_refused_during_the_flush_leaves_the_previous_placement(self):
+        handler = self.handler()
+
+        def refuse(_db_path):
+            self.deferred.callbacks[-1]["restore_authoritative"]()
+            return False
+
+        self.deferred.flush_for_file = refuse
+        self.assertIs(handler.save_current_page_overlay_placement(*self.NEW), False)
+        self.assertEqual(self.page_state(), self.OLD)
+        self.assertEqual(self.undo.entries, [])
+
+    def test_a_replay_writes_after_the_waiting_overlay_save(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                write = _PlacementWrite(sql=sql)
+                handler = self.handler(write=write)
+                handler.save_current_page_overlay_placement(*self.NEW)
+                writes = write.queued_placements if sql else write.placement_saves
+                writes_at_flush = []
+
+                def flush(_db_path, writes=writes, seen=writes_at_flush):
+                    seen.append(len(writes))
+                    return True
+
+                self.deferred.flush_for_file = flush
+                self.undo.run(0, "undo")
+                self.undo.run(0, "redo")
+                self.assertEqual(writes_at_flush, [0, 1])
+                self.assertEqual(len(writes), 2)
+
     def test_the_failure_callback_restores_the_previous_placement(self):
         handler = self.handler()
         handler.save_current_page_overlay_placement(*self.NEW)
@@ -3697,6 +4247,20 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
             page.deskew_rotation_overlay,
         ) = self.INITIAL
         self.assertIs(handler.reset_current_page_overlay_image(), False)
+        self.assertEqual(self.deferred.calls, [])
+        self.assertEqual(self.undo.entries, [])
+        self.assertEqual(self.plan_view.overlay_edits_cancelled, 1)
+
+    def test_reset_during_a_move_from_the_added_placement_only_ends_the_move(self):
+        handler = self.handler()
+        page = self.data.get_page("p1")
+
+        def end_move():
+            PlanViewActionHandler._set_page_overlay_placement(page, self.INITIAL)
+
+        self.plan_view.cancel_overlay_move_mode = end_move
+        self.assertIs(handler.reset_current_page_overlay_image(), False)
+        self.assertEqual(self.page_state(), self.INITIAL)
         self.assertEqual(self.deferred.calls, [])
         self.assertEqual(self.undo.entries, [])
 
@@ -6263,6 +6827,85 @@ class PlanViewActionHandlerOnHotlinkPlacementRequestedTests(
             handler.on_hotlink_placement_requested([9.0, 11.0], "p1")
         self.assertEqual(ann_write.insert_calls, [])
         self.assertEqual(plan_view.activated_annotations, [])
+
+    def test_only_a_chosen_hotlink_dropped_by_a_page_reload_is_told(self):
+        told = [
+            (
+                AppEvents.STATUS_NOTICE,
+                {
+                    "message": (
+                        "The hotlink was not placed because the page was reloaded."
+                    )
+                },
+            )
+        ]
+        chosen = SimpleNamespace(create_new=False, named_view_uid="nv1")
+        for label, change, result, expected in (
+            ("chosen", "reload", chosen, told),
+            ("cancelled", "reload", None, []),
+            (
+                "new named view",
+                "reload",
+                SimpleNamespace(create_new=True, named_view_uid=""),
+                [],
+            ),
+            (
+                "nothing chosen",
+                "reload",
+                SimpleNamespace(create_new=False, named_view_uid=""),
+                [],
+            ),
+            ("page deleted", "delete", chosen, []),
+            ("another bid", "bid", chosen, []),
+            ("another page", "page", chosen, []),
+            ("access lost", "access", chosen, []),
+            ("plan closed", "close", chosen, []),
+        ):
+            with self.subTest(label):
+                data = FakeProjectData()
+                plan_view = FakePlanView(data)
+                ann_write = FakeAnnotationWriteService()
+                handler = self._paste_handler(
+                    plan_view=plan_view, ann_write=ann_write, data=data
+                )
+
+                def leave(
+                    change=change,
+                    result=result,
+                    data=data,
+                    view=plan_view,
+                    owner=handler,
+                ):
+                    if change == "page":
+                        view.current_page_uid = "9"
+                    elif change == "delete":
+                        del data.pages["p1"]
+                    else:
+                        data.pages["p1"] = SimpleNamespace(uid="p1")
+                    if change == "bid":
+                        owner._ui_state = SimpleNamespace(
+                            active_page_uid="p1",
+                            get_selected_bid_ref=lambda: BidRef("bid.mdb", "8"),
+                        )
+                    elif change == "access":
+                        owner._ui_access_manager.allowed_features.clear()
+                    elif change == "close":
+                        view._is_cleaning_up = True
+                    codes = QtWidgets.QDialog.DialogCode
+                    return codes.Accepted if result else codes.Rejected
+
+                dialog = SimpleNamespace(
+                    exec=leave,
+                    result_data=lambda result=result: result,
+                    deleteLater=lambda: None,
+                )
+                with patch.object(
+                    handler_module, "SelectNamedViewDialog", return_value=dialog
+                ):
+                    handler.on_hotlink_placement_requested([9.0, 11.0], "p1")
+                self.assertEqual(ann_write.insert_calls, [])
+                self.assertEqual(plan_view.activated_annotations, [])
+                self.assertEqual(handler._event_bus.events, expected)
 
 
 class PlanViewActionHandlerOnAnnotationTextPropertiesFlushedTests(
@@ -11866,6 +12509,53 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             handler=handler, data=data, plan_view=plan_view, write=write, undo=undo
         )
 
+    def test_a_lost_placement_outlasts_the_status_unless_it_is_told_elsewhere(self):
+        stale = SynchronizationConflict(
+            "bid.mdb", ResourceRef("condition", "c1", 7), "changed"
+        )
+        for label, status, fields, lasting in (
+            ("lost", MutationOutcomeStatus.CANCELLED_BEFORE_START, {}, True),
+            (
+                "told by the slow save report",
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                {"outlasted_a_close": True},
+                False,
+            ),
+            (
+                "told by the conflict",
+                MutationOutcomeStatus.CONFLICT,
+                {"conflict": stale},
+                False,
+            ),
+        ):
+            with self.subTest(label):
+                placer = self._placing_session()
+                placer.handler.on_takeoff_created("c1", [1.0, 2.0], "9")
+                operation_id, callback = placer.write.queued_takeoff_callbacks[0]
+                callback(
+                    QueuedMutationResult(
+                        database_id="bid.mdb",
+                        runtime_generation=3,
+                        operation_id=operation_id,
+                        outcome_status=status,
+                        message="a reason",
+                        **fields,
+                    )
+                )
+                self.assertEqual(
+                    [
+                        payload
+                        for event, payload in placer.handler._event_bus.events
+                        if event is AppEvents.STATUS_NOTICE
+                    ],
+                    [
+                        {
+                            "message": PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED,
+                            "unsaved_change": lasting,
+                        }
+                    ],
+                )
+
     def test_two_sessions_a_placement_refused_by_the_other_sessions_lock_is_reported(
         self,
     ):
@@ -11957,6 +12647,49 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             ],
         )
         self.assertEqual(placer.data.takeoffs, {})
+        self._assert_state_freed(placer.plan_view, placer.undo)
+
+    def _rejected_placement_with_deleted_previews(self, placed, deleted):
+        placer = self._placing_session()
+        placer.handler._queue_takeoff_placement(
+            placer.handler._ui_state.get_selected_bid_ref(),
+            [
+                InsertTakeoffSpec("c1", "9", "0", [float(index), 2.0])
+                for index in range(placed)
+            ],
+        )
+        operation_id, callback = placer.write.queued_takeoff_callbacks[0]
+        previews = sorted(placer.plan_view.pending_mutation_uids)
+        placer.handler.on_elements_deleted(previews[:deleted])
+        callback(
+            QueuedMutationResult(
+                database_id="bid.mdb",
+                runtime_generation=3,
+                operation_id=operation_id,
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+            )
+        )
+        return placer
+
+    def test_the_not_placed_message_leaves_out_previews_the_user_deleted(self):
+        for placed, deleted, message in (
+            (
+                3,
+                1,
+                PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED.format(
+                    takeoff_count=2
+                ),
+            ),
+            (3, 2, PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED),
+        ):
+            with self.subTest(placed=placed, deleted=deleted):
+                placer = self._rejected_placement_with_deleted_previews(placed, deleted)
+                self.assertEqual(_status_notices(placer.handler), [message])
+                self._assert_state_freed(placer.plan_view, placer.undo)
+
+    def test_a_refusal_after_every_preview_was_deleted_shows_no_message(self):
+        placer = self._rejected_placement_with_deleted_previews(2, 2)
+        self.assertEqual(_status_notices(placer.handler), [])
         self._assert_state_freed(placer.plan_view, placer.undo)
 
     def test_a_locked_bid_placement_refusal_stays_silent(self):
@@ -12249,7 +12982,10 @@ class PlanViewActionHandlerPendingStateProjectionTests(_PlanViewActionHandlerFix
                 },
             ),
         )
-        self.assertEqual(len(handler._event_bus.events), 2)
+        self.assertEqual(
+            [event for event, _payload in handler._event_bus.events[2:]],
+            [AppEvents.STATUS_NOTICE],
+        )
 
     def test_an_annotation_edit_publishes_no_takeoff_uids_but_marks_the_view(self):
         data = FakeProjectData()
@@ -12918,12 +13654,15 @@ class PlanViewActionHandlerSignalWiringTests(_PlanViewActionHandlerFixture):
         undo = FakeUndoService()
         undo.undo = lambda: None
         undo.redo = lambda: None
+        before_transitions = []
+        undo.set_before_transition = before_transitions.append
         handler = self._paste_handler(plan_view=FakePlanView(), undo=undo)
         handler._plan_view = plan_view
         handler.connect_signals()
         for name, slot_name in _PLAN_VIEW_SIGNAL_SLOTS.items():
             with self.subTest(signal=name):
                 self.assertEqual(signals[name].slots, [getattr(handler, slot_name)])
+        self.assertEqual(before_transitions, [handler.settle_overlay_saves])
         self.assertEqual(signals["undo_requested"].slots, [undo.undo])
         self.assertEqual(signals["redo_requested"].slots, [undo.redo])
         self.assertEqual(saved_handlers, [handler.save_current_page_overlay_rect])
@@ -13003,13 +13742,13 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
 
     BID = BidRef("bid.mdb", "7")
 
-    def _setup(self, undo=None):
+    def _setup(self, undo=None, view_type=FakePlanView):
         data = FakeProjectData()
         for uid in ("t1", "t2"):
             data.takeoffs[uid] = Takeoff(
                 uid=uid, condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
             )
-        plan_view = FakePlanView(data)
+        plan_view = view_type(data)
         plan_view.selected = {"t1"}
         write = FakeWriteService()
         write.sql_collaboration_mutations = True
@@ -13183,6 +13922,112 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
         handler.on_plan_item_selection_changed([])
         self.assertEqual(write.ended_edit_leases, [handle])
 
+    def test_an_edit_that_cancelled_a_waiting_lock_request_asks_again_once(self):
+        for outcome in ("committed", "failed", "abort"):
+            with self.subTest(outcome=outcome):
+                handler, plan_view, write, _data, _undo = self._setup()
+                plan_view.selected = {"t2"}
+                handler.on_geometry_edit_lease_requested(["t2"])
+                complete, abort = self._prepare(handler, preserve_selection=True)
+                self.assertEqual(len(write.edit_lease_requests), 1)
+                if outcome == "abort":
+                    abort()
+                    abort()
+                else:
+                    result = _committed() if outcome == "committed" else _failed()
+                    complete(result)
+                    complete(result)
+                self.assertEqual(len(write.edit_lease_requests), 2)
+                self.assertEqual(
+                    write.edit_lease_requests[1][1], (ResourceRef("takeoff", "t2", 7),)
+                )
+                late, late_callback = (
+                    PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(write, 0)
+                )
+                late_callback(EditLeaseResult(True, handle=late))
+                self.assertEqual(write.ended_edit_leases, [late])
+                handle, callback = (
+                    PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(write)
+                )
+                callback(EditLeaseResult(True, handle=handle))
+                self.assertEqual(plan_view.geometry_lease_granted, {"t2"})
+                self.assertEqual(write.ended_edit_leases, [late])
+
+    def test_an_edit_that_could_not_be_prepared_asks_again_for_the_waiting_lock(self):
+        handler, plan_view, write, _data, _undo = self._setup()
+        handler.on_geometry_edit_lease_requested(["t1"])
+
+        def broken():
+            raise _selection_boom()
+
+        plan_view.begin_deferred_selection = broken
+        with self.assertRaisesRegex(RuntimeError, "selection boom"):
+            handler.on_set_negative(["t1"], True)
+        self.assertEqual(len(write.edit_lease_requests), 2)
+
+    def test_an_uncertain_edit_asks_for_the_lock_only_when_it_is_settled(self):
+        handler, _plan_view, write, _data, _undo = self._setup()
+        handler.on_geometry_edit_lease_requested(["t1"])
+        complete, _abort = self._prepare(handler)
+        complete(_failed(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN))
+        self.assertEqual(len(write.edit_lease_requests), 1)
+        complete(_committed())
+        self.assertEqual(len(write.edit_lease_requests), 2)
+
+    def test_an_edit_asks_for_no_lock_that_was_not_waiting_or_is_already_asked_for(
+        self,
+    ):
+        handler, _plan_view, write, _data, _undo = self._setup()
+        complete, _abort = self._prepare(handler)
+        complete(_committed())
+        self.assertEqual(write.edit_lease_requests, [])
+        for case in ("deselected", "requested", "granted"):
+            with self.subTest(case=case):
+                handler, plan_view, write, _data, _undo = self._setup()
+                handler.on_geometry_edit_lease_requested(["t1"])
+                complete, _abort = self._prepare(handler)
+                if case == "deselected":
+                    plan_view.set_selected_uids(set())
+                else:
+                    handler.on_geometry_edit_lease_requested(["t1"])
+                handle = None
+                if case == "granted":
+                    handle, callback = (
+                        PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(write)
+                    )
+                    callback(EditLeaseResult(True, handle=handle))
+                requests = len(write.edit_lease_requests)
+                complete(_committed())
+                self.assertEqual(len(write.edit_lease_requests), requests)
+                self.assertIs(handler._geometry_edit_lease_handle, handle)
+                self.assertEqual(write.ended_edit_leases, [])
+
+    def test_an_edit_whose_held_lock_was_lost_asks_for_no_new_lock(self):
+        handler, plan_view, write, _data, _undo = self._setup()
+        handler.on_geometry_edit_lease_requested(["t1"])
+        handle, callback = PlanViewActionHandlerGeometryLeaseLifecycleTests._grant(
+            write
+        )
+        callback(EditLeaseResult(True, handle=handle))
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+        complete, _abort = self._prepare(handler)
+        handler.on_edit_lease_lost(
+            EditLeaseLoss(
+                database_id=handle.database_id,
+                draft_id=handle.draft_id,
+                runtime_generation=handle.runtime_generation,
+                operation_id=handle.operation_id,
+                owning_surface=handle.owning_surface,
+                resources=handle.resources,
+                reason="trust-lost",
+            )
+        )
+        self.assertIsNone(handler._geometry_edit_lease_handle)
+        self.assertEqual(plan_view.get_selected_uids(), {"t1"})
+        complete(_committed())
+        self.assertEqual(len(write.edit_lease_requests), 1)
+        self.assertIsNone(handler._geometry_edit_lease_handle)
+
     def test_only_the_first_terminal_result_of_an_edit_counts(self):
         for first, second in (
             ("fail", "fail"),
@@ -13215,6 +14060,18 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                 plan_view.set_selected_uids({"t2"})
                 complete(result)
                 self.assertEqual(plan_view.selected, {"t2"})
+
+    def test_a_preserved_selection_is_the_one_before_the_items_were_pending(self):
+        for result in (_failed(), _committed()):
+            with self.subTest(status=result.outcome_status.name):
+                handler, plan_view, _write, _data, _undo = self._setup(
+                    view_type=_SignallingPlanView
+                )
+                plan_view.selected = {"t1", "t2"}
+                complete, _abort = self._prepare(handler, preserve_selection=True)
+                self.assertEqual(plan_view.selected, {"t2"})
+                complete(result)
+                self.assertEqual(plan_view.selected, {"t1", "t2"})
 
     def test_a_page_named_twice_still_records_history(self):
         handler, _plan_view, _write, _data, undo = self._setup()
@@ -14227,6 +15084,18 @@ class PlanViewActionHandlerGeometryLeaseRequestTests(_PlanViewActionHandlerFixtu
         write.edit_lease_requests[0][-1](EditLeaseResult(False))
         self.assertEqual(write.ended_edit_leases, [])
 
+    def test_a_lease_refused_inside_the_request_leaves_nothing_waiting(self):
+        handler, plan_view, write, _data = self._handler()
+
+        def refuse(_database_id, _resources, _dependencies, callback, **_options):
+            callback(EditLeaseResult(False, "SQL collaboration is not ready."))
+
+        write.request_plan_edit_lease = refuse
+        handler.on_geometry_edit_lease_requested(["t1"])
+        self.assertEqual(plan_view.geometry_lease_pending, set())
+        self.assertEqual(plan_view.refused_edit_leases, [{"t1"}])
+        self.assertEqual(handler._geometry_edit_lease_request_id, "")
+
 
 class PlanViewActionHandlerOverlayRectGuardTests(_PlanViewActionHandlerFixture):
     """save_current_page_overlay_rect answers a strict bool and only acts on a known
@@ -15132,6 +16001,11 @@ class PlanViewActionHandlerLockHolderRefusalTests(_PlanViewActionHandlerFixture)
                 "queued_properties",
             ),
             ("paste", self._paste, "queued_pastes"),
+            (
+                "annotation",
+                lambda h: h.on_annotation_created("rect", [1.0, 2.0, 5.0, 6.0], "p1"),
+                "queued_pastes",
+            ),
         )
 
     @staticmethod
@@ -15166,6 +16040,229 @@ class PlanViewActionHandlerLockHolderRefusalTests(_PlanViewActionHandlerFixture)
                     self.assertIn(message, logs.output[0])
                     self.assertIn("failed_before_commit", logs.output[0])
 
+    @staticmethod
+    def _lost_notices(handler):
+        return [
+            (name, payload["message"], payload.get("unsaved_change", False))
+            for name, payload in handler._event_bus.events
+            if name in (AppEvents.LOCK_REFUSAL_NOTICE, AppEvents.STATUS_NOTICE)
+        ]
+
+    def _all_cases(self):
+        return (
+            *self._cases(),
+            (
+                "move",
+                lambda h: h.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], []),
+                "queued_geometry",
+            ),
+        )
+
+    def test_an_edit_that_was_not_stored_is_told_once_with_its_reason(self):
+        interrupted = "Your change was not saved because the connection to the database was interrupted."
+        for label, status, fields, notice in (
+            (
+                "cancelled behind another failure",
+                MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                {"message": "SQL collaboration stopped."},
+                "Your change was not saved. SQL collaboration stopped.",
+            ),
+            (
+                "given up after the limit",
+                MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                {"message": "too long", "connection_lost": True},
+                interrupted,
+            ),
+            (
+                "failed",
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                {"message": "A rule refused it."},
+                "Your change was not saved. A rule refused it.",
+            ),
+            (
+                "rejected without a reason",
+                MutationOutcomeStatus.REJECTED,
+                {"message": ""},
+                "Your change was not saved. The operation could not be completed.",
+            ),
+        ):
+            for name, start, queue in self._all_cases():
+                with self.subTest(label, edit=name):
+                    handler, _plan_view, write = self._handler()
+                    start(handler)
+                    result = self._held(
+                        outcome_status=status, lock_holder=None, **fields
+                    )
+                    with (
+                        patch.object(messagebox_module, "_report") as dialog,
+                        self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
+                    ):
+                        getattr(write, queue)[-1][-1](result)
+                    dialog.assert_not_called()
+                    self.assertEqual(
+                        self._lost_notices(handler),
+                        [(AppEvents.STATUS_NOTICE, notice, True)],
+                    )
+                    self.assertEqual(
+                        [record.getMessage() for record in logs.records],
+                        [
+                            f"Plan edit {result.operation_id} was not saved ({status.value})"
+                        ],
+                    )
+
+    def test_a_result_that_is_not_a_loss_or_is_told_elsewhere_says_nothing(self):
+        resource = ResourceRef("takeoff", "t1", 7)
+        for label, fields in (
+            (
+                "committed unknown",
+                {"status": MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN},
+            ),
+            (
+                "stored but not shown",
+                {"status": MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED},
+            ),
+            (
+                "locked bid",
+                {
+                    "status": MutationOutcomeStatus.REJECTED,
+                    "rejection_reason": MutationRejectionReason.BID_LOCKED,
+                },
+            ),
+            *(
+                (
+                    kind.value,
+                    {
+                        "status": MutationOutcomeStatus.CONFLICT,
+                        "conflict": SynchronizationConflict(
+                            "bid.mdb", resource, "changed", kind=kind
+                        ),
+                    },
+                )
+                for kind in (
+                    SynchronizationConflictKind.OPTIMISTIC_CONCURRENCY,
+                    SynchronizationConflictKind.SESSION,
+                )
+            ),
+            (
+                "told by the slow save report",
+                {
+                    "status": MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    "outlasted_a_close": True,
+                },
+            ),
+        ):
+            for name, start, queue in self._all_cases():
+                with self.subTest(label, edit=name):
+                    handler, _plan_view, write = self._handler()
+                    start(handler)
+                    values = dict(fields)
+                    getattr(write, queue)[-1][-1](
+                        self._held(
+                            "a reason",
+                            outcome_status=values.pop("status"),
+                            lock_holder=None,
+                            **values,
+                        )
+                    )
+                    self.assertEqual(self._lost_notices(handler), [])
+
+    def test_a_dropped_edit_outlasts_the_status_but_a_refused_action_does_not(self):
+        for name, start, queue in self._cases():
+            with self.subTest(name):
+                handler, _plan_view, write = self._handler()
+                start(handler)
+                getattr(write, queue)[-1][-1](self._held())
+                self.assertEqual(
+                    self._lost_notices(handler),
+                    [(AppEvents.LOCK_REFUSAL_NOTICE, self.HELD, True)],
+                )
+        handler, _plan_view, write = self._handler()
+        handler.on_geometry_edit_lease_requested(["t1"])
+        write.edit_lease_requests[-1][-1](EditLeaseResult(False, self.HELD))
+        self.assertEqual(
+            self._lost_notices(handler),
+            [(AppEvents.LOCK_REFUSAL_NOTICE, self.HELD, False)],
+        )
+
+    def test_an_edit_refused_by_a_lock_conflict_names_the_holder_once(self):
+        conflict = SynchronizationConflict(
+            "bid.mdb",
+            ResourceRef("takeoff", "t1", 7),
+            "locked",
+            kind=SynchronizationConflictKind.LEASE,
+        )
+        for name, start, queue in self._all_cases():
+            with self.subTest(name):
+                handler, plan_view, write = self._handler()
+                start(handler)
+                plan_view.set_selected_uids(set())
+                getattr(write, queue)[-1][-1](
+                    self._held(
+                        outcome_status=MutationOutcomeStatus.CONFLICT, conflict=conflict
+                    )
+                )
+                self.assertEqual(
+                    self._lost_notices(handler),
+                    [(AppEvents.LOCK_REFUSAL_NOTICE, self.HELD, True)],
+                )
+
+    def test_a_move_refused_by_a_holder_with_nothing_selected_is_still_told(self):
+        handler, plan_view, write = self._handler()
+        handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
+        plan_view.set_selected_uids(set())
+        write.queued_geometry[-1][-1](self._held())
+        self.assertEqual(
+            self._lost_notices(handler),
+            [(AppEvents.LOCK_REFUSAL_NOTICE, self.HELD, True)],
+        )
+
+    def test_an_edit_that_could_not_be_queued_shows_no_technical_text(self):
+        methods = {
+            "queued_deletes": "queue_plan_items_delete",
+            "queued_properties": "queue_plan_properties",
+            "queued_pastes": "queue_plan_items_paste",
+            "queued_geometry": "queue_plan_geometry",
+        }
+        for name, start, queue in self._all_cases():
+            with self.subTest(name):
+                handler, plan_view, write = self._handler()
+                with (
+                    patch.object(
+                        write, methods[queue], side_effect=KeyError("secret-7")
+                    ),
+                    self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
+                    self.assertRaises(KeyError),
+                ):
+                    start(handler)
+                self.assertEqual(
+                    self._lost_notices(handler),
+                    [
+                        (
+                            AppEvents.STATUS_NOTICE,
+                            "Your change was not saved. "
+                            + SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                            True,
+                        )
+                    ],
+                )
+                self.assertNotIn("secret-7", "".join(logs.output))
+                self.assertEqual(plan_view.pending_mutation_uids, set())
+                self.assertEqual(handler._undo_svc.forward_mutations, [])
+
+    def test_a_reassignment_owned_by_the_condition_command_is_told_there(self):
+        handler, _plan_view, _write = self._handler()
+        complete, _abort = handler.prepare_sql_property_completion(
+            BidRef("bid.mdb", "7"),
+            "takeoff_condition",
+            [],
+            plan_uids={"t1"},
+            takeoff_uids={"t1"},
+            page_uids=("p1",),
+            owner_is_current=lambda: True,
+        )
+        complete(_failed())
+        self.assertEqual(self._lost_notices(handler), [])
+
     def test_other_failures_and_a_locked_bid_show_no_holder_dialog(self):
         results = (
             _failed(),
@@ -15192,17 +16289,18 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
 ):
     HELD = "This item is being edited by Alice on PC-7."
 
-    def _handler(self):
+    def _handler(self, view_type=FakePlanView):
         data = FakeProjectData()
         for uid in ("t1", "t2"):
             data.takeoffs[uid] = Takeoff(
                 uid=uid, condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
             )
-        plan_view = FakePlanView(data)
+        plan_view = view_type(data)
         plan_view.selected = {"t1"}
         write = FakeWriteService()
         write.sql_collaboration_mutations = True
         handler = self._paste_handler(plan_view=plan_view, write=write, data=data)
+        plan_view.selection_listener = handler.on_plan_item_selection_changed
         return handler, plan_view, write
 
     @staticmethod
@@ -15341,7 +16439,16 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
         handler.on_plan_item_selection_changed(["t2"])
         self.assertEqual(self._notices(handler), [self.HELD, ""])
 
-    def test_a_gesture_refused_without_a_holder_posts_no_notice(self):
+    def test_a_refused_gesture_names_the_holder_once_after_the_item_is_selected_again(
+        self,
+    ):
+        handler, plan_view, write = self._handler(_SignallingPlanView)
+        self._refused_flush(handler, write, self._held_result())
+        self.assertEqual(plan_view.selected, {"t1"})
+        self.assertEqual(self._notices(handler), [self.HELD])
+        self.assertTrue(plan_view.geometry_edit_refused)
+
+    def test_a_gesture_that_failed_without_a_holder_is_told_as_not_saved(self):
         handler, plan_view, write = self._handler()
         result = QueuedMutationResult(
             database_id="bid.mdb",
@@ -15352,6 +16459,17 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
         )
         self._refused_flush(handler, write, result)
         self.assertEqual(self._notices(handler), [])
+        self.assertIn(
+            (
+                AppEvents.STATUS_NOTICE,
+                {
+                    "message": "Your change was not saved. "
+                    "The change could not be saved.",
+                    "unsaved_change": True,
+                },
+            ),
+            handler._event_bus.events,
+        )
         self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
     def test_a_refusal_without_a_reason_or_a_stale_reply_posts_nothing(self):
@@ -15393,7 +16511,7 @@ class PlanViewActionHandlerGeometryLeaseRefusalFeedbackTests(
             handler.on_plan_item_selection_changed([uid])
         self.assertEqual(self._notices(handler), [self.HELD, ""])
 
-    def test_a_write_refusal_without_a_message_or_a_selection_is_silent(self):
+    def test_a_write_refusal_without_a_message_or_a_selection_marks_nothing(self):
         for name, message, selected in (
             ("no message", "", {"t1"}),
             ("nothing selected", self.HELD, set()),
@@ -15664,17 +16782,18 @@ class PlanViewActionHandlerGeometryWriteLeaseTests(_PlanViewActionHandlerFixture
     resources and dependencies; otherwise the lease is ended and the write is queued
     without it."""
 
-    def _handler(self, *, leased=True):
+    def _handler(self, *, leased=True, view_type=FakePlanView):
         data = FakeProjectData()
         for uid in ("t1", "t3"):
             data.takeoffs[uid] = Takeoff(
                 uid=uid, condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
             )
-        plan_view = FakePlanView(data)
+        plan_view = view_type(data)
         plan_view.selected = {"t1"}
         write = FakeWriteService()
         write.sql_collaboration_mutations = True
         handler = self._paste_handler(plan_view=plan_view, write=write, data=data)
+        plan_view.selection_listener = handler.on_plan_item_selection_changed
         lease = PlanViewActionHandlerGeometryWriteLeaseTests._lease
         handle = lease(handler, write) if leased else None
         return handler, plan_view, write, data, handle
@@ -15863,6 +16982,71 @@ class PlanViewActionHandlerGeometryWriteLeaseTests(_PlanViewActionHandlerFixture
         self._edit_property(handler, write)
         self.assertEqual(write.ended_edit_leases, [handle])
         self.assertIsNone(handler._geometry_edit_lease_handle)
+
+    def test_the_lease_outlives_the_deselection_its_own_write_causes(self):
+        for name, edit in self._edits():
+            for make_result in (_committed, _failed):
+                with self.subTest(edit=name, result=make_result.__name__):
+                    handler, plan_view, write, _data, handle = self._handler(
+                        view_type=_SignallingPlanView
+                    )
+                    settle = edit(handler, write)
+                    self.assertEqual(plan_view.selected, set())
+                    self.assertEqual(write.ended_edit_leases, [])
+                    if name == "move":
+                        self.assertIs(
+                            write.queued_geometry[0][2]["edit_lease_handle"], handle
+                        )
+                    settle(make_result())
+                    self.assertEqual(plan_view.selected, {"t1"})
+                    self.assertEqual(write.ended_edit_leases, [])
+                    self.assertIs(handler._geometry_edit_lease_handle, handle)
+
+    def test_a_property_edit_a_locked_bid_refuses_keeps_the_item_and_its_lease(self):
+        handler, plan_view, write, _data, handle = self._handler(
+            view_type=_SignallingPlanView
+        )
+        with (
+            patch.object(
+                write, "queue_plan_properties", side_effect=ActiveBidLockedError
+            ),
+            self.assertLogs(handler_module.logger, "WARNING"),
+        ):
+            handler.on_set_negative(["t1"], True)
+        self.assertEqual(plan_view.selected, {"t1"})
+        self.assertEqual(write.ended_edit_leases, [])
+        self.assertIs(handler._geometry_edit_lease_handle, handle)
+
+    def test_a_property_edit_whose_restore_raises_still_ends_the_lease_once(self):
+        changes = [("t1", "name", {"name_font_bold": False}, {"name_font_bold": True})]
+
+        def broken(_changes):
+            raise _cleanup_step_failed()
+
+        for refused_at_submission in (False, True):
+            with self.subTest(refused_at_submission=refused_at_submission):
+                handler, plan_view, write, _data, handle = self._handler(
+                    view_type=_SignallingPlanView
+                )
+                plan_view.restore_condition_text_properties = broken
+                if refused_at_submission:
+                    with (
+                        patch.object(
+                            write,
+                            "queue_plan_properties",
+                            side_effect=ActiveBidLockedError,
+                        ),
+                        self.assertLogs(handler_module.logger, "WARNING"),
+                        self.assertRaisesRegex(OSError, "cleanup step failed"),
+                    ):
+                        handler.on_condition_text_properties_flushed(changes)
+                else:
+                    handler.on_condition_text_properties_flushed(changes)
+                    with self.assertRaisesRegex(OSError, "cleanup step failed"):
+                        write.queued_properties[0][-1](_failed())
+                self.assertEqual(plan_view.selected, set())
+                self.assertEqual(write.ended_edit_leases, [handle])
+                self.assertIsNone(handler._geometry_edit_lease_handle)
 
 
 class PlanViewActionHandlerPageScopeTests(_PlanViewActionHandlerFixture):
@@ -17306,6 +18490,20 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
             ),
         )
 
+    def test_a_generic_local_delete_draws_the_plan_without_the_takeoff(self):
+        handler, _plan_view, write, data, _undo = self._handler()
+        data.extras["S"] = {"UnsupportedColumn": "x"}
+        drawn = []
+
+        def publish(event, **_payload):
+            if event == AppEvents.TAKEOFFS_CHANGED:
+                drawn.append(sorted(data.takeoffs))
+
+        handler._event_bus.publish = publish
+        handler.on_elements_deleted(["S"])
+        self.assertEqual(len(write.local_deletes), 1)
+        self.assertEqual(drawn, [["H", "P"]])
+
 
 class PlanViewActionHandlerCopyTests(_PlanViewActionHandlerFixture):
     """on_copy_requested fills the clipboard from the plan view's live items."""
@@ -18054,6 +19252,40 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
         (restored,) = write.queued_pastes[0][1].annotation_specs
         self.assertEqual(restored.properties["BidPageViewUID"], "nv2")
 
+    def test_a_deleted_link_keeps_its_view_next_to_an_item_with_the_number_of_the_view(
+        self,
+    ):
+        rect = _rect_annotation("nv1")
+        numbered_link = _hotlink_annotation("nv1", "nv1")
+        link = _hotlink_annotation("hl1", "nv1")
+        for name, sql, items, deleted in (
+            (
+                "access link",
+                False,
+                {"nv1_hotlink": numbered_link},
+                {("hotlink", "nv1")},
+            ),
+            (
+                "sql rect and link",
+                True,
+                {"nv1_rect": rect, "hl1": link},
+                {("rect", "nv1"), ("hotlink", "hl1")},
+            ),
+        ):
+            with self.subTest(case=name):
+                handler, plan_view, _ann_write, data, undo, view = self._handler()
+                write = handler._write_svc
+                write.sql_collaboration_mutations = sql
+                data.annotations = [view, *items.values()]
+                plan_view.annotations = {"nv1": view, **items}
+                handler.on_elements_deleted(list(items))
+                if sql:
+                    write.queued_deletes[0][-1](_committed())
+                self.assertEqual(
+                    {(t.annotation_type, t.uid) for t in undo.annotation_targets},
+                    deleted | {("namedview", "nv1")},
+                )
+
 
 class PlanViewActionHandlerSqlAnnotationCompletionTests(_PlanViewActionHandlerFixture):
     """The completion of a queued annotation insert and the replay of its history."""
@@ -18795,7 +20027,7 @@ class PlanViewActionHandlerUnstorableAnnotationTextTests(_PlanViewActionHandlerF
         "again."
     )
 
-    def _handler(self):
+    def _handler(self, sql=False):
         data = FakeProjectData()
         ann_write = FakeAnnotationWriteService()
         data.annotations = [
@@ -18807,9 +20039,9 @@ class PlanViewActionHandlerUnstorableAnnotationTextTests(_PlanViewActionHandlerF
                 properties={"Text": "Cost"},
             )
         ]
-        handler = self._paste_handler(
-            write=FakeWriteService(), ann_write=ann_write, data=data
-        )
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = sql
+        handler = self._paste_handler(write=write, ann_write=ann_write, data=data)
         return handler, ann_write
 
     def test_a_new_text_or_callout_with_an_unstorable_character_is_refused(self):
@@ -18853,6 +20085,72 @@ class PlanViewActionHandlerUnstorableAnnotationTextTests(_PlanViewActionHandlerF
             handler.on_annotation_text_properties_flushed(changes)
         warning.assert_not_called()
         self.assertEqual(len(ann_write.text_property_calls), 1)
+
+    def test_a_sql_bid_stores_a_text_that_access_cannot(self):
+        handler, _ann_write = self._handler(sql=True)
+        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Cost €"})]
+        with patch.object(handler_module, "show_warning") as warning:
+            handler.on_annotation_text_properties_flushed(changes)
+        warning.assert_not_called()
+        (queued,) = handler._write_svc.queued_properties
+        self.assertEqual(queued[3], [("a1", "text", {"Text": "Cost €"})])
+        self.assertEqual(handler._plan_view.restored_text_properties, [])
+
+
+class PlanViewActionHandlerBlankNamedViewRenameTests(_PlanViewActionHandlerFixture):
+    """A saved Named View keeps its name when it is renamed to nothing."""
+
+    def _rename(self, sql, name, annotation_type="namedview"):
+        write = FakeWriteService()
+        write.sql_collaboration_mutations = sql
+        ann_write = FakeAnnotationWriteService()
+        undo = FakeUndoService()
+        data = FakeProjectData()
+        data.annotations = [
+            BidAnnotation(uid="nv1", annotation_type=annotation_type, page_uid="p1")
+        ]
+        handler = self._paste_handler(
+            write=write, ann_write=ann_write, data=data, undo=undo
+        )
+        changes = [("nv1", annotation_type, {"Text": "Lobby"}, name)]
+        with patch.object(validation_module, "show_warning") as warning:
+            handler.on_annotation_text_properties_flushed(changes)
+        saved = [*ann_write.text_property_calls, *write.queued_properties]
+        return handler, changes, saved, warning, undo
+
+    def test_a_blank_name_is_refused_with_a_message_and_the_old_name_returns(self):
+        for sql in (False, True):
+            for name in ("", "   ", "\t\n", None):
+                with self.subTest(sql=sql, name=name):
+                    handler, changes, saved, warning, undo = self._rename(
+                        sql, {"Text": name}
+                    )
+                    self.assertEqual(saved, [])
+                    self.assertEqual(
+                        handler._plan_view.restored_text_properties, [changes]
+                    )
+                    self.assertEqual((undo.count, undo.forward_mutations), (0, []))
+                    warning.assert_called_once_with(
+                        handler._plan_view,
+                        "Named View",
+                        "Named view name cannot be empty.",
+                        validation=True,
+                    )
+
+    def test_a_real_name_another_property_and_other_types_are_still_saved(self):
+        for sql in (False, True):
+            for annotation_type, properties in (
+                ("namedview", {"Text": " Office "}),
+                ("namedview", {"FontSize": 12}),
+                ("text", {"Text": ""}),
+            ):
+                with self.subTest(sql=sql, type=annotation_type, new=properties):
+                    handler, _changes, saved, warning, _undo = self._rename(
+                        sql, properties, annotation_type
+                    )
+                    self.assertEqual(len(saved), 1)
+                    self.assertEqual(handler._plan_view.restored_text_properties, [])
+                    warning.assert_not_called()
 
 
 class PlanViewActionHandlerNamedViewChoiceTests(_PlanViewActionHandlerFixture):
@@ -20299,13 +21597,73 @@ class PlanViewActionHandlerCleanupAndPreviewGapTests(_PlanViewActionHandlerFixtu
         self.assertTrue(history.can_undo())
         self.assertFalse(history.can_redo())
 
-    def test_a_cleanup_of_a_bid_no_longer_shown_publishes_nothing(self):
+    def test_a_lost_cleanup_of_a_bid_no_longer_shown_is_only_told(self):
         handler, _data, _plan_view, _write, cleanup = self._cleanup(
             (BidRef("bid.mdb", "8"),)
         )
         published = list(handler._event_bus.events)
         cleanup(_failed())
-        self.assertEqual(handler._event_bus.events, published)
+        self.assertEqual(
+            handler._event_bus.events,
+            [
+                *published,
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {
+                        "message": "Your change was not saved. "
+                        "The operation could not be completed.",
+                        "unsaved_change": True,
+                    },
+                ),
+            ],
+        )
+
+    def _commit_after_the_first_preview_was_deleted(self, prepare=lambda _write: None):
+        handler, data, plan_view, write, _undo = (
+            PlanViewActionHandlerOnTakeoffCreatedTests._multi_condition_pending_handler(
+                self
+            )
+        )
+        prepare(write)
+        operation_id, callback = write.queued_takeoff_callbacks[0]
+        handler.on_elements_deleted([next(iter(data.takeoffs))])
+        data.add_takeoffs(
+            [
+                Takeoff(
+                    uid=uid, condition_uid=condition, page_uid="9", position=[1.0, 2.0]
+                )
+                for uid, condition in (("501", "c1"), ("502", "c2"))
+            ]
+        )
+        callback(_committed(operation_id, ("501", "502"), generation=3))
+        return handler, plan_view, write
+
+    def test_the_cleanup_depends_only_on_the_condition_of_the_deleted_takeoff(self):
+        _handler, _plan_view, write = self._commit_after_the_first_preview_was_deleted()
+        ((_database_id, _bid_uid, takeoff_uids, options, _settle),) = (
+            write.cleanup_delete_calls
+        )
+        self.assertEqual(takeoff_uids, ["501"])
+        self.assertEqual(
+            options["dependency_resources"], (ResourceRef("condition", "c1", 7),)
+        )
+
+    def test_a_cleanup_refused_inside_its_submission_leaves_nothing_pending(self):
+        refused = []
+
+        def refuse_cleanup(write):
+            def refuse(_database_id, _bid_uid, takeoff_uids, callback, **_options):
+                refused.append(takeoff_uids)
+                callback(_failed(MutationOutcomeStatus.REJECTED))
+
+            write.queue_cancelled_placement_cleanup_delete = refuse
+
+        handler, plan_view, _write = self._commit_after_the_first_preview_was_deleted(
+            refuse_cleanup
+        )
+        self.assertEqual(refused, [["501"]])
+        self.assertEqual(plan_view.pending_mutation_uids, set())
+        self.assertEqual(handler._pending_plan_takeoff_uids_by_bid, {})
 
 
 class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixture):
@@ -20724,6 +22082,22 @@ class PlanViewActionHandlerAnnotationPlacementGapTests(_PlanViewActionHandlerFix
             self.assertIs(handler._validate_named_view_name("Lobby", "nv1"), True)
             self.assertIs(handler._validate_named_view_name("Elsewhere"), True)
             duplicate.assert_called_once()
+
+    def test_a_rename_to_the_name_of_a_view_listed_later_is_refused(self):
+        data = FakeProjectData()
+        data.annotations = [
+            _named_view_annotation("nv1", "Office"),
+            _named_view_annotation("nv2", "Lobby"),
+        ]
+        plan_view = FakePlanView(data)
+        handler = self._paste_handler(plan_view=plan_view, data=data)
+        with patch.object(
+            handler_module, "show_duplicate_named_view_name"
+        ) as duplicate:
+            self.assertIs(handler._validate_named_view_name("Office", "nv1"), True)
+            duplicate.assert_not_called()
+            self.assertIs(handler._validate_named_view_name("lobby", "nv1"), False)
+            duplicate.assert_called_once_with(plan_view)
 
     def test_a_duplicate_committed_annotation_insert_without_a_selection_acts_once(
         self,
@@ -21653,6 +23027,32 @@ class _DeselectingPlanView(FakePlanView):
         self.selected = self.selected.difference(self.pending_mutation_uids)
 
 
+class _SignallingPlanView(_DeselectingPlanView):
+    """_DeselectingPlanView that cannot select a pending item and reports every change
+    of the selection at once, like the real view: the handler hears that the items of
+    its own write left the selection while it still prepares that write."""
+
+    def __init__(self, data=None):
+        super().__init__(data)
+        self.selection_listener = None
+
+    def _report_change_since(self, previous):
+        if self.selected != previous and self.selection_listener is not None:
+            self.selection_listener(sorted(self.selected))
+
+    def set_pending_mutation_uids(self, uids):
+        previous = set(self.selected)
+        super().set_pending_mutation_uids(uids)
+        if self.selected != previous:
+            self.selection_revision += 1
+        self._report_change_since(previous)
+
+    def set_selected_uids(self, uids):
+        previous = set(self.selected)
+        super().set_selected_uids(set(uids) - self.pending_mutation_uids)
+        self._report_change_since(previous)
+
+
 class _FinishCountingUndo(FakeUndoService):
     """FakeUndoService that records every finish_forward_mutation call (the plain fake
     is idempotent, so a token finished twice would go unnoticed)."""
@@ -22312,6 +23712,165 @@ class PlanViewActionHandlerItemFieldsTests(_PlanItemsFixture):
         )
 
 
+class PlanViewActionHandlerScaleChangeTests(_PlanItemsFixture):
+    """2026-12-24 (question 54): an item keeps its place on the drawing when the page
+    scale changes between the action on the plan and its write."""
+
+    def _drawn_session(self, *, sql=True):
+        session = self._mixed_session(sql=sql)
+        note = session.data.annotations[0]
+        note.annotation_type = "text"
+        note.position = [0.0, 0.0, 96.0, 96.0, 0.5, 12.0]
+        page = session.data.pages["p1"]
+        session.plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=page.scale_factor1, scale_factor2=page.scale_factor2
+        )
+        return session
+
+    def _rescale(self, session, *, reload_plan):
+        session.data.pages["p1"].scale_factor2 = 2.0
+        if reload_plan:
+            session.plan_view._current_page.scale_factor2 = 2.0
+
+    def _pasted(self, session, *, sql):
+        writes = session.write.queued_pastes if sql else session.write.local_pastes
+        payload = writes[-1][1]
+        (takeoff,), (note,) = payload.takeoff_specs, payload.annotation_specs
+        return takeoff.position[2] - takeoff.position[0], note.position[2:]
+
+    def test_a_paste_after_a_scale_change_keeps_the_real_size_of_its_page(self):
+        for sql in (False, True):
+            for reload_plan in (False, True):
+                with self.subTest(sql=sql, reload_plan=reload_plan):
+                    session = self._drawn_session(sql=sql)
+                    session.handler.on_copy_requested(["t1", "a1_rect"])
+                    self._rescale(session, reload_plan=reload_plan)
+                    session.handler.on_paste_requested()
+                    self.assertEqual(
+                        self._pasted(session, sql=sql),
+                        (192.0, [192.0, 192.0, 0.5, 12.0]),
+                    )
+
+    def test_a_paste_from_a_page_that_is_not_loaded_keeps_the_copied_size(self):
+        session = self._drawn_session()
+        self._rescale(session, reload_plan=True)
+        session.handler.on_copy_requested(["t1", "a1_rect"])
+        clipboard = session.handler._clipboard_svc
+        for item in (*clipboard.items, *clipboard.annotations):
+            item.page_uid = "gone"
+        session.handler.on_paste_requested()
+        self.assertEqual(
+            self._pasted(session, sql=True), (96.0, [96.0, 96.0, 0.5, 12.0])
+        )
+
+    def test_items_pasted_into_another_bid_keep_the_size_they_were_copied_with(self):
+        """Owner answer 133, 2026-12-24."""
+        for sql in (False, True):
+            for cut in (False, True):
+                with self.subTest(sql=sql, cut=cut):
+                    session = self._drawn_session(sql=sql)
+                    session.handler.on_copy_requested(["t1", "a1_rect"])
+                    if cut:
+                        session.handler.on_elements_deleted(["t1", "a1_rect"])
+                    self._rescale(session, reload_plan=True)
+                    page = SimpleNamespace(
+                        uid="p8", scale_factor1=1.0, scale_factor2=4.0
+                    )
+                    session.data.pages = {"p8": page}
+                    session.data.takeoffs = {}
+                    session.data.annotations = []
+                    session.plan_view.current_page_uid = "p8"
+                    session.plan_view._current_page = page
+                    session.handler._ui_state = SimpleNamespace(
+                        active_page_uid="p8",
+                        get_selected_bid_ref=lambda: BidRef("bid.mdb", "8"),
+                    )
+                    session.handler.on_paste_requested()
+                    self.assertEqual(
+                        self._pasted(session, sql=sql),
+                        (96.0, [96.0, 96.0, 0.5, 12.0]),
+                    )
+
+    def test_an_item_deleted_from_an_older_drawing_comes_back_at_the_page_scale(self):
+        session = self._drawn_session()
+        self._rescale(session, reload_plan=False)
+        session.handler.on_elements_deleted(["a1_rect"])
+        session.write.queued_deletes[0][-1](_committed())
+        session.undo.undo()
+        (spec,) = session.write.queued_pastes[0][1].annotation_specs
+        self.assertEqual(spec.position, [0.0, 0.0, 192.0, 192.0, 0.5, 12.0])
+
+    def test_a_deleted_takeoff_the_plan_does_not_hold_keeps_its_project_place(self):
+        session = self._drawn_session()
+        self._rescale(session, reload_plan=False)
+        session.plan_view.data = None
+        session.handler.on_elements_deleted(["t1"])
+        session.write.queued_deletes[0][-1](_committed())
+        session.undo.undo()
+        (spec,) = session.write.queued_pastes[0][1].takeoff_specs
+        self.assertEqual(spec.position, [10.0, 20.0, 106.0, 20.0])
+
+    def test_a_scale_change_during_the_named_view_question_keeps_the_place(self):
+        session = self._drawn_session()
+        session.data.pages["9"].scale_factor2 = 2.0
+        corners = [13.0, 14.0, 1.0, 2.0, 13.0, 2.0, 1.0, 14.0, 0.0]
+        view = BidAnnotation(
+            uid="nv1",
+            annotation_type="namedview",
+            page_uid="p1",
+            position=corners,
+            properties={"Text": "Lobby"},
+        )
+        hotlink = BidAnnotation(
+            uid="hl1",
+            annotation_type="hotlink",
+            page_uid="9",
+            position=[5.0, 6.0],
+            properties={"BidPageViewUID": "nv1"},
+        )
+        session.data.annotations = [view, hotlink]
+        session.plan_view.annotations = {"nv1": view}
+
+        def rescale_and_confirm(*_args, **_options):
+            self._rescale(session, reload_plan=True)
+            session.data.pages["9"].scale_factor2 = 6.0
+            return True
+
+        with patch.object(handler_module, "confirm", side_effect=rescale_and_confirm):
+            session.handler.on_elements_deleted(["nv1"])
+        session.write.queued_deletes[0][-1](_committed())
+        session.undo.undo()
+        positions = {
+            spec.annotation_type: spec.position
+            for spec in session.write.queued_pastes[0][1].annotation_specs
+        }
+        self.assertEqual(positions["hotlink"], [15.0, 18.0])
+        self.assertEqual(positions["namedview"][:4], [26.0, 28.0, 2.0, 4.0])
+
+    def test_backouts_placed_on_an_older_drawing_are_sent_at_the_page_scale(self):
+        session = self._drawn_session()
+        self._rescale(session, reload_plan=False)
+        session.handler._clipboard_svc = FakeClipboard([], source_bid_uid="7")
+        session.handler.on_paste_backouts_placed(
+            [
+                {
+                    "condition_uid": "c1",
+                    "page_uid": "p1",
+                    "position": [2.0, 2.0, 4.0, 2.0, 4.0, 4.0],
+                    "parent_uid": "t1",
+                    "rotation": 0.0,
+                    "is_negative": True,
+                    "extras": {},
+                    "source_uid": "src-hole",
+                    "parent_is_internal": False,
+                }
+            ],
+            "7",
+        )
+        (spec,) = session.write.queued_pastes[0][1].takeoff_specs
+        self.assertEqual(spec.position, [4.0, 4.0, 8.0, 4.0, 8.0, 8.0])
+
+
 class PlanViewActionHandlerSubmissionScaleTests(_PlanItemsFixture):
     """History converts from the page scale at the submission of a queued write, also
     when the scale changed before the write committed (1/8 inch to 3/16 inch: x 2/3)."""
@@ -22387,6 +23946,136 @@ class PlanViewActionHandlerSubmissionScaleTests(_PlanItemsFixture):
             strict=True,
         ):
             self.assertAlmostEqual(actual, submitted * 2 / 3)
+
+
+class PlanViewActionHandlerDrawnScaleTests(_PlanItemsFixture):
+    """The page already has a new scale (x 2) while the plan still shows the old one,
+    or the scale changes between an edit and its undo."""
+
+    @staticmethod
+    def _scale_page(session, ratio):
+        page = session.data.pages["p1"]
+        page.scale_factor1, page.scale_factor2 = 1.0, ratio
+
+    def _session_drawn_at_the_old_scale(self):
+        session = self._mixed_session(sql=True)
+        session.plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=1.0, scale_factor2=1.0
+        )
+        self._scale_page(session, 2.0)
+        return session
+
+    def test_moved_items_are_sent_and_undone_at_the_scale_of_the_page(self):
+        session = self._session_drawn_at_the_old_scale()
+        session.handler.on_positions_flushed(
+            [("t1", [10.0, 20.0, 30.0, 40.0], [11.0, 20.0, 31.0, 40.0])],
+            [("a1", "rect", [0.0, 0.0, 8.0, 8.0], [1.0, 1.0, 9.0, 9.0])],
+        )
+        _database_id, _bid_uid, sent, settle = session.write.queued_geometry[0]
+        after = (
+            [("t1", [22.0, 40.0, 62.0, 80.0])],
+            [("a1", "rect", [2.0, 2.0, 18.0, 18.0])],
+        )
+        self.assertEqual(
+            (sent["takeoff_positions"], sent["annotation_positions"]), after
+        )
+        settle(_committed())
+        session.undo.undo()
+        _database_id, _bid_uid, undone, _settle = session.write.queued_geometry[1]
+        self.assertEqual(
+            (undone["takeoff_positions"], undone["annotation_positions"]),
+            (
+                [("t1", [20.0, 40.0, 60.0, 80.0])],
+                [("a1", "rect", [0.0, 0.0, 16.0, 16.0])],
+            ),
+        )
+        self._scale_page(session, 1.0)
+        session.undo.redo()
+        _database_id, _bid_uid, redone, _settle = session.write.queued_geometry[2]
+        self.assertEqual(
+            redone["takeoff_positions"], [("t1", [11.0, 20.0, 31.0, 40.0])]
+        )
+
+    def test_items_of_another_page_are_not_converted(self):
+        session = self._session_drawn_at_the_old_scale()
+        session.plan_view._current_page.uid = "p2"
+        session.handler.on_annotation_created("rect", [1.0, 2.0, 3.0, 4.0], "p1")
+        (spec,) = session.write.queued_pastes[0][1].annotation_specs
+        self.assertEqual(spec.position, [1.0, 2.0, 3.0, 4.0])
+
+    def test_new_items_are_sent_at_the_scale_of_the_page(self):
+        session = self._session_drawn_at_the_old_scale()
+        session.handler.on_annotation_created("rect", [1.0, 2.0, 3.0, 4.0], "p1")
+        (spec,) = session.write.queued_pastes[0][1].annotation_specs
+        self.assertEqual(spec.position, [2.0, 4.0, 6.0, 8.0])
+        drawn = InsertTakeoffSpec("c1", "p1", "5", position=[1.0, 2.0, 3.0, 4.0])
+        session.handler._queue_takeoff_placement(self.BID, [drawn])
+        (spec,) = session.write.calls[-1][2]
+        self.assertEqual(spec.position, [2.0, 4.0, 6.0, 8.0])
+        self.assertEqual(drawn.position, [1.0, 2.0, 3.0, 4.0])
+
+    def test_a_curve_edit_and_its_history_follow_the_scale(self):
+        drawn = [0.0, 0.0, 10.0, 0.0]
+        curved = [0.0, 0.0, 10.0, 0.0, 5.0, 0.0, 0.0]
+
+        def scaled(position, ratio):
+            return [value * ratio for value in position]
+
+        for sql in (True, False):
+            with self.subTest(sql=sql):
+                session = self._mixed_session(sql=sql, position=drawn, curve=-1)
+                session.plan_view.get_coordinate_system = lambda: SimpleNamespace(
+                    parse_position=list
+                )
+                sent = (
+                    session.write.queued_properties
+                    if sql
+                    else session.write.local_properties
+                )
+                session.handler.on_set_curved(["t1"], True)
+                self.assertEqual(sent[0][3], [("t1", curved, 0)])
+                self._scale_page(session, 2.0)
+                if sql:
+                    sent[0][-1](_committed())
+                session.undo.undo()
+                self.assertEqual(sent[1][3], [("t1", scaled(drawn, 2.0), -1)])
+                self._scale_page(session, 4.0)
+                session.undo.redo()
+                self.assertEqual(sent[2][3], [("t1", scaled(curved, 4.0), 0)])
+
+    def test_a_curve_edit_is_sent_at_the_scale_of_the_page(self):
+        session = self._session_drawn_at_the_old_scale()
+        session.data.takeoffs["t1"].position = [0.0, 0.0, 10.0, 0.0]
+        session.plan_view.get_coordinate_system = lambda: SimpleNamespace(
+            parse_position=list
+        )
+        session.handler.on_set_curved(["t1"], True)
+        self.assertEqual(
+            session.write.queued_properties[0][3],
+            [("t1", [0.0, 0.0, 20.0, 0.0, 10.0, 0.0, 0.0], 0)],
+        )
+        session.write.queued_properties[0][-1](_committed())
+        session.undo.undo()
+        ((_uid, position, _curve),) = session.write.queued_properties[1][3]
+        self.assertEqual(position, [0.0, 0.0, 20.0, 0.0])
+
+    def test_the_history_token_of_a_note_is_freed_when_its_notice_fails_too(self):
+        session = self._session(sql=True)
+
+        def refuse(*_args, **_options):
+            raise _queue_unavailable()
+
+        def broken(*_args, **_options):
+            raise _cleanup_step_failed()
+
+        session.write.queue_plan_items_paste = refuse
+        session.handler._event_bus.publish = broken
+        with (
+            self.assertLogs(handler_module.logger, "ERROR"),
+            self.assertRaisesRegex(RuntimeError, "queue unavailable"),
+        ):
+            session.handler.on_annotation_created("rect", [1.0, 2.0, 30.0, 40.0], "p1")
+        self.assertEqual(session.undo.forward_mutations, [])
 
 
 class PlanViewActionHandlerDeleteOutcomeTests(_PlanItemsFixture):
@@ -22710,6 +24399,26 @@ class PlanViewActionHandlerPasteOutcomeTests(_PlanItemsFixture):
         self.assertIs(session.undo.undo(), True)
         self.assertEqual(len(self._events(session, AppEvents.ANNOTATIONS_CHANGED)), 2)
         self.assertEqual(self._events(session, AppEvents.TAKEOFFS_CHANGED), [])
+
+    def test_a_pasted_link_with_the_number_of_its_view_still_points_at_the_view(self):
+        session = self._session()
+        session.data.annotations = [_named_view_annotation("5", "Lobby")]
+        session.annotation_write.next_uids = ["9"]
+        session.handler._clipboard_svc = FakeClipboard(
+            [], [_hotlink_annotation("5", "5")]
+        )
+        session.handler.on_paste_requested()
+        (link,) = [item for item in session.data.annotations if item.is_hotlink]
+        self.assertEqual((link.uid, link.properties["BidPageViewUID"]), ("9", "5"))
+
+    def test_a_sql_paste_into_a_bid_without_an_annotation_layer_names_no_layer(self):
+        session = self._session(sql=True)
+        session.data.annotation_layer_uid = None
+        session.handler._clipboard_svc = FakeClipboard([], [self._rect("source")])
+        session.handler.on_paste_requested()
+        ((_database_id, payload, options, _settle),) = session.write.queued_pastes
+        self.assertEqual(len(payload.annotation_specs), 1)
+        self.assertEqual(options["dependency_resources"], ())
 
 
 class PlanViewActionHandlerNoSelectedBidFlushTests(_PlanViewActionHandlerFixture):
@@ -23103,13 +24812,16 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
                     [("t1", [0.0, 0.0], [5.0, 6.0])],
                     [("a1", "text", [3.0, 3.0], [1.0, 2.0])],
                 )
-                self.assertEqual(
-                    captured["takeoffs"], [[("t1", [5.0, 6.0])], [("t1", [0.0, 0.0])]]
-                )
-                self.assertEqual(
-                    captured["annotations"],
-                    [[("a1", "text", [1.0, 2.0])], [("a1", "text", [3.0, 3.0])]],
-                )
+                self._assert_captured_scales(captured, sql)
+
+    def _assert_captured_scales(self, captured, sql):
+        moved = [5.0, 6.0] if sql else [0.0, 0.0]
+        noted = [1.0, 2.0] if sql else [3.0, 3.0]
+        self.assertEqual(captured["takeoffs"], [[("t1", [5.0, 6.0])], [("t1", moved)]])
+        self.assertEqual(
+            captured["annotations"],
+            [[("a1", "text", [1.0, 2.0])], [("a1", "text", noted)]],
+        )
 
     def test_group_rotation_scales_come_from_the_old_positions_else_the_new_ones(self):
         for sql, missing in ((False, []), (True, None)):
@@ -23125,13 +24837,7 @@ class PlanViewActionHandlerA3GapTests(_PlanViewActionHandlerFixture):
                     [("a1", "text", [3.0, 3.0], [1.0, 2.0])],
                     [("t1", 0.0, 90.0)],
                 )
-                self.assertEqual(
-                    captured["takeoffs"], [[("t1", [5.0, 6.0])], [("t1", [0.0, 0.0])]]
-                )
-                self.assertEqual(
-                    captured["annotations"],
-                    [[("a1", "text", [1.0, 2.0])], [("a1", "text", [3.0, 3.0])]],
-                )
+                self._assert_captured_scales(captured, sql)
 
     def test_reassigning_only_unknown_takeoffs_writes_nothing(self):
         write = FakeWriteService()
@@ -23234,7 +24940,9 @@ class MainPlanNumberedSaveRestoreTests(_PlanViewActionHandlerFixture):
             uid="t1", condition_uid="c1", page_uid="p1", position=list(self.A)
         )
         data.annotations = [
-            BidAnnotation(uid="a1", annotation_type=kind, page_uid="p1")
+            BidAnnotation(
+                uid="a1", annotation_type=kind, page_uid="p1", color="#000000"
+            )
             for kind in ("rect", "text")
         ]
         plan_view = FakePlanView(data)
@@ -23359,6 +25067,608 @@ class MainPlanNumberedSaveRestoreTests(_PlanViewActionHandlerFixture):
                                 _committed() if outcome == "committed" else _failed()
                             )
                         self.assertEqual(getattr(plan_view, restored), expected)
+
+
+class MainPlanRestoreAfterInteractionTests(_PlanViewActionHandlerFixture):
+    """2026-12-24: a change refused while somebody types or places an area is put
+    back when that ends, and a change kept over a reload is put back too."""
+
+    A = MainPlanNumberedSaveRestoreTests.A
+    B = MainPlanNumberedSaveRestoreTests.B
+    C = MainPlanNumberedSaveRestoreTests.C
+    CASES = (
+        (
+            "move",
+            lambda handler, old, new: handler.on_positions_flushed(
+                [("t1", old, new)], []
+            ),
+            "queued_geometry",
+            "restored_positions",
+            (A, B, C),
+            lambda old, new: ([("t1", old, new)], []),
+        ),
+        (
+            "rotation",
+            lambda handler, old, new: handler.on_rotations_flushed([("t1", old, new)]),
+            "queued_geometry",
+            "restored_rotations",
+            (0.0, 30.0, 60.0),
+            lambda old, new: [("t1", old, new)],
+        ),
+        (
+            "label",
+            lambda handler, old, new: handler.on_condition_text_properties_flushed(
+                [("t1", "label", old, new)]
+            ),
+            "queued_properties",
+            "restored_condition_text_properties",
+            ({"name_font_size": 8}, {"name_font_size": 9}, {"name_font_size": 10}),
+            lambda old, new: [("t1", "label", old, new)],
+        ),
+        (
+            "text",
+            lambda handler, old, new: handler.on_annotation_text_properties_flushed(
+                [("a1", "text", old, new)]
+            ),
+            "queued_properties",
+            "restored_text_properties",
+            ({"Text": "A"}, {"Text": "B"}, {"Text": "C"}),
+            lambda old, new: [("a1", "text", old, new)],
+        ),
+        (
+            "style",
+            lambda handler, old, new: handler.on_annotation_styles_flushed(
+                [("a1", "rect", old, new)]
+            ),
+            "queued_properties",
+            "restored_annotation_styles",
+            ({"Color": "#000000"}, {"Color": "#111111"}, {"Color": "#222222"}),
+            lambda old, new: [("a1", "rect", old, new)],
+        ),
+    )
+
+    def _sql(self):
+        handler, plan_view, write = MainPlanNumberedSaveRestoreTests._sql(self)
+        plan_view.annotation_key_map[("a1", "text")] = "a1"
+        plan_view.annotation_key_map[("a1", "rect")] = "a1"
+        plan_view.annotations["a1"] = handler._data_svc.annotations[0]
+        plan_view.shows_refused_changes = True
+        return handler, plan_view, write, handler._ui_access_manager
+
+    def test_a_refused_change_returns_once_when_the_interaction_ends(self):
+        for name, flush, queue, restored, (first, second, _third), change in self.CASES:
+            with self.subTest(name):
+                handler, plan_view, write, access = self._sql()
+                flush(handler, first, second)
+                access.set_interaction(True)
+                getattr(write, queue)[0][-1](_failed())
+                self.app.processEvents()
+                self.assertEqual(getattr(plan_view, restored), [])
+                self.assertEqual(plan_view.pending_mutation_uids, set())
+                access.set_interaction(False)
+                self.assertEqual(getattr(plan_view, restored), [])
+                self.app.processEvents()
+                self.assertEqual(getattr(plan_view, restored), [change(first, second)])
+                access.set_interaction(True)
+                access.set_interaction(False)
+                self.app.processEvents()
+                self.assertEqual(len(getattr(plan_view, restored)), 1)
+                self.assertEqual(access.listeners, [])
+
+    def test_a_save_begun_when_the_typing_ends_decides_what_returns(self):
+        for name, flush, queue, restored, (first, second, third), change in self.CASES:
+            for outcome, expected in (
+                (_failed, [change(first, third)]),
+                (_committed, []),
+            ):
+                with self.subTest(name, outcome=outcome.__name__):
+                    handler, plan_view, write, access = self._sql()
+                    flush(handler, first, second)
+                    access.set_interaction(True)
+                    getattr(write, queue)[0][-1](_failed())
+                    access.set_interaction(False)
+                    flush(handler, second, third)
+                    self.app.processEvents()
+                    self.assertEqual(getattr(plan_view, restored), [])
+                    getattr(write, queue)[1][-1](outcome())
+                    self.assertEqual(getattr(plan_view, restored), expected)
+
+    def test_an_interaction_that_goes_on_keeps_the_change_waiting(self):
+        handler, plan_view, write, access = self._sql()
+        handler.on_positions_flushed([("t1", self.A, self.B)], [])
+        access.set_interaction(True)
+        write.queued_geometry[0][-1](_failed())
+        access.set_interaction(False)
+        access.set_interaction(True)
+        self.app.processEvents()
+        self.assertEqual(plan_view.restored_positions, [])
+        access.set_interaction(False)
+        self.app.processEvents()
+        self.assertEqual(plan_view.restored_positions, [([("t1", self.A, self.B)], [])])
+
+    def test_a_change_refused_without_edit_access_never_waits(self):
+        handler, plan_view, write, access = self._sql()
+        handler.on_positions_flushed([("t1", self.A, self.B)], [])
+        access.allowed_features.discard(Feature.EDIT_PLAN_ITEMS)
+        write.queued_geometry[0][-1](_failed())
+        self.assertEqual(handler._waiting_restores, [])
+        self.assertEqual(access.listeners, [])
+        access.set_interaction(False)
+        self.app.processEvents()
+        self.assertEqual(plan_view.restored_positions, [])
+
+    def test_every_refused_change_of_one_interaction_returns(self):
+        handler, plan_view, write, access = self._sql()
+        handler.on_positions_flushed([("t1", self.A, self.B)], [])
+        handler.on_rotations_flushed([("t1", 0.0, 30.0)])
+        access.set_interaction(True)
+        for queued in write.queued_geometry:
+            queued[-1](_failed())
+        access.set_interaction(False)
+        self.app.processEvents()
+        self.assertEqual(plan_view.restored_positions, [([("t1", self.A, self.B)], [])])
+        self.assertEqual(plan_view.restored_rotations, [[("t1", 0.0, 30.0)]])
+
+    def test_a_waiting_change_stays_away_when_the_plan_moved_on(self):
+        def replaced(_handler, plan_view, _access):
+            plan_view.shows_refused_changes = False
+
+        def other_page(_handler, plan_view, _access):
+            plan_view.current_page_uid = "9"
+
+        def no_edit_access(_handler, _plan_view, access):
+            access.allowed_features.discard(Feature.EDIT_PLAN_ITEMS)
+
+        for move_on in (replaced, other_page, no_edit_access):
+            for name, flush, queue, restored, values, _change in self.CASES:
+                with self.subTest(name, case=move_on.__name__):
+                    handler, plan_view, write, access = self._sql()
+                    flush(handler, *values[:2])
+                    access.set_interaction(True)
+                    getattr(write, queue)[0][-1](_failed())
+                    access.set_interaction(False)
+                    move_on(handler, plan_view, access)
+                    self.app.processEvents()
+                    self.assertEqual(getattr(plan_view, restored), [])
+                    self.assertEqual(handler._waiting_restores, [])
+
+    def test_a_refused_change_kept_over_a_reload_returns_only_while_it_is_shown(self):
+        for name, flush, queue, restored, (first, second, _third), change in self.CASES:
+            for shown in (True, False):
+                with self.subTest(name, shown=shown):
+                    handler, plan_view, write, _access = self._sql()
+                    flush(handler, first, second)
+                    pages = handler._data_svc.pages
+                    pages["p1"] = SimpleNamespace(**vars(pages["p1"]))
+                    plan_view.shows_refused_changes = shown
+                    getattr(write, queue)[0][-1](_failed())
+                    self.assertEqual(
+                        getattr(plan_view, restored),
+                        [change(first, second)] if shown else [],
+                    )
+
+
+def numbered_plan_items(number, color="#0000ff"):
+    value = float(number)
+    position = [value, value, value + 10.0, value]
+    return (
+        Takeoff(
+            uid="1",
+            condition_uid="c1",
+            page_uid="p1",
+            position=list(position),
+            rotation=value,
+            name_font_size=number + 8,
+        ),
+        BidAnnotation(
+            uid="a1",
+            annotation_type="rect",
+            page_uid="p1",
+            position=list(position),
+            width=value + 1.0,
+            color=color,
+            properties={"Text": f"Note {number}", "FontSize": number + 8},
+        ),
+    )
+
+
+def real_plan_view(test):
+    view = TakeoffPlanView(
+        color_service=FakeColorService(),
+        rendering_service=FakeRenderingService(),
+        load_coordinator=FakeLoadCoordinator(),
+        takeoff_renderer=FakeTakeoffRenderer(),
+        annotation_renderer=FakeAnnotationRenderer(),
+        linear_geometry=FakeLinearGeometry(),
+    )
+    test.addCleanup(lambda: delete(view) if isValid(view) else None)
+    test.addCleanup(lambda: view.cleanup() if isValid(view) else None)
+    return view
+
+
+def load_plan_items(view, conditions, items, version):
+    takeoffs = [item for item in items if isinstance(item, Takeoff)]
+    annotations = [item for item in items if isinstance(item, BidAnnotation)]
+    page = Page(uid="p1", name="P1", invert=bool(version % 2))
+    view.load_page(
+        page,
+        takeoffs,
+        conditions,
+        {},
+        bid_ref=BidRef("bid.mdb", "7"),
+        annotations=annotations,
+    )
+    return page
+
+
+class PlanViewActionHandlerReloadedEditTests(_PlanViewActionHandlerFixture):
+    """What the real plan shows after a reload while saves wait for their answer."""
+
+    def test_undo_of_one_property_leaves_another_saved_property_alone(self):
+        self.session()
+        undo = self.handler._undo_svc = UndoRedoService()
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        (note,) = self.view._current_annotations.values()
+        for old, new in (
+            ({"Color": "#0000ff"}, {"Color": "#111111"}),
+            ({"Width": 1.0}, {"Width": 5.0}),
+        ):
+            vars(note).update({name.lower(): value for name, value in new.items()})
+            self.handler.on_annotation_styles_flushed([("a1", "rect", old, new)])
+        for queued in self.write.queued_properties:
+            queued[-1](_committed())
+        self.assertIs(undo.undo(), True)
+        self.assertEqual(
+            self.write.queued_properties[2][3], [("a1", "rect", {"Width": 1.0})]
+        )
+
+    KINDS = (
+        (
+            "takeoff position",
+            lambda takeoff, _annotation: ("1", takeoff.position),
+            lambda view, change: view.restore_flushed_positions([change], []),
+            lambda handler, change: handler.on_positions_flushed([change], []),
+            "queued_geometry",
+        ),
+        (
+            "takeoff rotation",
+            lambda takeoff, _annotation: ("1", takeoff.rotation),
+            lambda view, change: view.restore_flushed_rotations([change]),
+            lambda handler, change: handler.on_rotations_flushed([change]),
+            "queued_geometry",
+        ),
+        (
+            "takeoff text",
+            lambda takeoff, _annotation: (
+                "1",
+                "display_name",
+                {"name_font_size": takeoff.name_font_size},
+            ),
+            lambda view, change: view.restore_condition_text_properties([change]),
+            lambda handler, change: handler.on_condition_text_properties_flushed(
+                [change]
+            ),
+            "queued_properties",
+        ),
+        (
+            "annotation position",
+            lambda _takeoff, annotation: ("a1", "rect", annotation.position),
+            lambda view, change: view.restore_flushed_positions([], [change]),
+            lambda handler, change: handler.on_positions_flushed([], [change]),
+            "queued_geometry",
+        ),
+        (
+            "annotation text",
+            lambda _takeoff, annotation: ("a1", "rect", dict(annotation.properties)),
+            lambda view, change: view.restore_annotation_text_properties([change]),
+            lambda handler, change: handler.on_annotation_text_properties_flushed(
+                [change]
+            ),
+            "queued_properties",
+        ),
+        (
+            "annotation style",
+            lambda _takeoff, annotation: ("a1", "rect", {"Width": annotation.width}),
+            lambda view, change: view.restore_annotation_styles([change]),
+            lambda handler, change: handler.on_annotation_styles_flushed([change]),
+            "queued_properties",
+        ),
+    )
+
+    def session(self):
+        self.data = FakeProjectData()
+        self.write = FakeWriteService()
+        self.write.sql_collaboration_mutations = True
+        self.view = real_plan_view(self)
+        self.handler = self._paste_handler(
+            plan_view=self.view, write=self.write, data=self.data
+        )
+        self.versions = itertools.count()
+        self.load(*numbered_plan_items(0))
+
+    def load(self, *items):
+        self.data.takeoffs = {
+            item.uid: item for item in items if isinstance(item, Takeoff)
+        }
+        self.data.annotations = [
+            item for item in items if isinstance(item, BidAnnotation)
+        ]
+        self.data.pages["p1"] = load_plan_items(
+            self.view, self.data.conditions, items, next(self.versions)
+        )
+
+    def refresh(self, takeoff, annotation):
+        self.data.takeoffs = {takeoff.uid: takeoff}
+        self.data.annotations = [annotation]
+        self.view.refresh_current_page_overlays(
+            self.data.pages["p1"],
+            [takeoff],
+            self.data.conditions,
+            {},
+            bid_ref=BidRef("bid.mdb", "7"),
+            annotations=[annotation],
+        )
+
+    def shown(self):
+        return (
+            *self.view._current_takeoffs.values(),
+            *self.view._current_annotations.values(),
+        )
+
+    def edit(self, kind, old, new):
+        _name, value, show, send, _queue = kind
+        (*identity, before), (*_, after) = (
+            value(*numbered_plan_items(number)) for number in (old, new)
+        )
+        show(self.view, (*identity, after, before))
+        self.assertEqual(value(*self.shown())[-1], after)
+        send(self.handler, (*identity, before, after))
+
+    def answer(self, kind, index, result):
+        getattr(self.write, kind[-1])[index][-1](result)
+
+    def notices(self):
+        return [
+            payload["unsaved_change"]
+            for name, payload in self.handler._event_bus.events
+            if name in (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE)
+        ]
+
+    def test_an_edit_refused_after_a_reload_shows_what_the_reload_read(self):
+        loaded = numbered_plan_items(50, "#ff0000")
+        for kind in self.KINDS:
+            for answers in ((_failed,), (_failed, _failed), (_committed, _failed)):
+                with self.subTest(kind[0], answers=[call.__name__ for call in answers]):
+                    self.session()
+                    for number in range(len(answers)):
+                        self.edit(kind, number, number + 1)
+                    value = kind[1]
+                    newest = value(*numbered_plan_items(len(answers)))
+                    self.load(*deepcopy(loaded))
+                    for index, answer in enumerate(answers):
+                        self.assertEqual(value(*self.shown()), newest)
+                        self.answer(kind, index, answer())
+                    self.assertEqual(self.shown(), loaded)
+                    refused = [True] * answers.count(_failed)
+                    self.assertEqual(self.notices(), refused)
+                    self.answer(kind, len(answers) - 1, _failed())
+                    self.assertEqual(self.notices(), refused)
+                    self.assertEqual(self.shown(), loaded)
+
+    def test_a_saved_edit_stays_and_the_change_of_another_user_joins_it(self):
+        theirs = "#ff0000"
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                self.load(*numbered_plan_items(0, theirs))
+                _name, value, *_ = kind
+                self.assertEqual(value(*self.shown()), value(*numbered_plan_items(1)))
+                saved = numbered_plan_items(1, theirs)
+                self.data.takeoffs["1"], self.data.annotations[0] = saved
+                self.view.refresh_current_page_overlays(
+                    self.data.pages["p1"],
+                    [saved[0]],
+                    self.data.conditions,
+                    {},
+                    bid_ref=BidRef("bid.mdb", "7"),
+                    annotations=[saved[1]],
+                )
+                self.answer(kind, 0, _committed())
+                self.assertEqual(self.shown(), saved)
+
+    def test_a_move_made_while_an_undo_waits_stays_and_follows_its_own_answer(self):
+        bid_ref = BidRef("bid.mdb", "7")
+        kind = self.KINDS[0]
+        for answer, number in ((_failed, 0), (_committed, 2)):
+            with self.subTest(answer.__name__):
+                self.session()
+                undo = self.handler._undo_svc = UndoRedoService()
+                undo.set_active_bid(bid_ref)
+                self.edit(kind, 0, 1)
+                self.refresh(*numbered_plan_items(1))
+                self.answer(kind, 0, _committed())
+                self.assertIs(undo.undo(), True)
+                self.edit(kind, 1, 2)
+                self.refresh(*numbered_plan_items(0))
+                self.answer(kind, 1, _committed())
+                moved = [numbered_plan_items(2)[0].position]
+                self.assertEqual([self.shown()[0].position], moved)
+                if answer is _committed:
+                    self.refresh(*numbered_plan_items(2))
+                self.answer(kind, 2, answer())
+                self.assertEqual(self.shown(), numbered_plan_items(number))
+                self.assertIs(undo.can_undo(), answer is _committed)
+
+    def show_page(self, page_uid):
+        page = self.data.pages[page_uid]
+        here = page_uid == "p1"
+        self.view.load_page(
+            page,
+            list(self.data.takeoffs.values()) if here else [],
+            self.data.conditions,
+            {},
+            bid_ref=BidRef("bid.mdb", "7"),
+            annotations=self.data.annotations if here else [],
+        )
+
+    def replayed(self, kind, index):
+        queued = getattr(self.write, kind[-1])[index]
+        if kind[-1] == "queued_properties":
+            ((*_identity, value),) = queued[3]
+            return value
+        ((*_identity, value),) = (
+            queued[2]["takeoff_positions"]
+            or queued[2]["takeoff_rotations"]
+            or queued[2]["annotation_positions"]
+        )
+        return value
+
+    def test_an_edit_refused_while_another_page_is_shown_is_gone_on_return(self):
+        for kind in self.KINDS:
+            for edits in (1, 2):
+                with self.subTest(kind[0], edits=edits):
+                    self.session()
+                    self.data.pages["p2"] = Page(uid="p2", name="P2")
+                    for number in range(edits):
+                        self.edit(kind, number, number + 1)
+                    self.show_page("p2")
+                    for index in range(edits):
+                        self.answer(kind, index, _failed())
+                    self.assertEqual(
+                        (*self.data.takeoffs.values(), *self.data.annotations),
+                        numbered_plan_items(0),
+                    )
+                    self.show_page("p1")
+                    self.assertEqual(self.shown(), numbered_plan_items(0))
+
+    def test_an_edit_refused_in_another_bid_leaves_the_items_of_that_bid_alone(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                other = numbered_plan_items(5)
+                self.data.get_current_bid_ref = lambda: BidRef("bid.mdb", "8")
+                self.data.takeoffs = {"1": other[0]}
+                self.data.annotations = [other[1]]
+                self.answer(kind, 0, _failed())
+                self.assertEqual(other, numbered_plan_items(5))
+
+    def test_undo_of_an_edit_made_over_a_refused_one_returns_to_the_stored_value(self):
+        for kind in self.KINDS:
+            for answers in ((_failed, _committed), (_committed, _failed, _committed)):
+                with self.subTest(kind[0], answers=[call.__name__ for call in answers]):
+                    self.session()
+                    undo = self.handler._undo_svc = UndoRedoService()
+                    undo.set_active_bid(BidRef("bid.mdb", "7"))
+                    count = len(answers)
+                    for number in range(count):
+                        self.edit(kind, number, number + 1)
+                    for index, answer in enumerate(answers):
+                        self.answer(kind, index, answer())
+                    self.assertIs(undo.undo(), True)
+                    stored = kind[1](*numbered_plan_items(count - 2))[-1]
+                    self.assertEqual(self.replayed(kind, count), stored)
+
+    def test_a_refused_unsent_move_is_gone_from_the_model_after_a_refresh(self):
+        for sql, allowed in ((True, True), (True, False), (False, True)):
+            with self.subTest(sql=sql, editing_allowed=allowed):
+                self.session()
+                self.write.sql_collaboration_mutations = sql
+                self.write.execute_plan_geometry_local = lambda *_args, **_options: (
+                    _failed()
+                )
+                self.view.positions_flushed.connect(self.handler.on_positions_flushed)
+                moved = numbered_plan_items(1)
+                for item, target in zip(self.shown(), moved, strict=True):
+                    self.view._position_before_edit[item.uid] = item.position
+                    item.position = list(target.position)
+                self.view._dirty_positions["1"] = list(moved[0].position)
+                self.view._dirty_ann_positions["a1"] = ("rect", list(moved[1].position))
+                items = (*self.data.takeoffs.values(), *self.data.annotations)
+                self.refresh(*items)
+                self.handler._ui_access_manager.set_interaction(not allowed)
+                self.view._flush_dirty_positions()
+                if sql and allowed:
+                    self.write.queued_geometry[0][-1](_failed())
+                self.assertEqual(self.shown(), numbered_plan_items(0))
+                self.assertEqual(items, numbered_plan_items(0))
+
+    def test_an_edit_refused_without_a_reload_returns_to_its_old_value(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                self.answer(kind, 0, _failed())
+                self.assertEqual(self.shown(), numbered_plan_items(0))
+
+    def test_an_unsent_move_that_the_reload_sends_follows_its_answer(self):
+        for answer, number in ((_failed, 50), (_committed, 1)):
+            with self.subTest(answer.__name__):
+                self.session()
+                self.view.positions_flushed.connect(self.handler.on_positions_flushed)
+                moved = numbered_plan_items(1)
+                for item, target in zip(self.shown(), moved, strict=True):
+                    self.view._position_before_edit[item.uid] = item.position
+                    item.position = list(target.position)
+                self.view._dirty_positions["1"] = list(moved[0].position)
+                self.view._dirty_ann_positions["a1"] = ("rect", list(moved[1].position))
+                self.load(*numbered_plan_items(50))
+                self.assertEqual(
+                    [item.position for item in self.shown()],
+                    [item.position for item in moved],
+                )
+                self.assertEqual(len(self.write.queued_geometry), 1)
+                if answer is _committed:
+                    self.view.refresh_current_page_overlays(
+                        self.data.pages["p1"],
+                        [moved[0]],
+                        self.data.conditions,
+                        {},
+                        bid_ref=BidRef("bid.mdb", "7"),
+                        annotations=[moved[1]],
+                    )
+                self.write.queued_geometry[0][-1](answer())
+                self.assertEqual(self.shown(), numbered_plan_items(number))
+
+    def test_an_edit_refused_while_the_user_types_shows_the_loaded_value_later(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                access = self.handler._ui_access_manager
+                self.edit(kind, 0, 1)
+                self.load(*numbered_plan_items(50))
+                access.set_interaction(True)
+                self.answer(kind, 0, _failed())
+                value = kind[1]
+                self.assertEqual(value(*self.shown()), value(*numbered_plan_items(1)))
+                access.set_interaction(False)
+                self.assertEqual(self.notices(), [True])
+                self.app.processEvents()
+                self.assertEqual(self.shown(), numbered_plan_items(50))
+                self.assertEqual(self.notices(), [True])
+
+    def test_an_answer_after_the_plan_was_closed_shows_nothing(self):
+        for close in (TakeoffPlanView.cleanup, delete):
+            with self.subTest(close.__name__):
+                self.session()
+                self.edit(self.KINDS[0], 0, 1)
+                close(self.view)
+                calls = []
+                self.view.set_newer_local_edit_uids = calls.append
+                self.answer(self.KINDS[0], 0, _failed())
+                self.assertEqual(calls, [])
+
+    def test_an_answer_for_another_bid_leaves_the_plan_alone(self):
+        self.session()
+        self.edit(self.KINDS[0], 0, 1)
+        self.load(*numbered_plan_items(50))
+        kept = self.view._newer_local_edit_uids
+        self.assertEqual(kept, {"1"})
+        self.handler._ui_state.get_selected_bid_ref = lambda: BidRef("bid.mdb", "8")
+        self.addCleanup(vars(self.handler._ui_state).clear)
+        self.answer(self.KINDS[0], 0, _committed())
+        self.assertEqual(self.view._newer_local_edit_uids, kept)
 
 
 class _RestoringPlanView(FakePlanView):

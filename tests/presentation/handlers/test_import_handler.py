@@ -902,6 +902,40 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             "support.",
         )
 
+    def test_a_slow_sql_import_after_an_abandoned_close_opens_no_box(self):
+        handler = self._make_handler()
+        for status in MutationOutcomeStatus:
+            for outlasted in (False, True):
+                with (
+                    self.subTest(status=status, outlasted=outlasted),
+                    patch.object(import_handler_module, "show_info") as info,
+                    patch.object(import_handler_module, "show_warning") as warning,
+                    patch.object(import_handler_module, "show_error") as critical,
+                ):
+                    handler._on_sql_import_complete(
+                        "OST",
+                        "source.ost",
+                        QueuedMutationResult(
+                            database_id="target.mdb",
+                            runtime_generation=1,
+                            operation_id=str(uuid.uuid4()),
+                            outcome_status=status,
+                            outlasted_a_close=outlasted,
+                        ),
+                    )
+                    failures = warning.call_count + critical.call_count
+                    committed = status == MutationOutcomeStatus.COMMITTED
+                    self.assertEqual(info.call_count, int(committed))
+                    self.assertEqual(
+                        failures,
+                        int(
+                            not outlasted
+                            and not committed
+                            and status
+                            != MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
+                        ),
+                    )
+
     def test_sql_import_reports_each_terminal_outcome(self):
         def result(status, message=""):
             return QueuedMutationResult(

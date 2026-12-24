@@ -75,7 +75,7 @@ Test runs and checks are on demand, except the cheap guards, which run after eve
 
 Test gating and golden files: tests that need a live server, licensed files, a native desktop or minutes of runtime are skipped unless opted in. Every skip uses `tests/helpers/skips.py`: a named decorator (`requires_slow_tests`, `requires_sql_integration`, `requires_access`, `requires_native_windows_qt`, ...) or `skips.unless(condition, skips.REASON)`, decided before the test body runs; `skips.skip_now(REASON)` only for the runtime reasons in `RUNTIME_REASONS`. Every reason is a constant that starts with "Requires", names the variable or capability and says how to enable it, and `tests/architecture/test_skip_rules.py` rejects `unittest.skip*`, `skipTest`, `SkipTest`, `expectedFailure` and unknown reasons. A setup failure (Access could not create a database, a misconfigured opted-in SQL run) fails, never skips. The switches (`OSTV_SLOW_TESTS=1` for the full-size 20,000-segment scenarios, about 20 s each; `OSTV_SQL_INTEGRATION`, `OSTV_SQL_CLIENT_INTEGRATION` and `OSTV_SQL_LIFECYCLE_TESTS` with their `OSTV_SQL_*` variables for the live SQL Server tests, which create, drop and verify the removal of their own `OSTV_IT_*` database on localhost only; `QT_QPA_PLATFORM=windows`; `OSTV_REFERENCE_MDB`, a copy only; the licensed S-100/S101 sheets; the presentation corpus), their safety rules and commands are listed under "Optional switches" in `tests/README.md`; `python tools\summarize_skips.py <log>` groups the skips of a verbose run by reason. Golden files are change detectors generated from production, not independent specifications. `tests/mcp_server/server_surface_golden.json` and `tests/mcp_takeoff/tool_catalog_golden.json` are rewritten only with an explicit flag after the production change (`python -m tests.mcp_server.test_server --regenerate-surface-golden`, `python -m tests.mcp_takeoff.test_tool_catalog --regenerate-tool-catalog-golden`), reviewed together with the diff of the golden, and never regenerated just to make a failing run pass. `tests/infrastructure/mdb/access_reference_ddl_golden.json` and `tests/helpers/mdb/ost_attribute_order_golden.py` are edited by hand, deliberately, when the Access or OST format knowledge changes.
 
-C++ extensions require Visual Studio 2022 or 2026 (CMake picks the newest installed), CMake, and the Qt SDK (MSVC 2022 64-bit) in exactly the PySide6 version pinned in `requirements.txt`, now Qt 6.10.2, at `C:\Qt\6.10.2\msvc2022_64` or where the `QT6_DIR` environment variable points. CMake, `setup-cpp.ps1` and the release builds stop with a message that names the folder, the version found and the version needed when the SDK is missing or different (`Assert-QtInstallation` in `scripts/native-dependency-install.psm1`); upgrade PySide6 and the SDK together. `.\scripts\setup-cpp.ps1` configures `cpp_extensions/build` and builds every native module; when calling CMake by hand in Windows PowerShell, quote a `-D` option whose value has a dot (`'-DCMAKE_POLICY_VERSION_MINIMUM=3.5'`), or PowerShell splits it at the dot. After a native source change, rebuild that module's target, or every target (the 14 modules the app imports, listed under C++ modules below): `cmake --build cpp_extensions/build --config Release --target ost_geometry ost_renderer ost_pdf ost_pdf_writer ost_earcut ost_dxf ost_image ost_cab ost_winevent ost_geom_utils ost_snap ost_coord_transform ost_linear_geom ost_dock`; the post-build step copies each `.pyd` to its destination. `.pyd` files are not tracked, so a source change without a rebuild, or a binary copied in from another build, leaves an old binary in place: `tests/architecture/test_native_binding_contract.py` compares every module with the names its nanobind source binds and fails naming the module, the missing members and the rebuild command (never make it skip), and `scripts/build.ps1` and `scripts/build-visualizer.ps1` call `Invoke-NativeModuleBuild` (`scripts/native-module-build.psm1`: an incremental build of every target, then that test) before Nuitka (`tests/integration/native/test_pdf_renderer.py` also skips itself when `pdf_renderer.cpp` is newer than the binary).
+C++ extensions require Visual Studio 2022 or 2026 (CMake picks the newest installed), CMake, and the Qt SDK (MSVC 2022 64-bit) in exactly the PySide6 version pinned in `requirements.txt`, now Qt 6.10.2, at `C:\Qt\6.10.2\msvc2022_64` or where the `QT6_DIR` environment variable points. CMake, `setup-cpp.ps1` and the release builds stop with a message that names the folder, the version found and the version needed when the SDK is missing or different (`Assert-QtInstallation` in `scripts/native-dependency-install.psm1`); upgrade PySide6 and the SDK together. `.\scripts\setup-cpp.ps1` configures `cpp_extensions/build` and builds every native module; when calling CMake by hand in Windows PowerShell, quote a `-D` option whose value has a dot (`'-DCMAKE_POLICY_VERSION_MINIMUM=3.5'`), or PowerShell splits it at the dot. After a native source change, rebuild that module's target, or every target (the 14 modules the app imports, listed under C++ modules below): `cmake --build cpp_extensions/build --config Release --target ost_geometry ost_renderer ost_pdf ost_pdf_writer ost_earcut ost_dxf ost_image ost_cab ost_winevent ost_geom_utils ost_snap ost_coord_transform ost_linear_geom ost_dock`; the post-build step copies each `.pyd` to its destination. `.pyd` files are not tracked, so a source change without a rebuild, or a binary copied in from another build, leaves an old binary in place: `tests/architecture/test_native_binding_contract.py` compares every module with the names its nanobind source binds and fails naming the module, the missing members and the rebuild command (never make it skip), and `scripts/build.ps1` and `scripts/build-visualizer.ps1` call `Invoke-NativeModuleBuild` (`scripts/native-module-build.psm1`: an incremental build of every target, then that test) before Nuitka (the native PDF tests also fail, through `tests/helpers/native_build.py`, when a source of `ost_pdf` or `ost_pdf_writer` is newer than its binary, naming the source and the rebuild command).
 PySide6 6.10.2 and the downloaded PDFium/QPDF archives are exact-version inputs;
 the other Python requirements intentionally remain unpinned. Native archive URLs
 and SHA-256 digests must be updated together from the authoritative upstream
@@ -325,8 +325,14 @@ infrastructure ----------|
   for every canonical annotation table. Annotation placement compares snapped
   minimum lengths with floating-point roundoff awareness, not viewport thresholds.
   Body previews project the current validated candidate, including Ink's leading
-  angle offset; Oval resize clears its prior local graphics rotation under the
-  existing unrotated resize contract. Page transforms remain separate.
+  angle offset; resizing a turned Text, Oval, Rectangle or Highlight box works in
+  its own turned frame: the pointer movement is measured along its sides, the stored
+  rotation and the opposite corner stay (`annotation_box_turn`,
+  `turn_annotation_box`). Named Views are still straightened when a handle is
+  pressed. Box handles are ordered by the geometry of the box, never by the stored
+  corner order. A rotate drag and Rotate Takeoff Left and Right follow the screen;
+  on a mirrored page the stored angle has the opposite sign (not for the slope rotate
+  drag). Page transforms remain separate.
   Main and detached annotation deletion restore through the existing atomic
   Plan-items paste mutation, then project the complete typed identity map once.
   Do not split Named Views and dependent annotations into independently committed
@@ -420,16 +426,19 @@ infrastructure ----------|
   the status-bar notice naming the holder and builds nothing; a lost lease
   rejects the bound dialog without saving. The Layers sub-dialog of Edit
   Condition reads the layers when it opens (`_reload_layers`), after the
-  grant, so it takes no layer lock. New Bid builds no lease (its cover sheet
-  edits a bid that does not exist yet) and stays as it was.
+  grant, so it takes no layer lock. The SQL New Project window holds a lease on
+  the target's `project_bids` and the master data
+  (`CoverSheetHandler.create_new_bid_lease_session`).
 - Editors save only the fields the user changed: Adjust Images keeps the
   values shown after the grant and, for each field the user left as shown,
   saves the page's current value
   (`UIEventCoordinator._image_adjustments_to_save`), so a concurrent change to
   another field survives; a successful Apply updates the shown values, a failed
   one does not; Set Scale saves only a changed scale and Rename Page
-  only a changed name. The Cover Sheet saves its whole form under its
-  cover-sheet and bid locks, refused when stale.
+  only a changed name. The Cover Sheet saves only the fields that differ from
+  the values it loaded (`CoverSheetDialog.get_changes`) under its cover-sheet
+  and bid locks, refused when stale; without a change OK saves nothing. Add Page
+  sends only the new page.
   Local snapshot rejection returns the normal failed mutation result. Top-level-
   owned Plan menus validate their originating Plan's native lifetime and cleanup
   state before querying action state or dispatching commands.
@@ -1594,6 +1603,9 @@ infrastructure ----------|
   confirmation and preparation, and release it on cancellation or failure. Worker
   preparation and replacement validate the captured source and exact loaded owner;
   never recapture an external replacement as the maintenance target.
+  Every outermost Access write lease opens a new connection before it closes the
+  earlier one (`_renewed_write_connection`), because a kept connection can show
+  pages up to about 5 seconds old; nested leases keep the connection.
   Authoritative post-write reload is a different lifecycle transition: it keeps
   that known database incarnation and reuses the shared serialized reader/writer
   handles. Do not route routine mutation completion through explicit refresh;
@@ -1765,7 +1777,7 @@ infrastructure ----------|
   attempt with a fresh retry budget, so a failed attempt never leaves the worker
   waiting for a resume that every Reload refuses. A Reload while an attempt is
   still pending or running changes nothing. A background recovery request never
-  opens a dialog (`_on_full_reconciliation_required` only cancels deferred writes
+  opens a dialog (`_on_full_reconciliation_required` only holds deferred writes
   and resumes), and the session start never replaces a recovery that was
   requested meanwhile with CATCHING_UP (that hid a waiting worker behind
   "SQL: SYNCING"). Each failed projection logs one WARNING
@@ -1817,7 +1829,7 @@ infrastructure ----------|
   `AnnotationViewWindow._set_annotation_items_pending` clear an item's
   pending mark only at zero, and the handler publishes
   `PENDING_PLAN_MUTATIONS_CHANGED` with only the takeoffs it released. Items
-  with two or more unanswered saves go to
+  with an unanswered save go to
   `TakeoffPlanView.set_newer_local_edit_uids`; `refresh_current_page_overlays`,
   `shows_overlay_state` and a same-page `load_page` (the detached window's
   projection path) keep their current local model until their own save
@@ -1830,17 +1842,23 @@ infrastructure ----------|
   (`PlanEditSaves.begin_changes`, a separate `_plan_restore_saves` /
   `_annotation_restore_saves` instance keyed by value kind and item, whose
   finisher answers each save once). Once an item's last save has finished
-  (`PlanEditSaves.finish`), it shows the newest committed value when a later
-  save failed, or the first failed save's old value when none committed; a
-  failed save never covers a newer one still being saved, and a committed
+  it shows the stored value when its newest save failed. `begin_changes`
+  remembers that value per loaded item object and value kind (`_LOADED_VALUES`,
+  shared by the main plan and the detached windows, held weakly) and a commit
+  renews it. Undo steps take their old value from `PlanEditSave.answer`, which
+  names only the properties that save changed, never what the plan showed. A
+  detached window that is closed before the answer still settles its saves
+  (`_closed_window_settlement`). Known limit: an Undo that still waits is not
+  counted. A failed save never covers a newer one still being saved, and a committed
   save that finishes after a newer failed one puts its own value back. The
   main plan restores only while the save's pages are current and the user may
   edit plan items; the window restores an annotation move only while its page
   is the one the save started on or the plan still shows the item's newest
   move (a projection keeps it), never over a page a reload replaced. The
   detached manager treats a window whose plan is gone (closed, not yet
-  deleted) as absent (`_projection_window`). Known limit: a full page load
-  (page switch, reload) still shows the database.
+  deleted) as absent (`_projection_window`). A full reload of the same page
+  keeps every item with an unanswered or unsent edit; a page switch shows the
+  database.
   Reload guarantee: Reload is always reachable and always returns to healthy
   from the final state. While the state is RECONCILIATION_REQUIRED the status
   bar shows "SQL: RELOAD REQUIRED" (clickable) even when an uncertain operation
@@ -1881,9 +1899,10 @@ infrastructure ----------|
   state winning, and bound best-effort shutdown flushes. MDB retains synchronous
   database persistence. This noncritical UI state must never prevent closing or
   own or clear live UID-based page navigation. Authoritative remote page changes
-  cancel matching deferred page settings and workspace writes before a deleted
-  and recreated UID can receive stale state; unrelated page and layer writes are
-  retained. Other deferred project settings retain strict failure handling.
+  cancel the matching deferred workspace writes only. A waiting page or layer
+  setting is kept and compared when it is sent (setting comparison rule below);
+  a deleted page or layer is a conflict there, so a recreated UID never
+  receives it. Other deferred project settings retain strict failure handling.
   SQL layer visibility display may briefly show a stale value for layers
   outside the scope of an older in-flight bulk write; the final display always
   converges to the authoritative model.
@@ -2020,7 +2039,9 @@ infrastructure ----------|
   neither repeated nor extended, and another holder's sentence replaces it.
   It is never shown while the collaboration label shows a more important
   status (SQL: COMMIT UNKNOWN, SQL: RECOVERING or a terminal state such as
-  RELOAD REQUIRED): such a status removes a shown notice. A write refusal
+  RELOAD REQUIRED): such a status removes a shown notice. Two notices are
+  exceptions (2026-12-24) and show beside any status: an edit was not saved,
+  and an edit was dropped because another session changed the item. A write refusal
   notice (below) returns once the short notice clears. Each refusal is
   logged once at INFO by `log_lock_refusal` in
   `presentation/utils/lock_refusal.py`, with the reason code
@@ -2077,12 +2098,23 @@ infrastructure ----------|
   `AppEvents.STATUS_NOTICE` (`UIEventCoordinator._on_status_notice`), with
   the same rules: a few seconds, no repeat, never over a more important
   status.
+- Not saved notices (2026-12-24): the notice of a lost edit
+  (`StatusPanel.show_unsaved_change_notice`, also in the detached window's own
+  status bar) stays until it is clicked and is never modal. Several share one
+  text and the tooltip lists them. `StatusNoticeEvent.repeated` marks a refused
+  save that can be tried again, as in Bid Areas. Order: not saved (own place),
+  dropped edits, other short notices, the refused-gesture notice. A long notice
+  ends in an ellipsis with the full text as its tooltip and never widens the
+  window. A page or layer setting skipped before its delayed save because the
+  bid was locked says so (`ProjectWriteService.locked_bid_refusal`); any other
+  reason uses the general sentence.
 - Stale write rule (decided 2026-12-18): a write refused for a stale
   revision (an optimistic-concurrency conflict) is DROPPED, never retried or
   replayed, because a replay could overwrite the other person's change.
   `UIEventCoordinator._report_dropped_stale_write` shows one status notice
   naming the kind of item (`_STALE_ITEM_LABELS`, "this item" otherwise; the
-  writer does not know who made the newer change), and
+  writer does not know who made the newer change) for 4 seconds, beside any
+  status (`StatusPanel.show_dropped_change_notice`; several take turns), and
   `present_queued_mutation_error` stays silent for the refused result
   (`_is_stale_write`). There is no session reset and no reload: the other
   queued writes, open editors, selections and their locks and delayed saves
@@ -2104,8 +2136,8 @@ infrastructure ----------|
   change (a reconciliation conflict with a draft id or draft actions) and a
   lost session (`blocks_database`) keep `SynchronizationConflictDialog`
   (Reload / Discard Draft / Cancel); writes cancelled behind that dialog's
-  reload stay silent (`_stale_write_recoveries`,
-  `_queued_behind_stale_write`). An open editor on other items no longer
+  reload open no box and share one not saved notice (2026-12-24;
+  `_stale_write_recoveries`, `_queued_behind_stale_write`). An open editor on other items no longer
   opens the dialog. "Database
   operation pending" and a rejected takeoff placement (with the count of
   takeoffs not placed) are status notices too; the placement details go to
@@ -2125,7 +2157,8 @@ infrastructure ----------|
   token. The table: a placement or paste uses its Condition and parent Takeoff
   (value; a Condition's type and properties shape the item) and needs its Page,
   Area and Layer; a geometry write uses its Takeoff and needs its Page, Condition
-  and Layer (Page settings such as scale never move stored coordinates); a
+  and Layer (positions carry the page scale they were drawn with, see the
+  position scale rule below); a
   property write uses the Takeoff graph and the target Condition of
   `takeoff_condition` and needs the Page, Area and old Condition; a Takeoff
   delete keeps `takeoffs_collection` and `annotations_collection` (it detaches
@@ -2178,7 +2211,7 @@ infrastructure ----------|
   `StatusPanel.set_waiting_saves`, only in the connecting and disconnected
   states and never over commit unknown or recovering), and written once the
   state is healthy (`release_file`); stopped, read-only and sign-in required
-  still cancel them. A dropped connection no longer hides status notices.
+  give them up: stored values restored, logged, one status notice. A dropped connection no longer hides status notices.
   Commit unknown at a drop (decided 2026-12-21): a commit whose answer is
   lost (COMMIT_STATUS_UNKNOWN) raises `DatabaseCatalogError(...,
   connection_lost=True)`, so `_recover_from_catalog_error` keeps the queue
@@ -2214,7 +2247,8 @@ infrastructure ----------|
   folder atomically (`JsonRepositoryBase._save_json`), one file per database,
   deleted when empty. An entry holds the operation id, type, surface, bid,
   page, resources, dependencies, canonical payload (None past 64 KiB), the
-  item versions before the drop (`tokens_before_drop`) and its save time; at
+  item versions its edit was based on (`kept_bases`; all zeros when it was
+  already outdated), which follow the user's own saves, and its save time; at
   most 64 changes (the queue's own bound) and 10 minutes
   (`KEPT_WRITES_MAX_SECONDS`). Nothing about a change is logged (counts and
   error type names only). `_finish_pending` forgets a change whenever its
@@ -2222,9 +2256,12 @@ infrastructure ----------|
   journal; only a kill or a crash leaves it.
   On the first healthy session of the database (`waiting_replay_due`, on the
   worker before the mutation queue) the keeper restores the journal. A file
-  that cannot be read, or that names another database id or GUID, is renamed
+  that cannot be read, that names another database id or GUID, or that holds an
+  operation id that is no UUID or a version that is not 8 bytes of hex, is renamed
   byte for byte to `.unreadable-<12 hex>` with one WARNING, and startup goes
-  on. Changes older than 10 minutes are reported in one notice ("... more
+  on. A file that cannot be moved either is never overwritten or deleted: the
+  keeper tries again before each later save and keeps the changes in memory
+  meanwhile. Changes older than 10 minutes are reported in one notice ("... more
   than 10 minutes old: <kinds>"). The rest are checked in order: one still
   pending in memory is skipped; one whose `ChangeTransactions` marker exists
   (`query_operation(...).found`) committed already and is forgotten silently;
@@ -2305,7 +2342,10 @@ infrastructure ----------|
   waits at most `SHUTDOWN_SAVE_WAIT_MS` (30 s) for writes still being sent;
   then the window comes back ("Changes are still being saved ..." under
   Shutdown Incomplete, or the question when changes now wait), and a drain
-  that ends later is ignored. The question itself has no timeout: it is the
+  that ends later is ignored: `abandon_close_drain()` removes that close's drain
+  callbacks, so the database accepts edits again behind the slow save
+  (`StatusPanel.slow_save_label` shows it), and each close accepts only its own
+  drain answer. The question itself has no timeout: it is the
   user's decision, and Wait keeps the app usable.
 - Unsaved writes fail every drain (decided 2026-12-20): a drain (single-file
   or closing) reports failure for every lifecycle-critical write that was
@@ -2522,7 +2562,7 @@ infrastructure ----------|
   - Developer wording never reaches a person: no raw exception text, `returned False`, `Error:` prefixes or file-format internals (CAB, XML element names, table and UID diagnostics) in a dialog, status line or result shown to the user. Export, import and reload failures say what failed and what the user can do (`EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN`, `EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT`, `OST_IMPORTER_MESSAGE_*`, `OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED`), and the same code path logs the developer detail (exception, native writer error, integrity issues, format key) through the error helper (`show_error`/`show_warning` with the exception) or `logger.exception`. A specific cause is named, one full sentence per cause, only when it comes from a known exception type or Windows error code (`domain/services/file_error_reasons.py`: file not found, destination folder not found on a write, access denied, file open in another program, disk full, network location unavailable); `describe_failure` and `describe_write_failure` put it into a "... {reason}" template, `user_failure_message` falls back to the action's own text, and every other error gets the generic sentence. New code does not show lower-layer `RuntimeError` or `ValueError` text because of its type alone (developer invariants use the same types; the layers dialog shows its own failure text for them); only an exception whose messages all come from a texts constant (a domain refusal such as `ActiveBidLockedError`, the Access maintenance backend, `DatabaseCatalogError`) is shown as it is. The same failure gets the same sentence on every path: a write failure is `EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN` (or its `_REASON` form) on the CSV, OST, PDF, OSP, OBJ, DXF and HTML exports, an unexpected export error is "An unexpected error stopped the export...", a damaged file is "... is damaged or uses an unsupported format, so it cannot be imported." on the local and the SQL import, and "Please ensure you have write permissions..." appears only in the generic write sentence. No text sends people to the log ("See the log for details", "Check logs"); `check_text_wording` reports one.
   - No `&` accelerators or shortcut text appear in `texts.py`; add them only together with the real shortcut. Keyboard keys are never written as text: the Keyboard Shortcuts dialog shows them with `QKeySequence.toString(NativeText)`; only mouse gestures and key descriptions that are not a sequence (`SHORTCUTS_LABEL_GESTURE_*`, `SHORTCUTS_LABEL_KEYS_*`) are texts.
   - In `shared/texts.py`, and in `presentation/texts.py` for a constant no usage reaches, the kind comes from the constant name (`_MESSAGE_` messages, `_STATUS_` status texts, `_LABEL_` labels and progress steps, `_TITLE_` titles in Title Case, `_TOOLTIP_` tooltips in sentence case); `_LOG_` constants are developer log texts that keep their wording (single quotes, `(s)`), checked only for meaningful placeholder names and spacing. Still manual: the ellipsis on a command that opens a dialog (the guard only refuses one command in both forms), field-label colons outside `addRow`, and case for a text with neither a usage nor a kind in its name; `SHOUTING_EXEMPTIONS` in the wording guard keeps SQL Server permission names such as CREATE ANY DATABASE.
-  - The 3D viewer HTML template (`presentation/visualization/renderers/threejs/templates/viewer.html`) keeps its own text because it is a static export page; its buttons use Title Case like the app, and the wording guard checks them. Lookup keys that look like text (menu keys from `menu_builder.py` titles, Takeoff Toolbar group names, default names written to the database such as "New Folder" and "New Project") must not be reworded without changing their readers; `tests/presentation/components/test_menu_builder.py` pins the menu keys `menu_controller.py` looks up.
+  - The 3D viewer HTML template (`presentation/visualization/renderers/threejs/templates/viewer.html`) keeps its own text because it is a static export page; its buttons use Title Case like the app, and the wording guard checks them. Lookup keys that look like text (menu keys from `menu_builder.py` titles, Takeoff Toolbar group names, default names that reach the database, such as "New Folder" (proposed by the Cover Sheet and the Conditions panel) and "New Project" (stored by the project tree)) must not be reworded without changing their readers; `tests/presentation/components/test_menu_builder.py` pins the menu keys `menu_controller.py` looks up.
 - Names of text constants, in `presentation/texts.py` and `shared/texts.py`: `OWNER_KIND_WORDS` (older sections `OWNER_WORDS_KIND`; both stay, never convert one to the other). `tests/architecture/test_text_constant_names.py` enforces the part a program can decide:
   - OWNER is a module that uses the text (its file name) or a feature listed with its reason in `FEATURES` in that test. A text used by several modules keeps the prefix of one of them.
   - KIND says what the text is (`MESSAGE`, `LABEL`, `TITLE`, `TOOLTIP`, `BUTTON`, `STATUS`, `LOG` and the others in `KINDS`). The wording and text guards read it, so change it only when it is plainly wrong.
@@ -2736,7 +2776,7 @@ infrastructure ----------|
   path and name; do not pass local, UNC, or extended-length user paths through
   FDI's ANSI path-concatenation boundary.
 - Drawing and image paths on page load, render, the Cover Sheet and SQL
-  reconciliation are probed with `application/utils/path_probe.probe_path`,
+  reconciliation are probed with `domain/utils/path_probe.probe_path`,
   never with `Path.exists()`, `is_file()` or `stat()`: on Python 3.11 those
   raise for network failures such as WinError 1326 (rejected share
   credentials). The probe never raises and answers `exists`, `missing` or
@@ -2747,6 +2787,10 @@ infrastructure ----------|
   reads the cached reason through `known_inaccessible_reason` (no file access
   on the UI thread) and the Cover Sheet path editor shows it in its tooltip.
   Do not add new probes on the UI thread, and do not retry.
+  `infrastructure/pdf_metadata_provider.py` calls `probe_path(path, quiet=True)`,
+  which gives the same answer without logging or recording the path, because its
+  log never holds a path. It reports `unavailable` and caches no result of a file
+  that is missing or could not be read (a damaged file is cached).
 - Collaboration payload JSON (`ProjectWritePayload`, `PlanPropertyPayload`,
   `PageSettingsPayload` and the request hash) writes `datetime`/`date` and
   `Decimal` values in the OST row text form of
@@ -2783,6 +2827,95 @@ infrastructure ----------|
   Navigation toolbar when docked, the window toolbar when detached) and the
   viewer takes
   the remaining height. Do not give it a hard-coded height.
+
+## Rules Added 2026-12-23 and 2026-12-24
+
+These rules are newer than the sections above and below; where a sentence there
+says something else, these win.
+
+- Position scale rule: a page scale change rescales every stored position of the
+  Page but records only the Page. Every write that carries positions therefore
+  carries the page scale they were drawn with, and the transaction converts them
+  to the stored scale; rotation and font size stay. A missing, zero or non-finite
+  factor refuses the write, and nothing is converted to or from an unusable
+  scale (`TakeoffPlanView.drawn_scale_fits`). Convert values read from the plan
+  view with `drawn_position_at_scale`, and project values with
+  `redrawn_position` before they are drawn.
+- Setting comparison rule: a queued page or layer setting carries a `SettingBase`
+  (version and value of its group in `_SETTING_GROUPS`,
+  `project_write_service.py`). An unchanged version is sent; otherwise the
+  transaction compares the stored group before it writes. A new page setting kind
+  needs an entry there. Show All and Hide All leave out only the layers in
+  conflict or locked by another session and name them.
+- Own saves are not a change by someone else:
+  `DatabaseConcurrencyTokenService.record_own_save` remembers each confirmed step
+  and `after_own_saves` follows only those. New writes wait while older kept ones
+  are checked (`older_changes_first`), except while closing; an older change whose
+  item such a write saved meanwhile (`overtaken_items`) is reported as not sent.
+- While a reconnect loads the database, an edit is still based on what the screen
+  shows: `versions_on_screen` holds the versions from before the load until the
+  reload is shown. Never record a kept write with a version nobody has seen.
+- Never dispatch, publish or call back while a coordinator lock is held;
+  `QtCallbackBridge` runs a callback at once on its own thread.
+- Waiting for a file in use: at most 0.24 s in any 2 seconds, shared by all steps
+  of one repository (`json_repository_base.py`). Never give a step its own retry.
+- Settings file: `JsonConfigRepository.load` reads value by value
+  (`Config.from_saved`), accepts a byte order mark and copies a damaged file to
+  `config.unreadable-<hash>.json` first. When the file cannot be read or copied,
+  changes stay in memory and are never written over it. Log the name of a
+  setting, never its value.
+- Deletes of items in use: the writer repeats the check inside the transaction
+  (`_require_items_not_in_use`) and refuses the whole save with `ItemInUseError`.
+  Used sets that reach a dialog are `UsedItems`
+  (`domain/entities/identity_refs.py`) and name the kind of user and, where known,
+  the bid. A writer locks the status row, then the employee rows, then the bid
+  row. An employee who is estimator, project manager or job site manager of a bid
+  cannot be deleted.
+- Settings saves: edited rows that no longer exist refuse the whole save and are
+  named; an error in one row fails the whole save. A page folder needs a name.
+- Locked bid: the open Cover Sheet and a refused Bid Areas save say that the bid is
+  locked and keep the draft; choosing a job status that opens a locked bid is
+  allowed (`opens_locked_bid`). After a refused Bid Areas save Cancel and X
+  discard.
+- Cover Sheet and New Project stay open when their edit lock is lost
+  (`ModalEditLeaseSession(loss_recovery=...)`): OK asks for the lock again and
+  compares with the versions captured at opening. On Access the save runs before
+  the dialog closes, so a failed save keeps everything typed.
+- Access errors: a write service command that starts from a user action catches
+  the error around the write only, never around the reload, and returns a failed
+  result. `WriteReloadResult.write_success` False means not stored;
+  `refresh_failed` means stored but not shown.
+- Page text: a `QGraphicsTextItem` never gets the page transform. Notes and view
+  names turn with the drawing, dimension labels are never upside down, takeoff
+  labels stay upright and letters are never mirrored (`apply_page_transform`,
+  `upright_label_angle`, `text_angle_on_page`, shared with the PDF export).
+  Handles, note outlines and text borders are made in scene coordinates.
+- Labels of an area with a backout sit on `visible_area_anchor`; the quantity of a
+  negative takeoff is signed, in the PDF too.
+- Escape during a move or resize restores everything and saves nothing. Toolbar
+  rotate and flip ask for the same edit lock as a drag. Undo and redo first save a
+  held arrow-key move.
+- PDF export keeps the units of the source page and its `/UserUnit`, writes
+  highlights before takeoffs, and leaves out marks with a non-finite position or a
+  size their outline needs, with a warning in `ExportResultDto.warnings`.
+- AI takeoff: every takeoff adds a `page_drawing:<page>` token (time and size of the
+  drawing file), read on a worker and never on the GUI thread. The first
+  successful look since the region search counts; a changed file makes the
+  proposal stale, one that cannot be read refuses it and leaves it open. A region
+  without a gap check, or an outline given by the AI, must be confirmed in the
+  review window.
+- AI sheet scale: only scales on the one list in `page_scale_transform.py` are read
+  without asking. Three of them (6" = 1'-0", 12" = 1'-0" and 1" = 200') are read
+  from sheets only and are not offered in dialogs.
+- AI regions: the fill method traces an outline again when it would touch itself
+  (area within 1 %), and `split_at_repeated_corners` turns linked or
+  corner-touching columns into holes. The refusal in `ai_changeset.py` is not
+  loosened.
+- AI and MCP readers never clamp a page index: a page the PDF does not have answers
+  `page_not_found`. Unexpected errors answer `SERVER_MESSAGE_THE_READ_FAILED`; only
+  `McpReadError` texts reach the client.
+- Closing while a reload is needed offers Reload, Close Anyway and Cancel. The Undo
+  and Redo tooltips name a waiting save.
 
 ## MCP Guardrails
 
@@ -2878,7 +3011,7 @@ Tools (at most 20 exposed, `MAX_EXPOSED_TOOLS`):
 - M2.1 box extraction: `extract_path_items(page_index, max_items, box=None)` skips top-level objects whose bounds miss the box and pieces outside it before counting, so the cap applies inside the box; `truncated` means a piece inside the box was left out, segment ids are the same with or without a box, an inverted box is normalized and a non-finite box raises `ValueError`. When the whole page is truncated, `list_segments` and `find_regions` extract again inside their box (padded 1 pt) and report `extraction_scope` `box`; `extraction_truncated` stays true if the box itself is over the cap. Closed shapes that the box cuts (a piece reaches outside the padded box) lose their group, so a clipped outline is never taken for a symbol.
 - M2.1 simplification: `propose_element` with a `region_id` simplifies the outline and holes together on a worker (`plan_element` reads the model on the GUI thread; `domain/services/ai_polygon_simplify.py`, Douglas-Peucker at 0.25 in, halving the tolerance until every ring and the net area stay within 0.1%, all holes stay inside the outline and no two edges touch or cross; otherwise the traced rings are kept, so a ring that cannot be simplified can still be refused with `changeset_too_large`); holes that cross the traced outline itself are left out and recorded as an `other` assumption. The result adds `geometry` (`outline_vertices` and `hole_vertices` before and after, `holes_dropped`, `area_change_pct`). Given polygons are not simplified.
 - M2.2 dashed boundaries: `find_regions(boundary_kinds=[...])` (non-empty list of `wall`, `dashed`, `thin`, echoed in `filters.boundary_kinds` in that order; anything else is `invalid_argument`) makes only those kinds region edges, with or without a seed; `exclude_dashed` and the suggested width are then not applied (a given `min_width` still drops thin non-dashed lines), and `excluded.kind` counts the lines left out. Dashed boundary pieces (`domain/services/ai_dashed_outline.py`, computed on the lines touching the box; `classify_linework` and the `list_segments` kinds are unchanged) are dash-array lines, `dashed` lines, exploded dashes found per style (width class, color, stroked: abutting collinear pieces merge into one dash, runs of at most 18 pt, at least three collinear runs with gaps of 0.2-18 pt, the 128-piece crowd rule counted within the style, so a hatch of another style no longer hides an outline) and corner chains (touching same-style pieces of at most 18 pt each and 36 pt in total that touch a dash, such as flattened arcs). Each piece carries its pattern gap (the longest off length of a dash array, the median gap of an exploded run, or the nearest collinear gap of a classified dash, never more than 18 pt); `dash_bridges` joins same-style ends that no touching piece continues (within 30 degrees), facing each other within 30 degrees, at most the larger pattern gap plus max(0.5 pt, 10%) apart, nearest first and each end once. Bridges are drawn edges, never `gaps` or closing segments; `dash_bridge_count` reports them (0 unless `dashed` is a boundary kind). Larger gaps stay open. With a seed and `boundary_kinds` exactly `["dashed"]` (colors still filter), the region is the outer boundary of the smallest endpoint-connected same-style dashed component (pieces plus bridges) that encloses the seed, so crossing dashed lines and inner same-style lines do not cut it; otherwise the normal seeded pipeline runs on the kept lines plus bridges. Corner chains join touching ends through a grid of cells smaller than the join distance (every end in a cell touches the others), so thousands of ends sharing a spot cost near-linear time; results equal the earlier pairwise joining (checked against a brute-force reference on random pages). The dashed analysis runs only with a seed or a `dashed` boundary kind and has a time budget (`DASHED_ANALYSIS_BUDGET_S`, 20 s, a deadline checked in every stage); past it the call goes on without dashed pieces or bridges. The response reports `dashed_analysis`: `complete`, `not_run` or `skipped_time_budget`.
-- M2.2 seeded warnings: every seeded result carries `dashed_outline` (null, or `{area_sf}` of that dashed outline when the chosen region's outer area differs from it by more than 0.5%) and `open_gaps` (the listing returns `[]` and null). The leak guard (`opening_candidates` in `domain/services/ai_planar_regions.py`) looks for openings longer than 1 pt and at most 72 in (`LEAK_GAP_MAX_IN`): facing dangling ends that both reach a junction or are the two ends of one open chain, an attached end facing a wall (foot), and facing jamb corners on the region's ring that continue a drawn line at both ends, whose ring path is at least 3 times the chord, whose midpoint is inside the region and off the drawn lines; a candidate crossing a drawn line is dropped. All candidates are added at once; an opening is reported when the seed's face shrinks by at least 5% and the area beyond that opening (faces reached through other candidates, or the outside) is at least 5% of the region. The guard adds two planar passes (candidate graph and split check), so a seeded call on a whole unfiltered sheet takes about two to three times as long; dashed pieces are found for every seeded call (about 1 s on a 19,000-line sheet). `leak_risk` is true with open gaps; the region itself is returned unchanged (step 1 still returns the plain face even when `max_gap_in` would cover the opening). `propose_element` adds a high-impact `other` assumption per open gap and one for an ignored dashed outline (`_RegionRecord.open_gaps`, `dashed_outline_sf`), so Accept stays blocked until the user accepts them; revising keeps the impact. Real-sheet check: `tests/integration/ai_takeoff/test_m2_2_dashed_outline.py` `RealS100Tests` runs only with `OSTV_S100_PDF` (plus `OSTV_S100_SEEDS`, `OSTV_S100_HAND_SF`, optional `OSTV_S100_PAGE`, `OSTV_S100_SCALE`, `OSTV_S100_LEAK_SEED`, `OSTV_S100_LEAK_ARGS`).
+- M2.2 seeded warnings: `open_gaps` lists at most 20 openings (`MAX_OPEN_GAPS`) and `open_gap_count` is the full count, null like `leak_risk` when the opening check did not run; every seeded result carries `dashed_outline` (null, or `{area_sf}` of that dashed outline when the chosen region's outer area differs from it by more than 0.5%) and `open_gaps` (the listing returns `[]` and null). The leak guard (`opening_candidates` in `domain/services/ai_planar_regions.py`) looks for openings longer than 1 pt and at most 72 in (`LEAK_GAP_MAX_IN`): facing dangling ends that both reach a junction or are the two ends of one open chain, an attached end facing a wall (foot), and facing jamb corners on the region's ring that continue a drawn line at both ends, whose ring path is at least 3 times the chord, whose midpoint is inside the region and off the drawn lines; a candidate crossing a drawn line is dropped. All candidates are added at once; an opening is reported when the seed's face shrinks by at least 5% and the area beyond that opening (faces reached through other candidates, or the outside) is at least 5% of the region. The guard adds two planar passes (candidate graph and split check), so a seeded call on a whole unfiltered sheet takes about two to three times as long; dashed pieces are found for every seeded call (about 1 s on a 19,000-line sheet). `leak_risk` is true with open gaps; the region itself is returned unchanged (step 1 still returns the plain face even when `max_gap_in` would cover the opening). `propose_element` adds a high-impact `other` assumption per open gap and one for an ignored dashed outline (`_RegionRecord.open_gaps`, `dashed_outline_sf`), so Accept stays blocked until the user accepts them; revising keeps the impact. Real-sheet check: `tests/integration/ai_takeoff/test_m2_2_dashed_outline.py` `RealS100Tests` runs only with `OSTV_S100_PDF` (plus `OSTV_S100_SEEDS`, `OSTV_S100_HAND_SF`, optional `OSTV_S100_PAGE`, `OSTV_S100_SCALE`, `OSTV_S100_LEAK_SEED`, `OSTV_S100_LEAK_ARGS`).
 - M2.3 region splitting: `_candidate_pairs` registers each segment only in the grid cells its padded path crosses (cells sized to the median segment, capped at extent/sqrt(n), at least 8 tolerances), groups each cell's members into 1 degree direction buckets centered on whole degrees, pairs across buckets and, inside a bucket, only neighbors within the proven offset window, and keeps a pair only when the padded boxes meet. A segment whose walk is estimated (rows plus 3 times columns) at more than `PAIR_MAX_CELLS_PER_SEGMENT` (4,096) cells, such as a very long or very tall line, is not walked, and a walk that reaches 4,097 cells (the estimate can be low for steep lines) is abandoned at that point; such a segment is paired against every segment by padded box, as the old grid's wide list did. A segment whose squared length underflows to 0 is degenerate (no direction bucket). The pairs are a sorted subset of the old box pairs that still contains every pair within the tolerance, so splits and regions are identical (differential tests against the bounding-box pairing). `_candidate_pairs_with_work` returns the same pairs with a `PairingWork` (cells registered, pairs examined, oversized segments, longest walk) for tests; the production signature has no counter. `find_planar_regions_report(deadline=...)` and the public `check_deadline` raise `RegionSearchTimeout`; the deadline is checked for every segment while registering, in pairing, splitting, gap closing and cycle tracing, and for every region and hole candidate during hole assignment; `opening_candidates(deadline=...)` checks it in its split pass and its dangling-end and jamb scans. `find_regions` gives every search (listed, seeded, closures, bridged, the leak guard's candidate graph and open-gap splits, plus the raster fill and each sealed-opening run, checked before and after the fill) one `REGION_SEARCH_BUDGET_S` deadline (20 s, separate from the dashed budget) and reports `region_search` `complete` or `skipped_time_budget` with no regions; the planar search inside a dashed outline uses the dashed deadline and a timeout there reports `dashed_analysis` `skipped_time_budget`. The raster fill itself (at most 1,200 px a side) is not interrupted mid-flood.
 - M2.3 canonical order: `find_planar_regions_report` and `opening_candidates` read the lines in one order whatever order or direction they were drawn in (`_canonical_segments`: each line from its smaller end, longest first), so one drawing gives one answer for every ordering of its lines (differential tests compare random permutations and every ordering of the known doubled-wall scenes with the sorted input). `_split_segments` also runs the near-split-point pass `_split_at_near_split_points`: a line is split at the split points of its neighboring lines that lie within the snap tolerance, so the crossing of two near-parallel doubled walls becomes a vertex of a third line drawn beside them instead of leaving a sliver region; the pass checks the deadline every `DEADLINE_CHECK_EVERY` pairs. `_close_gaps` skips a closing edge that passes within the tolerance of a neighbor of its end (`_passes_a_neighbour`), component roots use the smallest vertex number, closing candidates are scanned in ascending vertex order and among exactly equal distances the last one (the largest vertex number) wins in both passes (pinned as characterizations by `PlanarTieRuleTests` and `VertexIndexTieTests`), each region ring starts at its lowest, then leftmost, corner, and gaps (each from its smaller end) and suppressed symbols are reported in coordinate order, not drawing order.
 - M2.3 wall width: `width_suggestion` groups stroked, non-dashed, finite widths (hairlines, width 0, are the 0.00 class) into 2-decimal pen classes weighted by length, takes the lightest classes that reach 20% of the stroked length as the light bulk, keeps every class whose thinnest stroke is at least 1.3 times, and above, the bulk's heaviest stroke (so over a hairline bulk every drawn width is kept and hairlines never are), and suggests the thinnest stroke of the lightest kept class, so the suggestion never exceeds a kept line. Without a suggestion it gives the reason: `single_pen`, `no_clear_pen_step`, `light_pens_too_rare` (the bulk is the heaviest family), `heavy_pens_too_rare` (kept classes under 10% of the length), `too_few_heavy_lines` (under 20 kept lines) or `no_stroke_widths`. `suggested_min_width` returns its width. `find_regions` reports `width_suggestion` (`min_width`, `reason`; null when `min_width` or `boundary_kinds` was given). For the ambiguous reasons `no_clear_pen_step` and `heavy_pens_too_rare` no filter is applied and the region record carries a width note that `propose_element` turns into a normal-impact `other` assumption `no wall-width filter`. Straight line kinds use the same split (`wall_width_threshold`): every class kept by the split is `wall` even when the share or count gates withhold the filter; without a split the old `heavy_width_threshold` (1.5 times the median, at least 0.95 pt) applies. Curves always keep `heavy_width_threshold`, so door swings and curved symbols drawn above the thin bulk stay `thin` and `exclude_thin_curves` still removes them. When the default filter leaves more than 20,000 segments, the refusal names the smallest `min_width` that keeps the page under the cap, when one does: a bisection over the distinct stroke widths (the kept count only falls as the width rises), written exactly (`repr` when `:g` would round it) so passing it back keeps the named count. The hint exists only on that default-filter path; with `boundary_kinds` the planar cap check refuses without one. A seeded search never loses a region it already found to the cap: `_planar_within_cap` returns None instead of raising, so a closures pass (sealed openings added to the kept lines) over the cap keeps the raster (or bridged) result and reports `closures` `skipped_segment_cap` (otherwise `complete`, or `not_run`), and a leak-guard split over the cap reports `leak_guard` `skipped_segment_cap`, sets the region's `leak_risk` to null (unknown, never false) and records `leak_check_skipped`, which `propose_element` turns into a high-impact `other` assumption `leak check skipped` that blocks Accept. `leak_guard` is `complete` or `not_run` otherwise.
@@ -2911,9 +3044,9 @@ Changesets and approval (M1b):
 - Applying is disabled on SQL Server bids until it is verified against a live server: the DI service `ai_takeoff_apply_gate` (`apply_block_for(descriptor_registry.resolve, database_id)`) makes `apply_changeset` return `sql_apply_unavailable` before any approval request, and `AiChangesetApplier` refuses apply and undo with the same code as a backstop. The gate fails closed: a database id that is not registered, resolves to no descriptor or raises during lookup is refused with the same code and `DATABASE_UNRESOLVED_MESSAGE`; only a resolved Access descriptor passes. Read tools, `find_regions`, `render_3d` and proposals (including `propose_scale`) still work. The SQL queue code paths stay in place for later.
 - `AiChangesetApprovalController.accept` catches any exception raised while starting an apply and marks a changeset still in `applying` as `failed` with a generic message, so nothing stays in `applying`.
 - Base tokens cover only what a changeset touches (`page:`, `page_takeoffs:` for a scale, `condition:` for an existing condition), read by `ProjectDataTokenReader`. `request_apply` and `approve` re-read them; a change returns `stale_changeset`. Unrelated edits never expire it.
-- `apply_changeset` only moves the changeset to `pending_approval` and opens the non-modal review dialog (`presentation/dialogs/ai_changeset_review_dialog.py`): summary, ghost outlines on the shown page (`PlanView.set_ai_preview`, `AI_PREVIEW_Z`), quantity delta, assumptions with Accept and Override, and on SQL bids the per-computer sidecar note. Accept stays disabled while a high-impact assumption (scale, thickness, top elevation, closing segment over 12 in, and from M2.2 an open gap or an ignored dashed outline) is open. With several reviews open, closing one shows the outlines of the most recently opened review still open. Calling `apply_changeset` again reports `applying`, `applied`, `rejected`, `failed` or `undone`.
+- `apply_changeset` only moves the changeset to `pending_approval` and opens the non-modal review dialog (`presentation/dialogs/ai_changeset_review_dialog.py`): summary, ghost outlines on the shown page (`PlanView.set_ai_preview`, `AI_PREVIEW_Z`), quantity delta, assumptions with Accept and Override, and on SQL bids the per-computer sidecar note. Accept stays disabled while a high-impact assumption (scale, thickness, top elevation, closing segment over 12 in, without a finite length above 0 or revised by the AI, and from M2.2 an open gap or an ignored dashed outline) is open. With several reviews open, closing one shows the outlines of the most recently opened review still open. Calling `apply_changeset` again reports `applying`, `applied`, `rejected`, `failed` or `undone`.
 - Every assumption change (AI add/revise, user accept/override) bumps `AiChangeset.revision`. The dialog passes the revision it shows to `approve`, `accept_assumption` and `override_assumption`; a different revision raises `changed_during_review`, and the dialog refreshes, so the user never accepts a value or changeset they did not see. The dialog shows every AI text through `UntrustedText` (no control or bidi characters, 500-character cap), its buttons are never default buttons, and Enter in an override field applies that override only.
-- Resolved values must stay within the proposal limits (`MAX_SLAB_THICKNESS_IN` 120 in, `MAX_ABS_TOP_ELEVATION_IN` 100,000 in, both in `domain/entities/ai_changeset.py`), for AI values and user overrides alike; holes must lie inside their slab outline (every vertex and edge midpoint inside or on it, no proper crossing) and every polygon area must be finite (`invalid_geometry`). Holes are not checked against each other and outlines are not checked for self-intersection; that waits for the M3 geometry decision. A `region_id` is refused (`not_found`) once the page scale differs from the scale it was found at.
+- Resolved values must stay within the proposal limits (`MAX_SLAB_THICKNESS_IN` 120 in, `MAX_ABS_TOP_ELEVATION_IN` 100,000 in, both in `domain/entities/ai_changeset.py`), for AI values and user overrides alike; holes must lie inside their slab outline (every vertex and edge midpoint inside or on it, no proper crossing) and every polygon area must be finite (`invalid_geometry`). An outline or hole that touches or crosses itself is refused (`invalid_geometry`, `_touches_itself`; a repeated closing point is allowed). Holes are not checked against each other. A `region_id` is refused (`not_found`) once the page scale differs from the scale it was found at.
 - The store keeps at most `MAX_CLOSED_CHANGESETS` (100) closed changesets that were never applied or were undone; older ones are forgotten (`not_found`).
 - Elements apply as one composite mutation (`ProjectWriteService.execute_ai_changeset_local` on Access, `queue_ai_changeset` on SQL; write kind `apply_ai_changeset`): the per-session folder `AI YYYY-MM-DD HH:MM` (created once per app session, reused while it exists), the slab conditions (area, SF plus `CALC_AREA_VOLUME` CY, `@T` elevation through `reassemble_elevation`, on the Layers-sidebar layer or else `Default`), the takeoffs and their hole children. A scale applies through `save_page_scale` / `queue_page_setting_if_sql`.
 - One `UndoRedoService` entry labeled `AI: <summary>` (or `AI: page scale X : Y`); redo is refused. `undo_last_ai_changeset` undoes only the latest applied changeset, only while the objects it created are unchanged, and removes the session folder only if this changeset created it and no other condition or subfolder uses it. A scale undo restores the captured takeoff positions exactly. `tests/integration/ai_takeoff/test_ai_changeset_access_roundtrip.py` and `test_m1b_golden_end_to_end.py` compare real Access tables before apply and after undo.
@@ -3119,5 +3252,4 @@ with the edit, and the result is that of a click elsewhere. Tab inside the toolb
 keeps the edit open. `PlanGraphicsScene` ignores a finished text that Qt remembers
 as the last focused item, which would otherwise hold Tab on the plan.
 ClippedTextGraphicsItem owns wrapping/clipping; do not destructively pre-elide its
-stored text. Resize follows the established unrotated model contract in both preview
-and commit.
+stored text. Resize keeps the rotation of the box in both preview and commit.

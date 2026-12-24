@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.dialogs.cover_sheet.context import CoverSheetContext
 
@@ -11,8 +12,8 @@ class _RecordingWriteService:
     def __init__(self, events):
         self._events = events
 
-    def save_cover_sheet(self, db_path, bid_uid, updates):
-        self._events.append(("save_cover_sheet", db_path, bid_uid, updates))
+    def save_cover_sheet_result(self, db_path, bid_uid, updates):
+        self._events.append(("save_cover_sheet_result", db_path, bid_uid, updates))
         return "cover-result"
 
     def save_job_statuses(self, db_path, changes):
@@ -45,9 +46,55 @@ class _RecordingWriteService:
         self._events.append(("reload_and_notify", db_path))
         return True
 
-    def update_bid_job_status(self, db_path, bid_uid, job_status_uid):
-        self._events.append(("update_bid_job_status", db_path, bid_uid, job_status_uid))
+    def save_bid_job_status_result(self, db_path, bid_uid, job_status_uid):
+        self._events.append(
+            ("save_bid_job_status_result", db_path, bid_uid, job_status_uid)
+        )
         return "update-status-result"
+
+
+class _RecordingReadService:
+    def __init__(self, events):
+        self._events = events
+
+    def get_job_statuses(self, db_path):
+        self._events.append(("get_job_statuses", db_path))
+        return ["stored status"]
+
+    def get_employees_and_pay_classes(self, db_path):
+        self._events.append(("get_employees_and_pay_classes", db_path))
+        return ["stored employee"], ["stored pay class"]
+
+    def get_bid_areas(self, db_path, bid_uid):
+        self._events.append(("get_bid_areas", db_path, bid_uid))
+        return ["stored area"]
+
+
+class CoverSheetContextReloadTests(unittest.TestCase):
+    def test_every_reload_reads_the_file_and_bid_of_the_sheet(self):
+        events = []
+        bid_ref = BidRef("a.mdb", "bid-1")
+        context = CoverSheetContext(
+            project_read_service=_RecordingReadService(events),
+            project_write_service=SimpleNamespace(),
+            bid_ref=bid_ref,
+            deferred_persistence_manager=SimpleNamespace(),
+        )
+        self.assertIs(context.bid_ref, bid_ref)
+        self.assertEqual(context.reload_job_statuses(), ["stored status"])
+        self.assertEqual(
+            context.reload_employees_and_pay_classes(),
+            (["stored employee"], ["stored pay class"]),
+        )
+        self.assertEqual(context.reload_bid_areas(), ["stored area"])
+        self.assertEqual(
+            events,
+            [
+                ("get_job_statuses", "a.mdb"),
+                ("get_employees_and_pay_classes", "a.mdb"),
+                ("get_bid_areas", "a.mdb", "bid-1"),
+            ],
+        )
 
 
 class CoverSheetDeferredBoundaryTests(unittest.TestCase):
@@ -77,8 +124,11 @@ class CoverSheetDeferredBoundaryTests(unittest.TestCase):
     def test_cover_sheet_save_flushes_pending_visual_state_before_write(self):
         events = []
         context = self._context(events, flush_result=False)
-        self.assertFalse(context.save_cover_sheet({"job_name": "A"}))
-        self.assertEqual(events, [("flush", "a.mdb")])
+        self.assertEqual(
+            context.save_cover_sheet({"job_name": "A"}), WriteReloadResult()
+        )
+        self.assertEqual(context.update_bid_job_status("job-1"), WriteReloadResult())
+        self.assertEqual(events, [("flush", "a.mdb")] * 2)
 
     def test_cover_sheet_save_writes_after_successful_flush(self):
         events = []
@@ -88,7 +138,7 @@ class CoverSheetDeferredBoundaryTests(unittest.TestCase):
             events,
             [
                 ("flush", "a.mdb"),
-                ("save_cover_sheet", "a.mdb", "bid-1", {"job_name": "A"}),
+                ("save_cover_sheet_result", "a.mdb", "bid-1", {"job_name": "A"}),
             ],
         )
 
@@ -106,7 +156,7 @@ class CoverSheetDeferredBoundaryTests(unittest.TestCase):
         context = self._context(events, flush_result=True)
         expected_write = {
             "save_cover_sheet": (
-                "save_cover_sheet",
+                "save_cover_sheet_result",
                 "a.mdb",
                 "bid-1",
                 {"job_name": "A"},
@@ -123,7 +173,7 @@ class CoverSheetDeferredBoundaryTests(unittest.TestCase):
             ),
             "refresh": ("reload_and_notify", "a.mdb"),
             "update_bid_job_status": (
-                "update_bid_job_status",
+                "save_bid_job_status_result",
                 "a.mdb",
                 "bid-1",
                 "job-1",

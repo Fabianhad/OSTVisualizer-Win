@@ -95,6 +95,7 @@ class WorkspaceStateSerializationTests(unittest.TestCase):
                         "text": {
                             "font_size": float("inf"),
                             "text_align": float("-inf"),
+                            "line_width": 10**400,
                         }
                     }
                 }
@@ -103,6 +104,7 @@ class WorkspaceStateSerializationTests(unittest.TestCase):
         style = state.takeoff_workspace.annotation_styles["text"]
         self.assertEqual(style.font_size, 12)
         self.assertEqual(style.text_align, 0)
+        self.assertEqual(style.line_width, 4.0)
 
     def test_workspace_summary_state_defaults_to_type_area_grouping(self):
         state = WorkspaceState.from_dict({})

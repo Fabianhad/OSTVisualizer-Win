@@ -1737,8 +1737,11 @@ class ConditionDuplicateContractTests(unittest.TestCase):
                     "CREATE TRIGGER second_fails BEFORE INSERT ON BidConditions "
                     "WHEN NEW.UID = 13 BEGIN SELECT RAISE(ABORT, 'disk full'); END"
                 )
+                conn.commit()
                 with self.assertLogs("test", "ERROR"):
                     self.assertEqual(call(RealContractOps(conn)), expected)
+                conn.rollback()
+                self.assertEqual(_refs(conn), [(10, 1), (11, 2)])
 
     def test_a_long_list_is_read_in_chunks_and_every_condition_is_copied(self):
         conn = _contract_db(
@@ -2262,6 +2265,35 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
             conn.execute("SELECT COUNT(*) FROM BidConditions").fetchone(), (0,)
         )
 
+    def test_the_delete_order_respects_enforced_foreign_keys(self):
+        conn = _contract_db(
+            "PRAGMA foreign_keys = ON",
+            "CREATE TABLE Bids (UID INTEGER PRIMARY KEY)",
+            "INSERT INTO Bids VALUES (1)",
+            "CREATE TABLE BidConditions (UID INTEGER PRIMARY KEY, BidUID INTEGER)",
+            "INSERT INTO BidConditions VALUES (10, 1), (11, 1)",
+            "CREATE TABLE BidTakeoffs (UID INTEGER PRIMARY KEY, BidUID INTEGER, "
+            "BidConditionUID INTEGER REFERENCES BidConditions (UID))",
+            "INSERT INTO BidTakeoffs VALUES (100, 1, 10), (101, 1, 11)",
+            "CREATE TABLE BidPercents (UID INTEGER, "
+            "BidTakeoffUID INTEGER REFERENCES BidTakeoffs (UID))",
+            "INSERT INTO BidPercents VALUES (1, 100), (2, 101)",
+            "CREATE TABLE BidDimensions (UID INTEGER, "
+            "BidTakeoffFromUID INTEGER REFERENCES BidTakeoffs (UID))",
+            "INSERT INTO BidDimensions VALUES (1, 100), (2, 101)",
+        )
+        self.assertIs(
+            RealContractOps(conn).delete_conditions("x.mdb", "1", ["10"]), True
+        )
+        for table, expected in (
+            ("BidConditions", [11]),
+            ("BidTakeoffs", [101]),
+            ("BidPercents", [2]),
+            ("BidDimensions", [2]),
+        ):
+            with self.subTest(table=table):
+                self.assertEqual(self._uids(conn, table), expected)
+
     def test_a_partial_labor_or_takeoff_schema_refuses_the_delete_and_changes_nothing(
         self,
     ):
@@ -2297,38 +2329,36 @@ class ConditionDeleteCascadeContractTests(unittest.TestCase):
                 conn.rollback()
                 self.assertEqual(list(conn.iterdump()), before)
 
-    def test_a_failing_style_cleanup_is_reported_but_never_stops_the_delete(self):
-        conn = self._db()
-        conn.execute("DROP TABLE ConditionSetStyles")
-        conn.execute(
-            "CREATE TABLE ConditionSetStyles (UID INTEGER, ConditionStyleUID INTEGER)"
-        )
-        conn.execute(
-            "CREATE TRIGGER boom BEFORE DELETE ON ConditionSetStyles BEGIN SELECT RAISE(ABORT, 'locked'); END"
-        )
-        conn.execute("INSERT INTO ConditionSetStyles VALUES (1, 10)")
-        with self.assertLogs("test", "WARNING") as logs:
-            self.assertIs(
-                RealContractOps(conn).delete_conditions("x.mdb", "1", ["10"]), True
-            )
-        self.assertIn("ConditionSetStyles", logs.output[0])
-        self.assertEqual(self._uids(conn, "BidConditions"), [11, 20])
-
-        class Strict(RealContractOps):
+    def test_a_failing_condition_set_cleanup_stops_the_whole_delete(self):
+        class RaisingPolicy(RealContractOps):
             def _record_caught_mutation_error(self, exc):
                 return True
 
-        conn = self._db()
-        conn.execute("DROP TABLE ConditionSetStyles")
-        conn.execute(
-            "CREATE TABLE ConditionSetStyles (UID INTEGER, ConditionStyleUID INTEGER)"
-        )
-        conn.execute(
-            "CREATE TRIGGER boom BEFORE DELETE ON ConditionSetStyles BEGIN SELECT RAISE(ABORT, 'locked'); END"
-        )
-        conn.execute("INSERT INTO ConditionSetStyles VALUES (1, 10)")
-        with self.assertRaises(sqlite3.IntegrityError):
-            Strict(conn).delete_conditions("x.mdb", "1", ["10"])
+        for policy in (RealContractOps, RaisingPolicy):
+            with self.subTest(policy=policy.__name__):
+                conn = self._db()
+                conn.execute(
+                    "CREATE TRIGGER boom BEFORE DELETE ON ConditionSetStyles "
+                    "BEGIN SELECT RAISE(ABORT, 'locked'); END"
+                )
+                conn.commit()
+                before = list(conn.iterdump())
+                ops = policy(conn)
+                if policy is RealContractOps:
+                    with self.assertLogs("test", "WARNING") as logs:
+                        self.assertIs(
+                            ops.delete_conditions("x.mdb", "1", ["10"]), False
+                        )
+                    self.assertEqual(
+                        [str(record.exc_info[1]) for record in logs.records],
+                        ["locked"],
+                    )
+                else:
+                    with self.assertRaisesRegex(sqlite3.IntegrityError, "^locked$"):
+                        ops.delete_conditions("x.mdb", "1", ["10"])
+                self.assertEqual(self._uids(conn, "BidConditions"), [10, 11, 20])
+                conn.rollback()
+                self.assertEqual(list(conn.iterdump()), before)
 
     def test_unusable_requests_are_refused_by_name_when_the_policy_is_strict(self):
         class Strict(RealContractOps):

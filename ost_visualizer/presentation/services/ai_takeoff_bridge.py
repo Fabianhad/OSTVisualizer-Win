@@ -466,7 +466,7 @@ class TakeoffCommandBridge(QtCore.QObject):
             result = job()
         except AiTakeoffRequestError as exc:
             result = error_result(exc.code, exc.message)
-        except Exception as exc:
+        except BaseException as exc:
             logger.exception("AI takeoff worker job failed: %s", type(exc).__name__)
             result = error_result(
                 ERROR_UNEXPECTED, AI_TAKEOFF_BRIDGE_MESSAGE_THE_COMMAND_FAILED

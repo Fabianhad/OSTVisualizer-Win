@@ -940,6 +940,16 @@ class DimensionPathAndLabelTests(_AppCase):
         )
         self.assertEqual(label.font().pointSize(), 9)  # 13 * 0.75 = 9.75
 
+    def test_a_rendered_dimension_label_is_three_quarters_of_its_font_size(self):
+        annotation = BidAnnotation(
+            uid="d",
+            annotation_type="dimension",
+            position=[0.0, 0.0, 255.0, 0.0],
+            properties={"FontSize": 20},
+        )
+        ((_path_item, _), (label, _)), _by_uid = self._items(annotation)
+        self.assertEqual(label.font().pointSize(), 15)
+
     def test_label_item_is_sized_to_its_text_and_added_without_a_margin(self):
         cs = _identity_cs()
         label = create_dimension_text_item(
@@ -1337,7 +1347,7 @@ class RotatedShapeAndBoundsTests(_AppCase):
                         (round(handles[i], 6), round(handles[i + 1], 6))
                         for i in range(0, 8, 2)
                     ],
-                    ring,
+                    [ring[2], ring[3], ring[0], ring[1]],
                 )
 
     def test_axis_rotations_swap_or_keep_the_rectangle_extent(self):
@@ -1414,7 +1424,7 @@ class RotatedShapeAndBoundsTests(_AppCase):
             ("polygon", "points"): "_render_path",
             ("ink", "points"): "_render_path",
             ("oval", "oval"): "_render_oval",
-            ("oval", "bounds"): "_render_shape",
+            ("oval", "bounds"): None,
             ("highlight", "highlight"): "_render_highlight",
             ("rect", "shape"): "_render_rotated_shape",
             ("rect", "bounds"): "_render_shape",
@@ -1464,21 +1474,6 @@ class RotatedShapeAndBoundsTests(_AppCase):
                     )
                     self.assertEqual(calls, [expected_call] if expected_call else [])
                     self.assertEqual(result, [expected_call] if expected_call else [])
-
-    def test_oval_and_rect_bounds_share_one_builder_that_picks_the_outline(self):
-        renderer = AnnotationItemRenderer(_identity_cs())
-        bounds = {"min_x": 10.0, "min_y": 20.0, "max_x": 110.0, "max_y": 70.0}
-        ((oval, _),) = renderer._create_items_from_geometry(
-            {"type": "oval", "color": "#ff0000", "width": 1.0, "bounds": bounds}, None
-        )
-        ((rect, _),) = renderer._create_items_from_geometry(
-            {"type": "rect", "color": "#ff0000", "width": 1.0, "bounds": bounds}, None
-        )
-
-        self.assertEqual(oval.path().boundingRect(), QRectF(10.0, 20.0, 100.0, 50.0))
-        self.assertTrue(oval.path().contains(QPointF(60.0, 45.0)))
-        self.assertFalse(oval.path().contains(QPointF(12.0, 22.0)))
-        self.assertTrue(rect.path().contains(QPointF(12.0, 22.0)))
 
     def test_an_oval_stored_with_zero_rotation_is_left_unrotated(self):
         annotation = BidAnnotation(
@@ -1583,6 +1578,21 @@ class DispatchTests(_AppCase):
         self.assertEqual(sorted(by_uid), ["line"])
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0][0].data(0), "line")
+
+    def test_items_keep_the_order_of_the_given_annotations(self):
+        annotations = [
+            (
+                key,
+                BidAnnotation(
+                    uid=key, annotation_type="line", position=[0.0, 0.0, 10.0, 0.0]
+                ),
+            )
+            for key in ("b", "a", "c")
+        ]
+        results, _by_uid = AnnotationItemRenderer(
+            _identity_cs()
+        ).create_all_annotation_items(annotations)
+        self.assertEqual([item.data(0) for item, _ in results], ["b", "a", "c"])
 
     def test_page_info_is_forwarded_only_when_given(self):
         cs = _ScalingCoordinateSystem()

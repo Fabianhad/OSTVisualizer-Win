@@ -47,6 +47,10 @@ from unittest.mock import patch
 import pyodbc
 
 from ost_visualizer.infrastructure.sql.connection_manager import SqlConnectionManager
+from ost_visualizer.infrastructure.sql.errors import (
+    SqlInfrastructureError,
+    classify_pyodbc_error,
+)
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 
 _FIXTURE_VALUE = "?"
@@ -69,6 +73,10 @@ CONNECT_PATCH_TARGET = (
 
 class StrictSqlViolation(AssertionError):
     pass
+
+
+def _lock_outlives_its_transaction(owner: str) -> StrictSqlViolation:
+    return StrictSqlViolation(f"an application lock owned by the {owner}")
 
 
 def _unscripted_sql_statement(sql) -> StrictSqlViolation:
@@ -619,6 +627,7 @@ class ApplockTable:
     def __init__(self) -> None:
         self.held: dict[str, list[tuple[StrictRawConnection, str]]] = {}
         self.log: list[tuple[int, str, str, int]] = []
+        self.timeouts: list[int] = []
 
     def acquire(self, connection: StrictRawConnection, resource: str, mode: str) -> int:
         holders = self.held.setdefault(resource, [])
@@ -839,22 +848,48 @@ def snapshot_transaction_rules(server: StrictSqlServer) -> StrictSqlServer:
     return server
 
 
+_APPLOCK_LOOP = re.compile(
+    r"DECLARE @Ordinal int=(?P<first>\d+), .*WHILE @Ordinal (?P<compare><=?) @Count "
+    r"BEGIN SELECT @Resource=\[Resource\], @Mode=\[Mode\] FROM @RequestedLocks "
+    r"WHERE \[Ordinal\]=@Ordinal; EXEC @Result=sys\.sp_getapplock "
+    r"@Resource=@Resource, @LockMode=@Mode, @LockOwner=N'(?P<owner>\w+)', "
+    r"@LockTimeout=(?P<timeout>\d+); INSERT INTO @Results VALUES "
+    r"\(@Ordinal, @Result\); (?P<stops>IF @Result < 0 BREAK; )?"
+    r"SET @Ordinal=@Ordinal\+1; END; ",
+    re.DOTALL,
+)
+
+
 def applock_rules(server: StrictSqlServer) -> StrictSqlServer:
-    """Model the three production application-lock batches."""
+    """Model the three production application-lock batches.
+    The loop over several resources runs as its text says: from which ordinal, how
+    far, and whether it stops at a refused lock."""
 
     def single(call: Call):
         resource = call.params[0]
         mode = re.search(r"@LockMode=N'(\w+)'", call.sql).group(1)
+        timeout = re.search(r"@LockTimeout=(\d+)", call.sql).group(1)
+        server.applocks.timeouts.append(int(timeout))
         return Reply.rows((server.applocks.acquire(call.connection, resource, mode),))
 
     def batch(call: Call):
+        loop = _APPLOCK_LOOP.search(call.sql)
+        if loop is None:
+            raise _unscripted_sql_statement(call.sql[:240])
+        if loop["owner"] != "Transaction":
+            raise _lock_outlives_its_transaction(loop["owner"])
+        requested = {item["ordinal"]: item for item in call.json(0)}
+        last = len(requested) - (loop["compare"] == "<")
         results = []
-        for item in call.json(0):
+        item = None
+        for ordinal in range(int(loop["first"]), last + 1):
+            item = requested.get(ordinal, item)
+            server.applocks.timeouts.append(int(loop["timeout"]))
             code = server.applocks.acquire(
                 call.connection, item["resource"], item["mode"]
             )
-            results.append((item["ordinal"], code))
-            if code < 0:
+            results.append((ordinal, code))
+            if code < 0 and loop["stops"]:
                 break
         return Reply.rows(*results)
 
@@ -1056,7 +1091,9 @@ def strict_connection(inner_lease, *, autocommit: bool = False):
 
 
 def strict_manager(inner_manager):
-    """Wrap a canned ``connection()`` manager so every lease is protocol-checked."""
+    """Wrap a canned ``connection()`` manager so every lease is protocol-checked.
+    Like the real manager it lets no ``pyodbc.Error`` out: the caller gets the
+    classified ``SqlInfrastructureError``."""
 
     class _Manager:
         def __init__(self) -> None:
@@ -1073,6 +1110,8 @@ def strict_manager(inner_manager):
                 self.leases.append(proxy)
                 try:
                     yield proxy
+                except pyodbc.Error as exc:
+                    raise SqlInfrastructureError(classify_pyodbc_error(exc)) from None
                 finally:
                     proxy.close()
 

@@ -36,6 +36,7 @@ from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManage
 from ost_visualizer.presentation.texts import (
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION,
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER,
+    COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
 )
 from ost_visualizer.presentation.utils.compact_context_menu import (
     COMPACT_CONTEXT_MENU_MAX_VISIBLE_ROWS,
@@ -46,9 +47,6 @@ from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
 from ost_visualizer.presentation.utils.theme import get_app_disabled_text_color
-from ost_visualizer.shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-)
 from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.workspace_state import make_workspace_state_model
 
@@ -1977,7 +1975,7 @@ class ConditionsSidebarReactivationTests(unittest.TestCase):
                 {"same": Condition(uid="same", name="New Condition")},
                 {
                     "same": BidConditionFolder(
-                        uid="same", name=SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
+                        uid="same", name=COVER_SHEET_DIALOG_LABEL_NEW_FOLDER
                     )
                 },
                 "Project",
@@ -1988,7 +1986,7 @@ class ConditionsSidebarReactivationTests(unittest.TestCase):
             self.assertTrue(sidebar._folder_items["same"].isSelected())
             self.assertIs(sidebar.tree.currentItem(), sidebar._folder_items["same"])
             self.assertEqual(
-                sidebar.tree.currentItem().text(0), SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
+                sidebar.tree.currentItem().text(0), COVER_SHEET_DIALOG_LABEL_NEW_FOLDER
             )
         finally:
             sidebar.close()

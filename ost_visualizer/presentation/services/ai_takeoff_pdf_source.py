@@ -7,6 +7,8 @@ from pathlib import Path
 from PySide6.QtGui import QImage
 
 from ...application.dtos.pdf_metadata_dtos import (
+    PDF_STATUS_MISSING,
+    PDF_STATUS_PAGE_NOT_FOUND,
     PdfPageInfoDto,
     PdfPathStyleDto,
     PdfTextRunDto,
@@ -14,10 +16,11 @@ from ...application.dtos.pdf_metadata_dtos import (
     PdfVectorSegmentsDto,
 )
 from ...domain.entities.file_extensions import is_pdf_suffix
+from ...domain.utils.path_probe import PathProbeState, probe_path
 from ..visualization.exporters import ost_pdf_writer
 from ..visualization.pdf import ost_pdf
 from ..visualization.pdf.page_cache import PageCache
-from ..visualization.pdf.pdf_visible_origin import read_visible_box_origin
+from ..visualization.pdf.pdf_visible_origin import try_read_visible_box_origin
 from ..visualization.pdf.pdfium_lock import pdfium_lock
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,9 @@ class PageCachePdfSource:
         status = _file_status(file_path)
         if status is not None:
             return PdfPageInfoDto(status=status)
+        status = self._page_status(file_path, page_index)
+        if status is not None:
+            return PdfPageInfoDto(status=status)
         info = self._page_cache.get_page_info(file_path, page_index)
         width = float(info.get("pdf_width") or 0.0)
         height = float(info.get("pdf_height") or 0.0)
@@ -64,9 +70,12 @@ class PageCachePdfSource:
         )
 
     def get_text_runs(self, file_path: str, page_index: int) -> list[PdfTextRunDto]:
-        if _file_status(file_path) is not None:
+        if (
+            _file_status(file_path) is not None
+            or self._page_status(file_path, page_index) is not None
+        ):
             return []
-        origin_x, origin_y = self._visible_origin(file_path, page_index)
+        origin_x, origin_y = self._visible_origin(file_path, page_index) or (0.0, 0.0)
         return [
             PdfTextRunDto(
                 text=str(run.text),
@@ -89,8 +98,11 @@ class PageCachePdfSource:
         if _file_status(file_path) is not None:
             return PdfVectorSegmentsDto()
         native_box = None
+        box_origin_known = True
         if box is not None:
-            origin_x, origin_y = self._visible_origin(file_path, page_index)
+            origin = self._visible_origin(file_path, page_index)
+            box_origin_known = origin is not None
+            origin_x, origin_y = origin or (0.0, 0.0)
             native_box = (
                 float(box[0]) + origin_x,
                 float(box[1]) + origin_y,
@@ -109,7 +121,8 @@ class PageCachePdfSource:
         extraction = self._extract(file_path, page_index, native_box)
         if extraction is None:
             return PdfVectorSegmentsDto()
-        origin_x, origin_y = self._visible_origin(file_path, page_index)
+        origin = self._visible_origin(file_path, page_index)
+        origin_x, origin_y = origin or (0.0, 0.0)
         styles: dict[tuple, PdfPathStyleDto] = {}
         segments = tuple(
             PdfVectorSegmentDto(
@@ -126,6 +139,8 @@ class PageCachePdfSource:
             for item in extraction.items
         )
         result = PdfVectorSegmentsDto(segments, bool(extraction.truncated))
+        if origin is None or not box_origin_known:
+            return result
         with self._paths_lock:
             self._paths[key] = result
             while len(self._paths) > PATH_CACHE_PAGES:
@@ -149,8 +164,16 @@ class PageCachePdfSource:
                 with pdfium_lock:
                     renderer.close()
 
-    def _visible_origin(self, file_path: str, page_index: int) -> tuple:
-        return read_visible_box_origin(
+    def _page_status(self, file_path: str, page_index: int) -> str | None:
+        page_count = self._page_cache.get_page_count(file_path)
+        if page_count is None:
+            return "unavailable"
+        if 0 <= int(page_index or 0) < page_count:
+            return None
+        return PDF_STATUS_PAGE_NOT_FOUND
+
+    def _visible_origin(self, file_path: str, page_index: int) -> tuple | None:
+        return try_read_visible_box_origin(
             file_path, page_index, self._geometry_reader_factory
         )
 
@@ -161,7 +184,10 @@ class PageCachePdfSource:
         scale: float,
         frame_pts: tuple,
     ) -> QImage | None:
-        if _file_status(file_path) is not None:
+        if (
+            _file_status(file_path) is not None
+            or self._page_status(file_path, page_index) is not None
+        ):
             return None
         left, top, width, height = frame_pts
         return self._page_cache.get_frame(
@@ -193,9 +219,9 @@ def _style(item, styles: dict[tuple, PdfPathStyleDto]) -> PdfPathStyleDto:
 def _file_status(file_path: str) -> str | None:
     if not file_path:
         return "not_configured"
-    path = Path(file_path)
-    if not is_pdf_suffix(path.suffix):
+    if not is_pdf_suffix(Path(file_path).suffix):
         return "not_pdf"
-    if not path.is_file():
-        return "missing"
-    return None
+    probe = probe_path(file_path)
+    if probe.state is PathProbeState.INACCESSIBLE:
+        return "unavailable"
+    return None if probe.is_file else PDF_STATUS_MISSING

@@ -53,11 +53,16 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.pattern import TRANSPARENT
 from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
+from ost_visualizer.presentation.coordinators.placement_coordinator import (
+    PlacementState,
+)
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
@@ -70,6 +75,10 @@ from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
+from ost_visualizer.presentation.modes.cursor import (
+    CURSOR_MODE_PLACE,
+    CURSOR_MODE_SELECT,
+)
 from ost_visualizer.presentation.texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITION,
     CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_THE_CONDITIONS,
@@ -85,15 +94,17 @@ from ost_visualizer.presentation.texts import (
     CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
     CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
     CONDITION_ACTION_HANDLER_TITLE_RENUMBER_CONDITIONS,
+    COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
     UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES,
 )
 from ost_visualizer.presentation.utils.messagebox import (
     DB_LOCKED_HINT as _SECOND_PASS_DB_LOCKED_HINT,
 )
-from ost_visualizer.shared import texts as shared_texts
+from ost_visualizer.presentation.visualization.services.color_service import (
+    ColorService,
+)
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
 from tests.application.services import (
@@ -103,6 +114,16 @@ from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
+)
+from tests.presentation.components.plan_view.overlay_support import (
+    FakeAnnotationRenderer,
+    FakeLinearGeometry,
+    FakeLoadCoordinator,
+    FakeRenderingService,
+    RecordingPathTakeoffRenderer,
+)
+from tests.presentation.coordinators.test_placement_coordinator import (
+    _entered_placement,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -218,7 +239,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         coordinator = SimpleNamespace(
             ui_access_manager=Access(),
             conditions_sidebar=sidebar,
-            placement=SimpleNamespace(force_exit=lambda: None),
+            placement=SimpleNamespace(is_active=False, force_exit=lambda: None),
             flush_deferred_for_file=lambda _file_path: True,
             highlight_sidebar=lambda uids, reveal=True: sidebar.highlight_conditions(
                 set(uids), reveal=reveal
@@ -310,6 +331,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 self.is_active = True
                 self.force_exit_calls = 0
                 self.enter_calls = []
+
+            def uses_any_condition(self, uids):
+                return deleted_uid in uids
 
             def force_exit(self):
                 self.force_exit_calls += 1
@@ -458,7 +482,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         coordinator = SimpleNamespace(
             ui_access_manager=access,
             conditions_sidebar=sidebar,
-            placement=SimpleNamespace(force_exit=lambda: None),
+            placement=SimpleNamespace(is_active=False, force_exit=lambda: None),
             flush_deferred_for_file=lambda _file_path: True,
             highlight_sidebar=lambda _uids, reveal=True: None,
             ensure_select_mode=lambda: None,
@@ -612,7 +636,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         coordinator = SimpleNamespace(
             ui_access_manager=Access(),
             conditions_sidebar=sidebar,
-            placement=SimpleNamespace(force_exit=lambda: placement_exits.append(True)),
+            placement=SimpleNamespace(
+                is_active=False, force_exit=lambda: placement_exits.append(True)
+            ),
             flush_deferred_for_file=lambda _file_path: True,
             highlight_sidebar=lambda uids, reveal=True: sidebar.highlight_conditions(
                 set(uids), reveal=reveal
@@ -899,6 +925,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ui_access_manager=Access(),
             conditions_sidebar=sidebar,
             placement=SimpleNamespace(
+                is_active=False,
                 force_exit=lambda: placement_exits.append(True),
             ),
             flush_deferred_for_file=lambda _file_path: True,
@@ -1338,7 +1365,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         handler.on_create_folder_requested("")
         self.assertEqual(
             queued["args"],
-            ("database", "7", SETTINGS_OPERATIONS_LABEL_NEW_FOLDER, None),
+            ("database", "7", COVER_SHEET_DIALOG_LABEL_NEW_FOLDER, None),
         )
         if replaced:
             current_bid[0] = object()
@@ -1390,6 +1417,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             conditions_sidebar=sidebar,
             placement=SimpleNamespace(
+                is_active=False,
                 force_exit=lambda: placement_exits.append(True),
             ),
             ensure_select_mode=lambda: None,
@@ -2763,7 +2791,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             conditions_sidebar=sidebar,
             flush_deferred_for_file=lambda _file_path: True,
-            placement=SimpleNamespace(force_exit=lambda: None),
+            placement=SimpleNamespace(is_active=False, force_exit=lambda: None),
             ensure_select_mode=lambda: None,
             highlight_sidebar=lambda *_args, **_kwargs: None,
         )
@@ -3410,7 +3438,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
             ),
             refresh_conditions_ui=lambda: record.refreshes.append(True),
             highlight_sidebar=lambda *args, **_kwargs: record.highlights.append(args),
-            placement=SimpleNamespace(force_exit=lambda: None),
+            placement=SimpleNamespace(is_active=False, force_exit=lambda: None),
             ensure_select_mode=lambda: None,
             _is_takeoff_2d_view_active=lambda: False,
         )
@@ -4046,7 +4074,7 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
             present_queued_mutation_error=presenter.present_queued_mutation_error,
             refresh_conditions_ui=lambda: record.refreshes.append(True),
             highlight_sidebar=lambda *args, **_kwargs: record.highlights.append(args),
-            placement=SimpleNamespace(force_exit=lambda: None),
+            placement=SimpleNamespace(is_active=False, force_exit=lambda: None),
             ensure_select_mode=lambda: None,
             _is_takeoff_2d_view_active=lambda: False,
         )
@@ -4239,6 +4267,9 @@ class _SecondPassConditions:
             @property
             def is_active(self):
                 return harness.placement_active
+
+            def uses_any_condition(self, uids):
+                return harness.placement_active and "c1" in uids
 
             def force_exit(self):
                 harness.events.append(("placement_exit",))
@@ -4483,7 +4514,9 @@ class _SecondPassConditions:
         self.confirm_multi = stack.enter_context(
             patch(
                 f"{_COND_MODULE}.confirm_multi_delete",
-                side_effect=lambda _parent, _title, items, _blocked: list(items),
+                side_effect=lambda _parent, _title, items, _blocked, **_options: list(
+                    items
+                ),
             )
         )
         return stack
@@ -5004,7 +5037,9 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
         harness = _SecondPassConditions(sql=False)
         harness.script["validate_condition_types_delete"] = (
             _SecondPassDeleteValidationResult(
-                requested_uids=["1", "2"], blocked_uids=[2, "3"]
+                requested_uids=["1", "2"],
+                blocked_uids=[2, "3"],
+                failure_reason="condition_type_in_use",
             )
         )
         self.assertEqual(
@@ -5013,6 +5048,17 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
             ),
             {"2", "3"},
         )
+        harness.script["validate_condition_types_delete"] = (
+            _SecondPassDeleteValidationResult(
+                ["1"], ["1"], "condition_type_usage_unavailable"
+            )
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "^Condition type usage could not be read$"
+        ):
+            harness.handler._blocked_condition_type_delete_uids_from_dialog(
+                harness.selected, harness.write, ["1"]
+            )
         harness.flush_ok = False
         with harness.patched():
             self.assertIsNone(
@@ -6542,6 +6588,123 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                     f"{subject}, but the conditions list could not be refreshed. "
                     "Reopen the database to see the latest conditions.",
                 )
+                self.assertNotIn("highlight", harness.event_names())
+
+    def _plan_with_an_area_started(self, harness):
+        _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        conditions = {
+            uid: Condition(uid=uid, condition_type=Condition.TYPE_AREA)
+            for uid in ("c1", "c2", "c3")
+        }
+        plan = TakeoffPlanView(
+            color_service=ColorService(),
+            rendering_service=FakeRenderingService(),
+            load_coordinator=FakeLoadCoordinator(),
+            takeoff_renderer=RecordingPathTakeoffRenderer(),
+            annotation_renderer=FakeAnnotationRenderer(),
+            linear_geometry=FakeLinearGeometry(),
+        )
+        self.addCleanup(_second_pass_delete_qobject, plan)
+        self.addCleanup(plan.cleanup)
+        plan.set_editing_enabled(True)
+        plan.resize(400, 300)
+        self.assertTrue(
+            plan.load_page(
+                Page(uid="p1", name="Page"),
+                [],
+                conditions,
+                dict.fromkeys(conditions, "#000000"),
+                bid_ref=BidRef("database", "7"),
+            )
+        )
+        placement, ui_state, _plan, area_transitions = _entered_placement(
+            conditions, "c1", ["c1", "c2"], plan_view=plan
+        )
+        plan.update_color_map(dict.fromkeys(conditions, "#000000"))
+        harness.coordinator.placement = placement
+        QTest.mouseClick(
+            plan.viewport(),
+            QtCore.Qt.MouseButton.LeftButton,
+            pos=plan.viewport().rect().center(),
+        )
+        self.assertEqual(len(plan._place_points), 1)
+        self.assertEqual(placement.state, PlacementState.AREA_IN_PROGRESS)
+        return plan, placement, ui_state, area_transitions
+
+    def test_a_delete_that_cannot_refresh_leaves_the_tool_of_a_deleted_condition(self):
+        for deleted, leaves in ((["c1"], True), (["c2"], True), (["c3"], False)):
+            with self.subTest(deleted=deleted):
+                self._assert_delete_without_refresh(deleted, leaves=leaves)
+
+    def _assert_delete_without_refresh(self, deleted, *, leaves):
+        harness = _SecondPassConditions(sql=False)
+        harness.conditions["c3"] = Condition(uid="c3", name="Condition 3")
+        harness.script["delete_conditions_result"] = WriteReloadResult(
+            None, True, False
+        )
+        plan, placement, ui_state, area_transitions = self._plan_with_an_area_started(
+            harness
+        )
+        created, requested, at_warning = [], [], []
+        plan.takeoff_created.connect(lambda *args: created.append(args))
+        plan.cursor_mode_change_requested.connect(requested.append)
+        with harness.patched():
+            harness.warning.side_effect = lambda *_args: at_warning.append(
+                (placement.is_active, plan.cursor_mode)
+            )
+            harness.handler.on_delete_requested(deleted)
+        self.assertEqual(created, [])
+        if leaves:
+            self.assertEqual(at_warning, [(False, CURSOR_MODE_SELECT)])
+            self.assertEqual(plan.cursor_mode, CURSOR_MODE_SELECT)
+            self.assertEqual(plan._place_points, [])
+            self.assertEqual(ui_state.place_condition_uids, [])
+            self.assertEqual(requested[-1], CURSOR_MODE_SELECT)
+            self.assertIs(area_transitions[-1][0], False)
+            self.assertIn("ensure_select_mode", harness.event_names())
+        else:
+            self.assertEqual(at_warning, [(True, CURSOR_MODE_PLACE)])
+            self.assertEqual(plan.cursor_mode, CURSOR_MODE_PLACE)
+            self.assertEqual(len(plan._place_points), 1)
+            self.assertEqual(ui_state.place_condition_uids, ["c1", "c2"])
+            self.assertEqual(requested, [])
+            self.assertNotIn("ensure_select_mode", harness.event_names())
+
+    def test_a_finished_delete_keeps_the_tool_of_another_condition(self):
+        for sql in (False, True):
+            for uid, leaves in (("c1", True), ("c2", False)):
+                with self.subTest(sql=sql, uid=uid):
+                    harness = _SecondPassConditions(sql=sql)
+                    harness.placement_active = True
+                    self._run(
+                        harness, lambda h, *, uid=uid: h.on_delete_requested([uid])
+                    )
+                    if sql:
+                        harness.callbacks[0](harness.result())
+                    self.assertEqual(
+                        [
+                            name
+                            for name in harness.event_names()
+                            if name
+                            in ("placement_exit", "ensure_select_mode", "highlight")
+                        ],
+                        ["placement_exit", "ensure_select_mode", "highlight"]
+                        if leaves
+                        else [],
+                    )
+
+    def test_a_delete_that_cannot_refresh_leaves_other_tools_alone(self):
+        for active, uids in ((False, ["c1"]), (True, ["c2"])):
+            with self.subTest(active=active):
+                harness = _SecondPassConditions(sql=False)
+                harness.placement_active = active
+                harness.script["delete_conditions_result"] = WriteReloadResult(
+                    None, True, False
+                )
+                self._run(harness, lambda h, *, uids=uids: h.on_delete_requested(uids))
+                harness.warning.assert_called_once()
+                self.assertNotIn("placement_exit", harness.event_names())
+                self.assertNotIn("ensure_select_mode", harness.event_names())
 
     def test_sql_delete_queues_with_the_confirmed_uids_and_finishes_when_committed(
         self,
@@ -6690,7 +6853,7 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
         self._run(harness, lambda h: h.on_create_folder_requested("f1"))
         self.assertEqual(
             harness.call("create_condition_folder_result"),
-            [(("database", "7", SETTINGS_OPERATIONS_LABEL_NEW_FOLDER, "f1"), {})],
+            [(("database", "7", COVER_SHEET_DIALOG_LABEL_NEW_FOLDER, "f1"), {})],
         )
         self.assertEqual(harness.events[-1], ("pending_folder_edit", "f9"))
         harness = _SecondPassConditions(sql=False)
@@ -6732,7 +6895,7 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
         self._run(harness, lambda h: h.on_create_folder_requested("f1"))
         self.assertEqual(
             harness.call("queue_condition_folder_create"),
-            [(("database", "7", SETTINGS_OPERATIONS_LABEL_NEW_FOLDER, "f1"), {})],
+            [(("database", "7", COVER_SHEET_DIALOG_LABEL_NEW_FOLDER, "f1"), {})],
         )
         self.assertEqual(
             harness.handler._pending_sql_operations,
@@ -6889,7 +7052,7 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                     ["f1"], True, True
                 )
                 with harness.patched():
-                    harness.confirm_multi.side_effect = lambda *args: [
+                    harness.confirm_multi.side_effect = lambda *args, **_options: [
                         ("Folder 1", "f1")
                     ]
                     harness.handler.on_folder_delete_requested(["f1", "f2"])
@@ -6901,6 +7064,9 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
                         [("Folder 1", "f1"), ("Folder 2", "f2")],
                         {"f2"},
                     ),
+                )
+                self.assertEqual(
+                    harness.confirm_multi.call_args.kwargs, {"used_by": "conditions"}
                 )
                 self.assertEqual(
                     harness.call("validate_condition_folder_delete"),
@@ -6952,7 +7118,7 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
             _SecondPassDeleteValidationResult(requested_uids=["f1"], blocked_uids=[])
         )
         with harness.patched():
-            harness.confirm_multi.side_effect = lambda *args: None
+            harness.confirm_multi.side_effect = lambda *args, **_options: None
             harness.handler.on_folder_delete_requested(["f1"])
         self.assertEqual(harness.call("delete_condition_folders_result"), [])
 
@@ -7246,6 +7412,25 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
             [(("database", "f1", "P"), {})],
         )
 
+    def test_the_second_new_folder_is_numbered_two(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                harness = _SecondPassConditions(sql=sql)
+                harness.folders["f2"] = BidConditionFolder(uid="f2", name="New Folder")
+                harness.script["create_condition_folder_result"] = WriteReloadResult(
+                    "f9", True, True
+                )
+                self._run(harness, lambda h: h.on_create_folder_requested(""))
+                name = (
+                    "queue_condition_folder_create"
+                    if sql
+                    else "create_condition_folder_result"
+                )
+                self.assertEqual(
+                    [args[2] for args, _kwargs in harness.call(name)],
+                    ["New Folder (2)"],
+                )
+
     def test_a_new_folder_gets_the_first_free_sibling_name(self):
 
         texts = self._texts()
@@ -7256,7 +7441,7 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
                 harness.folders.update(
                     {
                         "f2": BidConditionFolder(
-                            uid="f2", name=SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
+                            uid="f2", name=COVER_SHEET_DIALOG_LABEL_NEW_FOLDER
                         ),
                         "f3": BidConditionFolder(uid="f3", name=" new folder (2) "),
                         "f4": BidConditionFolder(
@@ -7278,7 +7463,7 @@ class ConditionFolderWriteOutcomeReportingTests(unittest.TestCase):
                     [args[2] for args, _kwargs in harness.call(name)],
                     [
                         numbered.format(number=3),
-                        shared_texts.SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+                        texts.COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
                     ],
                 )
 

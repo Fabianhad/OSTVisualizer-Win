@@ -127,3 +127,51 @@ class LicenseValidationSchedulerPersistenceTests(unittest.TestCase):
             "Scheduled license validation failed: license server unreachable",
             logs.output[0],
         )
+
+    def test_license_validation_scheduler_waits_quietly_until_it_gets_a_task(self):
+        intervals = threading.Semaphore(0)
+        ran = threading.Semaphore(0)
+
+        class _CountingEvent(threading.Event):
+            def wait(self, timeout=None):
+                intervals.release()
+                return super().wait(timeout)
+
+        scheduler = LicenseValidationScheduler(interval_seconds=0)
+        scheduler._stop_event = _CountingEvent()
+        try:
+            with self.assertNoLogs(scheduler.logger, level="ERROR"):
+                scheduler.start()
+                for _ in range(3):
+                    self.assertTrue(intervals.acquire(timeout=10))
+            scheduler.set_task(ran.release)
+            self.assertTrue(ran.acquire(timeout=10))
+        finally:
+            scheduler.stop()
+
+    def test_license_validation_scheduler_starts_again_after_a_late_ending_task(self):
+        started = threading.Event()
+        release = threading.Event()
+        ran_again = threading.Event()
+
+        def slow_task():
+            started.set()
+            release.wait(10)
+
+        scheduler = LicenseValidationScheduler(interval_seconds=0, task=slow_task)
+        scheduler.start()
+        self.assertTrue(started.wait(10))
+        thread = scheduler._thread
+        with patch.object(threading.Thread, "join") as join:
+            scheduler.stop()
+        join.assert_called_once_with(timeout=2)
+        self.assertTrue(scheduler.is_running())
+        release.set()
+        thread.join(10)
+        self.assertFalse(scheduler.is_running())
+        scheduler.set_task(ran_again.set)
+        scheduler.start()
+        try:
+            self.assertTrue(ran_again.wait(10))
+        finally:
+            scheduler.stop()

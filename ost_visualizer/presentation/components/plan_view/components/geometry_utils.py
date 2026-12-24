@@ -1,12 +1,18 @@
+import heapq
+import itertools
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QPainterPath, QPolygonF
+from PySide6.QtCore import QLineF, QPointF, Qt
+from PySide6.QtGui import QPainterPath, QPolygonF, QTransform
 from PySide6.QtWidgets import QGraphicsRectItem
 
 from .....application.interfaces.i_linear_geometry import ILinearGeometry
+from .....domain.entities.annotation import (
+    BidAnnotation,
+    annotation_rotation_index,
+)
 from .....domain.entities.condition import Condition
 from ....visualization.core.geometry.takeoff_geometry import (
     compute_count_vertices,
@@ -25,6 +31,10 @@ _CURVED_POSITION_LENGTH = 6
 _MIN_LINE_POINTS = 2
 _MIN_POLYGON_POINTS = 3
 _POSITION_WITH_CURVE_LENGTH = 7
+_BOX_CORNERS_WITH_ROTATION_LENGTH = 9
+_RING_INSIDE_OFFSET = 1e-6
+_ANCHOR_SCAN_LINES = 16
+_ANCHOR_DECIMALS = 6
 
 
 segments_intersect = _native.segments_intersect
@@ -183,6 +193,128 @@ def polygon_centroid(pos: list, n: int) -> tuple:
     )
 
 
+def visible_area_anchor(path: QPainterPath) -> tuple[float, float] | None:
+    rings = [
+        ring for ring in path.toSubpathPolygons() if len(ring) >= _MIN_POLYGON_POINTS
+    ]
+    visible = _visible_area_and_centroid(rings)
+    if visible is None:
+        return None
+    area, centroid = visible
+    edges = [
+        (start.x(), start.y(), end.x(), end.y())
+        for ring in rings
+        for start, end in _ring_edges(ring)
+    ]
+    perimeter = sum(math.hypot(x2 - x1, y2 - y1) for x1, y1, x2, y2 in edges)
+    clearance = -1.0
+    if path.contains(QPointF(*centroid)):
+        clearance = _edge_clearance(centroid, edges)
+        if clearance >= area / perimeter:
+            return centroid
+    return _widest_visible_point(edges, centroid, clearance)
+
+
+def _ring_edges(ring: QPolygonF) -> list[tuple[QPointF, QPointF]]:
+    return list(itertools.pairwise([*ring, ring[0]]))
+
+
+def _point_inside_ring(ring: QPolygonF, doubled_area: float) -> QPointF:
+    start, end = max(_ring_edges(ring), key=lambda edge: QLineF(*edge).length())
+    offset = math.copysign(_RING_INSIDE_OFFSET, doubled_area)
+    return QPointF(
+        (start.x() + end.x()) / 2.0 - (end.y() - start.y()) * offset,
+        (start.y() + end.y()) / 2.0 + (end.x() - start.x()) * offset,
+    )
+
+
+def _visible_area_and_centroid(
+    rings: list[QPolygonF],
+) -> tuple[float, tuple[float, float]] | None:
+    measured = []
+    for ring in rings:
+        flat = [value for point in ring for value in (point.x(), point.y())]
+        measured.append((signed_area(flat), flat, ring))
+    measured.sort(key=lambda entry: abs(entry[0]), reverse=True)
+    total = 0.0
+    moment_x = 0.0
+    moment_y = 0.0
+    for index, (doubled_area, flat, ring) in enumerate(measured):
+        inside = _point_inside_ring(ring, doubled_area)
+        depth = sum(
+            larger.containsPoint(inside, Qt.FillRule.OddEvenFill)
+            for *_measures, larger in measured[:index]
+        )
+        size = abs(doubled_area) / 2.0
+        area = -size if depth % 2 else size
+        center_x, center_y = polygon_centroid(flat, len(ring))
+        total += area
+        moment_x += (center_x - measured[0][1][0]) * area
+        moment_y += (center_y - measured[0][1][1]) * area
+    if total <= 0.0:
+        return None
+    return total, (
+        measured[0][1][0] + moment_x / total,
+        measured[0][1][1] + moment_y / total,
+    )
+
+
+def _edge_clearance(
+    point: tuple[float, float], edges: list[tuple[float, float, float, float]]
+) -> float:
+    return min(point_to_segment_distance(*point, *edge) for edge in edges)
+
+
+def _widest_visible_point(
+    edges: list[tuple[float, float, float, float]],
+    centroid: tuple[float, float],
+    clearance: float,
+) -> tuple[float, float]:
+    spans = _visible_spans(edges)
+    spans.extend(
+        (half_width, y, x)
+        for half_width, x, y in _visible_spans(
+            [(y1, x1, y2, x2) for x1, y1, x2, y2 in edges]
+        )
+    )
+    best = centroid
+    best_rank = (round(clearance, _ANCHOR_DECIMALS), 0.0)
+    for half_width, x, y in sorted(spans, reverse=True):
+        if round(half_width, _ANCHOR_DECIMALS) < best_rank[0]:
+            break
+        rank = (
+            round(_edge_clearance((x, y), edges), _ANCHOR_DECIMALS),
+            -round(math.dist((x, y), centroid), _ANCHOR_DECIMALS),
+        )
+        if rank > best_rank:
+            best, best_rank = (x, y), rank
+    return best
+
+
+def _visible_spans(
+    edges: list[tuple[float, float, float, float]],
+) -> list[tuple[float, float, float]]:
+    levels = sorted({edge[1] for edge in edges})
+    bands = heapq.nlargest(
+        _ANCHOR_SCAN_LINES,
+        itertools.pairwise(levels),
+        key=lambda band: band[1] - band[0],
+    )
+    spans = []
+    for low, high in bands:
+        y = (low + high) / 2.0
+        crossings = sorted(
+            x1 + (x2 - x1) * (y - y1) / (y2 - y1)
+            for x1, y1, x2, y2 in edges
+            if (y1 > y) != (y2 > y)
+        )
+        spans.extend(
+            ((right - left) / 2.0, (left + right) / 2.0, y)
+            for left, right in zip(crossings[::2], crossings[1::2], strict=True)
+        )
+    return spans
+
+
 def rotate_position_coords(
     pos: list,
     deg: float,
@@ -246,6 +378,52 @@ def rotate_points_around(
         result[i * 2] = center_x + dx * cos_r - dy * sin_r
         result[i * 2 + 1] = center_y + dx * sin_r + dy * cos_r
     return result
+
+
+@dataclass(frozen=True)
+class BoxTurn:
+    degrees: float = 0.0
+    center_x: float = 0.0
+    center_y: float = 0.0
+
+    def transform(self) -> QTransform:
+        return (
+            QTransform()
+            .translate(self.center_x, self.center_y)
+            .rotate(self.degrees)
+            .translate(-self.center_x, -self.center_y)
+        )
+
+
+def annotation_box_turn(annotation: BidAnnotation, position: list[float]) -> BoxTurn:
+    if annotation.is_namedview or (
+        (annotation.is_rect or annotation.is_highlight)
+        and len(position) < _BOX_CORNERS_WITH_ROTATION_LENGTH
+    ):
+        return BoxTurn()
+    index = annotation_rotation_index(annotation.annotation_type, position)
+    if index is None or not position[index]:
+        return BoxTurn()
+    radians = position[index]
+    if annotation.is_text:
+        return BoxTurn(math.degrees(radians), position[0], position[1])
+    return BoxTurn(
+        math.degrees(radians),
+        (position[0] + position[2]) / 2.0,
+        (position[1] + position[3]) / 2.0,
+    )
+
+
+def turn_annotation_box(
+    annotation: BidAnnotation, position: list[float], turn: BoxTurn, degrees: float
+) -> list[float]:
+    point_values = _POINT_COORDINATE_COUNT if annotation.is_text else len(position)
+    return [
+        *rotate_points_around(
+            position[:point_values], degrees, turn.center_x, turn.center_y
+        ),
+        *position[point_values:],
+    ]
 
 
 def mirror_points_around(

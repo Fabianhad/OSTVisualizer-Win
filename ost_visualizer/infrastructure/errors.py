@@ -220,6 +220,10 @@ def invalid_audit_key() -> ValueError:
     return ValueError("Invalid audit key")
 
 
+def audit_folder_not_restricted() -> OSError:
+    return OSError("The audit folder could not be restricted to the current user")
+
+
 def sidecar_is_larger_than_the_5() -> ValueError:
     return ValueError("The sidecar is larger than the 5 MB limit")
 

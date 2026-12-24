@@ -15,6 +15,7 @@ from ..texts import (
     PAYROLL_CLASS_DIALOG_BUTTON_OK,
     PAYROLL_CLASS_DIALOG_BUTTON_SELECT,
     PAYROLL_CLASS_DIALOG_HEADER_PAYROLL_CLASS,
+    PAYROLL_CLASS_DIALOG_LABEL_EMPLOYEES,
     PAYROLL_CLASS_DIALOG_TITLE_DELETE_PAY_CLASS,
     PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST,
 )
@@ -46,6 +47,7 @@ class PayrollClassListDialog(BasePickerDialog):
     _name_col = 0
     _edit_col = 0
     _delete_confirm_title = PAYROLL_CLASS_DIALOG_TITLE_DELETE_PAY_CLASS
+    _used_by = PAYROLL_CLASS_DIALOG_LABEL_EMPLOYEES
 
     def __init__(
         self,

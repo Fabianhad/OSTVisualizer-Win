@@ -41,6 +41,9 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.shared.texts import (
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
+)
 from tests.application.services.reconciliation_support import (
     _batch,
     _change,
@@ -2249,6 +2252,42 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
         applied=False, failure_kind=ReconciliationFailureKind.MALFORMED_PAYLOAD
     )
 
+    def test_a_scale_change_of_a_page_replaces_the_notes_of_the_bid(self):
+        """2026-12-24 (question 54): a page scale change rescales every stored
+        note but records only the page."""
+        before, after = (
+            [
+                BidAnnotation(
+                    uid="42",
+                    page_uid="20",
+                    annotation_type=ANNOTATION_TYPE_TEXT,
+                    position=position,
+                )
+            ]
+            for position in ([1.0, 2.0, 3.0, 4.0], [2.0, 4.0, 6.0, 8.0])
+        )
+        for fields, expected in (
+            (("scale",), after),
+            ((), after),
+            (("name",), before),
+        ):
+            with self.subTest(fields):
+                service, data, events, _tokens, _drafts = self._fixture()
+                data.annotations = list(before)
+                page = Page(uid="20", name="A", scale_factor2=96.0)
+                hydrated = self._hydrated(
+                    [self._chg("page", "20", fields=fields)],
+                    bid_data_by_bid={
+                        8: BidLoadResult(pages={"20": page}, bid_annotations=after)
+                    },
+                    page_delete_content_uids_by_bid={8: frozenset()},
+                )
+                self.assertTrue(service.apply(hydrated).applied)
+                self.assertEqual(data.annotations, expected)
+                self.assertEqual(data.pages, {"20": page})
+                content = self._payload(events, AppEvents.REMOTE_BID_CONTENT_CHANGED)
+                self.assertEqual(content["families"], ["pages"])
+
     def _draft(self, drafts, tokens, resource, bid_uid, *, granted=True):
         """An open editor; granted means its locks were acquired."""
         draft = drafts.begin(
@@ -3165,3 +3204,169 @@ class RemoteReconciliationBoundaryTests(unittest.TestCase):
             ).applied
         )
         self.assertEqual(data.takeoffs, [parent, hole])
+
+    def test_every_draft_in_conflict_is_told_with_the_message(self):
+        service, _data, events, tokens, drafts = self._fixture()
+        opened = [
+            self._draft(drafts, tokens, ResourceRef("condition", uid, 8), 8)
+            for uid in ("41", "42")
+        ]
+        result = service.apply(
+            self._hydrated([self._chg("condition", uid) for uid in ("41", "42")])
+        )
+        self.assertEqual(result, ReconciliationResult(applied=False))
+        self.assertEqual(
+            [
+                (event, payload["draft_id"], payload["resource_id"], payload["message"])
+                for event, payload in events.published
+            ],
+            [
+                (
+                    AppEvents.SYNCHRONIZATION_CONFLICT,
+                    draft.draft_id,
+                    uid,
+                    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
+                )
+                for draft, uid in zip(opened, ("41", "42"), strict=True)
+            ],
+        )
+
+    def test_changes_of_another_bid_in_the_same_batch_leave_the_active_bid_alone(self):
+        service, data, events, _tokens, _drafts = self._fixture()
+        data.conditions = {"10": Condition(uid="10")}
+        takeoff = Takeoff(uid="30", page_uid="20", condition_uid="10")
+        data.takeoffs = [takeoff]
+        note = BidAnnotation(uid="42", annotation_type="text", page_uid="20")
+        self.assertTrue(
+            service.apply(
+                self._hydrated(
+                    [
+                        self._chg("annotation", "text/42"),
+                        self._chg("takeoff", "99", bid=9),
+                    ],
+                    bid_data_by_bid={8: BidLoadResult(bid_annotations=[note])},
+                )
+            ).applied
+        )
+        self.assertEqual(data.takeoffs, [takeoff])
+        self.assertEqual(data.annotations, [note])
+        content = self._payload(events, AppEvents.REMOTE_BID_CONTENT_CHANGED)
+        self.assertEqual(content["families"], ["annotations"])
+        self.assertEqual(
+            content["resource_uids_by_family"], {"annotations": ["text/42"]}
+        )
+
+    def test_takeoffs_are_checked_against_the_conditions_of_the_same_batch(self):
+        takeoff = Takeoff(uid="30", page_uid="20", condition_uid="11")
+        for label, cached, incoming, expected in (
+            ("new condition", "10", "11", ReconciliationResult(applied=True)),
+            ("removed condition", "11", "10", self.MALFORMED),
+        ):
+            with self.subTest(label):
+                service, data, _events, _tokens, _drafts = self._fixture()
+                data.conditions = {cached: Condition(uid=cached)}
+                result = service.apply(
+                    self._hydrated(
+                        [self._chg("condition", "11"), self._chg("takeoff", "30")],
+                        conditions_by_bid={8: {incoming: Condition(uid=incoming)}},
+                        condition_folders_by_bid={8: {}},
+                        bid_data_by_bid={
+                            8: BidLoadResult(
+                                bid_takeoffs=[takeoff],
+                                pages={"20": Page(uid="20", name="Sheet")},
+                            )
+                        },
+                    )
+                )
+                self.assertEqual(result, expected)
+                self.assertEqual(data.takeoffs, [takeoff] if expected.applied else [])
+
+    def test_events_name_their_database_and_bid_and_whose_change_it_is(self):
+        hierarchy = {
+            "hierarchy_file": HierarchyFileEntry(
+                file_path="database", display_name="SQL"
+            ),
+            "settings_defaults": {"next_bid_no": 1},
+        }
+        conditions = {
+            "conditions_by_bid": {8: {}},
+            "condition_folders_by_bid": {8: {}},
+        }
+        bid = {"bid_uid": "8"}
+        for change, content, event, scope in (
+            (
+                self._chg("condition_type", "5", bid=None),
+                hierarchy,
+                AppEvents.CONDITIONS_CHANGED,
+                bid,
+            ),
+            (
+                self._chg("condition", "42"),
+                conditions,
+                AppEvents.CONDITIONS_CHANGED,
+                bid,
+            ),
+            (
+                self._chg("database", "database", bid=None),
+                hierarchy,
+                AppEvents.REMOTE_HIERARCHY_CHANGED,
+                {},
+            ),
+        ):
+            for local_completion in (False, True):
+                with self.subTest(
+                    change=change.resource, local_completion=local_completion
+                ):
+                    service, _data, events, _tokens, _drafts = self._fixture()
+                    self.assertTrue(
+                        service.apply(
+                            self._hydrated([change], **content),
+                            local_completion=local_completion,
+                        ).applied
+                    )
+                    payload = self._payload(events, event)
+                    expected = {
+                        "database_id": "database",
+                        "local_completion": local_completion,
+                        **scope,
+                    }
+                    self.assertEqual(
+                        {key: payload.get(key) for key in expected}, expected
+                    )
+
+    def test_the_hierarchy_event_comes_after_the_new_settings_and_versions(self):
+        resources = (
+            ResourceRef("database", "database"),
+            ResourceRef("pay_classes_collection", "database"),
+        )
+        for active_database in ("database", "other-database"):
+            with self.subTest(active_database=active_database):
+                service, data, events, tokens, _drafts = self._fixture(active_database)
+                seen = []
+
+                def observe(
+                    data=data, events=events, tokens=tokens, seen=seen, **_payload
+                ):
+                    settings = data.database_settings.get("database", {})
+                    versions = tokens.expected_versions("database", resources)
+                    seen.append((settings.get("pay_classes"), len(versions)))
+
+                events.subscribe(AppEvents.REMOTE_HIERARCHY_CHANGED, observe)
+                self.assertTrue(
+                    service.apply(
+                        self._hydrated(
+                            [
+                                self._chg("database", "database", bid=None),
+                                self._chg(
+                                    "pay_classes_collection", "database", bid=None
+                                ),
+                            ],
+                            hierarchy_file=HierarchyFileEntry(
+                                file_path="database", display_name="SQL"
+                            ),
+                            settings_defaults={"next_bid_no": 1},
+                            pay_classes=(),
+                        )
+                    ).applied
+                )
+                self.assertEqual(seen, [((), 2)])

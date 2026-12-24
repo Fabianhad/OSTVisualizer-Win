@@ -46,6 +46,7 @@ from .geometry_utils import (
     cursor_for_direction,
     point_to_segment_distance,
     resize_cursor_for_edge,
+    rotate_points_around,
 )
 from .graphics_items import ClippedTextGraphicsItem
 from .handle_style import apply_takeoff_handle_style
@@ -80,6 +81,26 @@ class PolygonControlPointTarget:
     vertex_index: int = -1
     edge_index: int = -1
     insert_point: tuple[float, float] | None = None
+
+
+def _corners_from_upper_left(quad: tuple) -> list:
+    top_left, top_right, bottom_left, bottom_right = quad
+    ring = [top_left, top_right, bottom_right, bottom_left]
+    first = ring.index(min(ring, key=sum))
+    return [value for corner in (*ring[first:], *ring[:first]) for value in corner]
+
+
+def _turned_rectangle_corners(position: list, rotation_rad: float) -> list:
+    coordinates = position[: len(position) - len(position) % 2]
+    xs, ys = coordinates[0::2], coordinates[1::2]
+    degrees = math.degrees(rotation_rad) if math.isfinite(rotation_rad) else 0.0
+    center = sum(xs) / len(xs), sum(ys) / len(ys)
+    straight = rotate_points_around(coordinates, -degrees, *center)
+    left, right = min(straight[0::2]), max(straight[0::2])
+    top, bottom = min(straight[1::2]), max(straight[1::2])
+    return rotate_points_around(
+        [left, top, right, top, right, bottom, left, bottom], degrees, *center
+    )
 
 
 class SelectionManagerMixin:
@@ -181,6 +202,7 @@ class SelectionManagerMixin:
             self.update_selection_visuals()
         for uid in affected:
             self._apply_pending_mutation_visual(uid)
+        self._sync_text_toolbar_input()
         if selected_changed:
             self._update_cursor()
 
@@ -918,16 +940,13 @@ class SelectionManagerMixin:
                 for index in range(0, len(coordinates), 2)
             ]
             quads = canonical_highlight_quads(points)
-            if len(quads) == 1:
-                top_left, top_right, bottom_left, bottom_right = quads[0]
-                return [
-                    *top_left,
-                    *top_right,
-                    *bottom_right,
-                    *bottom_left,
-                ]
-        if atype == ANNOTATION_TYPE_RECT and len(pos) >= _QUAD_POSITION_LENGTH:
-            return [pos[0], pos[1], pos[6], pos[7], pos[2], pos[3], pos[4], pos[5]]
+            if len(quads) == 1 and not ann.stored_rotation_rad:
+                return _corners_from_upper_left(quads[0])
+        if (
+            atype in (ANNOTATION_TYPE_RECT, ANNOTATION_TYPE_HIGHLIGHT)
+            and len(pos) >= _QUAD_POSITION_LENGTH
+        ):
+            return _turned_rectangle_corners(pos, ann.stored_rotation_rad)
         if atype == ANNOTATION_TYPE_OVAL and len(pos) >= _TWO_POINT_POSITION_LENGTH:
             geometry = ann.get_oval_geometry_ost()
             if geometry is None:
@@ -990,7 +1009,10 @@ class SelectionManagerMixin:
                 continue
             for item in self._uid_to_items.get(uid, []):
                 border = None
-                if isinstance(item, QGraphicsPathItem):
+                if isinstance(item, QGraphicsTextItem):
+                    border = QGraphicsPolygonItem(item.mapToScene(item.boundingRect()))
+                    border.setData(2, item.data(2))
+                elif isinstance(item, QGraphicsPathItem):
                     border = QGraphicsPathItem(item.path())
                     self._copy_item_transform_to_border(item, border)
                 elif isinstance(item, QGraphicsRectItem):

@@ -41,6 +41,9 @@ from ost_visualizer.presentation.components.plan_view.components import (
 from ost_visualizer.presentation.components.plan_view.components.drag_handler import (
     DragHandlerMixin,
 )
+from ost_visualizer.presentation.components.plan_view.components.geometry_utils import (
+    BoxTurn,
+)
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     DIMENSION_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
@@ -118,6 +121,7 @@ class CtrlDragTests(unittest.TestCase):
             area_uid="area-1",
             position=list(position),
             is_hole=False,
+            is_negative=False,
             parent_uid=None,
         )
         main_path = QPainterPath()
@@ -1920,7 +1924,7 @@ class DragPreviewHelperTests(unittest.TestCase):
         view._scene = QGraphicsScene()
         view._scene_builder = builder
         view._color_service = _RecordingColorService()
-        view._current_takeoffs = {"t1": SimpleNamespace(uid="t1", condition_uid="c1")}
+        view._current_takeoffs = {"t1": Takeoff(uid="t1", condition_uid="c1")}
         view._current_color_map = {"c1": "#abcdef"}
         view._current_page_area_selections = {"page": "area"}
         view._uid_to_items = {}
@@ -2141,7 +2145,16 @@ class DragPreviewHelperTests(unittest.TestCase):
         self.assertEqual(label.data(0), "d1")
         self.assertEqual(label.data(2), DIMENSION_LABEL_ITEM_KIND)
         self.assertTrue(label.flags() & QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
-        self.assertEqual(label.transform(), QTransform().translate(5.0, 6.0))
+        plain = drag_handler_module.create_dimension_text_item(
+            drag_handler_module.calculate_dimension_geometry(
+                ann, [0.0, 0.0, 255.0, 0.0], list
+            ),
+            ann.color,
+            view._scene_builder.get_coordinate_system(),
+            drag_handler_module.DIMENSION_FONT_SIZE_ADJUSTMENT,
+        )
+        self.assertEqual(label.pos(), plain.pos() + QtCore.QPointF(5.0, 6.0))
+        self.assertTrue(label.transform().isIdentity())
         self.assertEqual(view._takeoff_items.count(label), 1)
 
     def test_dimension_preview_without_a_page_transform_leaves_a_new_label_untransformed(
@@ -3068,10 +3081,13 @@ class AnnotationDragTests(unittest.TestCase):
         view = self._view(annotation, handle_index=2)
         view.update_drag_handle_positions([50.0, 40.0, 20.0, 10.0], "t1")
         cs = view._scene_builder.cs
-        self.assertEqual(view.bbox_calls, [(cs, 40.0, 35.0, 60.0, 45.0, 8)])
-        self.assertEqual(view.outline_calls, [("t1", cs, 40.0, 35.0, 60.0, 45.0)])
+        self.assertEqual(view.bbox_calls, [(cs, 40.0, 35.0, 60.0, 45.0, 8, BoxTurn())])
         self.assertEqual(
-            view.rebuild_calls, [("text", "t1", 40.0, 35.0, 60.0, 45.0, None)]
+            view.outline_calls, [("t1", cs, 40.0, 35.0, 60.0, 45.0, BoxTurn())]
+        )
+        self.assertEqual(
+            view.rebuild_calls,
+            [("text", "t1", 40.0, 35.0, 60.0, 45.0, None, BoxTurn())],
         )
         self.assertEqual(view._drag_last_valid_new_pos, [50.0, 40.0, 20.0, 10.0])
 
@@ -3079,7 +3095,9 @@ class AnnotationDragTests(unittest.TestCase):
         annotation = self._annotation("text", [50.0, 40.0])
         view = self._view(annotation, handle_index=2)
         view.update_drag_handle_positions([50.0, 40.0], "t1")
-        self.assertEqual(view.rebuild_calls, [("text", "t1", 0.0, 0.0, 0.0, 0.0, None)])
+        self.assertEqual(
+            view.rebuild_calls, [("text", "t1", 0.0, 0.0, 0.0, 0.0, None, BoxTurn())]
+        )
 
     def test_point_based_annotation_drag_uses_the_extents_of_all_points(self):
         for annotation_type in ("rect", "oval", "namedview"):
@@ -3089,17 +3107,21 @@ class AnnotationDragTests(unittest.TestCase):
                 new_pos = [14.0, 12.0, 30.0, 5.0, 20.0, 40.0]
                 view.update_drag_handle_positions(new_pos, "t1")
                 cs = view._scene_builder.cs
-                self.assertEqual(view.bbox_calls, [(cs, 14.0, 5.0, 30.0, 40.0, 8)])
+                self.assertEqual(
+                    view.bbox_calls, [(cs, 14.0, 5.0, 30.0, 40.0, 8, BoxTurn())]
+                )
                 self.assertEqual(
                     view.rebuild_calls,
-                    [(annotation_type, "t1", 14.0, 5.0, 30.0, 40.0, None)],
+                    [(annotation_type, "t1", 14.0, 5.0, 30.0, 40.0, None, BoxTurn())],
                 )
 
     def test_annotation_with_less_than_two_points_uses_a_zero_box(self):
         annotation = self._annotation("rect", [0.0, 0.0, 10.0, 5.0])
         view = self._view(annotation, handle_index=1)
         view.update_drag_handle_positions([7.0, 8.0], "t1")
-        self.assertEqual(view.rebuild_calls, [("rect", "t1", 0.0, 0.0, 0.0, 0.0, None)])
+        self.assertEqual(
+            view.rebuild_calls, [("rect", "t1", 0.0, 0.0, 0.0, 0.0, None, BoxTurn())]
+        )
 
     def test_bbox_handles_are_updated_only_for_four_or_more_handles(self):
         annotation = self._annotation("rect", [0.0, 0.0, 10.0, 5.0])
@@ -3123,7 +3145,8 @@ class AnnotationDragTests(unittest.TestCase):
         ]
         self.assertEqual(len(points), 4)
         self.assertEqual(
-            view.rebuild_calls, [("highlight", "t1", 2.0, 3.0, 12.0, 9.0, points)]
+            view.rebuild_calls,
+            [("highlight", "t1", 2.0, 3.0, 12.0, 9.0, points, BoxTurn())],
         )
 
     def test_body_drag_leaves_the_shape_and_handles_to_the_item_move(self):
@@ -4424,7 +4447,9 @@ class AnnotationDragGapTests(unittest.TestCase):
         )
         view, _helper = self._view(annotation, handle_index=2)
         view.update_drag_handle_positions([50.0, 40.0, 20.0], "t1")
-        self.assertEqual(view.rebuild_calls, [("text", "t1", 0.0, 0.0, 0.0, 0.0, None)])
+        self.assertEqual(
+            view.rebuild_calls, [("text", "t1", 0.0, 0.0, 0.0, 0.0, None, BoxTurn())]
+        )
 
     def test_box_annotation_drag_needs_four_values_and_uses_the_extremes_of_each_axis(
         self,
@@ -4441,7 +4466,9 @@ class AnnotationDragGapTests(unittest.TestCase):
             with self.subTest(new_pos=new_pos):
                 view, _helper = self._view(annotation, handle_index=1)
                 view.update_drag_handle_positions(new_pos, "t1")
-                self.assertEqual(view.rebuild_calls, [("rect", "t1", *box, None)])
+                self.assertEqual(
+                    view.rebuild_calls, [("rect", "t1", *box, None, BoxTurn())]
+                )
 
     def test_ink_annotation_body_drag_does_not_edit_handles(self):
         annotation = BidAnnotation(

@@ -23,6 +23,25 @@ from tests.helpers.sql.database_foundation_support import (
 _MAX_CREDENTIAL_BLOB_SIZE = 2560
 
 
+class _WindowsCredential(ctypes.Structure):
+    """CREDENTIALW as wincred.h lays it out, written down a second time."""
+
+    _fields_ = (
+        ("flags", wintypes.DWORD),
+        ("type", wintypes.DWORD),
+        ("target_name", wintypes.LPWSTR),
+        ("comment", wintypes.LPWSTR),
+        ("last_written", wintypes.FILETIME),
+        ("blob_size", wintypes.DWORD),
+        ("blob", ctypes.c_void_p),
+        ("persist", wintypes.DWORD),
+        ("attribute_count", wintypes.DWORD),
+        ("attributes", ctypes.c_void_p),
+        ("target_alias", wintypes.LPWSTR),
+        ("user_name", wintypes.LPWSTR),
+    )
+
+
 class CredentialStoreDatabaseDescriptorTests(unittest.TestCase):
     def test_windows_credential_store_round_trip_uses_os_adapter(self):
         api = _database_foundation_support__FakeCredentialApi()
@@ -366,3 +385,67 @@ class CredentialStoreAdapterContractTests(unittest.TestCase):
                 # the NULL blob is never dereferenced (that would crash the process)
                 self.assertEqual(store.read_password("OSTVisualizer/SqlServer/x"), "")
                 self.assertEqual(len(released), 1)
+
+
+class CredentialMemoryTests(unittest.TestCase):
+    """What Windows finds in the memory it is given, and the program in return."""
+
+    TARGET = "OSTVisualizer/SqlServer/x"
+
+    def test_windows_finds_every_value_at_its_place(self):
+        api = _StrictCredentialApi()
+        found = []
+
+        def write(pointer, flags):
+            given = ctypes.cast(pointer, ctypes.POINTER(_WindowsCredential)).contents
+            found.append(
+                (
+                    given.flags,
+                    given.type,
+                    given.target_name,
+                    given.comment,
+                    ctypes.string_at(given.blob, given.blob_size).decode("utf-16-le"),
+                    given.persist,
+                    given.attribute_count,
+                    given.attributes,
+                    given.target_alias,
+                    given.user_name,
+                    flags,
+                )
+            )
+            return True
+
+        api.CredWriteW = _FakeApiFunction(write)
+        WindowsCredentialStore(api).write_password(self.TARGET, "üser", "pä")
+        self.assertEqual(
+            found, [(0, 1, self.TARGET, None, "pä", 2, 0, None, None, "üser", 0)]
+        )
+
+    def test_the_program_reads_the_password_from_the_memory_of_windows(self):
+        api = _StrictCredentialApi()
+        blob = ctypes.create_string_buffer("pä".encode("utf-16-le"), 4)
+        record = _WindowsCredential(
+            type=1,
+            target_name=self.TARGET,
+            comment="a comment",
+            blob_size=4,
+            blob=ctypes.addressof(blob),
+            persist=2,
+            user_name="üser",
+        )
+        asked = []
+
+        def read(target, kind, flags, result):
+            asked.append((target, kind, flags))
+            ctypes.cast(result, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(
+                record
+            )
+            return True
+
+        api.CredReadW = _FakeApiFunction(read)
+        self.assertEqual(WindowsCredentialStore(api).read_password(self.TARGET), "pä")
+        self.assertEqual(asked, [(self.TARGET, 1, 0)])
+        self.assertEqual(
+            [ctypes.cast(pointer, ctypes.c_void_p).value for pointer in api.freed],
+            [ctypes.addressof(record)],
+        )

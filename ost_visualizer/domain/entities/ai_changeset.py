@@ -8,6 +8,7 @@ from ...shared.texts import (
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_CREATE_AT_MOST,
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_TAKEOFFS,
     AI_CHANGESET_MESSAGE_A_CHANGESET_MAY_HOLD_AT_MOST_VERTICES,
+    AI_CHANGESET_MESSAGE_A_POLYGON_CANNOT_TOUCH_ITSELF,
     AI_CHANGESET_MESSAGE_A_POLYGON_MAY_HAVE_AT_MOST,
     AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
     AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE,
@@ -21,6 +22,7 @@ from ...shared.texts import (
     AI_CHANGESET_MESSAGE_THIS_CHANGESET_HAS_NO_SCALE,
     AI_CHANGESET_MESSAGE_TOP_ELEVATIONS_MUST_BE_WITHIN_IN,
 )
+from ..services.ai_linework import SegmentGrid
 from ..services.elevation import (
     format_structural_elevation,
     parse_elevation,
@@ -30,6 +32,7 @@ from .database_descriptor import DatabaseBackend
 
 _MIN_RING_COORDINATES = 6
 _MIN_POLYGON_AREA = 1e-9
+_SAME_POINT_IN = 1e-6
 
 
 MAX_CHANGESET_TAKEOFFS = 200
@@ -87,9 +90,12 @@ ASSUMPTION_SUBJECTS = (
 )
 _HIGH_IMPACT_SUBJECTS = (SUBJECT_SCALE, SUBJECT_THICKNESS, SUBJECT_TOP_ELEVATION)
 EXISTING_CONDITION_PREFIX = "existing:"
+PAGE_DRAWING_PREFIX = "page_drawing:"
 ERROR_CHANGESET_TOO_LARGE = "changeset_too_large"
 ERROR_INVALID_GEOMETRY = "invalid_geometry"
 ERROR_ASSUMPTION_UNRESOLVED = "assumption_unresolved"
+ERROR_OUTLINE_UNCONFIRMED = "outline_unconfirmed"
+ERROR_DRAWING_UNREADABLE = "drawing_unreadable"
 ERROR_STALE_CHANGESET = "stale_changeset"
 ERROR_APPROVAL_REQUIRED = "approval_required"
 ERROR_CHANGESET_NOT_FOUND = "not_found"
@@ -130,10 +136,9 @@ class ChangesetError(Exception):
 def assumption_impact(subject: str, closing_length_in: float | None = None) -> str:
     if subject in _HIGH_IMPACT_SUBJECTS:
         return IMPACT_HIGH
-    if (
-        subject == SUBJECT_CLOSING_SEGMENT
-        and closing_length_in is not None
-        and closing_length_in > HIGH_IMPACT_CLOSING_SEGMENT_IN
+    if subject == SUBJECT_CLOSING_SEGMENT and (
+        closing_length_in is None
+        or not 0.0 < closing_length_in <= HIGH_IMPACT_CLOSING_SEGMENT_IN
     ):
         return IMPACT_HIGH
     return IMPACT_NORMAL
@@ -179,10 +184,18 @@ class ProposedTakeoff:
     condition_key: str
     polygon: tuple[float, ...]
     holes: tuple[tuple[float, ...], ...] = ()
+    gaps_checked: bool = True
 
     @property
     def vertex_count(self) -> int:
         return (len(self.polygon) + sum(len(hole) for hole in self.holes)) // 2
+
+    @property
+    def area_sf(self) -> float:
+        area = abs(polygon_area(self.polygon)) - sum(
+            abs(polygon_area(hole)) for hole in self.holes
+        )
+        return area / 144.0
 
     def validate(self) -> None:
         for ring in (self.polygon, *self.holes):
@@ -254,6 +267,43 @@ def ring_within(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
     return True
 
 
+def _distinct_points(ring: tuple[float, ...]) -> list[tuple[float, float]]:
+    points = []
+    for point in _ring_points(ring):
+        if not points or math.dist(points[-1], point) > _SAME_POINT_IN:
+            points.append(point)
+    while math.dist(points[0], points[-1]) <= _SAME_POINT_IN:
+        points.pop()
+    return points
+
+
+def _edges_touch(first, second) -> bool:
+    return (
+        _properly_cross(*first, *second)
+        or any(_on_segment(point, *second) for point in first)
+        or any(_on_segment(point, *first) for point in second)
+    )
+
+
+def _touches_itself(ring: tuple[float, ...]) -> bool:
+    points = _distinct_points(ring)
+    count = len(points)
+    edges = list(zip(points, points[1:] + points[:1], strict=True))
+    grid = SegmentGrid([(*start, *end) for start, end in edges])
+    for index, (start, end) in enumerate(edges):
+        for other in grid.query(
+            min(start[0], end[0]) - _SAME_POINT_IN,
+            min(start[1], end[1]) - _SAME_POINT_IN,
+            max(start[0], end[0]) + _SAME_POINT_IN,
+            max(start[1], end[1]) + _SAME_POINT_IN,
+        ):
+            if 1 < other - index < count - (index == 0) and _edges_touch(
+                (start, end), edges[other]
+            ):
+                return True
+    return False
+
+
 def _validate_ring(ring: tuple[float, ...]) -> None:
     if len(ring) % 2 or len(ring) < _MIN_RING_COORDINATES:
         raise ChangesetError(
@@ -281,6 +331,10 @@ def _validate_ring(ring: tuple[float, ...]) -> None:
             AI_CHANGESET_MESSAGE_A_POLYGON_MAY_HAVE_AT_MOST.format(
                 max_polygon_vertices=MAX_POLYGON_VERTICES
             ),
+        )
+    if _touches_itself(ring):
+        raise ChangesetError(
+            ERROR_INVALID_GEOMETRY, AI_CHANGESET_MESSAGE_A_POLYGON_CANNOT_TOUCH_ITSELF
         )
 
 
@@ -343,6 +397,7 @@ class AiChangeset:
     base_tokens: tuple[tuple[str, str], ...] = ()
     summary: str = ""
     revision: int = 0
+    drawing_replaced: bool = False
 
     @property
     def expires_at(self) -> float:
@@ -364,6 +419,7 @@ class AiChangeset:
         resources = set()
         for takeoff in self.takeoffs:
             resources.add(f"page:{takeoff.page_uid}")
+            resources.add(f"{PAGE_DRAWING_PREFIX}{takeoff.page_uid}")
             if takeoff.condition_key.startswith(EXISTING_CONDITION_PREFIX):
                 uid = takeoff.condition_key[len(EXISTING_CONDITION_PREFIX) :]
                 resources.add(f"condition:{uid}")
@@ -375,6 +431,10 @@ class AiChangeset:
     @property
     def blocking_assumptions(self) -> tuple[ChangesetAssumption, ...]:
         return tuple(item for item in self.assumptions if item.is_blocking)
+
+    @property
+    def unchecked_outlines(self) -> tuple[ProposedTakeoff, ...]:
+        return tuple(item for item in self.takeoffs if not item.gaps_checked)
 
     def validate_caps(self) -> None:
         if len(self.takeoffs) > MAX_CHANGESET_TAKEOFFS:
@@ -486,14 +546,11 @@ def quantity_delta(changeset: AiChangeset) -> tuple[ConditionQuantityDelta, ...]
     order = []
     totals = {}
     for takeoff in changeset.takeoffs:
-        area = abs(polygon_area(takeoff.polygon)) - sum(
-            abs(polygon_area(hole)) for hole in takeoff.holes
-        )
         if takeoff.condition_key not in totals:
             order.append(takeoff.condition_key)
             totals[takeoff.condition_key] = [0, 0.0]
         totals[takeoff.condition_key][0] += 1
-        totals[takeoff.condition_key][1] += area / 144.0
+        totals[takeoff.condition_key][1] += takeoff.area_sf
     deltas = []
     for key in order:
         count, area_sf = totals[key]

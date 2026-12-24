@@ -1,21 +1,27 @@
+import dataclasses
 import datetime as dt
 import importlib
 import json
 import logging
 import os
+import struct
+import sys
 import tempfile
 import threading
 import unittest
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
 from unittest.mock import Mock, patch
 
-from PySide6 import QtCore, QtGui, QtWidgets
+import shiboken6
+from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 from shiboken6 import delete
 
 from ost_visualizer.application.dtos.collaboration_dtos import ProjectWritePayload
+from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetData,
@@ -24,12 +30,16 @@ from ost_visualizer.domain.entities.cover_sheet import (
     JobStatus,
 )
 from ost_visualizer.domain.entities.employee import Employee, PayClass
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.workspace_state import (
     HeaderLayoutState,
     WorkspaceState,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
 from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
+from ost_visualizer.presentation.dialogs.cover_sheet.components import PREF_PAGE_SIZES
+from ost_visualizer.presentation.dialogs.cover_sheet.context import CoverSheetContext
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
     CoverSheetDialog,
     CoverSheetDialogSources,
@@ -37,12 +47,17 @@ from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
 from ost_visualizer.presentation.dialogs.cover_sheet.pdf_metadata_loader import (
     PdfMetadataSnapshot,
 )
+from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
+from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
 from ost_visualizer.presentation.dtos.picker_dialog_result_dto import PickerDialogResult
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
 from ost_visualizer.presentation.texts import (
+    COVER_SHEET_DIALOG_CHOICE_CIVIL,
+    COVER_SHEET_DIALOG_CHOICE_METRIC,
     COVER_SHEET_DIALOG_LABEL_COPY_OF,
     COVER_SHEET_DIALOG_LABEL_INCHES,
     COVER_SHEET_DIALOG_LABEL_MILLIMETERS,
+    COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
     COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT,
     COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE,
     COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
@@ -50,10 +65,9 @@ from ost_visualizer.presentation.texts import (
     COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
     UTILS_DIALOG_BUTTON_NEW,
 )
+from ost_visualizer.presentation.utils.image_show_mode import SHOW_LABELS
+from ost_visualizer.presentation.utils.scales import ALL_SCALES, SCALES_BY_STYLE
 from ost_visualizer.presentation.utils.theme import get_app_error_text_color
-from ost_visualizer.shared.texts import (
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
-)
 from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.raised import Raised
 from tests.helpers.workspace_state import (
@@ -100,6 +114,16 @@ class _DialogCoverSheetPathFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = _path_support__app()
+
+    def setUp(self):
+        warning = patch.object(QtWidgets.QMessageBox, "warning")
+        unexpected = warning.start()
+        self.addCleanup(warning.stop)
+        self.addCleanup(unexpected.assert_not_called)
+        failed_slot = patch.object(sys, "excepthook")
+        unhandled = failed_slot.start()
+        self.addCleanup(failed_slot.stop)
+        self.addCleanup(unhandled.assert_not_called)
 
     def tearDown(self):
         self.app.processEvents()
@@ -1384,6 +1408,107 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             dialog.close()
             dialog.deleteLater()
 
+    def test_a_folder_without_a_name_blocks_ok_until_it_has_one(self):
+        module = "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+        for new in (False, True):
+            for blank in ("", "  "):
+                with self.subTest(new=new, blank=blank):
+                    data = _path_support__cover_sheet_data()
+                    data.folders["b1"] = CoverSheetFolder(uid="b1", name="Beta")
+                    dialog = _path_support_CoverSheetDialog(
+                        _path_support__FakeIconProvider(), None, data
+                    )
+                    try:
+                        if new:
+                            dialog._add_new_folder()
+                            ((item, _parent),) = dialog._new_folder_items.values()
+                        else:
+                            item = dialog._folder_items["b1"]
+                        item.setText(0, blank)
+                        dialog._tab_widget.setCurrentIndex(1)
+                        with patch(f"{module}.show_warning") as warning:
+                            dialog._on_ok()
+                        warning.assert_called_once_with(
+                            dialog,
+                            "Cover Sheet",
+                            "Every page folder needs a name. Enter a name and save "
+                            "again.",
+                            validation=True,
+                        )
+                        self.assertNotEqual(
+                            dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                        )
+                        self.assertEqual(dialog._tab_widget.currentIndex(), 0)
+                        self.assertIs(dialog.plan_tree.currentItem(), item)
+                        item.setText(0, "Named")
+                        with patch(f"{module}.show_warning") as warning:
+                            dialog._on_ok()
+                        warning.assert_not_called()
+                        self.assertEqual(
+                            dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                        )
+                    finally:
+                        dialog.close()
+                        dialog.deleteLater()
+
+    def test_nested_stored_folders_keep_uid_name_and_parent_and_can_be_edited(self):
+        data = _path_support__cover_sheet_data()
+        data.folders["5"] = CoverSheetFolder(
+            uid="5",
+            name="Plans",
+            subfolders={
+                "6": CoverSheetFolder(
+                    uid="6",
+                    name="Level 1",
+                    subfolders={"7": CoverSheetFolder(uid="7", name="")},
+                )
+            },
+        )
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(), None, data
+        )
+        try:
+            self.assertEqual(
+                dialog.get_updates()["folders"],
+                [
+                    {"uid": "5", "name": "Plans", "parent_uid": None},
+                    {"uid": "6", "name": "Level 1", "parent_uid": "5"},
+                    {"uid": "7", "name": None, "parent_uid": "6"},
+                ],
+            )
+            for uid, item in dialog._folder_items.items():
+                with self.subTest(uid=uid):
+                    self.assertTrue(item.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_a_stored_folder_without_a_name_is_saved_without_one_until_it_is_renamed(
+        self,
+    ):
+        for stored in ("", "  "):
+            with self.subTest(stored=stored):
+                data = _path_support__cover_sheet_data()
+                data.folders["5"] = CoverSheetFolder(uid="5", name=stored)
+                data.folders["7"] = CoverSheetFolder(uid="7", name="7")
+                dialog = _path_support_CoverSheetDialog(
+                    _path_support__FakeIconProvider(), None, data
+                )
+                try:
+                    self.assertEqual(dialog._folder_items["5"].text(0), "5")
+                    self.assertEqual(
+                        [f["name"] for f in dialog.get_updates()["folders"]],
+                        [None, "7"],
+                    )
+                    dialog._folder_items["5"].setText(0, "Plans")
+                    self.assertEqual(
+                        [f["name"] for f in dialog.get_updates()["folders"]],
+                        ["Plans", "7"],
+                    )
+                finally:
+                    dialog.close()
+                    dialog.deleteLater()
+
     def test_cover_sheet_moved_folder_reorders_to_persisted_position(self):
         data = _path_support__cover_sheet_data()
         data.folders["b1"] = CoverSheetFolder(uid="b1", name="Beta")
@@ -1583,10 +1708,15 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             dialog = _path_support_CoverSheetDialog(
                 _path_support__FakeIconProvider(),
                 None,
-                _path_support__cover_sheet_data(image_path=str(source)),
-                sources=CoverSheetDialogSources(save_cover_sheet_async_fn=fail_save),
+                _path_support__cover_sheet_data(),
+                sources=CoverSheetDialogSources(
+                    save_cover_sheet_async_fn=fail_save,
+                    pdf_page_sizes_fn=lambda _path: [(42.0, 30.0, "")],
+                ),
             )
             try:
+                editor = _path_support__path_editor(dialog, dialog._page_items["p1"], 4)
+                editor.pathCommitted.emit(str(source))
                 dialog.accept()
                 self.assertEqual(len(submissions), 1)
                 self.assertFalse(dialog._operation_pending)
@@ -2176,11 +2306,11 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 combo = dialog.combo_job_status
             if errors:
                 raise errors[0]
-            expected_uid = "" if operation == "delete_current" else "2"
-            expected_label = (
-                "Renamed" if operation == "rename" else "Same" if expected_uid else ""
-            )
-            self.assertEqual(combo.currentData() or "", expected_uid)
+            expected_label = {
+                "rename": "Renamed",
+                "delete_current": "Unknown (2)",
+            }.get(operation, "Same")
+            self.assertEqual(combo.currentData(), "2")
             self.assertEqual(combo.currentText(), expected_label)
             self.assertEqual(dialog.edit_project_name.text(), "Unsaved project")
             self.assertEqual(dialog.edit_notes.toPlainText(), "Unsaved notes")
@@ -2205,15 +2335,15 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 with self.subTest(kind=kind, draft=draft):
                     data = _path_support__cover_sheet_data_with_pages(50)
                     data.employees = [
-                        Employee(uid="e1", first_name="Alice"),
-                        Employee(uid="e2", first_name="Alice"),
+                        Employee(uid="1", first_name="Alice"),
+                        Employee(uid="2", first_name="Alice"),
                     ]
-                    data.estimator_uid = "e2"
+                    data.estimator_uid = "2"
                     data.job_statuses = [
-                        JobStatus(uid="s1", name="Open"),
-                        JobStatus(uid="s2", name="Open"),
+                        JobStatus(uid="1", name="Open"),
+                        JobStatus(uid="2", name="Open"),
                     ]
-                    data.job_status_uid = "s2"
+                    data.job_status_uid = "2"
                     reloads = []
                     dialog = _path_support_CoverSheetDialog(
                         _path_support__FakeIconProvider(),
@@ -2290,10 +2420,10 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
 
     def test_job_status_picker_reselects_duplicate_name_by_uid(self):
         data = _path_support__cover_sheet_data()
-        data.job_status_uid = "status-1"
+        data.job_status_uid = "1"
         data.job_statuses = [
-            JobStatus(uid="status-1", name="Open"),
-            JobStatus(uid="status-2", name="Open"),
+            JobStatus(uid="1", name="Open"),
+            JobStatus(uid="2", name="Open"),
         ]
 
         class AcceptedJobStatusesDialog:
@@ -2305,7 +2435,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
 
             def get_result(self):
                 return PickerDialogResult(
-                    selected_uid="status-2",
+                    selected_uid="2",
                     items=list(data.job_statuses),
                 )
 
@@ -2334,7 +2464,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                 AcceptedJobStatusesDialog,
             ):
                 dialog._open_job_statuses_dialog()
-            self.assertEqual(dialog.combo_job_status.currentData(), "status-2")
+            self.assertEqual(dialog.combo_job_status.currentData(), "2")
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -2766,8 +2896,35 @@ class CoverSheetDialogAddNewFolderTests(_DialogCoverSheetPathFixture):
             dialog._add_new_folder()
             self.assertEqual(
                 _path_support__top_level_labels(dialog),
-                [SETTINGS_OPERATIONS_LABEL_NEW_FOLDER, "Zulu", "A101"],
+                [COVER_SHEET_DIALOG_LABEL_NEW_FOLDER, "Zulu", "A101"],
             )
+        finally:
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_new_folders_get_their_own_uid_nest_in_new_folders_and_can_be_edited(self):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(), None, _path_support__cover_sheet_data()
+        )
+        try:
+            dialog.plan_tree.setCurrentItem(dialog.plan_tree.topLevelItem(0))
+            dialog._add_new_folder()
+            first, _parent = dialog._new_folder_items["new_folder_0"]
+            self.assertIsNone(first.parent())
+            dialog.plan_tree.setCurrentItem(first)
+            with mock.patch.object(dialog.plan_tree, "editItem") as edit:
+                dialog._add_new_folder()
+            edit.assert_called_once_with(first.child(0), 0)
+            self.assertEqual(
+                [
+                    (folder["local_uid"], folder["parent_uid"])
+                    for folder in dialog.get_updates()["new_folders"]
+                ],
+                [("new_folder_0", None), ("new_folder_1", "new_folder_0")],
+            )
+            for uid, (item, _parent) in dialog._new_folder_items.items():
+                with self.subTest(uid=uid):
+                    self.assertTrue(item.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -2801,14 +2958,14 @@ class CoverSheetDialogAddNewFolderTests(_DialogCoverSheetPathFixture):
             dialog._add_new_folder()
             self.assertEqual(
                 _path_support__child_labels(folder_item),
-                [SETTINGS_OPERATIONS_LABEL_NEW_FOLDER, "A102"],
+                [COVER_SHEET_DIALOG_LABEL_NEW_FOLDER, "A102"],
             )
             self.assertEqual(
                 dialog.get_updates()["new_folders"],
                 [
                     {
                         "local_uid": "new_folder_0",
-                        "name": SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
+                        "name": COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
                         "parent_uid": "f1",
                     }
                 ],
@@ -3437,10 +3594,10 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
 
     def test_employee_picker_cancel_restores_existing_estimator_selection(self):
         data = _path_support__cover_sheet_data()
-        data.estimator_uid = "emp-2"
+        data.estimator_uid = "2"
         data.employees = [
-            Employee(uid="emp-1", first_name="Alice", last_name="Estimator"),
-            Employee(uid="emp-2", first_name="Bob", last_name="Estimator"),
+            Employee(uid="1", first_name="Alice", last_name="Estimator"),
+            Employee(uid="2", first_name="Bob", last_name="Estimator"),
         ]
 
         class CancelEmployeesDialog:
@@ -3476,7 +3633,7 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
                 dialog._open_employees_dialog()
             finally:
                 module.EmployeesDialog = old_dialog
-            self.assertEqual(dialog.combo_estimator.currentData(), "emp-2")
+            self.assertEqual(dialog.combo_estimator.currentData(), "2")
             self.assertEqual(dialog.combo_estimator.currentText(), "Bob Estimator")
             self.assertTrue(dialog.combo_estimator.signalsBlocked())
         finally:
@@ -3486,10 +3643,10 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
 
     def test_employee_picker_reselects_duplicate_display_name_by_uid(self):
         data = _path_support__cover_sheet_data()
-        data.estimator_uid = "emp-1"
+        data.estimator_uid = "1"
         data.employees = [
-            Employee(uid="emp-1", first_name="Alex", last_name="Smith"),
-            Employee(uid="emp-2", first_name="Alex", last_name="Smith"),
+            Employee(uid="1", first_name="Alex", last_name="Smith"),
+            Employee(uid="2", first_name="Alex", last_name="Smith"),
         ]
 
         class AcceptedEmployeesDialog:
@@ -3501,7 +3658,7 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
 
             def get_result(self):
                 return PickerDialogResult(
-                    selected_uid="emp-2",
+                    selected_uid="2",
                     items=list(data.employees),
                 )
 
@@ -3530,7 +3687,7 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
                 AcceptedEmployeesDialog,
             ):
                 dialog._open_employees_dialog()
-            self.assertEqual(dialog.combo_estimator.currentData(), "emp-2")
+            self.assertEqual(dialog.combo_estimator.currentData(), "2")
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -3659,23 +3816,21 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             stored = json.loads(payload.values_json)["bid_date"]
             self.assertEqual(stored, "2026 11 20 14 30 0")
             self.assertEqual(
-                dialog._parse_bid_date(stored), (QtCore.QDate(2026, 11, 20), (14, 30))
+                dialog._parse_bid_date(stored),
+                (QtCore.QDate(2026, 11, 20), (14, 30, 0)),
             )
             self.assertEqual(updates["bid_date"], dt.datetime(2026, 11, 20, 14, 30))
         finally:
             dialog.close()
             dialog.deleteLater()
 
-    def test_unparseable_bid_date_defaults_to_today_at_eight(self):
+    def test_an_unparseable_bid_date_is_shown_empty(self):
         data = _path_support__cover_sheet_data()
         data.bid_date = "not a date"
         dialog = self._dialog(data)
         try:
-            today = QtCore.QDate.currentDate()
-            self.assertEqual(
-                dialog.get_updates()["bid_date"],
-                dt.datetime(today.year(), today.month(), today.day(), 8, 0),
-            )
+            self.assertEqual(dialog.date_edit.text().strip(), "")
+            self.assertIsNone(dialog.get_updates()["bid_date"])
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -3845,7 +4000,8 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
         try:
             with mock.patch(
                 "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
-                "confirm_not_found"
+                "confirm_not_found",
+                return_value=False,
             ) as confirm:
                 dialog._on_ok()
             confirm.assert_not_called()
@@ -3868,9 +4024,9 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
         )
         try:
+            dialog.edit_notes.setPlainText("Typed notes")
             dialog.accept()
-            self.assertEqual(len(submissions), 1)
-            self.assertEqual(submissions[0]["pages"][0]["uid"], "p1")
+            self.assertEqual(submissions, [{"notes": "Typed notes"}])
             self.assertTrue(dialog._save_done)
             self.assertFalse(dialog._operation_pending)
             self.assertTrue(dialog._closed)
@@ -3889,6 +4045,7 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
         )
         try:
+            dialog.edit_notes.setPlainText("Typed notes")
             dialog.accept()
             self.assertEqual(len(submissions), 1)
             self.assertFalse(dialog._operation_pending)
@@ -3968,6 +4125,7 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             sources=CoverSheetDialogSources(save_cover_sheet_async_fn=save),
         )
         try:
+            dialog.edit_notes.setPlainText("Typed notes")
             dialog.accept()
             self.assertEqual(len(pending), 1)
             self.assertTrue(dialog._operation_pending)
@@ -3986,6 +4144,132 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
         finally:
             dialog.reject()
             dialog.deleteLater()
+
+    def test_direct_save_closes_only_after_it_reports_success(self):
+        answers = [False, True]
+        submissions = []
+
+        def save(updates):
+            submissions.append(updates["job_name"])
+            self.assertTrue(dialog._operation_pending)
+            self.assertFalse(dialog.ok_button.isEnabled())
+            dialog.accept()
+            dialog.reject()
+            self.assertFalse(dialog._closed)
+            return answers.pop(0)
+
+        dialog = self._dialog(sources=CoverSheetDialogSources(save_cover_sheet_fn=save))
+        try:
+            dialog.edit_project_name.setText("Typed project")
+            dialog.accept()
+            self.assertEqual(submissions, ["Typed project"])
+            self.assertFalse(dialog._closed)
+            self.assertFalse(dialog._save_done)
+            self.assertTrue(dialog.ok_button.isEnabled())
+            self.assertTrue(dialog.edit_project_name.isEnabled())
+            self.assertEqual(dialog.edit_project_name.text(), "Typed project")
+            dialog.accept()
+            dialog.accept()
+            self.assertEqual(submissions, ["Typed project"] * 2)
+            self.assertTrue(dialog._closed)
+            self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        finally:
+            dialog.deleteLater()
+
+    def test_an_answer_after_the_dialog_was_destroyed_is_ignored(self):
+        pending = []
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_async_fn=lambda _updates, completed: (
+                    pending.append(completed) or True
+                )
+            ),
+        )
+        dialog.edit_notes.setPlainText("Typed notes")
+        dialog.accept()
+        delete(dialog)
+        for success in (False, True):
+            pending[0](success)
+        self.assertFalse(dialog._save_done)
+
+    def test_the_block_reaches_the_dialog_and_its_open_window_at_once(self):
+        dialog = self._dialog()
+        nested = Mock()
+        try:
+            dialog._active_sub_dialog = nested
+            for enabled in (False, True):
+                dialog.set_interactive(enabled)
+                self.assertIs(dialog.ok_button.isEnabled(), enabled)
+                self.assertIs(dialog.edit_notes.isEnabled(), enabled)
+                nested.set_interactive.assert_called_with(enabled)
+            self.assertEqual(nested.set_interactive.call_count, 2)
+        finally:
+            dialog._active_sub_dialog = None
+            dialog.deleteLater()
+
+    def test_the_close_button_closes_an_idle_dialog_without_saving(self):
+        save = Mock()
+        bus = Mock()
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(save_cover_sheet_fn=save, event_bus=bus)
+        )
+        try:
+            dialog.show()
+            self.assertTrue(dialog.close())
+            self.assertTrue(dialog._closed)
+            save.assert_not_called()
+            bus.unsubscribe.assert_called_once_with(
+                AppEvents.REMOTE_MASTER_DATA_CHANGED, dialog._on_master_data_changed
+            )
+        finally:
+            dialog.deleteLater()
+
+    def test_closing_twice_releases_the_metadata_loader_once(self):
+        dialog = self._dialog()
+        try:
+            with patch.object(
+                dialog._metadata_loader, "close", wraps=dialog._metadata_loader.close
+            ) as close:
+                dialog.reject()
+                dialog.reject()
+            close.assert_called_once_with()
+        finally:
+            dialog.deleteLater()
+
+    def test_direct_save_is_not_called_when_the_dialog_is_cancelled(self):
+        save = Mock()
+        dialog = self._dialog(sources=CoverSheetDialogSources(save_cover_sheet_fn=save))
+        try:
+            dialog.reject()
+            save.assert_not_called()
+            self.assertTrue(dialog._closed)
+        finally:
+            dialog.deleteLater()
+
+    def test_a_block_that_starts_or_ends_during_the_save_applies_when_it_finishes(self):
+        for blocked_before, blocked_after in ((False, True), (True, False)):
+            with self.subTest(blocked_after=blocked_after):
+                pending = []
+                dialog = self._dialog(
+                    sources=CoverSheetDialogSources(
+                        save_cover_sheet_async_fn=lambda _updates, completed, pending=pending: (
+                            pending.append(completed) or True
+                        )
+                    ),
+                )
+                try:
+                    dialog.edit_notes.setPlainText("Typed notes")
+                    dialog.set_interactive(not blocked_before)
+                    dialog.accept()
+                    dialog.set_interactive(not blocked_after)
+                    self.assertFalse(dialog.ok_button.isEnabled())
+                    self.assertFalse(dialog.edit_notes.isEnabled())
+                    pending[0](False)
+                    self.assertIs(dialog.ok_button.isEnabled(), not blocked_after)
+                    self.assertIs(dialog.edit_notes.isEnabled(), not blocked_after)
+                finally:
+                    dialog.reject()
+                    dialog.deleteLater()
 
 
 class CoverSheetMasterDataProjectionTests(unittest.TestCase):
@@ -4085,8 +4369,8 @@ class CoverSheetMasterDataProjectionTests(unittest.TestCase):
                     database_id="db",
                     families=["job_statuses"],
                 )
-                self.assertEqual(dialog.combo_job_status.currentIndex(), -1)
-                self.assertEqual(dialog.combo_job_status.currentText(), "")
+                self.assertEqual(dialog.combo_job_status.currentData(), "1")
+                self.assertEqual(dialog.combo_job_status.currentText(), "Unknown (1)")
                 self.assertEqual(dialog.edit_project_name.text(), "Unsaved")
                 rebuild.assert_not_called()
         finally:
@@ -4100,6 +4384,61 @@ class CoverSheetMasterDataProjectionTests(unittest.TestCase):
             employee_reload.assert_not_called()
             delete(dialog)
 
+    def test_a_remote_deletion_never_moves_the_choice_to_another_entry(self):
+        employees = [
+            Employee("1", first_name="Alice"),
+            Employee("2", first_name="Bob"),
+            Employee("3", first_name="Carol"),
+            Employee("4", first_name="Dave"),
+        ]
+        statuses = [
+            JobStatus("1", "Open"),
+            JobStatus("2", "Won"),
+            JobStatus("3", "Lost"),
+            JobStatus("4", "Closed"),
+        ]
+        for label, chosen, shown, saved, count in (
+            ("nothing chosen", "", ("", ""), (None, None), 3),
+            ("stored entry deleted", "1", ("Unknown (1)",) * 2, (1, 1), 4),
+            ("stored entry is now second", "3", ("Carol", "Lost"), (3, 3), 3),
+        ):
+            with self.subTest(label):
+                bus = EventBus()
+                data = _editable_stored_bid()
+                data.employees = list(employees)
+                data.job_statuses = list(statuses)
+                data.estimator_uid = data.job_status_uid = chosen
+                dialog = _path_support_CoverSheetDialog(
+                    _path_support__FakeIconProvider(),
+                    None,
+                    data,
+                    sources=CoverSheetDialogSources(
+                        reload_employees_fn=lambda: (employees[1:], []),
+                        reload_job_statuses_fn=lambda: statuses[1:],
+                        event_bus=bus,
+                        database_id="db",
+                    ),
+                )
+                self.addCleanup(delete, dialog)
+                bus.publish(
+                    AppEvents.REMOTE_MASTER_DATA_CHANGED,
+                    database_id="db",
+                    families=["employees", "job_statuses"],
+                )
+                self.assertEqual(dialog.combo_estimator.count(), count)
+                self.assertEqual(dialog.combo_job_status.count(), count)
+                self.assertEqual(
+                    (
+                        dialog.combo_estimator.currentText(),
+                        dialog.combo_job_status.currentText(),
+                    ),
+                    shown,
+                )
+                updates = dialog.get_updates()
+                self.assertEqual(
+                    (updates["estimator_uid"], updates["job_status_uid"]), saved
+                )
+
 
 class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
     """A page image on a share whose stat raises (2026-11-20: WinError 1326 on
@@ -4108,12 +4447,11 @@ class CoverSheetDialogInaccessiblePathTests(_DialogCoverSheetPathFixture):
     successful probe shows the normal state again."""
 
     SHARE_PDF = "\\\\AC-SERVER\\Estimating\\Drawings\\S-100.pdf"
-    PROBE_LOGGER = "ost_visualizer.application.utils.path_probe"
+    PROBE_LOGGER = "ost_visualizer.domain.utils.path_probe"
 
     def setUp(self):
-        path_probe = importlib.import_module(
-            "ost_visualizer.application.utils.path_probe"
-        )
+        super().setUp()
+        path_probe = importlib.import_module("ost_visualizer.domain.utils.path_probe")
 
         self.path_probe = path_probe
         path_probe._inaccessible_reasons.clear()
@@ -4302,6 +4640,7 @@ class CoverSheetMissingPathColorThemeTests(_DialogCoverSheetPathFixture):
     page row, the stored path or the editor text."""
 
     def setUp(self):
+        super().setUp()
         original = self.app.palette()
         self.addCleanup(lambda: self.app.setPalette(original))
 
@@ -4419,3 +4758,2920 @@ class CoverSheetDialogFolderDeleteTests(_DialogCoverSheetPathFixture):
         self.assertEqual(holder.childCount(), 0)
         self.assertIn("f2", dialog._folder_items)
         self.assertIn("p1", dialog._page_items)
+
+
+class CoverSheetLockLostNoticeTests(unittest.TestCase):
+    """The one message about a lost edit lock never hides behind a file picker."""
+
+    WARNING = "ost_visualizer.presentation.dialogs.cover_sheet.dialog.show_warning"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _path_support__app()
+
+    def setUp(self):
+        self.dialog = CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data(),
+            workspace_state_model=make_workspace_state_model(),
+        )
+        self.addCleanup(self.dialog.deleteLater)
+
+    def _settle(self):
+        for _ in range(3):
+            self.app.processEvents()
+
+    def _browse(self, during_pick):
+        item = self.dialog.plan_tree.topLevelItem(0)
+        browse = _path_support__path_buttons(self.dialog, item, 4)[0]
+
+        def pick(*_args, **_options):
+            during_pick()
+            self._settle()
+            return "", ""
+
+        with mock.patch.object(QtWidgets.QFileDialog, "getOpenFileName", pick):
+            browse.click()
+
+    def test_the_browse_picker_holds_the_message_until_it_closes(self):
+        with patch(self.WARNING) as warning:
+            self._browse(self.dialog.report_edit_lock_lost)
+            warning.assert_not_called()
+            self._settle()
+            self.assertEqual(warning.call_count, 1)
+            self._browse(lambda: None)
+            self._settle()
+            self.assertEqual(warning.call_count, 1)
+            self.dialog.report_edit_lock_lost()
+            self._settle()
+            self.assertEqual(warning.call_count, 2)
+
+    def test_a_sheet_destroyed_behind_the_picker_shows_nothing(self):
+        dialog = CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data(),
+            workspace_state_model=make_workspace_state_model(),
+        )
+        with patch(self.WARNING) as warning:
+            with dialog._hold_lock_notice():
+                dialog.report_edit_lock_lost()
+                self._settle()
+                shiboken6.delete(dialog)
+            self._settle()
+        warning.assert_not_called()
+
+    def test_the_message_is_deferred_and_skipped_for_a_closed_sheet(self):
+        with patch(self.WARNING) as warning:
+            self.dialog.report_edit_lock_lost()
+            warning.assert_not_called()
+            self.dialog.reject()
+            self._settle()
+            warning.assert_not_called()
+
+    def test_the_message_names_the_sheet_and_stands_before_the_open_window(self):
+        for create_mode, title in ((False, "Cover Sheet"), (True, "New Project")):
+            dialog = CoverSheetDialog(
+                _path_support__FakeIconProvider(),
+                None,
+                _path_support__cover_sheet_data(),
+                workspace_state_model=make_workspace_state_model(),
+                create_mode=create_mode,
+            )
+            self.addCleanup(dialog.deleteLater)
+            nested = QtWidgets.QDialog(dialog)
+            for active, parent in ((None, dialog), (nested, nested)):
+                with (
+                    self.subTest(title=title, nested=active is nested),
+                    patch(self.WARNING) as warning,
+                    patch.object(
+                        QtWidgets.QApplication, "activeModalWidget", return_value=active
+                    ),
+                ):
+                    dialog.report_edit_lock_lost()
+                    self._settle()
+                    self.assertEqual(warning.call_args.args[:2], (parent, title))
+
+
+def _editable_stored_bid():
+    """A bid whose every value differs from the defaults and from all the others."""
+
+    def page(number, *, folder_image="", overlay="", show_mode=0):
+        return CoverSheetPage(
+            uid=f"p{number}",
+            sheet_no=f"S-{number}",
+            name=f"Sheet {number}",
+            width=20.0 + number,
+            height=10.0 + number,
+            scale_factor1=0.5 + number,
+            scale_factor2=90.0 + number,
+            image_path=folder_image,
+            overlay_image_path=overlay,
+            index=number + 3,
+            show_mode=show_mode,
+            multi_page_count=number + 6,
+        )
+
+    return CoverSheetData(
+        bid_uid="7",
+        job_status_uid="12",
+        job_name="Harbor School",
+        estimator_uid="34",
+        notes="First line\nSecond line",
+        bid_date="2026 03 15 10 30 0",
+        bid_no="56",
+        job_id="J-78",
+        measure_base=1,
+        takeoff_increments=2.5,
+        scale_style=2,
+        scale_factor1=1.0,
+        scale_factor2=240.0,
+        page_width=1682.0,
+        page_height=1189.0,
+        folders={
+            "f1": CoverSheetFolder(
+                uid="f1",
+                name="Arch",
+                pages=[page(2, overlay="overlay-2.pdf", show_mode=1)],
+                subfolders={
+                    "f2": CoverSheetFolder(
+                        uid="f2",
+                        name="Details",
+                        pages=[
+                            page(
+                                3,
+                                folder_image="image-3.pdf",
+                                overlay="overlay-3.pdf",
+                                show_mode=2,
+                            )
+                        ],
+                    )
+                },
+            )
+        },
+        pages_without_folder=[page(1)],
+        job_statuses=[
+            JobStatus(uid="11", name="Open", sequence=4),
+            JobStatus(uid="12", name="Won", sequence=5),
+            JobStatus(uid="13", name="Closed", locked=True, sequence=6),
+        ],
+        employees=[
+            Employee(uid="33", first_name="Alice"),
+            Employee(uid="34", first_name="Bob"),
+        ],
+        pay_classes=[PayClass(uid="pc", name="Foreman")],
+        used_job_status_uids={"12"},
+    )
+
+
+class CoverSheetDialogStoredBidTests(_DialogCoverSheetPathFixture):
+    """Every stored field is shown, saved back as stored, and edited alone."""
+
+    FORM_VALUES: ClassVar[dict] = {
+        "job_status_uid": 12,
+        "job_name": "Harbor School",
+        "estimator_uid": 34,
+        "notes": "First line\nSecond line",
+        "bid_date": dt.datetime(2026, 3, 15, 10, 30),
+        "bid_no": 56,
+        "job_id": "J-78",
+        "measure_base": 1,
+        "takeoff_increments": 2.5,
+        "scale_style": 2,
+        "scale_factor1": 1.0,
+        "scale_factor2": 240.0,
+        "page_width": 1682.0,
+        "page_height": 1189.0,
+    }
+    LISTS_OF_THE_BID: ClassVar[set] = {
+        "folders",
+        "pages_without_folder",
+        "job_statuses",
+    }
+    NOT_SAVED_BY_THE_SHEET: ClassVar[set] = {
+        "bid_uid",
+        "employees",
+        "pay_classes",
+        "used_job_status_uids",
+    }
+    FOLDER_OF_PAGE: ClassVar[dict] = {"p1": None, "p2": "f1", "p3": "f2"}
+
+    def setUp(self):
+        super().setUp()
+        self.data = _editable_stored_bid()
+        self.dialog = self._open(self.data)
+
+    def _open(self, data, **options):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(), None, data, **options
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def _stored_pages(self):
+        folder = self.data.folders["f1"]
+        nested = folder.subfolders["f2"]
+        pages = [*nested.pages, *folder.pages, *self.data.pages_without_folder]
+        rows = []
+        for sequence, page in enumerate(pages, start=1):
+            row = dataclasses.asdict(page)
+            row["overlay_path"] = row.pop("overlay_image_path")
+            row["folder_uid"] = self.FOLDER_OF_PAGE[page.uid]
+            row["sequence"] = sequence
+            rows.append(row)
+        return rows
+
+    def _changes(self, before):
+        after = self.dialog.get_updates()
+        self.assertEqual(after.keys(), before.keys())
+        return {key: after[key] for key in after if after[key] != before[key]}
+
+    def test_every_field_of_the_stored_bid_is_in_the_table(self):
+        stored = {field.name for field in dataclasses.fields(CoverSheetData)}
+        self.assertEqual(
+            stored,
+            self.FORM_VALUES.keys()
+            | self.LISTS_OF_THE_BID
+            | self.NOT_SAVED_BY_THE_SHEET,
+        )
+        self.assertEqual(
+            self.dialog.get_updates().keys(),
+            self.FORM_VALUES.keys()
+            | {
+                "pages",
+                "folders",
+                "new_folders",
+                "deleted_page_uids",
+                "deleted_folder_uids",
+                "job_statuses",
+            },
+        )
+
+    def test_every_field_is_shown(self):
+        dialog = self.dialog
+        self.assertEqual(
+            {
+                "job_status_uid": dialog.combo_job_status.currentText(),
+                "job_name": dialog.edit_project_name.text(),
+                "estimator_uid": dialog.combo_estimator.currentText(),
+                "notes": dialog.edit_notes.toPlainText(),
+                "bid_date": (
+                    dialog.date_edit.date().toString("yyyy-MM-dd"),
+                    dialog.combo_time.currentText(),
+                ),
+                "bid_no": dialog.edit_bid_no.text(),
+                "job_id": dialog.edit_job_id.text(),
+                "measure_base": (
+                    dialog.radio_inches.isChecked(),
+                    dialog.radio_mm.isChecked(),
+                ),
+                "takeoff_increments": dialog.edit_takeoff_increments.text(),
+                "scale_style": dialog.combo_pref_scale_style.currentText(),
+                "scale": dialog.combo_pref_scale.currentText(),
+                "page_size": dialog.combo_pref_page_size.currentText(),
+            },
+            {
+                "job_status_uid": "Won",
+                "job_name": "Harbor School",
+                "estimator_uid": "Bob",
+                "notes": "First line\nSecond line",
+                "bid_date": ("2026-03-15", "10:30 AM"),
+                "bid_no": "56",
+                "job_id": "J-78",
+                "measure_base": (False, True),
+                "takeoff_increments": "2.5",
+                "scale_style": COVER_SHEET_DIALOG_CHOICE_CIVIL,
+                "scale": '1" = 20\' 0"',
+                "page_size": "2A0 (1189 x 1682)",
+            },
+        )
+
+    def test_a_bid_that_was_not_edited_is_saved_back_as_stored(self):
+        self.assertEqual(
+            self.dialog.get_updates(),
+            {
+                **self.FORM_VALUES,
+                "pages": self._stored_pages(),
+                "folders": [
+                    {"uid": "f1", "name": "Arch", "parent_uid": None},
+                    {"uid": "f2", "name": "Details", "parent_uid": "f1"},
+                ],
+                "new_folders": [],
+                "deleted_page_uids": [],
+                "deleted_folder_uids": [],
+                "job_statuses": [
+                    {"uid": "11", "name": "Open", "locked": False, "sequence": 4},
+                    {"uid": "12", "name": "Won", "locked": False, "sequence": 5},
+                    {"uid": "13", "name": "Closed", "locked": True, "sequence": 6},
+                ],
+            },
+        )
+
+    def test_a_bid_without_status_and_estimator_stays_without_them(self):
+        self.data.job_status_uid = ""
+        self.data.estimator_uid = ""
+        dialog = self._open(self.data)
+        self.assertEqual(
+            (
+                dialog.combo_job_status.currentText(),
+                dialog.combo_job_status.isEnabled(),
+            ),
+            ("", True),
+        )
+        self.assertEqual(dialog.combo_estimator.currentText(), "")
+        updates = dialog.get_updates()
+        self.assertIsNone(updates["job_status_uid"])
+        self.assertIsNone(updates["estimator_uid"])
+
+    def test_an_imperial_bid_shows_its_unit_and_whole_increments(self):
+        self.data.measure_base = 0
+        self.data.takeoff_increments = 3.0
+        dialog = self._open(self.data)
+        self.assertEqual(
+            dialog.label_increments_unit.text(), COVER_SHEET_DIALOG_LABEL_INCHES
+        )
+        self.assertEqual(dialog.edit_takeoff_increments.text(), "3")
+        updates = dialog.get_updates()
+        self.assertEqual(
+            (updates["measure_base"], updates["takeoff_increments"]), (0, 3.0)
+        )
+
+    def test_every_time_of_the_list_and_the_first_day_of_a_year_are_kept(self):
+        for minutes in range(8 * 60, 17 * 60 + 1, 30):
+            hour, minute = divmod(minutes, 60)
+            with self.subTest(hour=hour, minute=minute):
+                self.data.bid_date = f"2026 01 01 {hour} {minute} 0"
+                self.assertEqual(
+                    self._open(self.data).get_updates()["bid_date"],
+                    dt.datetime(2026, 1, 1, hour, minute),
+                )
+
+    def test_each_unit_brings_its_increment_also_for_an_empty_field(self):
+        dialog = self.dialog
+        for button, shown, saved in (
+            (dialog.radio_inches, "1", 1.0),
+            (dialog.radio_mm, "10", 10.0),
+        ):
+            with self.subTest(shown):
+                button.setChecked(True)
+                self.assertEqual(dialog.edit_takeoff_increments.text(), shown)
+                dialog.edit_takeoff_increments.clear()
+                self.assertEqual(dialog.get_updates()["takeoff_increments"], saved)
+
+    def _shown_fields(self, fields):
+        dialog = self.dialog
+
+        def area(widget):
+            return QtCore.QRect(
+                widget.mapTo(dialog, QtCore.QPoint(0, 0)), widget.size()
+            )
+
+        areas = {name: area(field) for name, field in fields.items()}
+        for name, field in fields.items():
+            self.assertTrue(field.isVisible(), name)
+            self.assertTrue(dialog.rect().contains(areas[name]), name)
+            for other, other_area in areas.items():
+                self.assertFalse(
+                    other != name and areas[name].intersects(other_area), (name, other)
+                )
+        beside = {}
+        for label in dialog.findChildren(QtWidgets.QLabel):
+            if not label.isVisible() or not label.text().endswith(":"):
+                continue
+            box = area(label)
+            for name, found in areas.items():
+                self.assertFalse(
+                    found.intersects(box) and fields[name] is not label,
+                    (label.text(), name),
+                )
+            right = [
+                (found.left(), name)
+                for name, found in areas.items()
+                if found.left() > box.right()
+                and found.top() <= box.center().y() <= found.bottom()
+            ]
+            if right:
+                beside[label.text()] = min(right)[1]
+        return beside
+
+    def test_every_field_stands_beside_its_label(self):
+        dialog = self.dialog
+        dialog.show()
+        self.assertEqual(
+            self._shown_fields(
+                {
+                    "status": dialog.combo_job_status,
+                    "status picker": dialog._btn_job_status_picker,
+                    "number": dialog.edit_bid_no,
+                    "name": dialog.edit_project_name,
+                    "job": dialog.edit_job_id,
+                    "estimator": dialog.combo_estimator,
+                    "estimator picker": dialog._btn_employees,
+                    "notes": dialog.edit_notes,
+                    "date": dialog.date_edit,
+                    "time": dialog.combo_time,
+                    "ok": dialog.ok_button,
+                    "cancel": dialog.cancel_button,
+                    "areas": dialog.btn_bid_areas,
+                    "tree": dialog.plan_tree,
+                    "add": dialog._add_btn,
+                    "import": dialog._import_btn,
+                    "folder": dialog._new_folder_btn,
+                    "copy": dialog._duplicate_btn,
+                    "delete": dialog._delete_btn,
+                }
+            ),
+            {
+                "Job status:": "status",
+                "No.:": "number",
+                "Project name:": "name",
+                "Job No.:": "job",
+                "Estimator:": "estimator",
+                "Notes:": "notes",
+                "Bid date:": "date",
+                "Bid time:": "time",
+            },
+        )
+        dialog._tab_widget.setCurrentIndex(1)
+        self.app.processEvents()
+        self.assertEqual(
+            self._shown_fields(
+                {
+                    "inches": dialog.radio_inches,
+                    "millimeters": dialog.radio_mm,
+                    "increments": dialog.edit_takeoff_increments,
+                    "unit": dialog.label_increments_unit,
+                    "size": dialog.combo_pref_page_size,
+                    "style": dialog.combo_pref_scale_style,
+                    "scale": dialog.combo_pref_scale,
+                }
+            ),
+            {
+                "Base measurement:": "inches",
+                "Takeoff in increments of:": "increments",
+                "Page size:": "size",
+                "Scale style:": "style",
+                "Scale:": "scale",
+            },
+        )
+        self.assertEqual(dialog.date_edit.text(), "03/15/2026")
+        self.assertTrue(dialog.date_edit.calendarPopup())
+
+    def test_the_tree_and_its_buttons_say_what_they_are(self):
+        dialog = self.dialog
+        header = dialog.plan_tree.headerItem()
+        self.assertEqual(
+            [header.text(column) for column in range(8)],
+            [
+                "Sheet No.",
+                "Sheet Name",
+                "Page Size",
+                "Scale",
+                "Image File",
+                "Overlay Image",
+                "Index",
+                "Show",
+            ],
+        )
+        for button, tooltip in (
+            (dialog._add_btn, "Insert new blank page"),
+            (dialog._import_btn, "Insert new image page"),
+            (dialog._new_folder_btn, "New folder"),
+            (dialog._duplicate_btn, "Duplicate pages"),
+            (dialog._delete_btn, "Delete"),
+        ):
+            self.assertEqual(button.toolTip(), tooltip)
+            self.assertFalse(button.icon().isNull(), tooltip)
+        dialog._new_folder_btn.click()
+        dialog._add_btn.click()
+        for uid, item in dialog._page_items.items():
+            with self.subTest(uid):
+                self.assertEqual([item.text(4), item.text(5)], ["", ""])
+                self.assertTrue(item.icon(0).isNull())
+                self.assertFalse(item.icon(1).isNull())
+                for column in (4, 5):
+                    browse, clear = _path_support__path_buttons(dialog, item, column)
+                    self.assertEqual(browse.text(), "...")
+                    self.assertFalse(clear.icon().isNull())
+        for item in (
+            *dialog._folder_items.values(),
+            dialog._new_folder_items["new_folder_0"][0],
+        ):
+            self.assertEqual([item.text(column) for column in range(1, 8)], [""] * 7)
+        for button in (dialog._btn_job_status_picker, dialog._btn_employees):
+            self.assertEqual(button.text(), "...")
+
+    def test_the_cancel_button_closes_the_sheet_without_a_save(self):
+        save = Mock()
+        dialog = self._open(
+            self.data, sources=CoverSheetDialogSources(save_cover_sheet_fn=save)
+        )
+        dialog.show()
+        dialog.cancel_button.click()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+        save.assert_not_called()
+
+    def test_the_stored_folders_open_expanded(self):
+        for uid in ("f1", "f2"):
+            self.assertTrue(self.dialog._folder_items[uid].isExpanded(), uid)
+
+    def test_every_preferred_scale_and_page_size_of_the_lists_is_kept(self):
+        for style, scales in SCALES_BY_STYLE.items():
+            for factor1, factor2, label in scales:
+                with self.subTest(style=style, scale=label):
+                    self.data.scale_style = style
+                    self.data.scale_factor1 = factor1
+                    self.data.scale_factor2 = factor2
+                    dialog = self._open(self.data)
+                    self.assertEqual(dialog.combo_pref_scale.currentText(), label)
+                    updates = dialog.get_updates()
+                    self.assertEqual(
+                        (
+                            updates["scale_style"],
+                            updates["scale_factor1"],
+                            updates["scale_factor2"],
+                        ),
+                        (style, factor1, factor2),
+                    )
+        for name, width, height in PREF_PAGE_SIZES:
+            with self.subTest(size=name):
+                self.data.page_width = width
+                self.data.page_height = height
+                dialog = self._open(self.data)
+                self.assertTrue(
+                    dialog.combo_pref_page_size.currentText().startswith(f"{name} (")
+                )
+                updates = dialog.get_updates()
+                self.assertEqual(
+                    (updates["page_width"], updates["page_height"]), (width, height)
+                )
+
+    def test_a_preferred_size_is_shown_whichever_side_is_stored_first(self):
+        for size in ((24.0, 36.0), (35.95, 24.05), (24.05, 36.05)):
+            with self.subTest(size):
+                self.data.page_width, self.data.page_height = size
+                self.assertEqual(
+                    self._open(self.data).combo_pref_page_size.currentText(),
+                    'D (24.0" x 36.0")',
+                )
+        self.data.page_width, self.data.page_height = 8.5, 11.0
+        self.assertEqual(
+            self._open(self.data).combo_pref_page_size.currentText(),
+            'A (8.5" x 11.0")',
+        )
+
+    def test_each_edited_field_alone_reaches_the_save(self):
+        dialog = self.dialog
+
+        def choose(combo, text):
+            index = combo.findText(text)
+            self.assertGreaterEqual(index, 0, text)
+            combo.setCurrentIndex(index)
+
+        edits = {
+            "job_status_uid": (
+                lambda: choose(dialog.combo_job_status, "Open"),
+                {"job_status_uid": 11},
+            ),
+            "job_name": (
+                lambda: dialog.edit_project_name.setText("Pier House"),
+                {"job_name": "Pier House"},
+            ),
+            "estimator_uid": (
+                lambda: choose(dialog.combo_estimator, "Alice"),
+                {"estimator_uid": 33},
+            ),
+            "notes": (
+                lambda: dialog.edit_notes.setPlainText("Third line"),
+                {"notes": "Third line"},
+            ),
+            "bid_date": (
+                lambda: dialog.date_edit.setDate(QtCore.QDate(2027, 4, 16)),
+                {"bid_date": dt.datetime(2027, 4, 16, 10, 30)},
+            ),
+            "bid_date time": (
+                lambda: choose(dialog.combo_time, "4:00 PM"),
+                {"bid_date": dt.datetime(2026, 3, 15, 16, 0)},
+            ),
+            "bid_no": (lambda: dialog.edit_bid_no.setText("57"), {"bid_no": 57}),
+            "job_id": (
+                lambda: dialog.edit_job_id.setText("J-79"),
+                {"job_id": "J-79"},
+            ),
+            "takeoff_increments": (
+                lambda: dialog.edit_takeoff_increments.setText("3.5"),
+                {"takeoff_increments": 3.5},
+            ),
+            "scale_factor2": (
+                lambda: choose(dialog.combo_pref_scale, '1" = 50\' 0"'),
+                {"scale_factor2": 600.0},
+            ),
+            "scale_factor1": (
+                lambda: choose(dialog.combo_pref_scale, '1" = 1"'),
+                {"scale_factor2": 1.0},
+            ),
+            "scale_style": (
+                lambda: choose(
+                    dialog.combo_pref_scale_style, COVER_SHEET_DIALOG_CHOICE_METRIC
+                ),
+                {"scale_style": 3, "scale_factor2": 1000.0},
+            ),
+            "page_width": (
+                lambda: choose(dialog.combo_pref_page_size, "A4 (210 x 297)"),
+                {"page_width": 297.0, "page_height": 210.0},
+            ),
+            "page_height": (
+                lambda: choose(dialog.combo_pref_page_size, 'E (30.0" x 42.0")'),
+                {"page_width": 42.0, "page_height": 30.0},
+            ),
+            "measure_base": (
+                lambda: dialog.radio_inches.setChecked(True),
+                {
+                    "measure_base": 0,
+                    "takeoff_increments": 1.0,
+                    "scale_style": 1,
+                    "scale_factor1": 0.125,
+                    "scale_factor2": 12.0,
+                    "page_width": 42.0,
+                    "page_height": 30.0,
+                },
+            ),
+        }
+        self.assertEqual(
+            {name.split()[0] for name in edits}, set(self.FORM_VALUES), "a new field"
+        )
+        for name, (edit, expected) in edits.items():
+            with self.subTest(name):
+                self.data = _editable_stored_bid()
+                self.dialog = dialog = self._open(self.data)
+                before = dialog.get_updates()
+                edit()
+                self.assertEqual(self._changes(before), expected)
+                both = {
+                    key: {**self.FORM_VALUES, **expected}[key]
+                    for pair in (
+                        ("scale_factor1", "scale_factor2"),
+                        ("page_width", "page_height"),
+                    )
+                    if expected.keys() & set(pair)
+                    for key in pair
+                }
+                self.assertEqual(dialog.get_changes(), {**expected, **both})
+
+    def test_each_edited_page_field_alone_reaches_its_own_row(self):
+        def item(uid):
+            return self.dialog._page_items[uid]
+
+        def choose(uid, column, label):
+            combo = _path_support__combo_editor(self.dialog, item(uid), column)
+            index = combo.findText(label)
+            self.assertGreaterEqual(index, 0, label)
+            _path_support__select_combo(self.dialog, item(uid), column, index)
+            self.assertEqual(item(uid).text(column), label)
+
+        edits = (
+            ("p2", lambda: item("p2").setText(1, "Renamed"), {"name": "Renamed"}),
+            (
+                "p1",
+                lambda: choose("p1", 2, 'D (24" x 36")'),
+                {"width": 36.0, "height": 24.0},
+            ),
+            (
+                "p1",
+                lambda: choose("p1", 3, "1 : 500"),
+                {"scale_factor1": 1.0, "scale_factor2": 500.0},
+            ),
+            ("p3", lambda: choose("p3", 7, SHOW_LABELS[0]), {"show_mode": 0}),
+        )
+        for uid, edit, expected in edits:
+            with self.subTest(expected):
+                self.data = _editable_stored_bid()
+                self.dialog = self._open(self.data)
+                before = self.dialog.get_updates()
+                rows = [dict(row) for row in before["pages"]]
+                next(row for row in rows if row["uid"] == uid).update(expected)
+                edit()
+                self.assertEqual(self._changes(before), {"pages": rows})
+                self.assertEqual(
+                    self.dialog.get_changes(), {"pages": [{"uid": uid, **expected}]}
+                )
+
+    def test_a_renamed_folder_alone_reaches_the_save(self):
+        before = self.dialog.get_updates()
+        self.dialog._folder_items["f2"].setText(0, "Sections")
+        self.assertEqual(
+            self._changes(before),
+            {
+                "folders": [
+                    {"uid": "f1", "name": "Arch", "parent_uid": None},
+                    {"uid": "f2", "name": "Sections", "parent_uid": "f1"},
+                ]
+            },
+        )
+        self.assertEqual(
+            self.dialog.get_changes(), {"folders": [{"uid": "f2", "name": "Sections"}]}
+        )
+
+    def test_a_retyped_path_of_the_same_file_is_saved_as_typed(self):
+        for column, key, typed in (
+            (4, "image_path", "./image-3.pdf"),
+            (5, "overlay_path", "./overlay-3.pdf"),
+        ):
+            with self.subTest(key):
+                self.data = _editable_stored_bid()
+                self.dialog = self._open(self.data)
+                before = self.dialog.get_updates()["pages"][0]
+                editor = _path_support__path_editor(
+                    self.dialog, self.dialog._page_items["p3"], column
+                )
+                editor.pathCommitted.emit(typed)
+                after = self.dialog.get_updates()["pages"][0]
+                self.assertEqual(after[key], typed)
+                self.assertEqual(after["index"], before["index"])
+
+    def test_a_page_and_a_folder_moved_in_the_tree_reach_the_saved_rows(self):
+        dialog = self.dialog
+        self.data.folders["f1"].subfolders["f0"] = CoverSheetFolder(
+            uid="f0", name="Zones"
+        )
+        dialog = self.dialog = self._open(self.data)
+        tree = dialog.plan_tree
+        page = dialog._page_items["p1"]
+        tree.takeTopLevelItem(tree.indexOfTopLevelItem(page))
+        dialog._folder_items["f0"].addChild(page)
+        dialog._on_tree_items_moved([page])
+        nested = dialog._folder_items["f1"]
+        self.assertEqual(
+            _path_support__child_labels(nested), ["Details", "Zones", "S-2"]
+        )
+        dialog._folder_items["f2"].setText(0, "zz last")
+        self.assertEqual(
+            _path_support__child_labels(nested), ["Zones", "zz last", "S-2"]
+        )
+        self.assertEqual(
+            [
+                (row["uid"], row["folder_uid"], row["sequence"])
+                for row in dialog.get_updates()["pages"]
+            ],
+            [("p1", "f0", 1), ("p3", "f2", 2), ("p2", "f1", 3)],
+        )
+        self.assertEqual(
+            {row["uid"]: row["parent_uid"] for row in dialog.get_updates()["folders"]},
+            {"f0": "f1", "f1": None, "f2": "f1"},
+        )
+        _path_support__path_editor(dialog, page, 5).pathCommitted.emit("moved.pdf")
+        self.assertEqual(dialog.get_updates()["pages"][0]["overlay_path"], "moved.pdf")
+
+    def test_a_new_page_and_a_new_folder_can_be_moved_together(self):
+        dialog = self.dialog
+        tree = dialog.plan_tree
+        dialog._add_new_page()
+        tree.clearSelection()
+        dialog._add_new_folder()
+        page = dialog._page_items["new_0"]
+        folder = dialog._new_folder_items["new_folder_0"][0]
+        for item in (folder, page):
+            tree.takeTopLevelItem(tree.indexOfTopLevelItem(item))
+            tree.addTopLevelItem(item)
+        dialog._on_tree_items_moved([folder, page])
+        self.assertEqual(
+            _path_support__top_level_labels(dialog),
+            ["Arch", folder.text(0), "S-1", page.text(0)],
+        )
+        _path_support__path_editor(dialog, page, 5).pathCommitted.emit("moved.pdf")
+        saved = dialog.get_updates()
+        self.assertEqual(saved["pages"][-1]["overlay_path"], "moved.pdf")
+        self.assertIsNone(saved["pages"][-1]["uid"])
+        self.assertEqual(
+            saved["new_folders"],
+            [
+                {
+                    "local_uid": "new_folder_0",
+                    "name": COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
+                    "parent_uid": None,
+                }
+            ],
+        )
+        tree.setCurrentItem(page)
+        folder.setText(0, "A first folder")
+        self.assertIs(tree.currentItem(), folder)
+        dialog._folder_items["f1"].setText(0, "Zulu")
+        self.assertEqual(
+            _path_support__top_level_labels(dialog),
+            ["A first folder", "Zulu", "S-1", page.text(0)],
+        )
+
+
+class CoverSheetDialogStoredValueTests(_DialogCoverSheetPathFixture):
+    """The sheet shows the stored values and saves only what the person changed."""
+
+    def _open(self, *, create_mode=False, **stored):
+        saves = []
+        self.answers = []
+
+        def save(updates):
+            saves.append(updates)
+            return self.answers.pop(0) if self.answers else True
+
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            dataclasses.replace(_editable_stored_bid(), **stored),
+            create_mode=create_mode,
+            sources=CoverSheetDialogSources(save_cover_sheet_fn=save),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        return dialog, saves
+
+    def _ok(self, dialog):
+        dialog.ok_button.click()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_a_stored_value_outside_the_lists_is_shown_and_left_alone(self):
+        def text(name):
+            return lambda dialog: getattr(dialog, name).currentText()
+
+        def when(dialog):
+            return dialog.date_edit.text().strip(), dialog.combo_time.currentText()
+
+        for shown, expected, stored in (
+            (when, ("03/15/2026", "6:45 PM"), {"bid_date": "2026 03 15 18 45 0"}),
+            (when, ("03/15/2026", "12:00 AM"), {"bid_date": "2026 03 15 0 0 0"}),
+            (when, ("03/15/2026", "12:10 PM"), {"bid_date": "2026 03 15 12 10 0"}),
+            (when, ("03/15/2026", "9:30 AM"), {"bid_date": "2026 03 15 9 30 45"}),
+            (when, ("", "8:00 AM"), {"bid_date": ""}),
+            (when, ("", "8:00 AM"), {"bid_date": "not a date"}),
+            (when, ("", "8:00 AM"), {"bid_date": "2026 03 15 25 0 0"}),
+            (when, ("", "8:00 AM"), {"bid_date": "1850 03 15 8 0 0"}),
+            (
+                text("combo_pref_page_size"),
+                'Custom (36.0" x 48.0")',
+                {"page_width": 48.0, "page_height": 36.0},
+            ),
+            (
+                text("combo_pref_page_size"),
+                'Custom (24.4" x 36.4")',
+                {"page_width": 36.4, "page_height": 24.4},
+            ),
+            (
+                text("combo_pref_page_size"),
+                "Custom (300 x 500)",
+                {"page_width": 300.0, "page_height": 500.0},
+            ),
+            (
+                text("combo_pref_scale"),
+                '0.2" = 1\' 0"',
+                {"scale_style": 1, "scale_factor1": 0.2, "scale_factor2": 12.0},
+            ),
+            (text("combo_pref_scale"), "1 : 99", {"scale_factor2": 99.0}),
+            (text("combo_pref_scale"), "Custom", {"scale_factor2": 0.0}),
+            (
+                text("combo_pref_scale"),
+                '1/4" = 1\' 0"',
+                {"scale_style": 9, "scale_factor1": 0.25, "scale_factor2": 12.0},
+            ),
+            (text("combo_job_status"), "Unknown (99)", {"job_status_uid": "99"}),
+            (text("combo_job_status"), "Unknown (0)", {"job_status_uid": "0"}),
+            (text("combo_estimator"), "Unknown (98)", {"estimator_uid": "98"}),
+            (lambda dialog: dialog.edit_job_id.text(), " J ", {"job_id": " J "}),
+            (lambda dialog: dialog.edit_bid_no.text(), "A7", {"bid_no": "A7"}),
+            (lambda dialog: dialog.radio_mm.isChecked(), False, {"measure_base": 2}),
+            (
+                lambda dialog: dialog.edit_notes.toPlainText(),
+                "a\nb",
+                {"notes": "a\r\nb"},
+            ),
+        ):
+            with self.subTest(stored):
+                dialog, saves = self._open(**stored)
+                self.assertEqual(shown(dialog), expected)
+                self._ok(dialog)
+                self.assertEqual(saves, [])
+
+    def test_a_shown_stored_value_can_be_chosen_again(self):
+        dialog, saves = self._open(
+            bid_date="2026 03 15 18 45 20",
+            page_width=48.0,
+            page_height=36.0,
+            scale_factor2=99.0,
+            job_status_uid="11",
+            estimator_uid="98",
+        )
+        for combo in (
+            dialog.combo_time,
+            dialog.combo_pref_page_size,
+            dialog.combo_pref_scale,
+            dialog.combo_estimator,
+        ):
+            index = combo.currentIndex()
+            combo.setCurrentIndex(0)
+            self.assertNotEqual(index, 0)
+            combo.setCurrentIndex(index)
+        self._ok(dialog)
+        self.assertEqual(saves, [])
+
+    def test_the_time_of_the_bid_stands_in_order_and_is_kept_with_a_new_date(self):
+        dialog, saves = self._open(bid_date="2026 03 15 10 10 20")
+        times = [dialog.combo_time.itemText(i) for i in range(20)]
+        self.assertEqual(times[4:6], ["10:00 AM", "10:10 AM"])
+        dialog.date_edit.setDate(QtCore.QDate(2027, 4, 16))
+        self._ok(dialog)
+        self.assertEqual(saves, [{"bid_date": dt.datetime(2027, 4, 16, 10, 10, 20)}])
+        dialog, saves = self._open(bid_date="2026 03 15 10 30 20")
+        self.assertEqual(dialog.combo_time.currentText(), "10:30 AM")
+        dialog.date_edit.setDate(QtCore.QDate(2027, 4, 16))
+        self._ok(dialog)
+        self.assertEqual(saves, [{"bid_date": dt.datetime(2027, 4, 16, 10, 30, 20)}])
+
+    def test_a_page_size_is_saved_with_both_sides(self):
+        dialog, saves = self._open(page_width=36.0, page_height=30.0)
+        index = dialog.combo_pref_page_size.findText('D (24.0" x 36.0")')
+        dialog.combo_pref_page_size.setCurrentIndex(index)
+        self._ok(dialog)
+        self.assertEqual(saves, [{"page_width": 36.0, "page_height": 24.0}])
+
+    def test_an_empty_date_takes_a_time_only_after_a_date(self):
+        dialog, saves = self._open(bid_date="")
+        self.assertFalse(dialog.combo_time.isEnabled())
+        dialog.set_interactive(False)
+        dialog.set_interactive(True)
+        self.assertFalse(dialog.combo_time.isEnabled())
+        dialog.date_edit.setDate(QtCore.QDate(2027, 4, 16))
+        self.assertTrue(dialog.combo_time.isEnabled())
+        self._ok(dialog)
+        self.assertEqual(saves, [{"bid_date": dt.datetime(2027, 4, 16, 8, 0)}])
+
+    def test_an_empty_date_can_be_typed_stepped_or_picked(self):
+        today = QtCore.QDate.currentDate()
+
+        def pick(date):
+            QtTest.QTest.mouseClick(
+                date,
+                QtCore.Qt.MouseButton.LeftButton,
+                pos=QtCore.QPoint(date.width() - 6, date.height() // 2),
+            )
+            calendar = date.calendarWidget()
+            self.assertEqual(
+                (calendar.yearShown(), calendar.monthShown()),
+                (today.year(), today.month()),
+            )
+            self.assertTrue(date.is_empty())
+            calendar.activated.emit(QtCore.QDate(2027, 4, 16))
+
+        for enter, expected in (
+            (
+                lambda date: QtTest.QTest.keyClicks(date, "04162027"),
+                QtCore.QDate(2027, 4, 16),
+            ),
+            (lambda date: QtTest.QTest.keyClick(date, QtCore.Qt.Key.Key_Up), today),
+            (pick, QtCore.QDate(2027, 4, 16)),
+        ):
+            with self.subTest(expected):
+                dialog, _saves = self._open(bid_date="")
+                dialog.date_edit.setFocus()
+                enter(dialog.date_edit)
+                self.assertEqual(dialog.date_edit.date(), expected)
+
+    def test_spaces_and_texts_count_only_when_the_field_was_edited(self):
+        stored = {"job_name": " Pier ", "job_id": " J ", "bid_no": "A7"}
+        for edit, expected in (
+            (lambda dialog: dialog.edit_notes.setPlainText("x"), {"notes": "x"}),
+            (
+                lambda dialog: dialog.edit_project_name.setText("Pier"),
+                {"job_name": "Pier"},
+            ),
+            (lambda dialog: dialog.edit_job_id.setText(" K "), {"job_id": "K"}),
+            (lambda dialog: dialog.edit_bid_no.setText("8"), {"bid_no": 8}),
+            (lambda dialog: dialog.edit_bid_no.clear(), {"bid_no": None}),
+        ):
+            with self.subTest(expected):
+                dialog, saves = self._open(**stored)
+                edit(dialog)
+                self._ok(dialog)
+                self.assertEqual(saves, [expected])
+
+    def test_values_changed_and_set_back_are_not_saved(self):
+        dialog, saves = self._open()
+        for field, value in (
+            (dialog.edit_project_name, "Other"),
+            (dialog.edit_takeoff_increments, "9"),
+        ):
+            stored = field.text()
+            field.setText(value)
+            field.setText(stored)
+        dialog.radio_inches.setChecked(True)
+        dialog.radio_mm.setChecked(True)
+        dialog.edit_takeoff_increments.setText("2.5")
+        self.assertEqual(
+            dialog.get_changes(),
+            {
+                "scale_style": 3,
+                "scale_factor1": 1.0,
+                "scale_factor2": 100.0,
+                "page_width": 1189.0,
+                "page_height": 841.0,
+            },
+        )
+        self.assertEqual(saves, [])
+
+    def test_a_cleared_status_and_estimator_are_saved_as_none(self):
+        dialog, saves = self._open(estimator_uid="98")
+        dialog.combo_job_status.setEditText("")
+        dialog.combo_estimator.setEditText("")
+        self._ok(dialog)
+        self.assertEqual(saves, [{"job_status_uid": None, "estimator_uid": None}])
+
+    def test_a_status_that_no_longer_exists_locks_the_other_fields(self):
+        dialog, saves = self._open(job_status_uid="99")
+        self.assertFalse(dialog.edit_project_name.isEnabled())
+        self.assertFalse(dialog.combo_time.isEnabled())
+        self.assertTrue(dialog.combo_job_status.isEnabled())
+        dialog.combo_job_status.setCurrentIndex(0)
+        self.assertTrue(dialog.edit_project_name.isEnabled())
+        self.assertTrue(dialog.combo_time.isEnabled())
+        self._ok(dialog)
+        self.assertEqual(saves, [{"job_status_uid": 11}])
+
+    def test_a_picker_closed_with_ok_and_no_choice_keeps_the_missing_entry(self):
+        for button, window, combo, stored in (
+            (
+                "_btn_job_status_picker",
+                JobStatusesDialog,
+                "combo_job_status",
+                {"job_status_uid": "99"},
+            ),
+            (
+                "_btn_employees",
+                EmployeesDialog,
+                "combo_estimator",
+                {"estimator_uid": "99"},
+            ),
+        ):
+            with self.subTest(button):
+                dialog, saves = self._open(**stored)
+                with (
+                    patch.object(
+                        window,
+                        "exec",
+                        lambda _self: QtWidgets.QDialog.DialogCode.Accepted,
+                    ),
+                    patch.object(
+                        window,
+                        "get_result",
+                        lambda _self: PickerDialogResult(selected_uid="", items=[]),
+                    ),
+                ):
+                    getattr(dialog, button).click()
+                self.assertEqual(getattr(dialog, combo).currentText(), "Unknown (99)")
+                self._ok(dialog)
+                self.assertEqual(saves, [])
+
+    def test_a_moved_page_sends_the_new_order_and_its_folder(self):
+        dialog, saves = self._open()
+        tree = dialog.plan_tree
+        page = dialog._page_items["p1"]
+        tree.takeTopLevelItem(tree.indexOfTopLevelItem(page))
+        dialog._folder_items["f2"].addChild(page)
+        dialog._on_tree_items_moved([page])
+        self._ok(dialog)
+        self.assertEqual(
+            saves,
+            [
+                {
+                    "pages": [
+                        {"uid": "p3", "sequence": 1},
+                        {"uid": "p1", "folder_uid": "f2", "sequence": 2},
+                        {"uid": "p2", "sequence": 3},
+                    ]
+                }
+            ],
+        )
+
+    def test_a_deleted_page_sends_nothing_about_the_others(self):
+        dialog, saves = self._open()
+        dialog.plan_tree.setCurrentItem(dialog._page_items["p3"])
+        dialog._delete_btn.click()
+        self._ok(dialog)
+        self.assertEqual(saves, [{"deleted_page_uids": ["p3"]}])
+
+    def test_a_new_page_sends_the_order_of_all_pages(self):
+        dialog, saves = self._open()
+        dialog.plan_tree.clearSelection()
+        dialog._add_btn.click()
+        self._ok(dialog)
+        ((*others, added),) = [updates["pages"] for updates in saves]
+        self.assertEqual(
+            others,
+            [
+                {"uid": "p3", "sequence": 1},
+                {"uid": "p2", "sequence": 2},
+                {"uid": "p1", "sequence": 3},
+            ],
+        )
+        self.assertEqual(
+            (added["uid"], added["sequence"], added["width"], added["scale_factor2"]),
+            (None, 4, 1682.0, 240.0),
+        )
+
+    def test_a_new_page_in_front_keeps_the_changes_of_the_later_pages(self):
+        dialog, saves = self._open()
+        dialog.plan_tree.clearSelection()
+        dialog._add_btn.click()
+        tree = dialog.plan_tree
+        added = tree.takeTopLevelItem(tree.topLevelItemCount() - 1)
+        tree.insertTopLevelItem(0, added)
+        dialog._on_tree_items_moved([added])
+        dialog._page_items["p1"].setText(1, "Lobby")
+        self._ok(dialog)
+        ((first, *others),) = [updates["pages"] for updates in saves]
+        self.assertEqual((first["uid"], first["sequence"]), (None, 1))
+        self.assertEqual(
+            others,
+            [
+                {"uid": "p3", "sequence": 2},
+                {"uid": "p2", "sequence": 3},
+                {"uid": "p1", "name": "Lobby", "sequence": 4},
+            ],
+        )
+
+    def test_the_page_count_read_from_a_pdf_is_not_a_change(self):
+        dialog, saves = self._open()
+        dialog._page_rows["p3"].apply_pdf_metadata((1, 2), ((1.0, 2.0, "A"),))
+        self._ok(dialog)
+        self.assertEqual(saves, [])
+
+    def test_a_failed_save_keeps_the_changes_for_the_next_ok(self):
+        dialog, saves = self._open()
+        self.answers = [False]
+        dialog.edit_notes.setPlainText("Typed notes")
+        dialog.ok_button.click()
+        self.assertTrue(dialog.isVisible())
+        self._ok(dialog)
+        self.assertEqual(saves, [{"notes": "Typed notes"}] * 2)
+
+    def test_a_new_bid_sends_every_value_and_starts_today_at_eight(self):
+        dialog, saves = self._open(
+            create_mode=True, bid_date="", job_status_uid="99", estimator_uid="98"
+        )
+        today = QtCore.QDate.currentDate()
+        self.assertEqual(dialog.combo_job_status.currentText(), "")
+        self.assertEqual(dialog.combo_estimator.currentText(), "")
+        expected = dialog.get_updates()
+        self.assertEqual(
+            expected["bid_date"],
+            dt.datetime(today.year(), today.month(), today.day(), 8, 0),
+        )
+        self._ok(dialog)
+        self.assertEqual(saves, [expected])
+        self.assertEqual(expected["job_name"], "Harbor School")
+        self.assertEqual(len(expected["pages"]), 3)
+
+
+class CoverSheetDialogTreeEditingTests(_DialogCoverSheetPathFixture):
+    """Which rows can be edited in the tree, and what their lists offer."""
+
+    PAGE_SIZE = 2
+    SCALE = 3
+    IMAGE = 4
+    OVERLAY = 5
+    SHOW = 7
+    SHOWN_SIZES = (
+        'E1 (30" x 42")',
+        'E (36" x 48")',
+        'E (34" x 44")',
+        'D (24" x 36")',
+        'D (22" x 34")',
+        'C (18" x 24")',
+        'C (17" x 22")',
+        'B (12" x 18")',
+        'B (11" x 17")',
+        'A (9" x 12")',
+        'A (8" x 11")',
+    )
+
+    def _dialog(self, data=None, **options):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            data or _editable_stored_bid(),
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def _dialog_with_a_new_page(self, **options):
+        dialog = self._dialog(**options)
+        dialog.plan_tree.setCurrentItem(dialog._folder_items["f2"])
+        dialog._add_new_page()
+        self.assertIn("new_0", dialog._page_items)
+        return dialog
+
+    def _path_controls_enabled(self, dialog, column):
+        return {
+            uid: {
+                control.isEnabled()
+                for control in (
+                    _path_support__path_editor(dialog, item, column),
+                    *_path_support__path_buttons(dialog, item, column),
+                )
+            }
+            for uid, item in dialog._page_items.items()
+        }
+
+    def _editable_lists(self, dialog, column):
+        return {
+            uid
+            for uid, item in dialog._page_items.items()
+            if _path_support__combo_editor(dialog, item, column) is not None
+        }
+
+    def test_a_locked_bid_locks_every_page_row_and_keeps_ok(self):
+        dialog = self._dialog_with_a_new_page()
+        pages = {"p1", "p2", "p3", "new_0"}
+        closed = dialog.combo_job_status.findText("Closed")
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                dialog.combo_job_status.setCurrentIndex(closed if locked else 0)
+                for column in (self.IMAGE, self.OVERLAY):
+                    self.assertEqual(
+                        self._path_controls_enabled(dialog, column),
+                        {uid: {not locked} for uid in pages},
+                    )
+                for column in (self.SCALE, self.SHOW):
+                    self.assertEqual(
+                        self._editable_lists(dialog, column),
+                        set() if locked else pages,
+                    )
+                self.assertTrue(dialog.ok_button.isEnabled())
+                self.assertTrue(dialog.combo_job_status.isEnabled())
+
+    def test_without_a_license_no_overlay_can_be_changed(self):
+        dialog = self._dialog_with_a_new_page(has_license=False)
+        dialog._update_lock_state(False)
+        self.assertFalse(dialog.plan_tree.dragEnabled())
+        self.assertFalse(dialog.plan_tree.acceptDrops())
+        pages = ("p1", "p2", "p3", "new_0")
+        self.assertEqual(
+            self._path_controls_enabled(dialog, self.OVERLAY),
+            {uid: {False} for uid in pages},
+        )
+        self.assertEqual(
+            self._path_controls_enabled(dialog, self.IMAGE),
+            {uid: {True} for uid in pages},
+        )
+
+    def test_a_double_click_edits_the_name_of_a_page_or_folder(self):
+        dialog = self._dialog_with_a_new_page()
+        dialog._add_new_folder()
+        page, new_page = dialog._page_items["p2"], dialog._page_items["new_0"]
+        folder = dialog._folder_items["f1"]
+        new_folder = dialog._new_folder_items["new_folder_0"][0]
+        plain = QtWidgets.QTreeWidgetItem(["no page", "and no folder"])
+        dialog.plan_tree.addTopLevelItem(plain)
+
+        def edited_by_double_clicks():
+            edited = []
+            for item in (page, new_page, folder, new_folder, plain):
+                for column in range(3):
+                    with mock.patch.object(dialog.plan_tree, "editItem") as edit:
+                        dialog.plan_tree.itemDoubleClicked.emit(item, column)
+                    edited.extend((column, *call.args) for call in edit.mock_calls)
+            return edited
+
+        self.assertEqual(
+            edited_by_double_clicks(),
+            [(1, page, 1), (1, new_page, 1), (0, folder, 0), (0, new_folder, 0)],
+        )
+        dialog.combo_job_status.setCurrentIndex(
+            dialog.combo_job_status.findText("Closed")
+        )
+        self.assertEqual(edited_by_double_clicks(), [])
+
+    def test_a_click_opens_only_the_lists_a_page_can_edit(self):
+        dialog = self._dialog_with_a_new_page()
+        tree = dialog.plan_tree
+
+        def opened_by_clicks():
+            opened = []
+            rows = {**dialog._page_items, **dialog._folder_items}
+            with mock.patch.object(tree, "edit", side_effect=opened.append):
+                for item in rows.values():
+                    for column in range(tree.columnCount()):
+                        tree.clicked.emit(tree.indexFromItem(item, column))
+            names = {id(item): uid for uid, item in rows.items()}
+            return {
+                (names[id(tree.itemFromIndex(index))], index.column())
+                for index in opened
+            }
+
+        self.assertEqual(
+            opened_by_clicks(),
+            {(uid, column) for uid in ("p1", "new_0") for column in (2, 3, 6, 7)}
+            | {(uid, column) for uid in ("p2", "p3") for column in (3, 6, 7)},
+        )
+        dialog.combo_job_status.setCurrentIndex(
+            dialog.combo_job_status.findText("Closed")
+        )
+        self.assertEqual(opened_by_clicks(), set())
+
+    def test_duplicate_and_delete_follow_the_selection(self):
+        dialog = self._dialog_with_a_new_page()
+        dialog._add_new_folder()
+        items = {
+            **dialog._page_items,
+            **dialog._folder_items,
+            "new folder": dialog._new_folder_items["new_folder_0"][0],
+        }
+        for selected, duplicate, delete_allowed in (
+            ((), False, False),
+            (("p1",), True, True),
+            (("new_0",), True, True),
+            (("p1", "p2"), False, True),
+            (("p1", "p2", "new_0"), False, True),
+            (("p1", "p2", "p3", "new_0"), False, False),
+            (("f1",), False, True),
+            (("new folder",), False, True),
+            (("p1", "f1"), False, True),
+        ):
+            with self.subTest(selected):
+                dialog.plan_tree.clearSelection()
+                for name in selected:
+                    items[name].setSelected(True)
+                self.assertEqual(
+                    (dialog._duplicate_btn.isEnabled(), dialog._delete_btn.isEnabled()),
+                    (duplicate, delete_allowed),
+                )
+        dialog.plan_tree.clearSelection()
+        items["p1"].setSelected(True)
+        for status, enabled in (("Closed", False), ("Open", True)):
+            dialog.combo_job_status.setCurrentIndex(
+                dialog.combo_job_status.findText(status)
+            )
+            self.assertEqual(
+                (dialog._duplicate_btn.isEnabled(), dialog._delete_btn.isEnabled()),
+                (enabled, enabled),
+            )
+
+    def test_the_last_page_can_be_duplicated_but_not_deleted(self):
+        dialog = self._dialog(_path_support__cover_sheet_data())
+        page = dialog.plan_tree.topLevelItem(0)
+        dialog._add_new_folder()
+        dialog.plan_tree.clearSelection()
+        page.setSelected(True)
+        self.assertEqual(
+            (dialog._duplicate_btn.isEnabled(), dialog._delete_btn.isEnabled()),
+            (True, False),
+        )
+        dialog.plan_tree.clearSelection()
+        dialog._new_folder_items["new_folder_0"][0].setSelected(True)
+        self.assertEqual(
+            (dialog._duplicate_btn.isEnabled(), dialog._delete_btn.isEnabled()),
+            (False, True),
+        )
+
+    def _labels(self, dialog, column):
+        item = dialog.plan_tree.topLevelItem(0)
+        combo = _path_support__combo_editor(dialog, item, column)
+        labels = [combo.itemText(index) for index in range(combo.count())]
+        return labels, combo.currentText(), item.text(column)
+
+    def test_a_page_with_any_image_has_no_page_size_list(self):
+        data = _editable_stored_bid()
+        data.pages_without_folder[0].image_path = "image-1.pdf"
+        dialog = self._dialog_with_a_new_page(data=data)
+        self.assertEqual(self._editable_lists(dialog, self.PAGE_SIZE), {"new_0"})
+
+    def test_a_page_keeps_its_place_when_its_sheet_number_changes(self):
+        data = _path_support__cover_sheet_data_with_pages()
+        dialog = self._dialog(data)
+        dialog._page_items["p3"].setText(0, "A001")
+        self.assertEqual(
+            _path_support__top_level_labels(dialog), ["A101", "A102", "A001"]
+        )
+
+    def test_the_edit_key_opens_no_name_on_a_locked_sheet(self):
+        dialog = self._dialog()
+        dialog.show()
+        dialog._update_lock_state(True)
+        tree = dialog.plan_tree
+        for item in (dialog._page_items["p1"], dialog._folder_items["f1"]):
+            for column in (0, 1):
+                tree.setCurrentItem(item, column)
+                QtTest.QTest.keyClick(tree, QtCore.Qt.Key.Key_F2)
+                self.assertEqual(
+                    tree.viewport().findChildren(
+                        QtWidgets.QLineEdit,
+                        options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly,
+                    ),
+                    [],
+                )
+
+    def test_the_page_size_list_marks_the_stored_size(self):
+        for size, shown in (
+            ((42.0, 30.0), 'E1 (30" x 42")'),
+            ((30.0, 42.0), 'E1 (30" x 42")'),
+            ((42.9, 30.9), 'E1 (30" x 42")'),
+            ((41.1, 29.1), 'E1 (30" x 42")'),
+            ((30.9, 42.9), 'E1 (30" x 42")'),
+            ((44.0, 34.0), 'E (34" x 44")'),
+            ((43.0, 30.0), 'Custom (30.0" x 43.0")'),
+            ((42.0, 31.0), 'Custom (31.0" x 42.0")'),
+            ((20.25, 40.5), 'Custom (20.2" x 40.5")'),
+        ):
+            with self.subTest(size):
+                data = _path_support__cover_sheet_data()
+                page = data.pages_without_folder[0]
+                page.width, page.height = size
+                labels, current, cell = self._labels(self._dialog(data), self.PAGE_SIZE)
+                custom = [shown] if shown.startswith("Custom") else []
+                self.assertEqual(labels, [*self.SHOWN_SIZES, *custom])
+                self.assertEqual((current, cell), (shown, shown))
+
+    def test_the_scale_list_marks_the_stored_scale(self):
+        for scale, shown in (
+            ((0.125, 12.0), '1/8" = 1\' 0"'),
+            ((0.1259, 12.009), '1/8" = 1\' 0"'),
+            ((0.1241, 11.991), '1/8" = 1\' 0"'),
+            ((1.0, 500.0), "1 : 500"),
+            ((0.127, 12.0), "1:94"),
+            ((0.125, 12.02), "1:96"),
+            ((1.0, 90.0), "1:90"),
+            ((0.0, 12.0), "0.0000/12.0000"),
+        ):
+            with self.subTest(scale):
+                labels, current, cell = self._labels(
+                    self._dialog(
+                        _path_support__cover_sheet_data(
+                            scale_factor1=scale[0], scale_factor2=scale[1]
+                        )
+                    ),
+                    self.SCALE,
+                )
+                known = [label for _factor1, _factor2, label in ALL_SCALES]
+                self.assertEqual(labels, known if shown in known else [*known, shown])
+                self.assertEqual((current, cell), (shown, shown))
+
+    def test_the_shown_image_list_offers_only_the_images_of_the_page(self):
+        original, overlay, both = (SHOW_LABELS[mode] for mode in range(3))
+        for image, overlay_image, mode, offered, shown in (
+            ("", "", 0, [original], original),
+            ("a.pdf", "", 0, [original], original),
+            ("", "b.pdf", 1, [overlay], overlay),
+            ("a.pdf", "b.pdf", 1, [original, overlay, both], overlay),
+            ("a.pdf", "b.pdf", 2, [original, overlay, both], both),
+        ):
+            with self.subTest(image=image, overlay=overlay_image, mode=mode):
+                dialog = self._dialog(
+                    _path_support__cover_sheet_data(
+                        image_path=image,
+                        overlay_image_path=overlay_image,
+                        show_mode=mode,
+                    )
+                )
+                self.assertEqual(
+                    self._labels(dialog, self.SHOW), (offered, shown, shown)
+                )
+
+    def test_a_custom_value_can_be_left_and_nothing_chosen_changes_nothing(self):
+        data = _path_support__cover_sheet_data(scale_factor1=1.0, scale_factor2=90.0)
+        data.pages_without_folder[0].width = 40.5
+        dialog = self._dialog(data)
+        item = dialog.plan_tree.topLevelItem(0)
+        before = _path_support__first_page_update(dialog)
+        for column in (self.PAGE_SIZE, self.SCALE):
+            _path_support__select_combo(dialog, item, column, -1)
+            self.assertEqual(_path_support__first_page_update(dialog), before)
+        _path_support__select_combo(dialog, item, self.PAGE_SIZE, 1)
+        _path_support__select_combo(dialog, item, self.SCALE, 0)
+        after = _path_support__first_page_update(dialog)
+        self.assertEqual(
+            after,
+            {
+                **before,
+                "width": 48.0,
+                "height": 36.0,
+                "scale_factor1": 0.03125,
+                "scale_factor2": 12.0,
+            },
+        )
+        self.assertEqual(self._labels(dialog, self.PAGE_SIZE)[0], [*self.SHOWN_SIZES])
+
+    def test_the_takeoff_icon_marks_only_the_pages_with_takeoffs(self):
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(pages_with_takeoffs={"p2"})
+        )
+        icons = {
+            uid: item.icon(1).cacheKey() for uid, item in dialog._page_items.items()
+        }
+        plain = IconManager.icon(IconId.PAGE_TAKEOFF_INDICATOR).cacheKey()
+        self.assertEqual(icons["p1"], plain)
+        self.assertEqual(icons["p3"], plain)
+        self.assertNotEqual(icons["p2"], plain)
+        self.assertEqual(icons["p2"], dialog._draft_icon_active.cacheKey())
+        self.assertFalse(dialog._page_items["p2"].icon(1).isNull())
+
+
+class CoverSheetDialogPageIndexTests(_DialogCoverSheetPathFixture):
+    """PDF metadata reaches only the row, file and index it was read for."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.pdf = Path(folder.name) / "plans.pdf"
+        self.pdf.write_bytes(b"%PDF-1.4\n")
+
+    def _dialog(self, read, pool=None, **page):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data(**page),
+            sources=CoverSheetDialogSources(
+                pdf_page_sizes_fn=read, pdf_metadata_pool=pool
+            ),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.reject)
+        return dialog
+
+    def test_sizes_read_while_the_file_changed_are_dropped(self):
+        content = self.pdf.read_bytes()
+        stored = self.pdf.stat()
+
+        def read(_path):
+            self.pdf.write_bytes(content + b"changed while it was read")
+            return [(42.0, 30.0, "Half written")]
+
+        pool = _path_support__ManualRunnablePool()
+        dialog = self._dialog(read, pool, image_path=str(self.pdf), multi_page_count=5)
+        item = dialog.plan_tree.topLevelItem(0)
+        delegate = dialog.plan_tree.itemDelegateForColumn(6)
+        delegate.createEditor(
+            dialog.plan_tree.viewport(),
+            QtWidgets.QStyleOptionViewItem(),
+            dialog.plan_tree.indexFromItem(item, 6),
+        )
+        pool.run_next(process_events=False)
+        self.pdf.write_bytes(content)
+        os.utime(self.pdf, ns=(stored.st_atime_ns, stored.st_mtime_ns))
+        self.app.processEvents()
+        row = dialog._page_rows["p1"]
+        self.assertIsNone(row.pdf_page_sizes)
+        self.assertIsNone(row.pending_metadata_request)
+        self.assertEqual(
+            _path_support__first_page_update(dialog)["multi_page_count"], 5
+        )
+
+    def _waiting_index_list(self):
+        pool = _path_support__ManualRunnablePool()
+        dialog = self._dialog(
+            lambda _path: [(24.0, 36.0, "Cover"), (30.0, 42.0, "Plan")],
+            pool,
+            image_path=str(self.pdf),
+        )
+        dialog._add_new_page()
+        item = dialog._page_items["p1"]
+        self.assertIsNone(
+            dialog.plan_tree.itemDelegateForColumn(6).createEditor(
+                dialog.plan_tree.viewport(),
+                QtWidgets.QStyleOptionViewItem(),
+                dialog.plan_tree.indexFromItem(item, 6),
+            )
+        )
+        return dialog, item, pool
+
+    def test_the_index_list_opens_after_the_read_only_in_its_own_cell(self):
+        def nothing_current(dialog):
+            dialog.plan_tree.setCurrentItem(None)
+
+        def locked(dialog):
+            dialog.plan_tree.setCurrentItem(dialog._page_items["p1"], 6)
+            dialog._update_lock_state(True)
+
+        for name, prepare, opened in (
+            (
+                "its own cell",
+                lambda d: d.plan_tree.setCurrentItem(d._page_items["p1"], 6),
+                True,
+            ),
+            (
+                "another column",
+                lambda d: d.plan_tree.setCurrentItem(d._page_items["p1"], 3),
+                False,
+            ),
+            (
+                "another page",
+                lambda d: d.plan_tree.setCurrentItem(d._page_items["new_0"], 6),
+                False,
+            ),
+            ("nothing", nothing_current, False),
+            ("a locked bid", locked, False),
+        ):
+            with self.subTest(name):
+                dialog, item, pool = self._waiting_index_list()
+                prepare(dialog)
+                with patch.object(dialog.plan_tree, "editItem") as edit:
+                    pool.run_next()
+                self.assertEqual(
+                    [call.args for call in edit.call_args_list],
+                    [(item, 6)] if opened else [],
+                )
+
+    def test_the_index_list_is_read_again_only_for_a_changed_file(self):
+        reads = []
+
+        def read(_path):
+            reads.append(self.pdf.stat().st_size)
+            return [(24.0, 36.0, "")] * len(reads)
+
+        dialog = self._dialog(read, image_path=str(self.pdf))
+        item = dialog.plan_tree.topLevelItem(0)
+        for content, pages in (
+            (b"%PDF-1.4\n", 1),
+            (b"%PDF-1.4\n", 1),
+            (b"%PDF-1.4\nchanged\n", 2),
+            (b"%PDF-1.4\nchanged\n", 2),
+        ):
+            if self.pdf.read_bytes() != content:
+                self.pdf.write_bytes(content)
+            combo = _path_support__combo_editor(dialog, item, 6)
+            self.assertEqual(combo.count(), pages)
+        self.assertEqual(reads, [9, 17])
+
+    def test_the_first_index_is_marked_in_the_list(self):
+        dialog = self._dialog(
+            lambda _path: [(24.0, 36.0, "Cover"), (30.0, 42.0, "Plan")],
+            image_path=str(self.pdf),
+        )
+        item = dialog.plan_tree.topLevelItem(0)
+        combo = _path_support__combo_editor(dialog, item, 6)
+        combo.setCurrentIndex(1)
+        dialog.plan_tree.itemDelegateForColumn(6).setEditorData(
+            combo, dialog.plan_tree.indexFromItem(item, 6)
+        )
+        self.assertEqual(combo.currentText(), "1")
+
+    def test_sizes_of_a_file_that_is_gone_meanwhile_are_dropped(self):
+        dialog, _item, pool = self._waiting_index_list()
+        pool.run_next(process_events=False)
+        self.pdf.unlink()
+        self.app.processEvents()
+        self.assertIsNone(dialog._page_rows["p1"].pdf_page_sizes)
+        self.assertEqual(dialog.get_updates()["pages"][0]["multi_page_count"], 0)
+
+    def test_a_page_index_past_the_end_stays_listed_until_another_is_chosen(self):
+        sizes = [(24.0, 36.0, "Cover"), (30.0, 42.0, "")]
+        dialog = self._dialog(
+            lambda _path: sizes, image_path=str(self.pdf), page_index=9
+        )
+        item = dialog.plan_tree.topLevelItem(0)
+        combo = _path_support__combo_editor(dialog, item, 6)
+        self.assertEqual(
+            [combo.itemText(index) for index in range(combo.count())],
+            ["1", "2", "9 (Unavailable)"],
+        )
+        self.assertEqual(combo.currentIndex(), 2)
+        before = _path_support__first_page_update(dialog)
+        for unchanged in (2, -1):
+            _path_support__select_combo(dialog, item, 6, unchanged)
+            self.assertEqual(_path_support__first_page_update(dialog), before)
+        _path_support__select_combo(dialog, item, 6, 1)
+        after = _path_support__first_page_update(dialog)
+        self.assertEqual((after["index"], after["width"], after["height"]), (2, 30, 42))
+        combo = _path_support__combo_editor(dialog, item, 6)
+        self.assertEqual((combo.count(), combo.currentIndex()), (2, 1))
+
+    def test_choosing_the_same_index_keeps_the_stored_page_size(self):
+        dialog = self._dialog(
+            lambda _path: [(24.0, 36.0, "Cover")], image_path=str(self.pdf)
+        )
+        item = dialog.plan_tree.topLevelItem(0)
+        before = _path_support__first_page_update(dialog)
+        _path_support__select_combo(dialog, item, 6, 0)
+        after = _path_support__first_page_update(dialog)
+        self.assertEqual(
+            (after["index"], after["width"], after["height"]),
+            (1, before["width"], before["height"]),
+        )
+
+    def test_a_new_file_starts_at_its_first_page_and_a_retyped_one_keeps_its_page(self):
+        sizes = [(24.0, 36.0, "Cover"), (30.0, 42.0, "Plan")]
+        other = self.pdf.with_name("other.pdf")
+        other.write_bytes(b"%PDF-1.4\n")
+        for start, path, index, size in (
+            (2, self.pdf, 2, (30.0, 42.0)),
+            (2, other, 1, (24.0, 36.0)),
+            (9, self.pdf, 9, (42.0, 30.0)),
+            (0, self.pdf, 1, (24.0, 36.0)),
+        ):
+            with self.subTest(start=start, path=path.name):
+                dialog = self._dialog(
+                    lambda _path: sizes, image_path=str(self.pdf), page_index=start
+                )
+                item = dialog.plan_tree.topLevelItem(0)
+                _path_support__path_editor(dialog, item, 4).pathCommitted.emit(
+                    str(path)
+                )
+                page = _path_support__first_page_update(dialog)
+                self.assertEqual(page["index"], index)
+                self.assertEqual((page["width"], page["height"]), size)
+                self.assertEqual(item.text(6), str(index))
+
+
+class CoverSheetDialogPageRowsTests(_DialogCoverSheetPathFixture):
+    """Every way to add, copy or remove a page gives it its own complete row."""
+
+    MODULE = "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.sizes = {}
+        self.data = _editable_stored_bid()
+
+    def _open(self, **sources):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            self.data,
+            sources=CoverSheetDialogSources(
+                pdf_page_sizes_fn=lambda path: self.sizes[Path(path).name], **sources
+            ),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def _pdf(self, name, sizes):
+        path = self.folder / name
+        path.write_bytes(b"%PDF-1.4\n")
+        self.sizes[name] = sizes
+        return str(path)
+
+    def _rows(self, dialog):
+        return dict(
+            zip(self._tree_uids(dialog), dialog.get_updates()["pages"], strict=True)
+        )
+
+    def _tree_uids(self, dialog):
+        uids = []
+
+        def walk(parent):
+            for position in range(parent.childCount()):
+                child = parent.child(position)
+                kind, uid = child.data(0, dialog._ITEM_ROLE)[:2]
+                if kind in ("page", "new_page"):
+                    uids.append(uid)
+                walk(child)
+
+        walk(dialog.plan_tree.invisibleRootItem())
+        return uids
+
+    def _new_row(self, sequence, sheet_no, **values):
+        return {
+            "uid": None,
+            "folder_uid": None,
+            "sequence": sequence,
+            "sheet_no": sheet_no,
+            "name": "",
+            "width": 1682.0,
+            "height": 1189.0,
+            "scale_factor1": 1.0,
+            "scale_factor2": 240.0,
+            "show_mode": 0,
+            "index": 1,
+            "multi_page_count": 0,
+            "image_path": "",
+            "overlay_path": "",
+            **values,
+        }
+
+    def test_new_pages_take_the_shown_defaults_and_stay_separate(self):
+        dialog = self._open()
+        dialog._add_btn.click()
+        dialog.combo_pref_page_size.setCurrentIndex(
+            dialog.combo_pref_page_size.findText("A4 (210 x 297)")
+        )
+        dialog.combo_pref_scale.setCurrentIndex(
+            dialog.combo_pref_scale.findText('1" = 50\' 0"')
+        )
+        dialog.plan_tree.clearSelection()
+        dialog._add_btn.click()
+        first, second = dialog._page_items["new_0"], dialog._page_items["new_1"]
+        for item in (first, second):
+            self.assertTrue(item.flags() & QtCore.Qt.ItemFlag.ItemIsEditable)
+        first.setText(1, "First")
+        _path_support__path_editor(dialog, second, 5).pathCommitted.emit("two.pdf")
+        rows = self._rows(dialog)
+        self.assertEqual(
+            (rows["new_0"], rows["new_1"]),
+            (
+                self._new_row(4, "00001", name="First"),
+                self._new_row(
+                    5,
+                    "00002",
+                    width=297.0,
+                    height=210.0,
+                    scale_factor2=600.0,
+                    show_mode=1,
+                    overlay_path="two.pdf",
+                ),
+            ),
+        )
+
+    def _image(self, name, dots_per_meter):
+        across, down = dots_per_meter
+        path = self.folder / name
+        row = b"\0" * ((192 * 3 + 3) // 4 * 4)
+        pixels = row * 96
+        path.write_bytes(
+            struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+            + struct.pack(
+                "<IiiHHIIiiII", 40, 192, 96, 1, 24, 0, len(pixels), across, down, 0, 0
+            )
+            + pixels
+        )
+        return str(path)
+
+    def _click_import(self, dialog, *paths):
+        with patch.object(
+            QtWidgets.QFileDialog, "getOpenFileNames", return_value=(list(paths), "")
+        ):
+            dialog._import_btn.click()
+
+    def test_picked_files_become_complete_pages_of_the_tree(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, "Cover"), (17.0, 11.0, "")])
+        empty = self._pdf("empty.pdf", [])
+        photo = self._image("photo.bmp", (10000, 5000))
+        self.sizes["photo.bmp"] = [(99.0, 98.0, "read as a PDF")]
+        dialog = self._open()
+        self._click_import(dialog, plans, empty, photo)
+        rows = self._rows(dialog)
+        photo_row = rows["new_3"]
+        self.assertAlmostEqual(photo_row["width"], 192 / 254)
+        self.assertAlmostEqual(photo_row["height"], 96 / 127)
+        self.assertEqual(
+            [rows[f"new_{number}"] for number in range(4)],
+            [
+                self._new_row(
+                    4,
+                    "00001",
+                    name="Cover",
+                    width=36.0,
+                    height=24.0,
+                    multi_page_count=2,
+                    image_path=os.path.normpath(plans),
+                ),
+                self._new_row(
+                    5,
+                    "00002",
+                    name="plans.pdf (2)",
+                    width=17.0,
+                    height=11.0,
+                    index=2,
+                    multi_page_count=2,
+                    image_path=os.path.normpath(plans),
+                ),
+                self._new_row(
+                    6,
+                    "00003",
+                    name="empty.pdf",
+                    width=42.0,
+                    height=30.0,
+                    multi_page_count=1,
+                    image_path=os.path.normpath(empty),
+                ),
+                self._new_row(
+                    7,
+                    "00004",
+                    name="photo.bmp",
+                    width=photo_row["width"],
+                    height=photo_row["height"],
+                    multi_page_count=1,
+                    image_path=os.path.normpath(photo),
+                ),
+            ],
+        )
+        self.assertEqual(
+            dialog._page_rows["new_1"].pdf_page_sizes, tuple(self.sizes["plans.pdf"])
+        )
+
+    def test_the_size_of_an_image_uses_its_own_resolution_or_96(self):
+        dialog = self._open()
+        for name, dots, size in (
+            ("own.bmp", (10000, 5000), (192 / 254, 96 / 127)),
+            ("no_width.bmp", (-1, 5000), (2.0, 1.0)),
+            ("no_height.bmp", (5000, -1), (2.0, 1.0)),
+        ):
+            with self.subTest(name):
+                read = dialog._read_raster_dimensions(self._image(name, dots))
+                self.assertAlmostEqual(read[0], size[0])
+                self.assertAlmostEqual(read[1], size[1])
+
+    def test_the_duplicate_button_copies_every_value_into_an_own_row(self):
+        dialog = self._open()
+        for _copy in range(2):
+            dialog.plan_tree.setCurrentItem(dialog._page_items["p3"])
+            dialog._duplicate_btn.click()
+        rows = self._rows(dialog)
+        copied = {
+            "uid": None,
+            "folder_uid": "f2",
+            "name": "Copy of Sheet 3",
+            "width": 23.0,
+            "height": 13.0,
+            "scale_factor1": 3.5,
+            "scale_factor2": 93.0,
+            "show_mode": 2,
+            "index": 6,
+            "multi_page_count": 9,
+            "image_path": "image-3.pdf",
+            "overlay_path": "overlay-3.pdf",
+        }
+        self.assertEqual(list(rows), ["p3", "new_1", "new_0", "p2", "p1"])
+        self.assertEqual(
+            (rows["new_0"], rows["new_1"]),
+            (
+                {**copied, "sequence": 3, "sheet_no": "00001"},
+                {**copied, "sequence": 2, "sheet_no": "00002"},
+            ),
+        )
+
+    def test_a_multi_page_file_adds_only_its_missing_pages_of_the_same_folder(self):
+        plans = self._pdf(
+            "plans.pdf", [(24.0, 18.0, ""), (17.0, 11.0, "Details"), (36.0, 24.0, "")]
+        )
+        other = self._pdf("other.pdf", [])
+        folder = self.data.folders["f1"]
+        folder.subfolders.clear()
+        other_file = deepcopy(folder.pages[0])
+        other_file.uid, other_file.image_path, other_file.index = "p4", other, 2
+        folder.pages.append(other_file)
+        other_folder = self.data.pages_without_folder[0]
+        other_folder.image_path, other_folder.index = plans, 3
+        dialog = self._open()
+        _path_support__path_editor(
+            dialog, dialog._page_items["p2"], 4
+        ).pathCommitted.emit(plans)
+        rows = self._rows(dialog)
+        self.assertEqual(list(rows), ["p2", "new_0", "new_1", "p4", "p1"])
+        self.assertEqual(
+            [rows["new_0"], rows["new_1"]],
+            [
+                self._new_row(
+                    2,
+                    "00001",
+                    name="Details",
+                    folder_uid="f1",
+                    width=17.0,
+                    height=11.0,
+                    index=2,
+                    multi_page_count=3,
+                    image_path=plans,
+                ),
+                self._new_row(
+                    3,
+                    "00002",
+                    name="plans.pdf (3)",
+                    folder_uid="f1",
+                    width=36.0,
+                    height=24.0,
+                    index=3,
+                    multi_page_count=3,
+                    image_path=plans,
+                ),
+            ],
+        )
+
+    def test_a_new_page_goes_below_the_selected_new_page_also_in_a_new_folder(self):
+        dialog = self._open()
+        tree = dialog.plan_tree
+        tree.clearSelection()
+        dialog._new_folder_btn.click()
+        folder = dialog._new_folder_items["new_folder_0"][0]
+        for selected in (folder, folder, None, None):
+            tree.clearSelection()
+            if selected is not None:
+                tree.setCurrentItem(selected)
+            dialog._add_btn.click()
+        tree.setCurrentItem(dialog._page_items["new_0"])
+        dialog._add_btn.click()
+        tree.setCurrentItem(dialog._page_items["new_2"])
+        dialog._add_btn.click()
+        self.assertEqual(
+            [
+                (uid, row["folder_uid"])
+                for uid, row in self._rows(dialog).items()
+                if uid.startswith("new_")
+            ],
+            [
+                ("new_0", "new_folder_0"),
+                ("new_4", "new_folder_0"),
+                ("new_1", "new_folder_0"),
+                ("new_2", None),
+                ("new_5", None),
+                ("new_3", None),
+            ],
+        )
+
+    def test_a_page_dropped_on_the_empty_space_leaves_its_folder(self):
+        dialog = self._open()
+        tree = dialog.plan_tree
+        item = dialog._page_items["p2"]
+        drop = Mock(position=lambda: QtCore.QPointF(5.0, 100000.0))
+        tree._drag_items = [item]
+        tree.dropEvent(drop)
+        drop.acceptProposedAction.assert_called_once_with()
+        _path_support__path_editor(dialog, item, 5).pathCommitted.emit("dropped.pdf")
+        rows = self._rows(dialog)
+        self.assertEqual(list(rows), ["p3", "p1", "p2"])
+        self.assertEqual(
+            (rows["p2"]["folder_uid"], rows["p2"]["overlay_path"]),
+            (None, "dropped.pdf"),
+        )
+
+    def test_the_bid_areas_button_opens_the_bid_areas(self):
+        dialog = self._open()
+        with patch(self.MODULE + "BidAreasDialog", autospec=True) as areas:
+            areas.return_value.has_saved_changes.return_value = False
+            dialog.btn_bid_areas.click()
+        areas.return_value.exec.assert_called_once_with()
+
+    def test_the_delete_button_refuses_a_filled_new_folder(self):
+        dialog = self._open()
+        dialog.plan_tree.clearSelection()
+        dialog._new_folder_btn.click()
+        folder = dialog._new_folder_items["new_folder_0"][0]
+        folder.setText(0, "Phase 2")
+        dialog.plan_tree.setCurrentItem(folder)
+        dialog._add_btn.click()
+        dialog.plan_tree.setCurrentItem(folder)
+        with patch(self.MODULE + "show_warning") as warning:
+            dialog._delete_btn.click()
+        warning.assert_called_once_with(
+            dialog,
+            COVER_SHEET_DIALOG_TITLE_DELETE_VERIFICATION,
+            COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT.format(
+                folder_name="Phase 2"
+            ),
+        )
+        self.assertIn("new_folder_0", dialog._new_folder_items)
+        self.assertIn("new_0", dialog._page_rows)
+        dialog.plan_tree.setCurrentItem(dialog._page_items["new_0"])
+        dialog._delete_btn.click()
+        dialog.plan_tree.setCurrentItem(folder)
+        dialog._delete_btn.click()
+        self.assertEqual(dialog.get_updates()["new_folders"], [])
+        self.assertEqual(self._tree_uids(dialog), ["p3", "p2", "p1"])
+
+    def test_the_delete_question_names_the_page_or_its_sheet_number(self):
+        self.data.folders["f1"].pages[0].name = ""
+        unnamed = self.data.pages_without_folder[0]
+        unnamed.name = unnamed.sheet_no = ""
+        dialog = self._open(pages_requiring_delete_confirmation={"p1", "p2", "p3"})
+        for uid, shown in (("p3", "Sheet 3"), ("p2", "S-2"), ("p1", "p1")):
+            with (
+                self.subTest(uid),
+                patch(
+                    self.MODULE + "confirm_delete_page_with_contents",
+                    return_value=False,
+                ) as question,
+            ):
+                dialog.plan_tree.setCurrentItem(dialog._page_items[uid])
+                dialog._delete_btn.click()
+                question.assert_called_once_with(dialog, shown)
+        self.assertEqual(self._tree_uids(dialog), ["p3", "p2", "p1"])
+        self.assertEqual(dialog.get_updates()["deleted_page_uids"], [])
+
+    def test_a_new_page_that_is_deleted_again_leaves_nothing_behind(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, ""), (17.0, 11.0, "Details")])
+        dialog = self._open()
+        self._click_import(dialog, plans)
+        dialog.plan_tree.setCurrentItem(dialog._page_items["new_1"])
+        dialog._delete_btn.click()
+        self.assertEqual(dialog.get_updates()["deleted_page_uids"], [])
+        self.assertEqual(self._tree_uids(dialog), ["p3", "p2", "p1", "new_0"])
+        _path_support__path_editor(
+            dialog, dialog._page_items["new_0"], 4
+        ).pathCommitted.emit(plans)
+        rows = self._rows(dialog)
+        self.assertEqual(list(rows), ["p3", "p2", "p1", "new_0", "new_2"])
+        self.assertEqual(
+            (rows["new_2"]["name"], rows["new_2"]["index"]), ("Details", 2)
+        )
+
+    def test_an_unreadable_picture_never_fails_the_sheet(self):
+        broken = self.folder / "broken.png"
+        broken.write_bytes(b"not a picture")
+        dialog = self._open()
+        before = self._rows(dialog)
+        self._click_import(dialog, str(broken))
+        self.assertEqual(
+            self._rows(dialog)["new_0"],
+            self._new_row(
+                4,
+                "00001",
+                name="broken.png",
+                width=42.0,
+                height=30.0,
+                multi_page_count=1,
+                image_path=os.path.normpath(str(broken)),
+            ),
+        )
+        _path_support__path_editor(
+            dialog, dialog._page_items["p3"], 4
+        ).pathCommitted.emit(str(broken))
+        rows = self._rows(dialog)
+        self.assertEqual(
+            rows["p3"],
+            {
+                **before["p3"],
+                "image_path": str(broken),
+                "index": 1,
+                "multi_page_count": 0,
+            },
+        )
+        self.assertEqual(len(rows), 4)
+
+    def test_an_overlay_file_changes_only_the_overlay_of_its_page(self):
+        overlay = self._pdf("overlay.pdf", [(36.0, 24.0, ""), (17.0, 11.0, "")])
+        dialog = self._open()
+        before = self._rows(dialog)
+        _path_support__path_editor(
+            dialog, dialog._page_items["p3"], 5
+        ).pathCommitted.emit(overlay)
+        self.assertEqual(
+            self._rows(dialog),
+            {**before, "p3": {**before["p3"], "overlay_path": overlay}},
+        )
+
+    def test_the_pages_a_file_already_has_in_the_folder_keep_their_place(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, "")] * 4)
+        folder = self.data.folders["f1"]
+        template = folder.pages[0]
+        folder.pages.clear()
+        for uid, path, index in (
+            ("third", plans, 3),
+            ("other", "other.pdf", 1),
+            ("first", plans, 1),
+            ("second", plans, 2),
+            ("last", "other.pdf", 2),
+        ):
+            page = deepcopy(template)
+            page.uid, page.image_path, page.index = uid, path, index
+            folder.pages.append(page)
+        nested = folder.subfolders["f2"].pages[0]
+        nested.image_path, nested.index = plans, 4
+        dialog = self._open()
+        _path_support__path_editor(
+            dialog, dialog._page_items["first"], 4
+        ).pathCommitted.emit(plans)
+        rows = self._rows(dialog)
+        self.assertEqual(
+            list(rows),
+            ["p3", "third", "other", "first", "second", "new_0", "last", "p1"],
+        )
+        self.assertEqual(
+            (rows["new_0"]["index"], rows["new_0"]["folder_uid"]), (4, "f1")
+        )
+
+    def test_the_copy_of_a_new_page_without_a_name_has_none_and_is_selected(self):
+        dialog = self._open()
+        dialog._add_btn.click()
+        dialog.plan_tree.setCurrentItem(dialog._page_items["new_0"])
+        dialog._duplicate_btn.click()
+        self.assertEqual(self._rows(dialog)["new_1"], self._new_row(5, "00002"))
+        self.assertEqual(
+            dialog.plan_tree.selectedItems(), [dialog._page_items["new_1"]]
+        )
+
+    def test_a_numeric_folder_name_is_not_a_sheet_number(self):
+        self.data.folders["f1"].name = "2024"
+        dialog = self._open()
+        dialog._add_btn.click()
+        self.assertEqual(self._rows(dialog)["new_0"]["sheet_no"], "00001")
+
+    def test_deleting_a_folder_does_not_ask_about_the_page_with_its_uid(self):
+        self.data.folders["p1"] = CoverSheetFolder(uid="p1", name="Empty")
+        dialog = self._open(pages_requiring_delete_confirmation={"p1"})
+        dialog.plan_tree.setCurrentItem(dialog._folder_items["p1"])
+        dialog._delete_btn.click()
+        updates = dialog.get_updates()
+        self.assertEqual(updates["deleted_folder_uids"], ["p1"])
+        self.assertEqual(updates["deleted_page_uids"], [])
+        self.assertEqual(self._tree_uids(dialog), ["p3", "p2", "p1"])
+
+    def test_a_new_page_goes_below_the_one_page_left_in_the_selection(self):
+        dialog = self._open()
+        tree = dialog.plan_tree
+        tree.setCurrentItem(dialog._page_items["p1"])
+        tree.clearSelection()
+        dialog._page_items["p3"].setSelected(True)
+        dialog._add_btn.click()
+        self.assertEqual(self._tree_uids(dialog), ["p3", "new_0", "p2", "p1"])
+
+    def test_every_added_row_is_in_sight(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, "")])
+        root = self.data.pages_without_folder
+        for number in range(10, 70):
+            page = deepcopy(root[0])
+            page.uid = f"p{number}"
+            root.append(page)
+
+        def new_page(dialog):
+            return dialog._page_items["new_0"]
+
+        def new_folder(dialog):
+            return dialog._new_folder_items["new_folder_0"][0]
+
+        for name, selected, add, added in (
+            ("page at the end", None, lambda d: d._add_btn.click(), new_page),
+            (
+                "page in a closed folder",
+                "f1",
+                lambda d: d._add_btn.click(),
+                new_page,
+            ),
+            ("copy", "p69", lambda d: d._duplicate_btn.click(), new_page),
+            ("image", None, lambda d: self._click_import(d, plans), new_page),
+            ("folder", None, lambda d: d._new_folder_btn.click(), new_folder),
+            (
+                "folder in a closed folder",
+                "f1",
+                lambda d: d._new_folder_btn.click(),
+                new_folder,
+            ),
+        ):
+            with self.subTest(name):
+                dialog = self._open()
+                dialog.show()
+                tree = dialog.plan_tree
+                dialog._folder_items["f1"].setExpanded(False)
+                tree.clearSelection()
+                if selected is not None:
+                    items = {**dialog._folder_items, **dialog._page_items}
+                    tree.setCurrentItem(items[selected])
+                if name == "folder":
+                    tree.scrollToBottom()
+                else:
+                    tree.scrollToTop()
+                add(dialog)
+                self.app.processEvents()
+                row = tree.visualItemRect(added(dialog))
+                self.assertFalse(row.isEmpty())
+                self.assertTrue(
+                    tree.viewport().rect().contains(row.center()), row.center()
+                )
+
+    def test_a_new_page_can_be_named_at_once(self):
+        dialog = self._open()
+        dialog.show()
+        dialog._add_btn.click()
+        (editor,) = dialog.plan_tree.viewport().findChildren(
+            QtWidgets.QLineEdit,
+            options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly,
+        )
+        QtTest.QTest.keyClicks(editor, "Roof")
+        QtTest.QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(self._rows(dialog)["new_0"]["name"], "Roof")
+        self.assertTrue(dialog.isVisible())
+
+    def test_an_import_names_what_it_reads_and_does_nothing_without_a_file(self):
+        first = self._pdf("first.pdf", [(36.0, 24.0, "")])
+        second = self._pdf("second.pdf", [(17.0, 11.0, "")])
+        for paths, label, names in (
+            ((), None, []),
+            ((first,), "first.pdf", ["first.pdf"]),
+            ((first, second), "2 files", ["first.pdf", "second.pdf"]),
+        ):
+            with self.subTest(label):
+                dialog = self._open()
+                seen = []
+
+                def progress(*args, seen=seen, **options):
+                    options["reporter"].progress.connect(seen.append)
+                    return ProgressDialog(*args, **options)
+
+                with (
+                    patch(
+                        self.MODULE + "ProgressDialog", side_effect=progress
+                    ) as window,
+                    self.assertNoLogs(CoverSheetDialog.__module__),
+                ):
+                    self._click_import(dialog, *paths)
+                self.assertEqual(
+                    [
+                        (call.args[0], call.kwargs["parent"])
+                        for call in window.mock_calls
+                    ],
+                    [] if label is None else [(label, dialog)],
+                )
+                self.assertEqual(seen, names)
+                self.assertEqual(len(self._rows(dialog)), 3 + len(names))
+
+    def test_the_file_dialogs_start_at_the_stored_file(self):
+        dialog = self._open()
+        for column, path in ((4, "image-3.pdf"), (5, "overlay-3.pdf")):
+            with (
+                self.subTest(path),
+                patch.object(
+                    QtWidgets.QFileDialog, "getOpenFileName", return_value=("", "")
+                ) as picker,
+            ):
+                _path_support__path_buttons(dialog, dialog._page_items["p3"], column)[
+                    0
+                ].click()
+                self.assertEqual(picker.call_args.args[2], path)
+
+    def test_files_picked_for_a_sheet_that_was_destroyed_are_dropped(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, "")])
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(), None, self.data
+        )
+
+        def pick(*_args, **_options):
+            delete(dialog)
+            return [plans], ""
+
+        with patch.object(QtWidgets.QFileDialog, "getOpenFileNames", pick):
+            dialog._import_image_pages()
+        self.assertEqual(set(dialog._page_rows), {"p1", "p2", "p3"})
+
+
+class CoverSheetDialogPathFieldKeysTests(_DialogCoverSheetPathFixture):
+    """A path field is typed in only while it is edited; Escape ends only that."""
+
+    def setUp(self):
+        super().setUp()
+        self.dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(), None, _editable_stored_bid()
+        )
+        self.addCleanup(self.dialog.deleteLater)
+        self.addCleanup(self.dialog.close)
+        self.dialog.show()
+        self.editor = _path_support__path_editor(
+            self.dialog, self.dialog._page_items["p3"], 5
+        )
+        self.committed = []
+        self.editor.pathCommitted.connect(self.committed.append)
+
+    def _saved_path(self):
+        return self.dialog.get_updates()["pages"][0]["overlay_path"]
+
+    def test_typing_is_blocked_until_a_double_click(self):
+        QtTest.QTest.keyClicks(self.editor, "typed")
+        self.assertEqual(self.editor.text(), "overlay-3.pdf")
+        self.editor.editingFinished.emit()
+        self.assertEqual(self.committed, [])
+        self.editor.mouseDoubleClickEvent(_path_support__FakeMouseEvent())
+        QtTest.QTest.keyClicks(self.editor, "folder/new.pdf")
+        self.assertEqual(self.editor.text(), "folder/new.pdf")
+        self.assertEqual(self._saved_path(), "overlay-3.pdf")
+        self.editor.editingFinished.emit()
+        self.assertEqual(self.committed, ["folder/new.pdf"])
+        self.assertEqual(self._saved_path(), "folder/new.pdf")
+        self.assertEqual(self.editor.text(), "new.pdf")
+        QtTest.QTest.keyClicks(self.editor, "x")
+        self.editor.editingFinished.emit()
+        self.assertEqual(self.editor.text(), "new.pdf")
+        self.assertEqual(self.committed, ["folder/new.pdf"])
+
+    def test_escape_ends_the_edit_and_only_the_next_one_closes_the_sheet(self):
+        self.editor.begin_path_edit()
+        QtTest.QTest.keyClicks(self.editor, "half typed")
+        QtTest.QTest.keyClick(self.editor, QtCore.Qt.Key.Key_Escape)
+        self.assertTrue(self.dialog.isVisible())
+        self.assertEqual(self.editor.text(), "overlay-3.pdf")
+        QtTest.QTest.keyClicks(self.editor, "x")
+        self.editor.editingFinished.emit()
+        self.assertEqual(self.editor.text(), "overlay-3.pdf")
+        self.assertEqual(self.committed, [])
+        self.assertEqual(self._saved_path(), "overlay-3.pdf")
+        QtTest.QTest.keyClick(self.editor, QtCore.Qt.Key.Key_Escape)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(self.dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+
+class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
+    """What the pickers are given, and what another user's change does to them."""
+
+    MODULE = "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
+
+    def _open(self, data, **sources):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            data,
+            sources=CoverSheetDialogSources(**sources),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    PICKERS = (
+        ("_btn_job_status_picker", "combo_job_status", JobStatusesDialog),
+        ("_btn_employees", "combo_estimator", EmployeesDialog),
+        ("btn_bid_areas", None, BidAreasDialog),
+    )
+
+    def test_ok_saves_once_after_a_window_of_the_sheet_was_closed(self):
+        for button, _combo, window in self.PICKERS:
+            with self.subTest(button):
+                saves = []
+                dialog = self._open(
+                    _editable_stored_bid(),
+                    save_cover_sheet_fn=lambda updates, saves=saves: (
+                        saves.append(updates) or True
+                    ),
+                )
+                with patch.object(
+                    window, "exec", lambda _self: QtWidgets.QDialog.DialogCode.Rejected
+                ):
+                    getattr(dialog, button).click()
+                self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+                self.assertEqual(dialog.findChildren(window), [])
+                self.assertIsNone(dialog._active_sub_dialog)
+                dialog.edit_project_name.setText("Pier House")
+                dialog.ok_button.click()
+                self.assertEqual(saves, [{"job_name": "Pier House"}])
+                self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_a_picker_changes_the_selection_only_when_it_is_accepted(self):
+        for button, combo, window in self.PICKERS[:2]:
+            stored, other = (
+                ("Won", "Open") if combo == "combo_job_status" else ("Bob", "Alice")
+            )
+            for accept, draft, shown in (
+                (False, None, stored),
+                (False, "Typed", "Typed"),
+                (True, None, other),
+                (True, "Typed", other),
+            ):
+                with self.subTest(combo=combo, accept=accept, draft=draft):
+                    dialog = self._open(_editable_stored_bid())
+                    if draft is not None:
+                        getattr(dialog, combo).setEditText(draft)
+
+                    def execute(picker, accept=accept):
+                        picker.tree.setCurrentItem(picker.tree.topLevelItem(0))
+                        if accept:
+                            picker.btn_select.click()
+                        else:
+                            picker.reject()
+                        return picker.result()
+
+                    with patch.object(window, "exec", execute):
+                        getattr(dialog, button).click()
+                    self.assertEqual(getattr(dialog, combo).currentText(), shown)
+
+    def test_cancel_after_a_choice_that_was_not_saved_keeps_the_stored_status(self):
+        save = Mock(return_value=None)
+        dialog = self._open(_editable_stored_bid(), save_job_statuses_fn=save)
+
+        def execute(picker):
+            row = picker.tree.topLevelItem(0)
+            row.setText(1, "Renamed")
+            picker.tree.setCurrentItem(row)
+            picker.btn_select.click()
+            save.assert_called_once()
+            self.assertEqual(picker.get_result().selected_uid, "11")
+            picker.reject()
+            return picker.result()
+
+        with patch.object(JobStatusesDialog, "exec", execute):
+            dialog._btn_job_status_picker.click()
+        self.assertEqual(dialog.combo_job_status.currentText(), "Won")
+        self.assertEqual(dialog.get_updates()["job_status_uid"], 12)
+
+    def test_a_block_reaches_every_open_window_of_the_sheet(self):
+        for button, _combo, window in self.PICKERS:
+            with self.subTest(button):
+                dialog = self._open(_editable_stored_bid())
+                seen = []
+
+                def execute(picker, dialog=dialog, seen=seen):
+                    for enabled in (False, True):
+                        dialog.set_interactive(enabled)
+                        seen.append(picker.btn_new.isEnabled())
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(window, "exec", execute):
+                    getattr(dialog, button).click()
+                self.assertEqual(seen, [False, True])
+
+    def test_a_status_that_was_locked_in_its_picker_locks_the_sheet(self):
+        data = _editable_stored_bid()
+        data.job_status_uid = "11"
+        dialog = self._open(
+            data,
+            reload_job_statuses_fn=lambda: [
+                dataclasses.replace(status, locked=True) for status in data.job_statuses
+            ],
+        )
+        self.assertTrue(dialog.edit_project_name.isEnabled())
+        with patch.object(
+            JobStatusesDialog,
+            "exec",
+            lambda _self: QtWidgets.QDialog.DialogCode.Rejected,
+        ):
+            dialog._btn_job_status_picker.click()
+        self.assertEqual(dialog.combo_job_status.currentText(), "Open")
+        self.assertFalse(dialog.edit_project_name.isEnabled())
+
+    def test_nothing_is_read_after_the_sheet_was_destroyed_behind_a_window(self):
+        class DestroyingWindow(QtWidgets.QDialog):
+            def __init__(self, *_args, parent=None, **_options):
+                super().__init__(parent)
+
+            def exec(self):
+                delete(self.parent())
+                return QtWidgets.QDialog.DialogCode.Rejected
+
+            def cleanup(self):
+                pass
+
+        for name, open_window in (
+            ("JobStatusesDialog", CoverSheetDialog._open_job_statuses_dialog),
+            ("BidAreasDialog", CoverSheetDialog._open_bid_areas_dialog),
+        ):
+            with self.subTest(name):
+                reload_statuses, refresh = Mock(), Mock()
+                dialog = _path_support_CoverSheetDialog(
+                    _path_support__FakeIconProvider(),
+                    None,
+                    _editable_stored_bid(),
+                    sources=CoverSheetDialogSources(
+                        reload_job_statuses_fn=reload_statuses, refresh_fn=refresh
+                    ),
+                )
+                with patch(self.MODULE + name, DestroyingWindow):
+                    open_window(dialog)
+                reload_statuses.assert_not_called()
+                refresh.assert_not_called()
+
+    def test_enter_after_an_unknown_name_asks_and_adds_nothing_to_the_list(self):
+        for _button, combo, _window in self.PICKERS[:2]:
+            with (
+                self.subTest(combo),
+                patch(self.MODULE + "confirm_not_found", return_value=False) as ask,
+            ):
+                dialog = self._open(_editable_stored_bid())
+                dialog.show()
+                field = getattr(dialog, combo)
+                entries = [field.itemText(row) for row in range(field.count())]
+                field.lineEdit().selectAll()
+                QtTest.QTest.keyClicks(field.lineEdit(), "Unknown")
+                QtTest.QTest.keyClick(field.lineEdit(), QtCore.Qt.Key.Key_Return)
+                ask.assert_called_once_with(dialog, "Unknown")
+                self.assertEqual(
+                    [field.itemText(row) for row in range(field.count())], entries
+                )
+                self.assertTrue(dialog.isVisible())
+
+    def test_an_unknown_typed_name_is_handed_to_the_picker(self):
+        shared = {
+            name: Mock(name=name)
+            for name in (
+                "save_job_statuses_fn",
+                "save_job_statuses_async_fn",
+                "job_status_usage_fn",
+                "save_employees_fn",
+                "save_employees_async_fn",
+                "save_pay_classes_fn",
+                "save_pay_classes_async_fn",
+                "employee_usage_fn",
+                "pay_class_usage_fn",
+            )
+        }
+        for combo, picker, option, bundle, handed_on in (
+            (
+                "combo_job_status",
+                "JobStatusesDialog",
+                "initial_name",
+                "callbacks",
+                {
+                    "save_fn": "save_job_statuses_fn",
+                    "save_async_fn": "save_job_statuses_async_fn",
+                    "used_uids_fn": "job_status_usage_fn",
+                },
+            ),
+            (
+                "combo_estimator",
+                "EmployeesDialog",
+                "initial_first_name",
+                "sources",
+                {
+                    "save_fn": "save_employees_fn",
+                    "save_async_fn": "save_employees_async_fn",
+                    "pay_classes_save_fn": "save_pay_classes_fn",
+                    "pay_classes_save_async_fn": "save_pay_classes_async_fn",
+                    "used_uids_fn": "employee_usage_fn",
+                    "pay_class_usage_fn": "pay_class_usage_fn",
+                },
+            ),
+        ):
+            with self.subTest(picker):
+                dialog = self._open(_editable_stored_bid(), **shared)
+                getattr(dialog, combo).setCurrentIndex(-1)
+                getattr(dialog, combo).setEditText("Typed name")
+                with (
+                    patch(self.MODULE + "confirm_not_found", return_value=True),
+                    patch(self.MODULE + picker, autospec=True) as window,
+                ):
+                    window.return_value.exec.return_value = (
+                        QtWidgets.QDialog.DialogCode.Rejected
+                    )
+                    dialog.ok_button.click()
+                options = window.call_args.kwargs
+                self.assertEqual(options[option], "Typed name")
+                self.assertIs(options["parent"], dialog)
+                for field, source in handed_on.items():
+                    self.assertIs(
+                        getattr(options[bundle], field), shared[source], field
+                    )
+
+    def _publish(self, bus, *families):
+        bus.publish(
+            AppEvents.REMOTE_MASTER_DATA_CHANGED,
+            database_id="db",
+            families=list(families),
+        )
+
+    def test_a_change_of_another_user_refreshes_the_open_employees_picker(self):
+        for families, names, classes in (
+            (("employees",), ["Robert", "Zoe"], ["Mason"]),
+            (("pay_classes",), ["Alice", "Bob"], ["Mason"]),
+            (("job_statuses",), ["Alice", "Bob"], ["Foreman"]),
+        ):
+            with self.subTest(families):
+                bus = EventBus()
+                dialog = self._open(
+                    _editable_stored_bid(),
+                    event_bus=bus,
+                    database_id="db",
+                    reload_employees_fn=lambda: (
+                        [
+                            Employee("34", first_name="Robert"),
+                            Employee("35", first_name="Zoe"),
+                        ],
+                        [PayClass("pc", "Mason")],
+                    ),
+                )
+                seen = []
+
+                def execute(picker, bus=bus, families=families, seen=seen):
+                    self._publish(bus, *families)
+                    seen.append(
+                        (
+                            sorted(row.first_name for row in picker._employees),
+                            [row.name for row in picker._pay_classes],
+                        )
+                    )
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(EmployeesDialog, "exec", execute):
+                    dialog._btn_employees.click()
+                self.assertEqual(seen, [(names, classes)])
+
+    def test_a_status_locked_by_another_user_locks_the_open_sheet(self):
+        for families, locked in (
+            (("employees",), False),
+            (("job_statuses",), True),
+        ):
+            with self.subTest(families):
+                bus = EventBus()
+                dialog = self._open(
+                    _editable_stored_bid(),
+                    event_bus=bus,
+                    database_id="db",
+                    reload_employees_fn=lambda: ([], []),
+                    reload_job_statuses_fn=lambda: [
+                        JobStatus(uid="12", name="Won", locked=True)
+                    ],
+                )
+                self.assertTrue(dialog.edit_project_name.isEnabled())
+                self._publish(bus, *families)
+                self.assertEqual(dialog.edit_project_name.isEnabled(), not locked)
+                self.assertEqual(dialog.combo_job_status.count(), 1 if locked else 3)
+
+    def test_a_status_change_without_a_reload_keeps_the_sheet(self):
+        bus = EventBus()
+        dialog = self._open(_editable_stored_bid(), event_bus=bus, database_id="db")
+        self._publish(bus, "job_statuses", "employees")
+        self.assertEqual(dialog.combo_job_status.currentText(), "Won")
+        self.assertEqual(dialog.combo_estimator.currentText(), "Bob")
+
+
+class CoverSheetDialogMasterDataWiringTests(_DialogCoverSheetPathFixture):
+    """The pickers of an Access bid save and reload through its CoverSheetContext."""
+
+    MODULE = "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
+
+    def setUp(self):
+        super().setUp()
+        self.context = CoverSheetContext(
+            Mock(name="reads"),
+            Mock(name="writes"),
+            BidRef("stored.mdb", "7"),
+            SimpleNamespace(flush_for_file=lambda _file_path: True),
+        )
+        self.reads = self.context._read
+        self.writes = self.context._write
+        self.employees = [Employee(uid="9", first_name="Nora")]
+        self.reads.get_employees_and_pay_classes.return_value = (
+            self.employees,
+            [PayClass(uid="pc9", name="Laborer")],
+        )
+        self.reads.get_job_statuses.return_value = [JobStatus(uid="9", name="Sent")]
+
+    def _dialog(self, **options):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data(),
+            context=self.context,
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def _open_picker(self, dialog, name, open_picker, saved_changes=False):
+        with mock.patch(self.MODULE + name, autospec=True) as picker:
+            window = picker.return_value
+            window.exec.return_value = QtWidgets.QDialog.DialogCode.Rejected
+            if name == "BidAreasDialog":
+                window.has_saved_changes.return_value = saved_changes
+            open_picker()
+        return picker.call_args.kwargs
+
+    def test_employees_and_pay_classes(self):
+        dialog = self._dialog(used_employee_uids={"used"})
+        options = self._open_picker(
+            dialog, "EmployeesDialog", dialog._open_employees_dialog
+        )
+        self.assertEqual(options["used_uids"], {"used"})
+        self.assertIs(
+            options["sources"].save_fn(["employee change"]),
+            self.writes.save_employees_result.return_value,
+        )
+        self.writes.save_employees_result.assert_called_once_with(
+            "stored.mdb", ["employee change"]
+        )
+        self.assertIs(
+            options["sources"].pay_classes_save_fn(["class change"]),
+            self.writes.save_pay_classes.return_value,
+        )
+        self.writes.save_pay_classes.assert_called_once_with(
+            "stored.mdb", ["class change"]
+        )
+        self.reads.get_employees_and_pay_classes.assert_called_once_with("stored.mdb")
+        self.assertEqual(dialog.combo_estimator.itemText(0), "Nora")
+        self.assertEqual(dialog.data.pay_classes[0].name, "Laborer")
+
+    def test_job_statuses(self):
+        dialog = self._dialog()
+        options = self._open_picker(
+            dialog, "JobStatusesDialog", dialog._open_job_statuses_dialog
+        )
+        self.assertIs(
+            options["callbacks"].save_fn(["status change"]),
+            self.writes.save_job_statuses.return_value,
+        )
+        self.writes.save_job_statuses.assert_called_once_with(
+            "stored.mdb", ["status change"]
+        )
+        self.reads.get_job_statuses.assert_called_once_with("stored.mdb")
+        self.assertEqual(dialog.combo_job_status.itemText(0), "Sent")
+
+    def test_bid_areas(self):
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(get_used_area_uids_fn=lambda: {"used"})
+        )
+        options = self._open_picker(
+            dialog, "BidAreasDialog", dialog._open_bid_areas_dialog, saved_changes=True
+        )
+        self.reads.get_bid_areas.assert_called_once_with("stored.mdb", "7")
+        self.assertIs(options["bid_areas"], self.reads.get_bid_areas.return_value)
+        self.assertEqual(options["used_uids_fn"](), {"used"})
+        self.assertEqual(options["bid_ref"], BidRef("stored.mdb", "7"))
+        self.assertIs(options["has_license"], True)
+        self.writes.reload_and_notify.assert_called_once_with("stored.mdb")
+        self.assertIs(
+            options["save_callbacks"].save_fn(["area change"]),
+            self.writes.save_bid_areas_result.return_value,
+        )
+        self.writes.save_bid_areas_result.assert_called_once_with(
+            "stored.mdb",
+            "7",
+            ["area change"],
+            publish_database_refreshed_after_write=False,
+        )
+
+    def test_the_reload_of_the_opener_wins_over_the_file(self):
+        save_areas = Mock()
+        dialog = self._dialog(
+            sources=CoverSheetDialogSources(
+                reload_job_statuses_fn=lambda: [JobStatus(uid="1", name="Live")],
+                reload_employees_fn=lambda: ([Employee(uid="1", first_name="Lea")], []),
+                reload_bid_areas_fn=lambda: ["live area"],
+                save_bid_areas_async_fn=save_areas,
+            )
+        )
+        self._open_picker(dialog, "EmployeesDialog", dialog._open_employees_dialog)
+        self._open_picker(dialog, "JobStatusesDialog", dialog._open_job_statuses_dialog)
+        areas = self._open_picker(
+            dialog, "BidAreasDialog", dialog._open_bid_areas_dialog
+        )
+        self.assertEqual(dialog.combo_estimator.itemText(0), "Lea")
+        self.assertEqual(dialog.combo_job_status.itemText(0), "Live")
+        self.assertEqual(areas["bid_areas"], ["live area"])
+        self.assertIs(areas["save_callbacks"].save_async_fn, save_areas)
+        self.assertEqual(self.reads.method_calls, [])
+
+    def test_a_bid_areas_save_without_a_refresh_warns_once(self):
+        dialog = self._dialog()
+        options = self._open_picker(
+            dialog, "BidAreasDialog", dialog._open_bid_areas_dialog
+        )
+        for refreshed in (True, False):
+            with self.subTest(refreshed=refreshed):
+                result = WriteReloadResult(write_success=True, reload_success=refreshed)
+                self.writes.save_bid_areas_result.return_value = result
+                with patch(self.MODULE + "show_warning") as warning:
+                    self.assertIs(options["save_callbacks"].save_fn([]), result)
+                if refreshed:
+                    warning.assert_not_called()
+                else:
+                    warning.assert_called_once_with(
+                        dialog,
+                        COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
+                        "The bid area changes were saved, but the area list could not "
+                        "be refreshed. Reopen the database to see the latest bid areas.",
+                    )
+
+    def test_ok_with_an_ambiguous_name_warns_and_stays_open(self):
+        for combo in ("combo_job_status", "combo_estimator"):
+            with self.subTest(combo):
+                dialog = self._dialog()
+                field = getattr(dialog, combo)
+                field.addItem("Sam", "1")
+                field.addItem("Sam", "2")
+                field.setCurrentIndex(-1)
+                field.setEditText("Sam")
+                with patch(self.MODULE + "show_warning") as warning:
+                    dialog._on_ok()
+                warning.assert_called_once()
+                self.assertEqual(
+                    warning.call_args.args[:2],
+                    (dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET),
+                )
+                self.assertIn("matches more than one item", warning.call_args.args[2])
+                self.assertEqual(warning.call_args.kwargs, {"validation": True})
+                self.assertFalse(dialog._closed)
+                self.assertEqual(field.currentText(), "Sam")
+
+
+_modal_guards = []
+
+
+def _unexpected_modal(name):
+    def refuse(*_args, **_options):
+        raise AssertionError(name)
+
+    return refuse
+
+
+def setUpModule():
+    """A regression that reaches a real modal window fails instead of hanging the
+    run; tests that expect one patch it themselves, which takes precedence."""
+    module = "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
+    for name in (
+        "show_error",
+        "confirm_not_found",
+        "confirm_delete_page_with_contents",
+    ):
+        guard = patch(module + name, side_effect=_unexpected_modal(name))
+        guard.start()
+        _modal_guards.append(guard)
+    for name in ("warning", "critical", "question", "information", "exec"):
+        guard = patch.object(
+            QtWidgets.QMessageBox, name, side_effect=_unexpected_modal(name)
+        )
+        guard.start()
+        _modal_guards.append(guard)
+
+
+def tearDownModule():
+    while _modal_guards:
+        _modal_guards.pop().stop()

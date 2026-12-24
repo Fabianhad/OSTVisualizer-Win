@@ -18,6 +18,7 @@ from ..dtos.collaboration_dtos import (
     HydratedDatabaseChangeBatch,
     ReconciliationFailureKind,
     ReconciliationResult,
+    replaced_bid_content_families,
 )
 from ..dtos.collaboration_resource_catalog import (
     AREA_RESOURCE_TYPES,
@@ -451,7 +452,9 @@ class RemoteChangeReconciliationService:
         return not (
             families
             and not self._project_data.replace_remote_bid_families(
-                BidRef(database_id, str(projection.bid_uid)), bid_data, families
+                BidRef(database_id, str(projection.bid_uid)),
+                bid_data,
+                replaced_bid_content_families(active_changes),
             )
         )
 

@@ -1,11 +1,16 @@
+import contextlib
 import dataclasses
 import itertools
 import math
+import os
 import re
+import tempfile
+import threading
 import time
 import types
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
@@ -23,7 +28,10 @@ from ost_visualizer.application.dtos.pdf_metadata_dtos import (
     PdfTextRunDto,
     PdfVectorSegmentDto,
 )
-from ost_visualizer.application.services import ai_takeoff_proposal_service as module
+from ost_visualizer.application.services import (
+    ai_takeoff_proposal_service as module,
+    ai_takeoff_tokens,
+)
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
@@ -38,6 +46,9 @@ from ost_visualizer.application.services.ai_takeoff_proposal_service import (
     RasterResult,
     _RegionRecord,
     _sealed_openings,
+)
+from ost_visualizer.application.services.ai_takeoff_tokens import (
+    ProjectDataTokenReader,
 )
 from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
@@ -67,6 +78,7 @@ from ost_visualizer.domain.services import (
 from ost_visualizer.domain.services.ai_dashed_outline import (
     DashedAnalysisTimeout,
     DashedBoundary,
+    style_key,
 )
 from ost_visualizer.domain.services.ai_linework import (
     KIND_DASHED,
@@ -88,8 +100,10 @@ from ost_visualizer.shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_HOLES_LEFT_OUT,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_MORE_OPENINGS_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_HOLE_LEFT_OUT,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PAGE_SCALE,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB_THICKNESS,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN,
@@ -99,9 +113,12 @@ from ost_visualizer.shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_MORE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_ONE_MORE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SEED_IS_INSIDE_A_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SLAB_THICKNESS_WAS_NOT_GIVEN,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THESE_OUTLINES_WERE_NOT_CHECKED,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_TRACED_HOLES_CROSSED_THE_OUTLINE,
 )
 from tests.application.services.test_ai_takeoff_read_service import (
@@ -400,6 +417,7 @@ class RegionHelperTests(unittest.TestCase):
         boundary = DashedBoundary(
             {0: 1.0, 1: 1.0, 2: 1.0},
             ((1.0, 0.0, 2.0, 0.0), (3.0, 0.0, 4.0, 0.0), (5.0, 0.0, 9.0, 0.0)),
+            (style_key(lines[0]),) * 3,
         )
         self.assertIs(module._colored(lines, boundary, None), boundary)
         colored = module._colored(lines, boundary, ("#111111",))
@@ -840,6 +858,8 @@ class FindRegionTests(ProposalTestCase):
                 "regions[].holes_ost": "ost_inches",
                 "regions[].gaps[].p1_pts": "page_pts_y_down",
                 "regions[].gaps[].p2_pts": "page_pts_y_down",
+                "regions[].open_gaps[].p1_pts": "page_pts_y_down",
+                "regions[].open_gaps[].p2_pts": "page_pts_y_down",
                 "suppressed_symbols_pts": "page_pts_y_down",
             },
         )
@@ -1021,6 +1041,39 @@ class ElementProposalTests(ProposalTestCase):
                 polygon_ost=self.SQUARE, thickness_in=8, level_id="L1"
             ),
         )
+
+    def test_outlines_and_holes_that_touch_themselves_are_refused(self):
+        bow_tie = [10, 10, 60, 60, 60, 10, 10, 40]
+        for label, polygon, holes in (
+            ("outline", bow_tie, []),
+            ("hole", self.SQUARE, [bow_tie]),
+        ):
+            with self.subTest(label):
+                refused = self.assert_error(
+                    "invalid_geometry",
+                    lambda polygon=polygon, holes=holes: (
+                        self.service_m1b.propose_element(
+                            "slab",
+                            "p1",
+                            options=ElementOptions(
+                                polygon_ost=polygon, holes_ost=holes, thickness_in=8
+                            ),
+                        )
+                    ),
+                )
+                self.assertEqual(
+                    refused.message, "A polygon cannot touch or cross itself."
+                )
+
+    def test_an_outline_closed_with_its_first_point_is_accepted(self):
+        result = self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=[*self.SQUARE, *self.SQUARE[:2]], thickness_in=8
+            ),
+        )
+        self.assertTrue(result["data"]["changeset_id"])
 
     def test_malformed_argument_types_are_invalid_arguments(self):
         call = self.service_m1b.propose_element
@@ -1320,6 +1373,260 @@ def _grid(cells_x, cells_y, origin=100.0, size=20.0):
 
 
 SQUARE = [0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0]
+
+
+class OutlineAroundAColumnTests(ProposalTestCase):
+    def slab(self, segments, max_gap_in):
+        self.pdf.segments = segments
+        (region,) = self.service_m1b.find_regions(
+            self.snapshot(),
+            [50, 50, 600, 700],
+            options=RegionSearchOptions(
+                seed_pts=[150, 200], min_width=0, max_gap_in=max_gap_in
+            ),
+        )["data"]["regions"]
+        data = self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(region_id=region["id"], thickness_in=8),
+        )["data"]
+        self.assertEqual(len(region["holes_ost"]), 1)
+        self.assertAlmostEqual(
+            data["quantity_delta"][0]["area_sf"], region["area_sf"], places=3
+        )
+        return region["area_sf"]
+
+    def test_a_column_linked_to_a_wall_stub_becomes_a_hole(self):
+        room = _rect(100, 100, 400, 300)[:2]
+        room += [
+            _raw(400, 300, 250, 300),
+            _raw(230, 300, 100, 300),
+            _raw(100, 300, 100, 100),
+            _raw(300, 100, 300, 130),
+        ]
+        area = self.slab([*room, *_rect(300, 145, 310, 155)], 36)
+        self.assertAlmostEqual(area, (300 * 200 - 100) * K * K / 144, places=3)
+
+    def test_a_column_that_touches_the_wall_with_one_corner_becomes_a_hole(self):
+        corners = [(300, 100), (306, 106), (300, 112), (294, 106)]
+        column = [
+            _raw(*a, *b)
+            for a, b in zip(corners, corners[1:] + corners[:1], strict=True)
+        ]
+        area = self.slab([*_rect(100, 100, 400, 300), *column], 24)
+        self.assertAlmostEqual(area, (300 * 200 - 72) * K * K / 144, places=3)
+
+
+class DrawingSinceTheSearchTests(ProposalTestCase):
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.drawing = Path(directory.name) / "S-101.pdf"
+        self.drawing.write_bytes(b"first")
+        self.use_drawing(self.drawing)
+        reader = ProjectDataTokenReader(self.project)
+        self.store = AiChangesetStore(
+            clock=lambda: 50.0, token_reader=reader.read_or_refuse
+        )
+        self.service_m1b = AiTakeoffProposalService(
+            read_service=self.service,
+            proposals=AiChangesetProposals(self.store),
+            presets=PRESETS,
+            raster_fill=self._raster,
+            look_at_drawing=reader.look_at_drawing,
+        )
+        self.pdf.segments = _rect(100, 100, 300, 300)
+
+    def use_drawing(self, path):
+        self.project.pages = [
+            replace(page, image_path=str(path)) if page.uid == "p1" else page
+            for page in self.project.pages
+        ]
+
+    def find(self):
+        (region,) = self.service_m1b.find_regions(
+            self.snapshot(),
+            [50, 50, 600, 700],
+            options=RegionSearchOptions(seed_pts=[200, 200], min_width=0),
+        )["data"]["regions"]
+        return region
+
+    def propose(self, **geometry):
+        return self.service_m1b.propose_element(
+            "slab", "p1", options=ElementOptions(thickness_in=8, **geometry)
+        )["data"]["changeset_id"]
+
+    def assert_replaced(self, uid):
+        refused = self.assert_error(
+            "stale_changeset", lambda: self.service_m1b.apply_changeset(uid)
+        )
+        self.assertEqual(
+            refused.message,
+            "The drawing file changed after the AI read it. Run the AI takeoff again.",
+        )
+
+    def test_a_drawing_replaced_between_search_and_proposal_is_refused(self):
+        for method in ("vector", "raster"):
+            with self.subTest(method):
+                self.drawing.write_bytes(b"first")
+                if method == "raster":
+                    self.pdf.segments = _rect(100, 100, 300, 300)[:3]
+                    self.raster_result = RasterResult(
+                        ((100.0, 100.0), (300.0, 100.0), (300.0, 300.0)), False
+                    )
+                region = self.find()
+                self.assertEqual(region["method"], method)
+                self.drawing.write_bytes(b"another drawing")
+                self.assert_replaced(self.propose(region_id=region["id"]))
+
+    def test_a_page_that_got_another_drawing_since_the_search_is_refused(self):
+        region = self.find()
+        other = self.drawing.with_name("other.pdf")
+        other.write_bytes(b"another drawing")
+        self.use_drawing(other)
+        self.assert_replaced(self.propose(region_id=region["id"]))
+
+    def test_a_drawing_replaced_while_it_is_read_is_refused(self):
+        read = self.pdf.get_path_segments
+
+        def replaced_meanwhile(*args):
+            self.drawing.write_bytes(b"another drawing")
+            return read(*args)
+
+        with mock.patch.object(self.pdf, "get_path_segments", replaced_meanwhile):
+            region = self.find()
+        self.assert_replaced(self.propose(region_id=region["id"]))
+
+    @contextlib.contextmanager
+    def no_answer(self, how):
+        real = os.stat
+        answer = threading.Event()
+        self.addCleanup(answer.set)
+
+        def stat(path, *args, **kwargs):
+            if str(path) != str(self.drawing):
+                return real(path, *args, **kwargs)
+            if how == "down":
+                raise OSError(64, "The network name is no longer available")
+            result = real(path)
+            answer.wait(20.0)
+            return result
+
+        with (
+            mock.patch.object(ai_takeoff_tokens.os, "stat", stat),
+            mock.patch.object(ai_takeoff_tokens, "DRAWING_LOOKUP_TIMEOUT_S", 0.05),
+        ):
+            yield answer
+
+    @staticmethod
+    def wait_for_lookups():
+        for thread in threading.enumerate():
+            if thread.name == "ai-drawing-lookup":
+                thread.join(10.0)
+
+    def apply(self, uid):
+        return self.service_m1b.apply_changeset(uid)["status"]
+
+    def assert_unreadable(self, uid):
+        refused = self.assert_error("drawing_unreadable", lambda: self.apply(uid))
+        self.assertEqual(
+            refused.message,
+            "The drawing file of this proposal cannot be read. Try again when the "
+            "file is available.",
+        )
+
+    def test_a_drawing_that_did_not_answer_at_the_search_is_not_called_changed(self):
+        for how in ("down", "slow"):
+            with self.subTest(how):
+                with self.no_answer(how) as answer:
+                    region = self.find()
+                    answer.set()
+                    self.wait_for_lookups()
+                uid = self.propose(region_id=region["id"])
+                self.assertEqual(self.apply(uid), "pending_approval")
+                self.drawing.write_bytes(how.encode() + b" and another drawing")
+                self.assert_replaced(uid)
+
+    def test_a_late_answer_from_the_search_still_finds_a_replaced_drawing(self):
+        with self.no_answer("slow") as answer:
+            region = self.find()
+            self.drawing.write_bytes(b"another drawing")
+            answer.set()
+            self.wait_for_lookups()
+        self.assert_replaced(self.propose(region_id=region["id"]))
+
+    def test_a_drawing_that_answers_again_during_the_search_is_looked_at_again(self):
+        read = self.pdf.get_path_segments
+        real = os.stat
+
+        def answering(*args):
+            ai_takeoff_tokens.os.stat = real
+            return read(*args)
+
+        with (
+            self.no_answer("down"),
+            mock.patch.object(self.pdf, "get_path_segments", answering),
+        ):
+            region = self.find()
+        self.drawing.write_bytes(b"another drawing")
+        self.assert_replaced(self.propose(region_id=region["id"]))
+
+    def test_a_drawing_is_looked_at_a_second_time_only_without_a_first_answer(self):
+        for answers, looks in (
+            (("known",), 1),
+            (("missing", "known"), 2),
+            (("missing", "missing"), 2),
+        ):
+            with self.subTest(answers=answers):
+                looked = []
+                given = iter(answers)
+
+                def look(path, looked=looked, given=given):
+                    looked.append(path)
+                    answer = next(given)
+                    return lambda: answer
+
+                self.service_m1b._look_at_drawing = look
+                self.find()
+                self.assertEqual(looked, [str(self.drawing)] * looks)
+
+    def test_a_drawing_that_never_answers_is_called_unreadable_not_changed(self):
+        for how in ("down", "slow"):
+            with self.subTest(how):
+                with self.no_answer(how) as answer:
+                    uid = self.propose(region_id=self.find()["id"])
+                    self.assert_unreadable(uid)
+                    self.assert_unreadable(uid)
+                    answer.set()
+                    self.wait_for_lookups()
+                self.assertEqual(self.apply(uid), "pending_approval")
+
+    def test_a_drawing_that_did_not_answer_at_the_proposal_is_not_called_changed(self):
+        for how in ("down", "slow"):
+            with self.subTest(how):
+                with self.no_answer(how) as answer:
+                    uid = self.propose(polygon_ost=SQUARE)
+                    answer.set()
+                    self.wait_for_lookups()
+                self.assertEqual(self.apply(uid), "pending_approval")
+                self.drawing.write_bytes(how.encode() + b" and another drawing")
+                self.assert_replaced(uid)
+
+    def test_an_unchanged_drawing_and_an_outline_without_a_search_can_be_applied(self):
+        region = self.find()
+        uids = [self.propose(region_id=region["id"])]
+        self.drawing.write_bytes(b"another drawing")
+        uids.append(self.propose(polygon_ost=SQUARE))
+        self.assertEqual(
+            self.service_m1b.apply_changeset(uids[1])["status"], "pending_approval"
+        )
+        self.assert_replaced(uids[0])
+        self.drawing.write_bytes(b"first")
+        uid = self.propose(region_id=self.find()["id"])
+        self.assertEqual(
+            self.service_m1b.apply_changeset(uid)["status"], "pending_approval"
+        )
 
 
 class ScaleArgumentTests(ProposalTestCase):
@@ -1630,6 +1937,8 @@ class RegionLimitTests(ProposalTestCase):
                 "regions[].gaps[].p1_pts",
                 "regions[].gaps[].p2_pts",
                 "regions[].holes_ost",
+                "regions[].open_gaps[].p1_pts",
+                "regions[].open_gaps[].p2_pts",
                 "regions[].polygon_ost",
                 "suppressed_symbols_pts",
             ],
@@ -2361,6 +2670,31 @@ class FindRegionFilterTests(ProposalTestCase):
             [[85.0, 150.0, 120.0, 180.0]],
         )
 
+    def test_at_most_twenty_symbol_boxes_are_listed_but_all_are_counted(self):
+        lefts = [60.0 + 20.0 * index for index in range(25)]
+        self.pdf.segments = _rect(50, 50, 590, 690) + [
+            segment for left in lefts for segment in _rect(left, 100, left + 10.0, 110)
+        ]
+        data = self.find(seed_pts=[300, 400], exclude_dashed=False)["data"]
+        self.assertEqual(data["suppressed_symbol_count"], 25)
+        self.assertEqual(
+            data["suppressed_symbols_pts"],
+            [[left, 100.0, left + 10.0, 110.0] for left in lefts[:20]],
+        )
+
+    def test_a_dashed_line_cut_by_the_box_is_still_recognized_from_the_whole_page(self):
+        # Pieces of 6 pt every 9 pt from x=20; only 101-107 and 110-116 reach the
+        # box, too few to be a dashed line (three or more) on their own.
+        self.pdf.segments = _rect(100, 100, 114, 300) + [
+            _styled(20 + 9 * i, 200, 26 + 9 * i, 200, style=THIN_STYLE)
+            for i in range(40)
+        ]
+        for box, dashed in (([0, 0, 600, 700], 40), ([99, 90, 115, 310], 2)):
+            with self.subTest(box=box):
+                data = self.find(bbox=box, symbol_max_pts=0)["data"]
+                self.assertEqual(data["excluded"]["dashed"], dashed)
+                self.assertEqual(data["segment_count"], 4)
+
     def test_a_cursor_past_the_end_gives_an_empty_page_with_the_total(self):
         self.pdf.segments = _rect(100, 100, 200, 200)
         result = self.find(cursor="c:5")
@@ -2817,6 +3151,34 @@ class ElementArgumentTests(ProposalTestCase):
         stored = self.store.get(uid)
         self.assertEqual((stored.database_id, stored.bid_uid), (ACCESS_PATH, "{BID-1}"))
 
+    def test_a_planned_changeset_keeps_the_bid_that_was_open_when_it_was_planned(self):
+        plans = {
+            "scale": self.service_m1b.plan_scale("p1", [0, 0], [100, 0], preset="1:12"),
+            "element": self.service_m1b.plan_element(
+                "slab", "p1", options=ElementOptions(polygon_ost=SQUARE)
+            ),
+        }
+        self.project.bid_ref = BidRef("other.mdb", "{BID-2}")
+        for name, finish in plans.items():
+            with self.subTest(name):
+                stored = self.store.get(finish()["data"]["changeset_id"])
+                self.assertEqual(
+                    (stored.database_id, stored.bid_uid), (ACCESS_PATH, "{BID-1}")
+                )
+
+    def test_given_holes_are_stored_and_taken_off_the_area(self):
+        hole = [100.0, 50.0, 200.0, 50.0, 200.0, 90.0, 100.0, 90.0]
+        data = self.propose(holes_ost=[hole])["data"]
+        (takeoff,) = self.store.get(data["changeset_id"]).takeoffs
+        self.assertEqual(takeoff.polygon, tuple(SQUARE))
+        self.assertEqual(takeoff.holes, (tuple(hole),))
+        self.assertEqual(data["takeoffs"][0]["hole_count"], 1)
+        self.assertAlmostEqual(
+            data["quantity_delta"][0]["area_sf"],
+            (480 * 360 - 100 * 40) / 144.0,
+            places=3,
+        )
+
     def test_a_service_without_levels_knows_no_level_id(self):
         service = AiTakeoffProposalService(
             read_service=self.service,
@@ -2910,12 +3272,64 @@ class ChangesetToolArgumentTests(ProposalTestCase):
         self.assertEqual(
             (long_gap["impact"], short_gap["impact"]), (IMPACT_HIGH, IMPACT_NORMAL)
         )
+        data = self.service_m1b.update_assumption(
+            uid, "add", subject="closing_segment", target_key="c1"
+        )["data"]
+        unmeasured = data["assumptions"][-1]
+        self.assertEqual(unmeasured["impact"], IMPACT_HIGH)
+        self.assertEqual(
+            data["blocking_assumption_ids"][-2:], [long_gap["id"], unmeasured["id"]]
+        )
         self.assert_error(
             "invalid_argument",
             lambda: self.service_m1b.update_assumption(
                 uid, "add", subject="closing_segment", target_key="c1", length_in="20"
             ),
         )
+
+    def test_a_closing_length_that_is_not_positive_blocks_accept(self):
+        uid = self.proposed()
+        for length in (0, -60, -0.5):
+            with self.subTest(length=length):
+                data = self.service_m1b.update_assumption(
+                    uid,
+                    "add",
+                    subject="closing_segment",
+                    target_key="c1",
+                    length_in=length,
+                )["data"]
+                added = data["assumptions"][-1]
+                self.assertEqual(added["impact"], IMPACT_HIGH)
+                self.assertIn(added["id"], data["blocking_assumption_ids"])
+
+    def test_a_revision_refuses_a_length_and_keeps_the_assumption(self):
+        uid = self.proposed()
+        added = self.service_m1b.update_assumption(
+            uid, "add", subject="closing_segment", target_key="c1", length_in=5
+        )["data"]["assumptions"][-1]
+        unmeasured = self.service_m1b.update_assumption(
+            uid, "add", subject="closing_segment", target_key="c2"
+        )["data"]["assumptions"][-1]
+        before = self.store.get(uid)
+        for item, length in ((added, 96), (unmeasured, 5), (unmeasured, "5")):
+            with self.subTest(item=item["id"], length=length):
+                refused = self.assert_error(
+                    "invalid_argument",
+                    lambda item=item, length=length: self.service_m1b.update_assumption(
+                        uid,
+                        "revise",
+                        assumption_id=item["id"],
+                        value="Closed across an opening",
+                        reason="r",
+                        length_in=length,
+                    ),
+                )
+                self.assertEqual(refused.message, "length_in is only for op add")
+                self.assertEqual(self.store.get(uid), before)
+        revised = self.service_m1b.update_assumption(
+            uid, "revise", assumption_id=unmeasured["id"], value="v", reason="r"
+        )["data"]
+        self.assertIn(unmeasured["id"], revised["blocking_assumption_ids"])
 
     def test_reported_statuses_are_returned_without_a_new_request(self):
         uid = self.service_m1b.propose_element(
@@ -2926,7 +3340,7 @@ class ChangesetToolArgumentTests(ProposalTestCase):
             ),
         )["data"]["changeset_id"]
         self.service_m1b.apply_changeset(uid)
-        self.store.approve(uid)
+        self.store.approve(uid, confirmed_outlines=("t1",))
         applying = self.service_m1b.apply_changeset(uid)
         self.assertEqual(
             (applying["status"], applying["data"]["status"]), ("applying", "applying")
@@ -2984,7 +3398,7 @@ class ChangesetToolArgumentTests(ProposalTestCase):
                     ),
                 )["data"]["changeset_id"]
                 self.service_m1b.apply_changeset(uid)
-                self.store.approve(uid)
+                self.store.approve(uid, confirmed_outlines=("t1",))
                 close(uid)
                 result = self.service_m1b.apply_changeset(uid)
                 self.assertEqual(
@@ -3007,6 +3421,41 @@ class ChangesetToolArgumentTests(ProposalTestCase):
                     ),
                 )
                 self.assertEqual(error.message, expected)
+
+    def test_a_finished_changeset_reports_its_status_even_when_applying_is_blocked_now(
+        self,
+    ):
+        blocked = mock.Mock(return_value="")
+        service = AiTakeoffProposalService(
+            read_service=self.service,
+            proposals=self.proposals,
+            presets=PRESETS,
+            raster_fill=self._raster,
+            apply_blocked=blocked,
+        )
+        uid = service.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=SQUARE, thickness_in=8.0, top_elev_in=0.0
+            ),
+        )["data"]["changeset_id"]
+        service.apply_changeset(uid)
+        self.store.approve(uid, confirmed_outlines=("t1",))
+        self.store.mark_applied(
+            uid,
+            AppliedChangeset(
+                folder_uid="F1",
+                created_folder=True,
+                condition_uids=("C1",),
+                takeoff_uids=("T1",),
+            ),
+        )
+        blocked.return_value = DATABASE_UNRESOLVED_MESSAGE
+        result = service.apply_changeset(uid)
+        self.assertEqual(
+            (result["status"], result["data"]["status"]), ("applied", "applied")
+        )
 
 
 OUTLINE_STYLE = PdfPathStyleDto(mat.OUTLINE_WIDTH, (), 0x000000FF, 0, True, False)
@@ -3545,6 +3994,7 @@ class LeakGuardTests(ProposalTestCase):
             data = self.find()["data"]
         (region,) = data["regions"]
         self.assertEqual(region["open_gaps"], [])
+        self.assertIsNone(region["open_gap_count"])
         self.assertIsNone(region["leak_risk"])
         self.assertEqual(data["leak_guard"], "skipped_segment_cap")
 
@@ -3560,6 +4010,7 @@ class LeakGuardTests(ProposalTestCase):
         ]
         (region,) = self.find()["data"]["regions"]
         self.assertEqual(region["method"], "raster")
+        self.assertEqual(region["open_gap_count"], 1)
         (opening,) = region["open_gaps"]
         self.assertAlmostEqual(opening["length_in"], 39.0, places=6)
         self.assertTrue(region["leak_risk"])
@@ -4140,12 +4591,18 @@ class SeededSegmentCapTests(ProposalTestCase):
         self.assertIs(seeded["regions"][0]["leak_risk"], True)
         listed = self.service_m1b.find_regions(self.snapshot(), ROOM_BOX)["data"]
         self.assertEqual(listed["leak_guard"], "not_run")
+        self.assertTrue(listed["regions"])
+        for region in listed["regions"]:
+            self.assertIsNone(region["open_gap_count"])
+            self.assertIsNone(region["leak_risk"])
+            self.assertEqual(region["open_gaps"], [])
         self.pdf.segments = _rect(100, 100, 200, 200)
         closed = self.service_m1b.find_regions(
             self.snapshot(), ROOM_BOX, options=RegionSearchOptions(seed_pts=[150, 150])
         )["data"]
         self.assertEqual(closed["leak_guard"], "complete")
         self.assertIs(closed["regions"][0]["leak_risk"], False)
+        self.assertEqual(closed["regions"][0]["open_gap_count"], 0)
 
 
 @skips.requires_slow_tests
@@ -4536,6 +4993,8 @@ class ProposalContractTests(ProposalTestCase):
                         "volume_cy": 29.6296,
                     }
                 ],
+                "outlines_to_confirm": ["t1"],
+                "outline_message": AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THESE_OUTLINES_WERE_NOT_CHECKED,
             },
         )
 
@@ -4834,6 +5293,7 @@ class FindResultShapeTests(ProposalTestCase):
                 "gaps",
                 "unlocated_gaps_up_to_in",
                 "open_gaps",
+                "open_gap_count",
                 "dashed_outline",
             ],
         )
@@ -5800,6 +6260,7 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
         ]
         (region,) = self.find(seed_pts=[200, 200], bbox=ROOM_BOX)["data"]["regions"]
         self.assertEqual(region["method"], "raster")
+        self.assertEqual(region["open_gap_count"], 1)
         (opening,) = region["open_gaps"]
         self.assertAlmostEqual(opening["length_in"], 39.0, places=6)
         self.assertTrue(region["leak_risk"])
@@ -5829,9 +6290,43 @@ class WaveSevenArgumentAndWordingTests(ProposalTestCase):
         boundary = DashedBoundary(
             {0: 1.0, 1: 1.0, 2: 1.0},
             ((1.0, 0.0, 2.0, 0.0), (5.0, 0.0, 2.0, 0.0), (1.0, 0.0, 5.0, 0.0)),
+            (style_key(lines[0]),) * 3,
         )
         colored = module._colored(lines, boundary, ("#111111",))
         self.assertEqual(colored.bridges, ((1.0, 0.0, 2.0, 0.0),))
+        self.assertEqual(colored.bridge_styles, (style_key(lines[0]),))
+
+    def test_each_of_two_dashed_outlines_with_a_shared_side_is_reported(self):
+        def square(rect, color):
+            style = PdfPathStyleDto(mat.OUTLINE_WIDTH, (), color, 0, True, False)
+            return [
+                _styled(*dash, style=style)
+                for x1, y1, x2, y2 in mat.rect_segments(rect)
+                for dash in mat.dash_line((x1, y1), (x2, y2), (6.0, 3.0))
+            ]
+
+        red = square((100, 100, 250, 250), 0xFF0000FF)
+        blue = square((250, 100, 400, 250), 0x0000FFFF)
+        walls = [
+            _styled(*segment)
+            for rect in ((120, 120, 230, 230), (270, 120, 380, 230))
+            for segment in mat.rect_segments(rect)
+        ]
+        for order, dashes in (("red first", red + blue), ("blue first", blue + red)):
+            self.pdf.segments = dashes + walls
+            for x in (175, 325):
+                with self.subTest(order=order, seed=x):
+                    found = self.service_m1b.find_regions(
+                        self.snapshot(),
+                        [80, 80, 420, 270],
+                        options=RegionSearchOptions(seed_pts=[x, 175]),
+                    )
+                    (region,) = found["data"]["regions"]
+                    self.assertAlmostEqual(region["area_sf"], _sf(12100.0), delta=0.01)
+                    self.assertIsNotNone(region["dashed_outline"])
+                    self.assertAlmostEqual(
+                        region["dashed_outline"]["area_sf"], _sf(22500.0), delta=0.01
+                    )
 
     def test_a_gap_that_is_only_half_located_is_worded_as_unlocated(self):
         for p1, p2 in (((1.0, 2.0), None), (None, (3.0, 4.0))):
@@ -6539,13 +7034,349 @@ class WaveSevenRoundTwoDefaultsTests(ProposalTestCase):
         self.assertEqual(data["min_width_source"], "none")
         self.assertIsNone(data["boundary_kinds"])
 
-    def test_a_raster_item_defaults_to_a_leak_check_that_ran(self):
+    def test_a_raster_item_defaults_to_a_leak_check_that_did_not_run(self):
         ring = ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0))
         item = self.service_m1b._raster_item(
             self.snapshot(), RasterResult(ring, False), K
         )
-        self.assertIs(item["leak_risk"], False)
+        self.assertIsNone(item["leak_risk"])
+        self.assertIsNone(item["open_gap_count"])
         self.assertEqual(item["open_gaps"], [])
+
+
+def _ring_edges(flat):
+    points = [
+        (round(x / K, 6), round(y / K, 6))
+        for x, y in zip(flat[0::2], flat[1::2], strict=True)
+    ]
+    return {
+        frozenset(edge) for edge in zip(points, points[1:] + points[:1], strict=True)
+    }
+
+
+def _rect_edges(x1, y1, x2, y2):
+    return _ring_edges([value * K for value in (x1, y1, x2, y1, x2, y2, x1, y2)])
+
+
+class RegionGeometryAndGapOrderTests(ProposalTestCase):
+    find = FindRegionFilterTests.find
+
+    def propose(self, region_id):
+        return self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(
+                region_id=region_id, thickness_in=8.0, top_elev_in=0.0
+            ),
+        )["data"]
+
+    def assumption_values(self, region):
+        return [
+            item["value"]["value"] for item in self.propose(region["id"])["assumptions"]
+        ]
+
+    @staticmethod
+    def ends(gaps):
+        return [(gap["p1_pts"], gap["p2_pts"]) for gap in gaps]
+
+    def test_the_outline_and_holes_are_x_y_pairs_in_the_reply_and_in_the_changeset(
+        self,
+    ):
+        room = (100, 200, 400, 600)
+        holes = ((150, 250, 210, 350), (300, 450, 380, 520))
+        self.pdf.segments = _rect(*room) + _rect(*holes[0]) + _rect(*holes[1])
+        region = self.find()["data"]["regions"][0]
+        (takeoff,) = self.store.get(self.propose(region["id"])["changeset_id"]).takeoffs
+        for name, polygon, inner in (
+            ("reply", region["polygon_ost"], region["holes_ost"]),
+            ("changeset", takeoff.polygon, takeoff.holes),
+        ):
+            with self.subTest(name):
+                self.assertEqual(_ring_edges(polygon), _rect_edges(*room))
+                self.assertCountEqual(
+                    [_ring_edges(hole) for hole in inner],
+                    [_rect_edges(*hole) for hole in holes],
+                )
+
+    def test_open_gaps_and_their_assumptions_come_in_coordinate_order(self):
+        self.pdf.segments = [
+            _styled(*segment) for segment in mat.rect_segments((50, 100, 550, 300))
+        ] + [
+            _styled(200, 100, 200, 150),
+            _styled(200, 195, 200, 300),
+            _styled(400, 100, 400, 150),
+            _styled(400, 180, 400, 300),
+        ]
+        (region,) = self.find(seed_pts=[300, 200])["data"]["regions"]
+        self.assertEqual(
+            self.ends(region["open_gaps"]),
+            [([200.0, 150.0], [200.0, 195.0]), ([400.0, 150.0], [400.0, 180.0])],
+        )
+        self.assertEqual(
+            self.assumption_values(region),
+            [
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED.format(
+                    length_in=length_in
+                )
+                for length_in in (30.0, 20.0)
+            ],
+        )
+
+    def leaking_wall(self, openings):
+        # A wall at y=200 with openings of 8 pt over one corridor below it: the
+        # stubs under the wall are open too, so every opening leads to all of it.
+        starts = [38.0 + 26.0 * index for index in range(openings)]
+        segments = [*mat.rect_segments((20, 100, 590, 300)), (20, 200, 38, 200)]
+        for start, end in itertools.pairwise([*starts, 590.0]):
+            segments.append((start + 8.0, 200, end, 200))
+            middle = start + 17.0
+            segments += [(middle, 200, middle, 240), (middle, 250, middle, 300)]
+        self.pdf.segments = [_styled(*segment) for segment in segments]
+        data = self.find(seed_pts=[300, 150], exclude_dashed=False, min_width=0)["data"]
+        (region,) = data["regions"]
+        return data, region, [([x, 200.0], [x + 8.0, 200.0]) for x in starts]
+
+    def test_every_open_gap_is_counted_and_the_first_twenty_are_listed(self):
+        for openings, listed, leak_guard in (
+            (19, 19, "complete"),
+            (20, 20, "complete"),
+            (21, 20, "open_gaps_truncated"),
+        ):
+            with self.subTest(openings=openings):
+                data, region, expected = self.leaking_wall(openings)
+                self.assertEqual(self.ends(region["open_gaps"]), expected[:listed])
+                self.assertEqual(region["open_gap_count"], openings)
+                self.assertEqual(data["leak_guard"], leak_guard)
+                self.assertIs(region["leak_risk"], True)
+
+    def test_a_listed_region_says_its_gaps_were_not_checked(self):
+        self.leaking_wall(21)
+        data = self.find(exclude_dashed=False, min_width=0)["data"]
+        self.assertEqual(data["leak_guard"], "not_run")
+        self.assertTrue(data["regions"])
+        for region in data["regions"]:
+            self.assertEqual(
+                (region["open_gap_count"], region["leak_risk"], region["open_gaps"]),
+                (None, None, []),
+            )
+
+    def test_open_gaps_that_are_not_listed_block_accept_too(self):
+        for listed_limit, value, reason in (
+            (
+                20,
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED,
+                AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_ONE_MORE,
+            ),
+            (
+                19,
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_MORE_OPENINGS_NOT_CLOSED.format(
+                    gap_count=2
+                ),
+                AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_MORE.format(
+                    gap_count=2
+                ),
+            ),
+        ):
+            with (
+                self.subTest(listed_limit=listed_limit),
+                mock.patch.object(module, "MAX_OPEN_GAPS", listed_limit),
+            ):
+                _data, region, _expected = self.leaking_wall(21)
+                data = self.propose(region["id"])
+                assumptions = data["assumptions"]
+                self.assertEqual(len(assumptions), listed_limit + 1)
+                self.assertEqual(
+                    data["blocking_assumption_ids"],
+                    [item["id"] for item in assumptions],
+                )
+                rest = assumptions[-1]
+                self.assertEqual(
+                    (rest["value"]["value"], rest["reason"]["value"]), (value, reason)
+                )
+                uid = data["changeset_id"]
+                for item in assumptions[:-1]:
+                    self.store.accept_assumption(uid, item["id"])
+                self.assertEqual(
+                    [item.uid for item in self.store.get(uid).blocking_assumptions],
+                    [rest["id"]],
+                )
+                self.store.accept_assumption(uid, rest["id"])
+                self.assertEqual(self.store.get(uid).blocking_assumptions, ())
+
+    def test_closed_gaps_and_their_assumptions_come_in_coordinate_order(self):
+        self.pdf.segments = [
+            _raw(100, 100, 200, 100),
+            _raw(212, 100, 400, 100),
+            _raw(400, 100, 400, 300),
+            _raw(400, 300, 256, 300),
+            _raw(250, 300, 100, 300),
+            _raw(100, 300, 100, 100),
+        ]
+        (region,) = self.find(max_gap_in=10.0)["data"]["regions"]
+        self.assertEqual(
+            self.ends(region["gaps"]),
+            [([200.0, 100.0], [212.0, 100.0]), ([250.0, 300.0], [256.0, 300.0])],
+        )
+        self.assertEqual(
+            self.assumption_values(region),
+            [
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN.format(length_in=length_in)
+                for length_in in (8.0, 4.0)
+            ],
+        )
+
+    def test_openings_the_fill_sealed_are_listed_along_its_outline(self):
+        # The outline runs along y=300 from x=400 back to x=100, so it meets the
+        # opening at 330-300 before the one at 195-150.
+        self.pdf.segments = [
+            _styled(100, 300, 150, 300),
+            _styled(195, 300, 300, 300),
+            _styled(330, 300, 400, 300),
+            _styled(100, 300, 100, 500),
+            _styled(400, 300, 400, 500),
+            _styled(100, 500, 400, 500),
+        ]
+        self.raster_result = RasterResult(
+            ((100.0, 100.0), (400.0, 100.0), (400.0, 300.0), (100.0, 300.0)), False, 4.0
+        )
+        (region,) = self.find(seed_pts=[250, 200], max_gap_in=40.0)["data"]["regions"]
+        self.assertEqual(region["method"], "raster")
+        self.assertEqual(
+            self.ends(region["gaps"]),
+            [([330.0, 300.0], [300.0, 300.0]), ([195.0, 300.0], [150.0, 300.0])],
+        )
+        self.assertEqual(
+            self.assumption_values(region),
+            [
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN.format(length_in=length_in)
+                for length_in in (20.0, 30.0)
+            ],
+        )
+
+
+class RegionWithoutGapCheckTests(ProposalTestCase):
+    find = FindRegionFilterTests.find
+
+    def propose(self, **options):
+        return self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(thickness_in=8.0, top_elev_in=0.0, **options),
+        )["data"]
+
+    def unchecked(self, data):
+        (takeoff,) = self.store.get(data["changeset_id"]).takeoffs
+        self.assertEqual(
+            data.get("outlines_to_confirm"), None if takeoff.gaps_checked else ["t1"]
+        )
+        self.assertEqual("outline_message" in data, not takeoff.gaps_checked)
+        self.service_m1b.discard_changeset(data["changeset_id"])
+        return not takeoff.gaps_checked
+
+    def test_a_listed_region_must_be_confirmed_and_a_seeded_one_not(self):
+        self.pdf.segments = _rect(100, 100, 300, 300)
+        (listed,) = self.find()["data"]["regions"]
+        (seeded,) = self.find(seed_pts=[200, 200])["data"]["regions"]
+        self.assertEqual(seeded["open_gap_count"], 0)
+        self.assertTrue(self.unchecked(self.propose(region_id=listed["id"])))
+        self.assertFalse(self.unchecked(self.propose(region_id=seeded["id"])))
+
+    def test_known_open_gaps_and_the_segment_cap_do_not_ask_twice(self):
+        self.pdf.segments = _two_rooms()
+        (leaking,) = self.find(seed_pts=[200, 200], bbox=ROOM_BOX)["data"]["regions"]
+        self.assertEqual(leaking["open_gap_count"], 1)
+        data = self.propose(region_id=leaking["id"])
+        self.assertFalse(self.unchecked(data))
+        self.assertEqual(len(data["blocking_assumption_ids"]), 1)
+        with mock.patch.object(
+            module, "_open_gaps", return_value=((), "skipped_segment_cap")
+        ):
+            (capped,) = self.find(seed_pts=[200, 200], bbox=ROOM_BOX)["data"]["regions"]
+        self.assertIsNone(capped["open_gap_count"])
+        data = self.propose(region_id=capped["id"])
+        self.assertFalse(self.unchecked(data))
+        self.assertEqual(len(data["blocking_assumption_ids"]), 1)
+
+    def test_an_outline_the_ai_gives_must_be_confirmed_even_as_a_copy(self):
+        self.pdf.segments = _rect(100, 100, 300, 300)
+        (seeded,) = self.find(seed_pts=[200, 200])["data"]["regions"]
+        self.assertEqual(seeded["open_gap_count"], 0)
+        square = [0.0, 0.0, 120.0, 0.0, 120.0, 120.0, 0.0, 120.0]
+        hole = [12.0, 12.0, 24.0, 12.0, 24.0, 24.0, 12.0, 24.0]
+        for name, given in (
+            ("own outline", {"polygon_ost": square}),
+            ("own holes", {"polygon_ost": square, "holes_ost": [hole]}),
+            ("copy of a checked region", {"polygon_ost": seeded["polygon_ost"]}),
+            (
+                "claimed in the summary",
+                {"polygon_ost": square, "summary": "region r1, checked for gaps"},
+            ),
+        ):
+            with self.subTest(name):
+                self.assertTrue(self.unchecked(self.propose(**given)))
+        for region_id in (seeded["id"], "r99"):
+            self.assert_error(
+                "invalid_argument",
+                lambda region_id=region_id: self.propose(
+                    polygon_ost=square, region_id=region_id
+                ),
+            )
+        self.assert_error("not_found", lambda: self.propose(region_id="r99"))
+
+    def test_the_store_refuses_an_unconfirmed_outline_of_the_ai(self):
+        data = self.propose(polygon_ost=[0.0, 0.0, 120.0, 0.0, 120.0, 120.0])
+        uid = data["changeset_id"]
+        self.service_m1b.apply_changeset(uid)
+        with self.assertRaises(ChangesetError) as raised:
+            self.store.approve(uid)
+        self.assertEqual(raised.exception.code, "outline_unconfirmed")
+        approved = self.store.approve(uid, confirmed_outlines=("t1",))
+        self.assertEqual(approved.status, STATUS_APPLYING)
+
+    def test_a_raster_region_without_a_check_must_be_confirmed(self):
+        ring = ((10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0))
+        item = self.service_m1b._raster_item(
+            self.snapshot(), RasterResult(ring, False), K
+        )
+        self.assertTrue(self.unchecked(self.propose(region_id=item["id"])))
+
+    def test_a_filled_region_with_a_gap_check_does_not_ask(self):
+        self.pdf.segments = _door_room()
+        ring = ((100.0, 100.0), (400.0, 100.0), (400.0, 300.0), (100.0, 300.0))
+        self.raster_result = RasterResult(ring, False, 4.0)
+        for status, count in (("complete", 0), ("skipped_segment_cap", None)):
+            with (
+                self.subTest(status),
+                mock.patch.object(module, "_planar_within_cap", return_value=None),
+                mock.patch.object(module, "_open_gaps", return_value=((), status)),
+            ):
+                (region,) = self.find(seed_pts=[250, 200], max_gap_in=40.0)["data"][
+                    "regions"
+                ]
+                self.assertEqual(
+                    (region["method"], region["open_gap_count"]), ("raster", count)
+                )
+                data = self.propose(region_id=region["id"])
+                capped = [
+                    item
+                    for item in data["assumptions"]
+                    if item["value"]["value"]
+                    == AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED
+                ]
+                self.assertEqual(
+                    [item["impact"] for item in capped], ["high"] * (count is None)
+                )
+                self.assertFalse(self.unchecked(data))
+
+    def test_the_client_is_told_that_the_user_must_confirm(self):
+        self.pdf.segments = _rect(100, 100, 300, 300)
+        (listed,) = self.find()["data"]["regions"]
+        proposed = self.propose(region_id=listed["id"])
+        asked = self.service_m1b.apply_changeset(proposed["changeset_id"])["data"]
+        for data in (proposed, asked):
+            self.assertEqual(data["outlines_to_confirm"], ["t1"])
+            self.assertIn("Only the user can confirm", data["outline_message"])
+        self.assertEqual(data["status"], "pending_approval")
 
 
 if __name__ == "__main__":

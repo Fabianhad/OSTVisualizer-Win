@@ -45,6 +45,7 @@ class OptionsDialog(QtWidgets.QDialog):
         parent=None,
         apply_callback: Callable[[Config], object] | None = None,
         reset_callback: Callable[[], Config] | None = None,
+        current_config: Callable[[], Config] | None = None,
         mcp_helper_path: Path | None = None,
         mcp_takeoff_helper_path: Path | None = None,
     ):
@@ -55,6 +56,7 @@ class OptionsDialog(QtWidgets.QDialog):
         self._config = replace(config)
         self._apply_callback = apply_callback
         self._reset_callback = reset_callback
+        self._current_config = current_config
         self._apply_button: QtWidgets.QPushButton | None = None
         self._reset_all_button: QtWidgets.QPushButton | None = None
         self._tabs: QtWidgets.QTabWidget | None = None
@@ -611,7 +613,7 @@ class OptionsDialog(QtWidgets.QDialog):
             self._apply_button.setEnabled(self._has_pending_changes())
 
     def _apply_pending_changes(self) -> bool:
-        next_config = self._collect_widget_config()
+        next_config = applied_config = self._collect_widget_config()
         if next_config != self._applied_config and self._apply_callback is not None:
             try:
                 self._apply_callback(next_config)
@@ -624,8 +626,12 @@ class OptionsDialog(QtWidgets.QDialog):
                 )
                 self._update_apply_enabled()
                 return False
-        self._config = replace(next_config)
-        self._applied_config = replace(next_config)
+            if self._current_config is not None:
+                applied_config = self._current_config()
+        self._config = replace(applied_config)
+        self._applied_config = replace(applied_config)
+        if applied_config != next_config:
+            self._load_config()
         self._update_apply_enabled()
         return True
 
@@ -662,6 +668,7 @@ class OptionsDialog(QtWidgets.QDialog):
             self._mcp_setup_tab.cleanup()
         self._apply_callback = None
         self._reset_callback = None
+        self._current_config = None
         self._options_tab = None
         self._fonts_colors_tab = None
         self._export_tab = None

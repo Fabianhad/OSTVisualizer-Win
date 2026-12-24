@@ -17,7 +17,17 @@ from PySide6.QtWidgets import (
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     ClippedTextGraphicsItem,
     ImageBackgroundItem,
+    TextTurnPreview,
     TileGraphicsItem,
+    apply_page_transform,
+    center_upright_label,
+    is_mirrored,
+    place_text_on_page,
+    put_upright_label_below,
+    set_text_layout,
+    set_upright_label_layout,
+    text_layout_position,
+    update_text_on_page,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -511,3 +521,191 @@ class ClippedTextRepaintRequestTests(unittest.TestCase):
         self.assertEqual(item.boundingRect(), QtCore.QRectF(5.0, 6.0, 30.0, 40.0))
         new_rect.setWidth(99.0)
         self.assertEqual(item.clip_rect().width(), 30.0)
+
+
+class PageTextLayoutTests(unittest.TestCase):
+    """The place of a text on a turned page comes from its place on the plain page."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _preferences_support__app()
+
+    QUARTER = QtGui.QTransform().rotate(-90.0)
+    MIRROR = QtGui.QTransform().scale(-1.0, 1.0)
+
+    def _note(self, angle=0.0):
+        item = ClippedTextGraphicsItem("Text", QtCore.QRectF(0.0, 0.0, 40.0, 20.0))
+        item.setPos(100.0, 50.0)
+        item.setTransformOriginPoint(20.0, 10.0)
+        item.setRotation(angle)
+        return item
+
+    @staticmethod
+    def _center(item):
+        return item.mapToScene(item.boundingRect().center())
+
+    @staticmethod
+    def _state(item):
+        return item.pos(), item.transformOriginPoint(), item.rotation()
+
+    def _assert_center(self, item, x, y):
+        center = self._center(item)
+        self.assertAlmostEqual(center.x(), x, places=6)
+        self.assertAlmostEqual(center.y(), y, places=6)
+
+    def test_a_note_turns_with_the_page_and_goes_back_exactly(self):
+        for angle, turned, mirrored in ((0.0, 270.0, 0.0), (30.0, 300.0, 330.0)):
+            with self.subTest(angle=angle):
+                item = self._note(angle)
+                before = self._state(item)
+                place_text_on_page(item, self.QUARTER)
+                self._assert_center(item, 60.0, -120.0)
+                self.assertAlmostEqual(item.rotation(), turned)
+                place_text_on_page(item, self.MIRROR)
+                self._assert_center(item, -120.0, 60.0)
+                self.assertAlmostEqual(item.rotation(), mirrored)
+                place_text_on_page(item, None)
+                self.assertEqual(self._state(item), before)
+                self.assertTrue(item.transform().isIdentity())
+
+    def test_the_place_uses_the_turning_point_of_the_note(self):
+        item = self._note(90.0)
+        item.setTransformOriginPoint(0.0, 0.0)
+        self._assert_center(item, 90.0, 70.0)
+        before = self._state(item)
+        place_text_on_page(item, self.QUARTER)
+        self._assert_center(item, 70.0, -90.0)
+        place_text_on_page(item, None)
+        self.assertEqual(self._state(item), before)
+        TextTurnPreview.of(item).turn(QtCore.QPointF(), 0.0)
+        self.assertEqual(self._state(item), before)
+
+    def test_a_turn_preview_goes_back_to_the_first_turning_point(self):
+        item = self._note(90.0)
+        item.setTransformOriginPoint(0.0, 0.0)
+        before = self._state(item)
+        preview = TextTurnPreview.of(item)
+        preview.turn(QtCore.QPointF(90.0, 0.0), 90.0)
+        self._assert_center(item, 20.0, 0.0)
+        preview.turn(QtCore.QPointF(90.0, 0.0), 0.0)
+        self.assertEqual(self._state(item), before)
+
+    def test_a_note_of_a_mirrored_and_turned_page_reads_forwards(self):
+        item = self._note(30.0)
+        place_text_on_page(item, QtGui.QTransform().rotate(-90.0).scale(-1.0, 1.0))
+        self._assert_center(item, 60.0, 120.0)
+        self.assertAlmostEqual(item.rotation(), 240.0)
+
+    def test_the_same_page_again_keeps_a_dragged_text_where_it_is(self):
+        item = self._note()
+        place_text_on_page(item, self.QUARTER)
+        item.moveBy(7.0, 9.0)
+        place_text_on_page(item, QtGui.QTransform(self.QUARTER))
+        self._assert_center(item, 67.0, -111.0)
+        self.assertEqual(text_layout_position(item), QtCore.QPointF(100.0, 50.0))
+        place_text_on_page(item, self.MIRROR)
+        self._assert_center(item, -120.0, 60.0)
+
+    def test_a_line_label_is_never_upside_down(self):
+        for direction, transform, angle in (
+            ((1.0, 0.0), QtGui.QTransform().rotate(-180.0), 0.0),
+            ((3.0, 0.0), self.QUARTER, 270.0),
+            ((-3.0, 0.0), self.QUARTER, 90.0),
+            ((0.0, 5.0), QtGui.QTransform().rotate(-180.0), 270.0),
+            ((1.0, 1.0), self.MIRROR, 315.0),
+            ((1.0, 0.0), QtGui.QTransform().translate(0.0, 500.0), 0.0),
+        ):
+            with self.subTest(direction=direction, angle=angle):
+                item = self._note()
+                set_text_layout(item, QtCore.QPointF(*direction))
+                place_text_on_page(item, transform)
+                self.assertAlmostEqual(item.rotation() % 360.0, angle, places=6)
+
+    def test_an_upright_label_keeps_its_distance_to_the_turned_anchor(self):
+        item = self._note()
+        set_upright_label_layout(item, QtCore.QRectF(0.0, 0.0, 60.0, 10.0), 4.0)
+        self.assertEqual(item.pos(), QtCore.QPointF(10.0, 14.0))
+        place_text_on_page(item, self.QUARTER)
+        self.assertEqual(item.pos(), QtCore.QPointF(-15.0, 4.0))
+        self.assertEqual(item.rotation(), 0.0)
+
+    def test_a_label_below_another_one_stays_below_it(self):
+        upper, lower = self._note(), self._note()
+        lower.set_clip_rect(QtCore.QRectF(0.0, 0.0, 60.0, 20.0))
+        center_upright_label(upper, (200.0, 100.0))
+        put_upright_label_below(lower, upper, 4.0)
+        for transform, x, y in (
+            (None, 200.0, 100.0),
+            (self.QUARTER, 100.0, -200.0),
+            (self.MIRROR, -200.0, 100.0),
+        ):
+            with self.subTest(center=(x, y)):
+                place_text_on_page(upper, transform)
+                place_text_on_page(lower, transform)
+                self._assert_center(upper, x, y)
+                self._assert_center(lower, x, y + 24.0)
+
+    def test_a_grown_text_is_placed_again_from_its_corner(self):
+        item = self._note()
+        update_text_on_page(item)
+        self.assertEqual(text_layout_position(item), QtCore.QPointF(100.0, 50.0))
+        place_text_on_page(item, self.QUARTER)
+        item.set_clip_rect(QtCore.QRectF(0.0, 0.0, 80.0, 20.0))
+        update_text_on_page(item)
+        self._assert_center(item, 60.0, -140.0)
+        self.assertEqual(text_layout_position(item), QtCore.QPointF(100.0, 50.0))
+        place_text_on_page(item, self.MIRROR)
+        self._assert_center(item, -140.0, 60.0)
+        item.set_clip_rect(QtCore.QRectF(0.0, 0.0, 40.0, 20.0))
+        update_text_on_page(item)
+        self._assert_center(item, -120.0, 60.0)
+
+    def test_a_shape_takes_the_page_transform_itself(self):
+        shape = QtWidgets.QGraphicsRectItem(0.0, 0.0, 5.0, 5.0)
+        note = self._note()
+        for item in (shape, note):
+            apply_page_transform(item, self.QUARTER)
+        self.assertEqual(shape.transform(), self.QUARTER)
+        self.assertTrue(note.transform().isIdentity())
+        self._assert_center(note, 60.0, -120.0)
+
+    def test_only_one_flip_mirrors_a_page(self):
+        for x, y, mirrored in (
+            (1.0, 1.0, False),
+            (-1.0, 1.0, True),
+            (1.0, -1.0, True),
+            (-1.0, -1.0, False),
+        ):
+            with self.subTest(flips=(x, y)):
+                transform = QtGui.QTransform().rotate(-90.0).scale(x, y)
+                self.assertEqual(is_mirrored(transform), mirrored)
+
+    def test_a_turn_preview_starts_again_from_the_first_place(self):
+        item = self._note(30.0)
+        place_text_on_page(item, self.QUARTER)
+        before = self._state(item)
+        preview = TextTurnPreview.of(item)
+        pivot = QtCore.QPointF(60.0, -100.0)
+        for degrees in (45.0, 90.0):
+            preview.turn(pivot, degrees)
+        self._assert_center(item, 80.0, -100.0)
+        self.assertAlmostEqual(item.rotation() % 360.0, 30.0)
+        preview.turn(pivot, 0.0)
+        self.assertEqual(self._state(item), before)
+
+    def test_a_turned_line_label_stays_readable(self):
+        for transform, degrees, angle in (
+            (None, 90.0, 90.0),
+            (None, 135.0, 315.0),
+            (self.QUARTER, 90.0, 0.0),
+            (self.QUARTER, -45.0, 45.0),
+        ):
+            with self.subTest(degrees=degrees, angle=angle):
+                item = self._note()
+                set_text_layout(item, QtCore.QPointF(1.0, 0.0))
+                if transform is not None:
+                    place_text_on_page(item, transform)
+                center = self._center(item)
+                TextTurnPreview.of(item).turn(center, degrees)
+                self.assertAlmostEqual(item.rotation() % 360.0, angle, places=6)
+                self._assert_center(item, center.x(), center.y())

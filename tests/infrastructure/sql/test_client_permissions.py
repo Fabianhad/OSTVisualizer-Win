@@ -23,6 +23,11 @@ from tests.helpers.sql.creation_handoff_support import (
     _Lease as _creation_handoff_support__Lease,
     _snapshot as _creation_handoff_support__snapshot,
 )
+from tests.helpers.sql.sqlite_permissions import (
+    BOSS_SID,
+    CLIENT_SID,
+    SqlitePermissionServer,
+)
 from tests.helpers.sql.strict_sql_fakes import (
     EXPECTED_DATABASE_METADATA_PREDICATE,
     MAX_PARAMETERS,
@@ -291,3 +296,230 @@ class ClientPermissionsWriterModeTests(unittest.TestCase):
                 self.assertRaises(SqlInfrastructureError),
             ):
                 self._editable(i7=value)
+
+
+class ClientPermissionsOnRowsTests(unittest.TestCase):
+    """The grants change the rights of a user and the check reads them back."""
+
+    def setUp(self):
+        self.server = SqlitePermissionServer()
+        patched = self.server.patched()
+        patched.__enter__()
+        self.addCleanup(patched.__exit__, None, None, None)
+        self.manager = self.server.manager()
+
+    def run_as(self, login, action, *args, **kwargs):
+        request = self.server.request(login)
+        with (
+            self.manager.connection(request, autocommit=True) as lease,
+            lease.cursor() as cursor,
+        ):
+            action(cursor, *args, **kwargs)
+
+    def set_up_client(self):
+        self.server.add_user("client", CLIENT_SID)
+        self.run_as("boss", apply_sql_client_permissions, "client")
+
+    def test_the_grants_give_exactly_the_rights_of_an_editor(self):
+        self.set_up_client()
+        users, members, _rights = self.server.principals()
+        self.assertEqual(
+            users, [("dbo", BOSS_SID, "dbo"), ("client", CLIENT_SID, "dbo")]
+        )
+        self.assertEqual(
+            members, [("db_datareader", "client"), ("db_datawriter", "client")]
+        )
+        self.assertEqual(
+            {
+                schema: self.server.rights("client", schema)
+                for schema in ("dbo", "ostv")
+            },
+            {"dbo": {"VIEW DEFINITION"}, "ostv": {"VIEW DEFINITION"}},
+        )
+        everything = {"SELECT", "INSERT", "UPDATE", "DELETE"}
+        self.assertEqual(
+            {
+                name: self.server.rights("client", f"ostv.[{name}]")
+                for (name,) in self.server.rows(
+                    "SELECT name FROM sys.tables WHERE schema_id=2"
+                )
+            },
+            {
+                "DatabaseMetadata": {"SELECT"},
+                "SchemaMigrations": {"SELECT"},
+                "ChangeFeedState": {"SELECT"},
+                "ExternalAdapterState": {"SELECT"},
+                "ChangeTransactions": {"SELECT", "INSERT", "VIEW CHANGE TRACKING"},
+                "Sessions": everything,
+                "Presence": everything,
+                "Locks": everything,
+                "EntityVersions": everything,
+                "ChangeLog": everything,
+                "UserBidWorkspaceState": everything,
+                "UserPageWorkspaceState": everything,
+            },
+        )
+
+    def test_a_second_run_changes_nothing_and_no_name_means_the_connected_user(self):
+        self.set_up_client()
+        before = self.server.principals()
+        self.run_as("client", apply_sql_client_permissions, " ")
+        self.assertEqual(self.server.principals(), before)
+
+    def test_the_owner_keeps_the_rights_and_an_unknown_user_is_refused(self):
+        for name, refusal in (
+            ("dbo", None),
+            ("boss", None),
+            ("", None),
+            ("guest", "A dedicated SQL database user is required"),
+            ("INFORMATION_SCHEMA", "A dedicated SQL database user is required"),
+            ("sys", "A dedicated SQL database user is required"),
+            ("client", "The configured SQL database user does not exist"),
+        ):
+            with self.subTest(name=name):
+                if refusal is None:
+                    self.run_as("boss", apply_sql_client_permissions, name)
+                else:
+                    with self.assertRaises(SqlInfrastructureError):
+                        self.run_as("boss", apply_sql_client_permissions, name)
+                    self.assertIn(refusal, self.server.last_refusal)
+                self.assertEqual(
+                    self.server.principals(), ([("dbo", BOSS_SID, "dbo")], [], [])
+                )
+
+    def test_editing_needs_every_right_and_the_state_of_this_database(self):
+        def sql(text, *params):
+            return lambda server: server.rows(text, *params)
+
+        def right(kind, permission, table):
+            return lambda server: server.set_right(
+                kind, [permission], f"ostv.[{table}]", "client"
+            )
+
+        def schema_right(schema):
+            return lambda server: server.set_right(
+                "DENY", ["VIEW DEFINITION"], schema, "client"
+            )
+
+        denied = SqlErrorCode.PERMISSION_DENIED
+        mismatch = SqlErrorCode.SCHEMA_MISMATCH
+        tracking = "UPDATE sys.change_tracking_databases SET "
+        cases = (
+            ("nothing", lambda _server: None, None),
+            *(
+                (
+                    f"not in {role}",
+                    sql("DELETE FROM sys.role_members WHERE role=?", role),
+                    denied,
+                )
+                for role in ("db_datareader", "db_datawriter")
+            ),
+            ("dbo hidden", schema_right("dbo"), denied),
+            ("ostv hidden", schema_right("ostv"), denied),
+            (
+                "other default schema",
+                sql("UPDATE sys.database_principals SET default_schema_name='ostv'"),
+                denied,
+            ),
+            *(
+                (
+                    f"{table} without {permission}",
+                    right("DENY", permission, table),
+                    denied,
+                )
+                for table in ("Sessions", "UserPageWorkspaceState")
+                for permission in ("SELECT", "INSERT", "UPDATE", "DELETE")
+            ),
+            *(
+                (
+                    f"{table} with {permission}",
+                    right("GRANT", permission, table),
+                    denied,
+                )
+                for table in ("DatabaseMetadata", "ExternalAdapterState")
+                for permission in ("INSERT", "UPDATE", "DELETE")
+            ),
+            *(
+                (
+                    f"marker {kind} {permission}",
+                    right(kind, permission, "ChangeTransactions"),
+                    denied,
+                )
+                for kind, permission in (
+                    ("DENY", "SELECT"),
+                    ("DENY", "INSERT"),
+                    ("GRANT", "UPDATE"),
+                    ("GRANT", "DELETE"),
+                    ("DENY", "VIEW CHANGE TRACKING"),
+                )
+            ),
+            (
+                "a missing table",
+                sql("DELETE FROM sys.tables WHERE schema_id=2 AND name='Locks'"),
+                denied,
+            ),
+            (
+                "read-only",
+                lambda server: setattr(server, "updateability", "READ_ONLY"),
+                mismatch,
+            ),
+            (
+                "schema of another version",
+                sql("UPDATE ostv.DatabaseMetadata SET SchemaVersion=2"),
+                mismatch,
+            ),
+            (
+                "metadata of another database",
+                sql("UPDATE ostv.DatabaseMetadata SET DatabaseGuid='other'"),
+                mismatch,
+            ),
+            (
+                "tracking only in another database",
+                sql(tracking + "database_id=4"),
+                mismatch,
+            ),
+            ("14 days", sql(tracking + "retention_period=14"), mismatch),
+            (
+                "7 hours",
+                sql(tracking + "retention_period_units_desc='HOURS'"),
+                mismatch,
+            ),
+            ("no cleanup", sql(tracking + "is_auto_cleanup_on=0"), mismatch),
+            (
+                "another table tracked",
+                sql("UPDATE sys.change_tracking_tables SET object_id='ostv.Locks'"),
+                mismatch,
+            ),
+            (
+                "snapshot only in another database",
+                sql(
+                    "UPDATE sys.databases SET snapshot_isolation_state=(database_id=4)"
+                ),
+                mismatch,
+            ),
+        )
+        for name, change, expected in cases:
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.set_up_client()
+                change(self.server)
+                if expected is None:
+                    self.run_as("client", require_sql_client_editability)
+                    continue
+                with self.assertRaises(SqlInfrastructureError) as raised:
+                    self.run_as("client", require_sql_client_editability)
+                self.assertEqual(raised.exception.details.code, expected)
+
+    def test_a_checked_save_names_its_session_and_transaction_to_the_server(self):
+        self.set_up_client()
+        self.run_as(
+            "client",
+            require_sql_client_editability,
+            session_id="session-1",
+            transaction_id="operation-1",
+        )
+        self.assertEqual(
+            self.server.session_context,
+            {"ostv_session_id": "session-1", "ostv_transaction_id": "operation-1"},
+        )

@@ -31,7 +31,7 @@ def normalize_annotation_line_width(
 ) -> float:
     try:
         width = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         width = float(default)
     return max(MIN_ANNOTATION_LINE_WIDTH, min(MAX_ANNOTATION_LINE_WIDTH, width))
 

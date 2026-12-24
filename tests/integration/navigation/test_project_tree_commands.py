@@ -203,6 +203,7 @@ class ProjectTreeCommandWorkflowTests(unittest.TestCase):
                 unload_file_fn=lambda file_path: unloaded.append(file_path) or True,
                 deferred_persistence_manager=SimpleNamespace(
                     flush_for_file=lambda _path: True,
+                    has_held_settings=lambda _path: False,
                     cancel_for_file=lambda _path: None,
                 ),
                 ui_access_manager=SimpleNamespace(),

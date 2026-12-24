@@ -1,3 +1,4 @@
+import functools
 import os
 import subprocess
 import sys
@@ -29,6 +30,20 @@ from tests.integration.cursor.cursor_trace_support import NativeCursor
 
 def _injected_initialization_failure() -> RuntimeError:
     return RuntimeError("injected initialization failure")
+
+
+class _DeactivationWatch(QtCore.QObject):
+    """Count how often a window lost its activation to another window."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.count = 0
+        window.installEventFilter(self)
+
+    def eventFilter(self, _watched, event):
+        if event.type() == QtCore.QEvent.Type.WindowDeactivate:
+            self.count += 1
+        return False
 
 
 class HotlinkCursorLifecycleTests(unittest.TestCase):
@@ -281,21 +296,58 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def _hover(self, native, widget, accept=lambda _handle: True):
+        # A newly activated tab may still have its hidden-page geometry.
+        self.app.processEvents()
+        return self._settle(native, widget, accept)
+
+    def _settle(self, native, widget, accept):
+        handle = native.hover(widget, accept)
+        if isValid(widget):
+            self.host_fixture.trace.record(widget, "hotlink-native-hover")
+        self.assertIsNone(
+            native.covering_process(), "another window covers the test window"
+        )
+        self.assertIsNone(self.app.overrideCursor())
+        return handle
+
+    def _hover_rename_editor(self, native, projects, button, activation):
+        # Qt commits and closes an inline editor when its window loses the
+        # activation, for example because the person at the desktop clicks
+        # another program. Only such a recorded loss opens the editor again.
+        def is_open(editor):
+            return isValid(editor) and editor.isVisible()
+
+        for _attempt in range(3):
+            losses = activation.count
+            projects.schedule_rename("project-1", "C:/jobs/test.mdb")
+            QTest.qWait(30)
+            editor = projects.top_tree.viewport().focusWidget()
+            if isinstance(editor, QtWidgets.QLineEdit):
+                self._hover(native, button)
+                self.app.processEvents()
+                if is_open(editor):
+                    handle = self._settle(
+                        native,
+                        editor,
+                        lambda handle, *, editor=editor: (
+                            handle == native.ibeam or not is_open(editor)
+                        ),
+                    )
+                    if is_open(editor):
+                        return handle
+            self.assertGreater(
+                activation.count,
+                losses,
+                "the rename editor closed while its window stayed active",
+            )
+        return self.fail("the test window lost its activation in every attempt")
+
     def _native_cycles(self, *, reconstruct_legacy):
         native = NativeCursor()
+        hover = functools.partial(self._hover, native)
         arrow = native.arrow
         ibeam = native.ibeam
-
-        def hover(widget, accept=lambda _handle: True):
-            # A newly activated tab may still have its hidden-page geometry.
-            self.app.processEvents()
-            handle = native.hover(widget, accept)
-            self.host_fixture.trace.record(widget, "hotlink-native-hover")
-            self.assertIsNone(
-                native.covering_process(), "another window covers the test window"
-            )
-            self.assertIsNone(self.app.overrideCursor())
-            return handle
 
         safe_native_update = windows._remove_windows_style_bits
 
@@ -315,23 +367,20 @@ class HotlinkCursorLifecycleTests(unittest.TestCase):
                     self.app.setStyle(available[style])
                     host, plan, handler, _writer, _undo = self._workflow()
                     window, tabs, projects, text, button = host
+                    activation = _DeactivationWatch(window)
                     QTest.qWait(150)
                     for ending in (
                         ("cancel",) if legacy else ("cancel", "save", "cancel", "save")
                     ):
                         plan.activate_annotation_placement("hotlink")
                         tabs.setCurrentWidget(projects)
-                        projects.schedule_rename("project-1", "C:/jobs/test.mdb")
-                        QTest.qWait(30)
-                        editor = projects.top_tree.viewport().focusWidget()
-                        self.assertIsInstance(editor, QtWidgets.QLineEdit)
-                        hover(button)
                         self.assertEqual(
-                            hover(editor, lambda handle: handle == ibeam),
+                            self._hover_rename_editor(
+                                native, projects, button, activation
+                            ),
                             ibeam,
                             (
                                 ending,
-                                editor.isVisible(),
                                 self.app.widgetAt(QtGui.QCursor.pos()),
                                 list(self.host_fixture.trace.records),
                             ),

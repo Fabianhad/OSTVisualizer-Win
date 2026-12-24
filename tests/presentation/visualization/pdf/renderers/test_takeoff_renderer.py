@@ -565,7 +565,7 @@ class TakeoffRendererConditionBehaviorTests(unittest.TestCase):
         segment.moveTo(0.0, 0.0)
         segment.lineTo(10.0, 10.0)
         self.assertIsNone(renderer._path_centroid(segment))
-        self.assertIsNone(renderer._create_negative_indicator(segment))
+        self.assertIsNone(renderer.build_negative_marker(segment, "t", "c1"))
 
     def test_area_grid_lines_follow_grid_sizes_and_condition_gap(self):
         def grid_lines(**overrides):
@@ -1059,6 +1059,10 @@ class SkippedTakeoffTests(_AppCase):
             "zero-length linear": (line, [5.0, 5.0, 5.0, 5.0]),
             "linear without a position": (line, []),
             "linear with three values": (line, [1.0, 2.0, 3.0]),
+            "area with all corners on one point": (
+                _area_condition(name="Slab", display_name=True),
+                [5.0] * 6,
+            ),
             "count with one value": (count, [5.0]),
         }
         for label, (condition, position) in cases.items():
@@ -1414,6 +1418,38 @@ class LabelTextAndPlacementTests(_AppCase):
             self.renderer()._dimension_label_text(condition, None, None), ""
         )
 
+    def test_a_negative_area_shows_every_quantity_with_a_minus_sign(self):
+        condition = _area_condition(
+            display_dimension=True,
+            calc_type1=CALC_AREA,
+            uom1=4,
+            calc_type2=CALC_AREA_PERIMETER,
+            uom2=1,
+            calc_type3=CALC_AREA_VOLUME,
+            uom3=8,
+            thickness=12.0,
+        )
+        hole = _area("h", _square(0, 0, 6), parent_uid="t")
+        for negative, holes, expected in (
+            (False, [], "144.00 IN²\n48.00 IN\n1.00 CF"),
+            (True, [], "-144.00 IN²\n-48.00 IN\n-1.00 CF"),
+            (True, [hole], "-108.00 IN²\n-72.00 IN\n-0.75 CF"),
+        ):
+            with self.subTest(negative=negative, holes=len(holes)):
+                takeoff = _area("t", _square(0, 0, 12), is_negative=negative)
+                rendered = self.render([takeoff, *holes], [condition])
+                self.assertEqual(_dimension_text(rendered, "t"), expected)
+
+    def test_a_negative_area_shows_no_minus_sign_on_a_zero(self):
+        condition = _area_condition(
+            display_dimension=True, calc_type1=CALC_AREA, uom1=4
+        )
+        takeoff = _area("t", _square(0, 0, 0.05), is_negative=True)
+        self.assertEqual(
+            _dimension_text(self.render([takeoff], [condition]), "t"),
+            "0.00 IN²\n0.00 EA\n0.00 EA",
+        )
+
     def test_every_quantity_setting_of_the_condition_reaches_the_label(self):
         cases = {
             "slope": (
@@ -1527,6 +1563,11 @@ class LabelTextAndPlacementTests(_AppCase):
         self.assertAlmostEqual(centre.x(), 120.0, places=6)
         self.assertAlmostEqual(centre.y(), 205.0, places=6)
 
+    def test_a_name_without_a_dimension_label_is_marked_as_a_name(self):
+        condition = _area_condition(name="Slab", display_name=True)
+        (_path_item, label) = self.items(_area("t", _square(0, 0, 20)), condition)
+        self.assertEqual(label.data(3), "display_name")
+
     def test_a_name_is_centred_on_a_triangle_centroid_not_on_its_bounds(self):
         condition = _area_condition(name="Slab", display_name=True)
         triangle = _area("t", [0.0, 0.0, 30.0, 0.0, 0.0, 60.0])
@@ -1627,12 +1668,16 @@ class AttachmentQuantityTests(_AppCase):
                 with self.subTest(label, is_negative=is_negative):
                     takeoffs = [self._parent(is_negative=is_negative), *others]
                     text = _dimension_text(self.render(takeoffs, self.CONDITIONS), "1")
-                    self.assertEqual(text.replace("-", ""), expected)
+                    sign = "-" if is_negative else ""
+                    self.assertEqual(
+                        text.split("\n"),
+                        [f"{sign}{line}" for line in expected.split("\n")],
+                    )
                     parents = [t for t in takeoffs if t.uid != "9"]
                     totals = compute_page_quantities(self.CONDITIONS, parents)["c1"]
                     self.assertEqual(
-                        [line.split()[0] for line in expected.split("\n")],
-                        [f"{abs(total):.2f}" for total in totals],
+                        [line.split()[0] for line in text.split("\n")],
+                        [f"{total:.2f}" for total in totals],
                     )
 
     def test_a_partial_plan_refresh_updates_the_label_of_the_parent(self):
@@ -1784,6 +1829,21 @@ class CentroidTests(_AppCase):
         self.assertAlmostEqual(anchor[0], 3.125 * 22.5, places=9)
         self.assertAlmostEqual(anchor[1], 3.125 * 31.5, places=9)
 
+    def test_a_long_thin_l_keeps_its_name_and_minus_marker_inside_the_fill(self):
+        corners = [(0, 0), (1200, 0), (1200, 6), (6, 6), (6, 1200), (0, 1200)]
+        takeoff = _area(
+            "t",
+            [float(value) for point in corners for value in point],
+            is_negative=True,
+        )
+        (outline, marker, label) = self.items(
+            takeoff, _area_condition(name="Slab", display_name=True)
+        )
+        centre = label.mapToScene(label.boundingRect().center())
+        self.assertTrue(outline.path().contains(centre), centre)
+        for part in marker.childItems():
+            self.assertTrue(outline.path().contains(part.pos()), part.pos())
+
     def test_the_search_grid_starts_at_its_first_column(self):
         outline = [(100, 100), (0, 100), (0, 0), (3, 0), (3, 98), (100, 98)]
         anchor = self.renderer()._path_centroid(self._path(outline))
@@ -1812,11 +1872,215 @@ class CentroidTests(_AppCase):
         )
 
 
+def _backed_out(position, *holes, **kwargs):
+    return [
+        _area("p", position, **kwargs),
+        *(_area(f"h{i}", hole, parent_uid="p") for i, hole in enumerate(holes)),
+    ]
+
+
+class BackedOutAreaAnchorTests(_AppCase):
+    LABELLED: ClassVar[dict] = {
+        "name": "Slab",
+        "display_name": True,
+        "display_dimension": True,
+        "calc_type1": 11,
+        "uom1": 4,
+    }
+    RIGHT: ClassVar[list] = [60.0, 20.0, 90.0, 20.0, 90.0, 80.0, 60.0, 80.0]
+
+    def _shown(self, takeoffs, cs=None, **condition):
+        condition = _area_condition(**(condition or self.LABELLED))
+        items = dict(self.render(takeoffs, [condition], cs))["p"]
+        items = items if isinstance(items, list) else [items]
+        labels = {}
+        marks = []
+        for item in items:
+            if isinstance(item, QGraphicsTextItem):
+                centre = item.mapToScene(item.boundingRect().center())
+                labels[item.data(3)] = (centre.x(), centre.y())
+            marks.extend((part.pos().x(), part.pos().y()) for part in item.childItems())
+        return items[0].path(), labels, marks
+
+    def _assert_point(self, point, expected):
+        self.assertAlmostEqual(point[0], expected[0], places=6)
+        self.assertAlmostEqual(point[1], expected[1], places=6)
+
+    def test_labels_and_marker_sit_on_the_centre_of_what_the_backouts_leave(self):
+        one = ((500000 - 135000) / 8200, 50.0)
+        cases = {
+            "one backout": ([self.RIGHT], one),
+            "drawn the other way round": (
+                [[60.0, 20.0, 60.0, 80.0, 90.0, 80.0, 90.0, 20.0]],
+                one,
+            ),
+            "two backouts": (
+                [self.RIGHT, _square(70, 85, 10)],
+                ((500000 - 135000 - 7500) / 8100, (500000 - 90000 - 9000) / 8100),
+            ),
+            "overlapping backouts": (
+                [self.RIGHT, [70.0, 30.0, 85.0, 30.0, 85.0, 90.0, 70.0, 90.0]],
+                ((500000 - 135000 - 11625) / 8050, (500000 - 90000 - 12750) / 8050),
+            ),
+            "a backout inside a backout": ([self.RIGHT, _square(70, 40, 10)], one),
+            "a backout on the edge": (
+                [[60.0, 0.0, 100.0, 0.0, 100.0, 50.0, 60.0, 50.0]],
+                (42.5, 56.25),
+            ),
+        }
+        for label, (holes, expected) in cases.items():
+            with self.subTest(label):
+                _path, labels, marks = self._shown(
+                    _backed_out(_square(0, 0, 100), *holes, is_negative=True)
+                )
+                self._assert_point(labels["display_dimension"], expected)
+                self.assertAlmostEqual(labels["display_name"][0], expected[0])
+                self.assertGreater(labels["display_name"][1], expected[1])
+                self.assertEqual(len(marks), 2)
+                for mark in marks:
+                    self._assert_point(mark, expected)
+
+    def test_a_quantity_without_a_name_uses_the_same_centre(self):
+        _path, labels, marks = self._shown(
+            _backed_out(_square(0, 0, 100), self.RIGHT),
+            display_dimension=True,
+            calc_type1=11,
+            uom1=4,
+        )
+        self.assertEqual(list(labels), ["display_dimension"])
+        self._assert_point(labels["display_dimension"], (365000 / 8200, 50.0))
+        self.assertEqual(marks, [])
+
+    def test_a_name_without_a_quantity_uses_the_same_centre(self):
+        _path, labels, marks = self._shown(
+            _backed_out(_square(0, 0, 100), self.RIGHT), name="Slab", display_name=True
+        )
+        self._assert_point(labels["display_name"], (365000 / 8200, 50.0))
+        self.assertEqual(marks, [])
+
+    def test_a_backout_of_a_backout_does_not_move_the_centre(self):
+        takeoffs = _backed_out(_square(0, 0, 100), self.RIGHT, is_negative=True)
+        takeoffs.append(_area("nested", _square(70, 40, 10), parent_uid="h0"))
+        path, labels, _marks = self._shown(takeoffs)
+        self.assertFalse(path.contains(QPointF(75.0, 45.0)))
+        self._assert_point(labels["display_dimension"], (365000 / 8200, 50.0))
+
+    def test_a_backout_in_the_middle_puts_them_in_the_widest_part_left(self):
+        path, labels, marks = self._shown(
+            _backed_out(
+                [0.0, 0.0, 100.0, 0.0, 100.0, 60.0, 0.0, 60.0],
+                [30.0, 10.0, 75.0, 10.0, 75.0, 50.0, 30.0, 50.0],
+                is_negative=True,
+            )
+        )
+        self._assert_point(labels["display_dimension"], (15.0, 30.0))
+        self.assertTrue(path.contains(QPointF(*labels["display_dimension"])))
+        for mark in marks:
+            self._assert_point(mark, (15.0, 30.0))
+
+    def test_a_centre_beside_a_backout_moves_away_from_its_edge(self):
+        path, labels, _marks = self._shown(
+            _backed_out(
+                [0.0, 0.0, 200.0, 0.0, 200.0, 60.0, 0.0, 60.0],
+                [100.5, 5.0, 130.0, 5.0, 130.0, 55.0, 100.5, 55.0],
+            )
+        )
+        self.assertTrue(path.contains(QPointF(97.8, 30.0)))
+        self._assert_point(labels["display_dimension"], (50.25, 30.0))
+
+    def test_a_backout_that_covers_nearly_everything_leaves_them_on_the_rest(self):
+        cases = {
+            "frame": (
+                [0.1, 0.1, 99.8, 0.1, 99.8, 99.9, 0.1, 99.9],
+                (99.9, 50.0),
+            ),
+            "strip": ([0.0, 0.0, 100.0, 0.0, 100.0, 99.9, 0.0, 99.9], (50.0, 99.95)),
+        }
+        for label, (hole, expected) in cases.items():
+            with self.subTest(label):
+                path, labels, marks = self._shown(
+                    _backed_out(_square(0, 0, 100), hole, is_negative=True)
+                )
+                self._assert_point(labels["display_dimension"], expected)
+                for point in (labels["display_dimension"], *marks):
+                    self.assertTrue(path.contains(QPointF(*point)), point)
+
+    def test_separate_remains_get_them_on_the_larger_one(self):
+        path, labels, _marks = self._shown(
+            _backed_out(
+                [0.0, 0.0, 100.0, 0.0, 100.0, 20.0, 0.0, 20.0],
+                [10.0, -5.0, 60.0, -5.0, 60.0, 25.0, 10.0, 25.0],
+            )
+        )
+        self.assertEqual(len(path.toSubpathPolygons()), 2)
+        self._assert_point(labels["display_dimension"], (80.0, 10.0))
+
+    def test_a_concave_area_with_a_backout_keeps_them_on_the_drawn_shape(self):
+        corners = [(0, 0), (100, 0), (100, 30), (20, 30), (20, 100), (0, 100)]
+        path, labels, marks = self._shown(
+            _backed_out(
+                [float(value) for corner in corners for value in corner],
+                [30.0, 5.0, 60.0, 5.0, 60.0, 25.0, 30.0, 25.0],
+                is_negative=True,
+            )
+        )
+        self._assert_point(labels["display_dimension"], (15.0, 15.0))
+        for point in (labels["display_dimension"], *marks):
+            self.assertTrue(path.contains(QPointF(*point)), point)
+
+    def test_a_backout_that_cuts_nothing_leaves_the_position_as_it_was(self):
+        corners = [(0, 0), (100, 0), (100, 1), (1, 1), (1, 60), (0, 60)]
+        position = [float(value) for corner in corners for value in corner]
+        _path, plain, _marks = self._shown([_area("p", position)])
+        for backout in ([5.0, 5.0, 9.0, 5.0], [5.0, 5.0] * 3):
+            with self.subTest(backout=backout):
+                _path, labels, _marks = self._shown(_backed_out(position, backout))
+                self.assertEqual(labels, plain)
+        self._assert_point(plain["display_dimension"], (32.8125, 0.9375))
+
+    def test_the_marker_of_a_backed_out_area_follows_turned_and_mirrored_pages(self):
+        for rotation, flip_x, flip_y in (
+            (0, False, False),
+            (90, False, False),
+            (180, False, False),
+            (270, True, False),
+            (90, True, True),
+        ):
+            with self.subTest(rotation=rotation, flip_x=flip_x, flip_y=flip_y):
+                items = dict(
+                    self.render(
+                        _backed_out(_square(0, 0, 100), self.RIGHT, is_negative=True),
+                        [_area_condition()],
+                    )
+                )["p"]
+                transform = ZoomHandlerMixin._get_page_transform(
+                    SimpleNamespace(
+                        _current_rotation=rotation,
+                        _current_flip_x=flip_x,
+                        _current_flip_y=flip_y,
+                    ),
+                    300.0,
+                    200.0,
+                )
+                outline, marker = items
+                outline.setTransform(transform)
+                marker.setTransform(transform)
+                expected = transform.map(QPointF(365000 / 8200, 50.0))
+                for part in marker.childItems():
+                    shown = part.scenePos()
+                    self._assert_point(
+                        (shown.x(), shown.y()), (expected.x(), expected.y())
+                    )
+                    self.assertTrue(
+                        outline.sceneTransform().map(outline.path()).contains(shown)
+                    )
+
+
 class NegativeIndicatorTests(_AppCase):
     def test_the_marker_is_a_red_box_with_a_white_minus_at_the_centroid(self):
         path = QPainterPath()
         path.addRect(0.0, 0.0, 60.0, 30.0)
-        anchor = self.renderer()._create_negative_indicator(path)
+        anchor = self.renderer().build_negative_marker(path, "t", "c1")
         self.assertTrue(anchor.path().isEmpty())
         self.assertEqual(anchor.pen().style(), Qt.PenStyle.NoPen)
         self.assertEqual((anchor.pos().x(), anchor.pos().y()), (0.0, 0.0))
@@ -1863,6 +2127,21 @@ class NegativeIndicatorTests(_AppCase):
         self.assertEqual(image.pixelColor(34, 40), QColor(0, 0, 0))
         for item in items:
             scene.removeItem(item)
+
+    def test_the_marker_is_added_after_the_hatch_and_grid_lines(self):
+        patterns = {
+            "hatch": {"pattern": pattern_values.HORIZONTAL, "spacing": 2.0},
+            "grid": {"grid": True, "grid_size1": 5.0, "grid_size2": 5.0},
+        }
+        takeoff = _area("t", _square(0, 0, 20), is_negative=True)
+        for label, fields in patterns.items():
+            with self.subTest(label):
+                items = self.items(takeoff, _area_condition(**fields))
+                self.assertGreater(len(items), 3)
+                self.assertEqual(
+                    [bool(item.childItems()) for item in items],
+                    [False] * (len(items) - 1) + [True],
+                )
 
 
 class NegativeIndicatorPageTransformTests(_AppCase):

@@ -2,10 +2,12 @@
 database in the settings folder, replaced atomically, read strictly, and kept
 aside byte for byte when it cannot be used."""
 
+import copy
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
@@ -13,15 +15,54 @@ from ost_visualizer.application.dtos.waiting_sql_change_dtos import (
     WaitingSqlChange,
     WaitingSqlChangeJournal,
 )
+from ost_visualizer.infrastructure.persistence.repositories import (
+    json_repository_base,
+    json_waiting_sql_change_journal,
+)
+from ost_visualizer.infrastructure.persistence.repositories.json_pending_sql_operation_repository import (
+    JsonPendingSqlOperationRepository,
+)
 from ost_visualizer.infrastructure.persistence.repositories.json_waiting_sql_change_journal import (
     JsonWaitingSqlChangeJournal,
 )
 
 _DATABASE = "sql:4c1d7a52-0d0e-4bb4-9e1f-3a9b5f2c8e11"
+_FILE = "waiting_sql_changes-9c9813d862a707de.json"
 _TAKEOFF = ResourceRef("takeoff", "1001", 8)
+_FIRST = "0f6cf6d4-2f50-4d8e-9d0c-6a4f3f0f8a01"
+_SECOND = "0f6cf6d4-2f50-4d8e-9d0c-6a4f3f0f8a02"
+_KEPT_DOCUMENT = {
+    "version": 1,
+    "database_id": "sql:4c1d7a52-0d0e-4bb4-9e1f-3a9b5f2c8e11",
+    "database_guid": "guid-1",
+    "changes": [
+        {
+            "operation_id": _FIRST,
+            "mutation_type": "plan_geometry",
+            "owning_surface": "main-plan",
+            "bid_uid": 8,
+            "page_uid": "20",
+            "resources": [["takeoff", "1001", 8]],
+            "dependency_resources": [["page", "20", 8]],
+            "payload": {"takeoff_positions": [["1001", [1.5, 2.5]]]},
+            "base_versions": [[["takeoff", "1001", 8], "0000000000000007"]],
+            "saved_at": 1234.5,
+        }
+    ],
+}
 
 
-def _change(operation_id="op-1", payload=None):
+def _document(**fields):
+    return copy.deepcopy(_KEPT_DOCUMENT) | fields
+
+
+def _document_with_change(**fields):
+    document = _document()
+    document["changes"][0] |= fields
+    return document
+
+
+def _change(operation_id=_FIRST, payload=None):
     return WaitingSqlChange(
         operation_id=operation_id,
         mutation_type="plan_geometry",
@@ -44,6 +85,114 @@ def _journal(*changes, database_id=_DATABASE):
     )
 
 
+_FILE_WAIT_SECONDS = 0.24
+
+
+class JournalFileInUseTests(unittest.TestCase):
+    """2026-12-24, owner answer 67: the journal is written and deleted again for
+    a fraction of a second while another program holds it. All waits of a few
+    seconds together stay within that fraction, because the window can wait for
+    them."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.journal = JsonWaitingSqlChangeJournal(self.folder)
+        self.now = 100.0
+        self.waits = []
+        self.refusals = 0
+        for name in ("replace", "unlink"):
+            self.block(name)
+        for name, value in (
+            ("time", SimpleNamespace(sleep=self.wait, monotonic=lambda: self.now)),
+            ("_SQL_JOURNAL_WAITS", json_repository_base._SharedWaits()),
+        ):
+            patcher = patch.object(json_repository_base, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+    def block(self, name):
+        change_file = getattr(Path, name)
+
+        def busy(path, *args, **options):
+            if self.refusals and (name == "replace" or path.name == _FILE):
+                self.refusals -= 1
+                raise PermissionError(13, "in use")
+            return change_file(path, *args, **options)
+
+        patcher = patch.object(Path, name, busy)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_journal_in_use_for_a_moment_is_deleted_after_a_short_wait(self):
+        for delete in (
+            lambda: self.journal.save(_journal()),
+            lambda: self.journal.remove(_DATABASE),
+        ):
+            with self.subTest(delete=delete):
+                self.now += 60
+                self.waits.clear()
+                self.journal.save(_journal(_change()))
+                self.refusals = 2
+                delete()
+                self.assertEqual(len(self.waits), 2)
+                self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_blocked_journal_waits_a_fraction_of_a_second_for_all_its_changes(self):
+        self.refusals = 10_000
+        for _write in range(64):
+            with self.assertRaises(PermissionError):
+                self.journal.save(_journal(_change()))
+        self.assertAlmostEqual(sum(self.waits), _FILE_WAIT_SECONDS)
+        self.now += 2.5
+        with self.assertRaises(PermissionError):
+            self.journal.save(_journal(_change()))
+        self.assertAlmostEqual(sum(self.waits), 2 * _FILE_WAIT_SECONDS)
+
+    def test_a_program_that_opens_the_journal_after_every_write_adds_no_more(self):
+        for _write in range(64):
+            self.refusals = 1
+            try:
+                self.journal.save(_journal(_change()))
+            except PermissionError:
+                continue
+        self.assertLessEqual(sum(self.waits), _FILE_WAIT_SECONDS + 0.001)
+        self.assertGreater(len(self.waits), 5)
+
+    def test_the_journal_and_the_operation_records_wait_together(self):
+        records = JsonPendingSqlOperationRepository(self.folder / "operations.json")
+        self.refusals = 10_000
+        for database_id in (_DATABASE, "another-database"):
+            for save in (
+                lambda: records.remove(_FIRST),
+                lambda database_id=database_id: self.journal.save(
+                    _journal(_change(), database_id=database_id)
+                ),
+            ):
+                with self.assertRaises(PermissionError):
+                    save()
+        self.assertAlmostEqual(sum(self.waits), _FILE_WAIT_SECONDS)
+
+    def test_no_two_seconds_hold_more_waits_than_the_limit(self):
+        self.refusals = 10_000
+        started = []
+        for _write in range(300):
+            before = len(self.waits)
+            with self.assertRaises(PermissionError):
+                self.journal.save(_journal(_change()))
+            started += [(self.now, seconds) for seconds in self.waits[before:]]
+            self.now += 0.05
+        for end, _seconds in started:
+            within = sum(s for at, s in started if end - 1.7 < at <= end)
+            self.assertLessEqual(within, _FILE_WAIT_SECONDS + 0.001)
+        self.assertGreater(sum(self.waits), 5 * _FILE_WAIT_SECONDS)
+
+
 class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -54,8 +203,77 @@ class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
     def files(self):
         return sorted(path.name for path in self.folder.iterdir())
 
+    def store(self, document):
+        (self.folder / _FILE).write_text(json.dumps(document), encoding="utf-8")
+
+    def test_a_file_of_an_earlier_session_is_found_and_written_in_the_same_form(self):
+        self.store(_KEPT_DOCUMENT)
+        self.assertEqual(self.journal.load(_DATABASE), _journal(_change()))
+        self.journal.save(_journal(_change()))
+        self.assertEqual(self.files(), [_FILE])
+        self.assertEqual(
+            json.loads((self.folder / _FILE).read_text(encoding="utf-8")),
+            _KEPT_DOCUMENT,
+        )
+
+    def test_a_change_outside_a_bid_loads_without_a_bid(self):
+        self.store(
+            _document_with_change(
+                bid_uid=None, resources=[["database", "OSTV", None]], saved_at=7
+            )
+        )
+        (change,) = self.journal.load(_DATABASE).changes
+        self.assertIsNone(change.bid_uid)
+        self.assertEqual(change.resources, (ResourceRef("database", "OSTV", None),))
+        self.assertEqual(change.saved_at, 7.0)
+
+    def test_the_settings_folder_is_used_when_no_folder_is_given(self):
+        with patch.object(
+            json_waiting_sql_change_journal,
+            "get_app_data_dir",
+            return_value=self.folder,
+        ):
+            JsonWaitingSqlChangeJournal().save(_journal(_change()))
+        self.assertEqual(self.files(), [_FILE])
+
+    def test_removing_what_was_never_saved_changes_nothing(self):
+        self.journal.save(_journal())
+        self.journal.remove(_DATABASE)
+        self.assertEqual(self.files(), [])
+        self.journal.save(_journal(_change()))
+        self.journal.save(_journal(_change(), database_id="sql:other"))
+        self.journal.remove(_DATABASE)
+        self.assertIsNone(self.journal.load(_DATABASE))
+        self.assertEqual(
+            self.journal.load("sql:other"),
+            _journal(_change(), database_id="sql:other"),
+        )
+
+    def test_every_operation_holds_the_lock_while_it_uses_the_file(self):
+        path_of = self.journal._path
+        for operation, argument in (
+            ("load", _DATABASE),
+            ("save", _journal(_change())),
+            ("save", _journal()),
+            ("remove", _DATABASE),
+            ("keep_aside", _DATABASE),
+        ):
+            held = []
+
+            def path(database_id, held=held):
+                held.append(self.journal._lock.locked())
+                return path_of(database_id)
+
+            with (
+                self.subTest(operation=operation, argument=argument),
+                patch.object(self.journal, "_path", path),
+            ):
+                getattr(self.journal, operation)(argument)
+                self.assertEqual(held, [True])
+                self.assertFalse(self.journal._lock.locked())
+
     def test_a_saved_journal_loads_back_unchanged(self):
-        journal = _journal(_change("op-1"), _change("op-2"))
+        journal = _journal(_change(_FIRST), _change(_SECOND))
         self.journal.save(journal)
         self.assertEqual(self.journal.load(_DATABASE), journal)
 
@@ -73,7 +291,7 @@ class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
         self.assertIsNone(self.journal.load(_DATABASE))
 
     def test_a_failed_save_leaves_the_previous_file_byte_for_byte(self):
-        self.journal.save(_journal(_change("op-1")))
+        self.journal.save(_journal(_change(_FIRST)))
         path = self.journal._path(_DATABASE)
         before = path.read_bytes()
         with (
@@ -81,36 +299,82 @@ class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
             self.assertRaises(OSError),
             self.assertLogs(level="ERROR"),
         ):
-            self.journal.save(_journal(_change("op-1"), _change("op-2")))
+            self.journal.save(_journal(_change(_FIRST), _change(_SECOND)))
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.files(), [path.name])
 
     def test_data_that_is_not_canonical_is_refused(self):
-        self.journal.save(_journal(_change()))
-        path = self.journal._path(_DATABASE)
-        good = json.loads(path.read_text(encoding="utf-8"))
-        broken = []
-        extra = json.loads(json.dumps(good))
-        extra["changes"][0]["note"] = "x"
-        broken.append(extra)
-        bid = json.loads(json.dumps(good))
-        bid["changes"][0]["bid_uid"] = True
-        broken.append(bid)
-        resource = json.loads(json.dumps(good))
-        resource["changes"][0]["resources"] = [["takeoff", "", 8]]
-        broken.append(resource)
-        version = json.loads(json.dumps(good))
-        version["version"] = 2
-        broken.append(version)
-        token = json.loads(json.dumps(good))
-        token["changes"][0]["base_versions"] = [[["takeoff", "1001", 8], 7]]
-        broken.append(token)
-        for data in broken:
-            with self.subTest(data=data):
-                path.write_text(json.dumps(data), encoding="utf-8")
+        good = ["takeoff", "1001", 8]
+        without_guid = _document()
+        del without_guid["database_guid"]
+        without_token = _document_with_change()
+        del without_token["changes"][0]["base_versions"]
+        documents = [
+            5,
+            None,
+            [],
+            without_guid,
+            _document(note="x"),
+            _document(version=2),
+            _document(database_id=7),
+            _document(database_guid=None),
+            *(_document(changes=changes) for changes in ({}, None, [5], [None])),
+            without_token,
+            *(
+                _document_with_change(**{field: value})
+                for field, value in (
+                    ("note", "x"),
+                    ("operation_id", 5),
+                    ("operation_id", ""),
+                    ("operation_id", "not-an-operation"),
+                    ("mutation_type", None),
+                    ("owning_surface", 5),
+                    ("page_uid", 20),
+                    ("bid_uid", "8"),
+                    ("bid_uid", True),
+                    ("saved_at", "1234.5"),
+                    ("saved_at", True),
+                    ("saved_at", None),
+                    ("saved_at", 10**400),
+                    ("resources", {}),
+                    ("dependency_resources", "x"),
+                    ("base_versions", {}),
+                    ("base_versions", ["ab"]),
+                    ("base_versions", [5]),
+                    ("base_versions", [[good]]),
+                    ("base_versions", [[good, "00", "x"]]),
+                    ("base_versions", [[good, 7]]),
+                    *(
+                        ("base_versions", [[good, version]])
+                        for version in ("", "zz", "0", "00", "00" * 9)
+                    ),
+                )
+            ),
+            *(
+                _document_with_change(**{field: [resource]})
+                for field in ("resources", "dependency_resources")
+                for resource in (
+                    5,
+                    "abc",
+                    {"a": 1, "b": 2, "c": 3},
+                    ["takeoff", "1001"],
+                    ["takeoff", "1001", 8, 1],
+                    [5, "1001", 8],
+                    ["", "1001", 8],
+                    ["takeoff", 1001, 8],
+                    ["takeoff", "", 8],
+                    ["takeoff", "1001", "8"],
+                    ["takeoff", "1001", True],
+                    ["takeoff", "1001", 1.5],
+                )
+            ),
+        ]
+        for document in documents:
+            with self.subTest(document=str(document)[:400]):
+                self.store(document)
                 with self.assertRaises(ValueError):
                     self.journal.load(_DATABASE)
-        path.write_bytes(b"\xff\xfe not json")
+        (self.folder / _FILE).write_bytes(b"\xff\xfe not json")
         with self.assertRaises(ValueError):
             self.journal.load(_DATABASE)
 
@@ -118,7 +382,10 @@ class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
         path = self.journal._path(_DATABASE)
         path.write_bytes(b'{"version": 1, "changes": [')
         name = self.journal.keep_aside(_DATABASE)
-        self.assertIn(".unreadable-", name)
+        self.assertRegex(
+            name,
+            r"^waiting_sql_changes-9c9813d862a707de\.unreadable-[0-9a-f]{12}\.json$",
+        )
         self.assertEqual(
             (self.folder / name).read_bytes(), b'{"version": 1, "changes": ['
         )

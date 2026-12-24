@@ -281,9 +281,13 @@ class InputHandlerHarness(
         self.annotation_place_release_consumed = False
         self._editing_text_annotation_uid = None
         self._editing_named_view_uid = None
+        self._rotation_drag_text_previews = []
 
     def window(self):
         return self
+
+    def _current_page_transform(self):
+        return None
 
     def _condition_text_label_at(self, _vp_pos):
         return None
@@ -634,6 +638,9 @@ class FakeCoordinateSystem:
 
     def transform_vertices_to_2d(self, pos):
         return list(pos)
+
+    def transform_to_2d(self, x, y):
+        return x, y
 
     def ost_to_screen_pixels(self, value):
         return float(value)

@@ -3,6 +3,7 @@ import os
 import sqlite3
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest import mock
 from xml.etree.ElementTree import ParseError
 
@@ -90,6 +91,7 @@ _DATABASE_INSERT_7_SQL = "INSERT INTO BidLegends VALUES (1, 20, {fragment})"
 _DATABASE_INSERT_8_SQL = "INSERT INTO BidLegends VALUES (4, 20, '{legend_xml}')"
 _DATABASE_INSERT_9_SQL = "INSERT INTO BidLegends VALUES (2, 21, '{legend_xml}')"
 _POSITIONS_SQL = "SELECT UID, BidPageUID, Position FROM {table} ORDER BY UID"
+_INSERT_PAGES_SQL = "INSERT INTO BidPages VALUES ({placeholders})"
 _SELECT_SQL = "SELECT Position FROM {table} WHERE UID=4"
 
 
@@ -2243,3 +2245,155 @@ class PageScaleChangeContentTests(unittest.TestCase):
             ).fetchone(),
             (0.125, "10,20,30,40", 10.0),
         )
+
+
+class StoredPageSettingsTests(unittest.TestCase):
+    _COLUMNS = (
+        "Name TEXT, ScaleFactor1 REAL, ScaleFactor2 REAL, Rotation INTEGER, "
+        "FlipX INTEGER, FlipY INTEGER, Show INTEGER, OverlayImagePath TEXT, "
+        "OverlayRotation REAL, OverlayRect TEXT, OverlayResized INTEGER, "
+        "DeskewRotationOverlay REAL, Invert INTEGER, Bitonal INTEGER"
+    )
+    _DEFAULTS: ClassVar = {
+        "name": "",
+        "scale_factor1": 1.0,
+        "scale_factor2": 1.0,
+        "rotation": 0,
+        "flip_x": False,
+        "flip_y": False,
+        "image_show_mode": 0,
+        "overlay_image_path": None,
+        "overlay_rotation": 0.0,
+        "overlay_rect": (0.0, 0.0, 0.0, 0.0),
+        "overlay_resized": False,
+        "deskew_rotation_overlay": 0.0,
+        "invert": False,
+        "bitonal": False,
+        "area_uid": "",
+    }
+
+    def _pages(self, columns, *rows, areas=None):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute(f"CREATE TABLE BidPages (UID INTEGER{columns})")
+        width = conn.execute("SELECT * FROM BidPages").description
+        conn.executemany(
+            _INSERT_PAGES_SQL.format(placeholders=", ".join("?" * len(width))), rows
+        )
+        if areas is not None:
+            conn.execute(
+                "CREATE TABLE BidPageSettings (UID INTEGER, BidPageUID INTEGER, "
+                "BidAreaUID INTEGER, BidAreaSelected INTEGER)"
+            )
+            conn.executemany("INSERT INTO BidPageSettings VALUES (?, ?, ?, ?)", areas)
+        return conn, _SqliteMdbOps(conn)
+
+    def test_every_stored_setting_of_a_page_is_read_as_the_page_shows_it(self):
+        rect = (1.0, 2.0, 30.0, 40.0)
+        stored = (
+            "A-1",
+            0.125,
+            12.0,
+            450,
+            -1,
+            0,
+            2,
+            "over.pdf",
+            0.5,
+            serialize_overlay_rect_storage(rect),
+            1,
+            -0.25,
+            0,
+            -1,
+        )
+        _conn, ops = self._pages(
+            ", " + self._COLUMNS,
+            (20, *stored),
+            (21, *([None] * len(stored))),
+            (22, *([None] * len(stored))),
+            areas=[
+                (1, 20, 5, 1),
+                (2, 20, 6, 2),
+                (3, 20, 7, 0),
+                (4, 21, None, 1),
+                (5, 22, 8, 0),
+                (6, 23, 9, 1),
+            ],
+        )
+        settings = ops.read_page_settings("bid.mdb", ("20", "21", "22", "99"))
+        self.assertEqual(
+            settings["20"],
+            {
+                "name": "A-1",
+                "scale_factor1": 0.125,
+                "scale_factor2": 12.0,
+                "rotation": 90,
+                "flip_x": True,
+                "flip_y": False,
+                "image_show_mode": 2,
+                "overlay_image_path": "over.pdf",
+                "overlay_rotation": 0.5,
+                "overlay_rect": rect,
+                "overlay_resized": True,
+                "deskew_rotation_overlay": -0.25,
+                "invert": False,
+                "bitonal": True,
+                "area_uid": "6",
+            },
+        )
+        self.assertEqual(settings["21"], {**self._DEFAULTS, "area_uid": "0"})
+        self.assertEqual(settings["22"], self._DEFAULTS)
+        self.assertEqual(set(settings), {"20", "21", "22"})
+
+    def test_the_newest_of_two_selected_areas_is_the_one_the_page_shows(self):
+        rows = [(1, 20, 5, 1), (2, 20, 6, 1)]
+        for areas in (rows, rows[::-1]):
+            with self.subTest(areas=areas):
+                _conn, ops = self._pages("", (20,), areas=areas)
+                self.assertEqual(
+                    ops.read_page_settings("bid.mdb", ("20",))["20"]["area_uid"], "6"
+                )
+
+    def test_an_area_table_without_a_row_number_is_still_read(self):
+        conn, ops = self._pages("", (20,), areas=[(1, 20, 5, 0), (2, 20, 6, 1)])
+        conn.execute("ALTER TABLE BidPageSettings DROP COLUMN UID")
+        self.assertEqual(
+            ops.read_page_settings("bid.mdb", ("20",))["20"]["area_uid"], "6"
+        )
+
+    def test_a_schema_without_the_optional_columns_or_areas_reads_the_defaults(self):
+        _conn, ops = self._pages("", (20,))
+        self.assertEqual(
+            ops.read_page_settings("bid.mdb", ("20",)), {"20": self._DEFAULTS}
+        )
+
+    def test_an_unreadable_overlay_position_counts_as_none(self):
+        conn, ops = self._pages(", OverlayRect TEXT", (20, "1,2,x,4"))
+        self.assertEqual(
+            ops.read_page_settings("bid.mdb", ("20",)), {"20": self._DEFAULTS}
+        )
+        conn.execute("UPDATE BidPages SET OverlayRect='1,2,3,4'")
+        self.assertEqual(
+            ops.read_page_settings("bid.mdb", ("20",))["20"]["overlay_rect"],
+            parse_overlay_rect_storage("1,2,3,4"),
+        )
+
+    def test_many_pages_are_read_in_bounded_steps(self):
+        uids = tuple(str(uid) for uid in range(1, 601))
+        conn, ops = self._pages(
+            ", Name TEXT",
+            *((int(uid), f"P-{uid}") for uid in uids),
+            areas=[(int(uid), int(uid), int(uid), 1) for uid in uids],
+        )
+        statements = []
+        conn.set_trace_callback(statements.append)
+        settings = ops.read_page_settings("bid.mdb", uids)
+        self.assertEqual(
+            settings,
+            {
+                uid: {**self._DEFAULTS, "name": f"P-{uid}", "area_uid": uid}
+                for uid in uids
+            },
+        )
+        for table in ("[BidPages]", "[BidPageSettings]"):
+            self.assertGreater(sum(table in sql for sql in statements), 1)

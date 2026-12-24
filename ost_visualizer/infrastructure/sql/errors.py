@@ -104,6 +104,8 @@ def _classify_by_code(
             sql_state,
             native_code,
         )
+    if native_code == _SQL_CANNOT_OPEN_DATABASE:
+        return _database_missing(sql_state, native_code)
     if sql_state == "28000" or native_code == _SQL_LOGIN_FAILED:
         return SqlErrorDetails(
             SqlErrorCode.AUTHENTICATION_FAILED,
@@ -111,8 +113,6 @@ def _classify_by_code(
             sql_state,
             native_code,
         )
-    if native_code == _SQL_CANNOT_OPEN_DATABASE:
-        return _database_missing(sql_state, native_code)
     if native_code in {229, 262, 297}:
         return _permission_denied(sql_state, native_code)
     if sql_state in {"HYT00", "HYT01"}:
@@ -184,7 +184,7 @@ def _timeout(sql_state: str, native_code: int | None) -> SqlErrorDetails:
     )
 
 
-_KNOWN_NATIVE_CODES = (18456, 4060, 10060, 10054, 297, 262, 233, 229, 64, 53)
+_KNOWN_NATIVE_CODES = (4060, 18456, 10060, 10054, 297, 262, 233, 229, 64, 53)
 _DIAGNOSTIC_NUMBER = re.compile(
     r"\((\d+)\)(?=\s*(?:\(SQL\w+\)\s*)?(?:;|$))", re.IGNORECASE
 )

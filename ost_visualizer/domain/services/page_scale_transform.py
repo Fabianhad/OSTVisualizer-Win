@@ -9,6 +9,43 @@ if TYPE_CHECKING:
 
 PageScale = tuple[float, float]
 SCALE_EPSILON = 1e-9
+ARCH_SCALES: list[tuple[float, float, str]] = [
+    (0.03125, 12.0, '1/32" = 1\' 0"'),
+    (0.0625, 12.0, '1/16" = 1\' 0"'),
+    (0.09375, 12.0, '3/32" = 1\' 0"'),
+    (0.125, 12.0, '1/8" = 1\' 0"'),
+    (0.1875, 12.0, '3/16" = 1\' 0"'),
+    (0.25, 12.0, '1/4" = 1\' 0"'),
+    (0.375, 12.0, '3/8" = 1\' 0"'),
+    (0.5, 12.0, '1/2" = 1\' 0"'),
+    (0.75, 12.0, '3/4" = 1\' 0"'),
+    (1.0, 12.0, '1" = 1\' 0"'),
+    (1.5, 12.0, '1-1/2" = 1\' 0"'),
+    (3.0, 12.0, '3" = 1\' 0"'),
+]
+CIVIL_SCALES: list[tuple[float, float, str]] = [
+    (1.0, 1.0, '1" = 1"'),
+    (1.0, 120.0, '1" = 10\' 0"'),
+    (1.0, 240.0, '1" = 20\' 0"'),
+    (1.0, 360.0, '1" = 30\' 0"'),
+    (1.0, 480.0, '1" = 40\' 0"'),
+    (1.0, 600.0, '1" = 50\' 0"'),
+    (1.0, 720.0, '1" = 60\' 0"'),
+    (1.0, 840.0, '1" = 70\' 0"'),
+    (1.0, 960.0, '1" = 80\' 0"'),
+    (1.0, 1080.0, '1" = 90\' 0"'),
+    (1.0, 1200.0, '1" = 100\' 0"'),
+]
+_STANDARD_SCALES_READ_ONLY_FROM_SHEETS = frozenset(
+    {(6.0, 12.0), (12.0, 12.0), (1.0, 2400.0)}
+)
+_STANDARD_SCALES = _STANDARD_SCALES_READ_ONLY_FROM_SHEETS.union(
+    (sf1, sf2) for sf1, sf2, _label in ARCH_SCALES + CIVIL_SCALES
+)
+
+
+def is_standard_scale(sf1: float, sf2: float) -> bool:
+    return (sf1, sf2) in _STANDARD_SCALES
 
 
 def page_scale_ratio(scale: PageScale | None) -> float:

@@ -1090,9 +1090,11 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=self.event_bus,
-            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+            **{
+                "ui_access_manager": SimpleNamespace(is_allowed=lambda _feature: True),
+                **kwargs,
+            },
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
-            **kwargs,
         )
         self.addCleanup(bar.deleteLater)
         bar.load_bid_areas(bid_ref)
@@ -1114,6 +1116,92 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
             ),
         ):
             bar._on_area_browse()
+
+    def test_a_refused_area_save_names_a_locked_bid(self):
+        generic = "Your change was not saved. The operation could not be completed."
+        locked = "Your change was not saved. The bid is locked."
+        lasting = {"unsaved_change": True, "repeated": True}
+        for sql, state, boxes, notices in (
+            (True, "locked", [], [(locked, lasting)]),
+            (True, "no permission", [], []),
+            (True, "replaced", [], []),
+            (False, "locked", [("Bid Areas", locked)], []),
+            (False, "no permission", [("Bid Areas", generic)], []),
+            (False, "replaced", [("Bid Areas", generic)], []),
+        ):
+            with self.subTest(sql=sql, state=state):
+                access = SimpleNamespace(
+                    is_allowed=lambda _feature: True,
+                    is_bid_locked=lambda state=state: state != "no permission",
+                )
+                saves = []
+                bar = self._bar(
+                    BidRef("database", "bid-1"),
+                    area_callbacks=SettingsBarAreaCallbacks(
+                        load_areas_fn=lambda _file_path, _bid_uid: [
+                            BidArea("area-1", "bid-1", "", "Main", 1)
+                        ],
+                        save_areas_fn=lambda *args, _saves=saves, **_kwargs: (
+                            _saves.append(args)
+                        ),
+                        save_areas_async_fn=(
+                            lambda *args, _saves=saves: _saves.append(args)
+                        ),
+                        uses_async_areas_fn=lambda _file_path, sql=sql: sql,
+                    ),
+                    refresh_areas_fn=lambda *_args: [],
+                    ui_access_manager=access,
+                )
+                shown = []
+                told = []
+                self.event_bus.subscribe(
+                    AppEvents.STATUS_NOTICE,
+                    lambda message="", told=told, **options: told.append(
+                        (message, options)
+                    ),
+                )
+
+                def record(_parent, title, message, *_args, shown=shown, **_options):
+                    shown.append((title, message))
+
+                def exec_picker(
+                    picker,
+                    _event_bus,
+                    access=access,
+                    bar=bar,
+                    shown=shown,
+                    told=told,
+                    state=state,
+                    boxes=boxes,
+                    notices=notices,
+                ):
+                    if state == "replaced":
+                        bar.load_bid_areas(BidRef("database", "bid-2"))
+                    else:
+                        access.is_allowed = lambda _feature: False
+                    picker.show()
+                    picker.tree.topLevelItem(0).setText(0, "Typed")
+                    for attempt in (1, 2):
+                        picker.accept()
+                        self.assertEqual(shown, boxes * attempt)
+                        self.assertEqual(told, notices * attempt)
+                        self.assertTrue(picker.isVisible())
+                        self.assertEqual(picker.tree.topLevelItem(0).text(0), "Typed")
+                    picker._save_controller.cancel()
+                    picker.hide()
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                module = "ost_visualizer.presentation.components.settings_bar"
+                with (
+                    patch(f"{module}.exec_with_ost_blocking", exec_picker),
+                    patch(f"{module}.show_warning", record),
+                    patch(
+                        "ost_visualizer.presentation.dialogs.areas_dialog.show_warning",
+                        record,
+                    ),
+                ):
+                    bar._on_area_browse()
+                self.assertEqual(saves, [])
 
     def test_async_area_save_for_a_replaced_bid_completes_as_failed(self):
         async_calls = []

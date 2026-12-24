@@ -1,6 +1,7 @@
 """Explicit collaborators for the application mutation boundary (no UI imports)."""
 
 from contextlib import contextmanager
+from dataclasses import replace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
@@ -74,6 +75,7 @@ class _MutationExecutor:
 class _SessionRegistry:
     def __init__(self):
         self.tokens = ()
+        self.retained_tokens = ()
         self.requests = []
 
     def get(self, database_id):
@@ -84,8 +86,9 @@ class _SessionRegistry:
         self.requests.append(("locks", database_id, resources))
         return self.tokens
 
-    def retained_lock_tokens(self, _database_id, _resources):
-        return ()
+    def retained_lock_tokens(self, database_id, resources):
+        self.requests.append(("retained", database_id, resources))
+        return self.retained_tokens
 
 
 class _ConcurrencyTokens:
@@ -96,6 +99,7 @@ class _ConcurrencyTokens:
         self.expected_requests = []
         self.applied = []
         self.scope = []
+        self.own_saves = {}
 
     def ensure_resources_loaded(self, database_id, resources):
         self.load_calls += 1
@@ -115,3 +119,18 @@ class _ConcurrencyTokens:
 
     def apply_result(self, database_id, versions):
         self.applied.append((database_id, versions))
+
+    def record_own_save(self, database_id, checked, versions):
+        for item in checked:
+            if item.resource in versions:
+                saved = replace(item, expected=versions[item.resource])
+                self.own_saves[(database_id, item)] = saved
+
+    def after_own_saves(self, database_id, versions):
+        followed = []
+        for item in versions:
+            latest = item
+            while (database_id, latest) in self.own_saves:
+                latest = self.own_saves[(database_id, latest)]
+            followed.append(latest)
+        return tuple(followed)

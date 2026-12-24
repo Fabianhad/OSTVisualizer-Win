@@ -112,11 +112,7 @@ class ProjectReadService:
             return set()
 
     def get_condition_type_uids_in_use(self, file_path: str) -> set:
-        try:
-            return self._reader.get_condition_type_uids_in_use(file_path)
-        except Exception:
-            self.logger.warning("Failed to load condition type UIDs", exc_info=True)
-            return set()
+        return self._reader.get_condition_type_uids_in_use(file_path)
 
     def get_layer_uids_in_use(self, file_path: str, bid_uid: str) -> set:
         return self._reader.get_layer_uids_in_use(file_path, bid_uid)

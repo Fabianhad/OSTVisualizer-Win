@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import weakref
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple
@@ -81,10 +82,12 @@ from .geometry_utils import (
     closed_polygon_path,
     path_intersects_any,
     path_is_inside,
+    point_to_segment_distance,
     polygon_is_valid,
     polyline_self_intersects,
     position_polygon_path,
 )
+from .graphics_items import apply_page_transform
 from .handle_style import apply_takeoff_handle_style
 from .snap_index import (
     ENDPOINT,
@@ -110,10 +113,86 @@ _MIN_POLYGON_POINTS = 3
 _ANNOTATION_CLOSE_SNAP_PX = 12.0
 _POLYGON_CLOSE_SNAP_PX = 12
 _MIN_LINE_LENGTH = 0.001
+_SNAP_INDEX_PRECISION = 1e-6
+_OUTLINE_EDGE_TOLERANCE = 1e-9
 
 
 def _meets_placement_minimum(length: float, minimum: float) -> bool:
     return length >= minimum or math.isclose(length, minimum)
+
+
+class PlanOutline:
+    def __init__(self, coordinates: list[float]) -> None:
+        self._points = [
+            (coordinates[i], coordinates[i + 1])
+            for i in range(0, len(coordinates) - 1, 2)
+        ]
+        self._path = closed_polygon_path(coordinates)
+
+    def _edges(self) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+        return list(itertools.pairwise([*self._points, self._points[0]]))
+
+    def _has_on_edge(self, x: float, y: float) -> bool:
+        return any(
+            point_to_segment_distance(x, y, *start, *end) <= _OUTLINE_EDGE_TOLERANCE
+            for start, end in self._edges()
+        )
+
+    def covers(self, x: float, y: float) -> bool:
+        return self._path.contains(QtCore.QPointF(x, y)) or self._has_on_edge(x, y)
+
+    def _surrounds(self, x: float, y: float) -> bool:
+        return self._path.contains(QtCore.QPointF(x, y)) and not self._has_on_edge(x, y)
+
+    def _edge_middles_between(self, other: "PlanOutline") -> Iterator[tuple]:
+        for start, end in self._edges():
+            edge = (*start, *end)
+            stops = {start, end}
+            for corner, next_corner in other._edges():
+                crossing = _segment_line_crossing(edge, (*corner, *next_corner))
+                if (
+                    crossing is not None
+                    and point_to_segment_distance(*crossing, *edge)
+                    <= _OUTLINE_EDGE_TOLERANCE
+                ):
+                    stops.add(crossing)
+            ordered = sorted(stops, key=partial(math.dist, start))
+            for (x1, y1), (x2, y2) in itertools.pairwise(ordered):
+                yield (x1 + x2) / 2.0, (y1 + y2) / 2.0
+
+    def is_inside(self, other: "PlanOutline") -> bool:
+        return all(other.covers(*point) for point in self._edge_middles_between(other))
+
+    def overlaps(self, other: "PlanOutline") -> bool:
+        return any(
+            outer._surrounds(*point)
+            for inner, outer in ((self, other), (other, self))
+            for point in inner._edge_middles_between(outer)
+        )
+
+
+def _point_on_segment_line(
+    segment: tuple[float, float, float, float], x: float, y: float
+) -> tuple[float, float]:
+    x1, y1, x2, y2 = segment
+    dx, dy = x2 - x1, y2 - y1
+    part = ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)
+    return x1 + part * dx, y1 + part * dy
+
+
+def _segment_line_crossing(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> tuple[float, float] | None:
+    x1, y1, x2, y2 = first
+    x3, y3, x4, y4 = second
+    dx, dy = x2 - x1, y2 - y1
+    other_dx, other_dy = x4 - x3, y4 - y3
+    denominator = dx * other_dy - dy * other_dx
+    if not denominator:
+        return None
+    part = ((x3 - x1) * other_dy - (y3 - y1) * other_dx) / denominator
+    return x1 + part * dx, y1 + part * dy
 
 
 logger = logging.getLogger(__name__)
@@ -323,6 +402,9 @@ class _PlacePreviewContext:
 
 
 class PlacementModeMixin:
+    _backout_orig_parent_item = None
+    _takeoff_snap_segments: Sequence[tuple[float, float, float, float]] = ()
+
     def _snap_angle(
         self, origin_x: float, origin_y: float, target_x: float, target_y: float
     ) -> tuple[float, float]:
@@ -666,7 +748,8 @@ class PlacementModeMixin:
         if self._takeoff_snap_index is None:
             self._takeoff_snap_index = SnapIndex()
         if self._takeoff_snap_index_dirty:
-            self._takeoff_snap_index.build(self._build_takeoff_snap_segments())
+            self._takeoff_snap_segments = self._build_takeoff_snap_segments()
+            self._takeoff_snap_index.build(self._takeoff_snap_segments)
             self._takeoff_snap_index_dirty = False
         return self._takeoff_snap_index
 
@@ -771,12 +854,48 @@ class PlacementModeMixin:
     ) -> tuple | None:
         if not self._snap_to_takeoffs_enabled or threshold_px <= 0:
             return None
-        return self._ensure_takeoff_snap_index().query(
+        hit = self._ensure_takeoff_snap_index().query(
             float(ost_x),
             float(ost_y),
             float(self._screen_px_to_ost_radius(float(threshold_px))),
             True,
         )
+        return None if hit is None else self._exact_takeoff_snap(*hit)
+
+    def _exact_takeoff_snap(
+        self, x: float, y: float, kind: int, segment_index: int
+    ) -> tuple[float, float, int, int]:
+        hit = (x, y, kind, segment_index)
+        if segment_index >= len(self._takeoff_snap_segments):
+            return hit
+        segment = self._takeoff_snap_segments[segment_index]
+        precision = _SNAP_INDEX_PRECISION * max(1.0, *map(abs, segment))
+        x1, y1, x2, y2 = segment
+        if kind == ENDPOINT:
+            points = [(x1, y1), (x2, y2)]
+        elif kind == MIDPOINT:
+            points = [((x1 + x2) / 2.0, (y1 + y2) / 2.0)]
+        elif kind == INTERSECTION:
+            points = self._takeoff_segment_crossings(segment, x, y, precision)
+        else:
+            points = [_point_on_segment_line(segment, x, y)]
+        exact = min(points, key=partial(math.dist, (x, y)), default=(x, y))
+        if math.dist((x, y), exact) > precision:
+            return hit
+        return (*exact, kind, segment_index)
+
+    def _takeoff_segment_crossings(
+        self,
+        segment: tuple[float, float, float, float],
+        x: float,
+        y: float,
+        radius: float,
+    ) -> list[tuple[float, float]]:
+        crossings = (
+            _segment_line_crossing(segment, self._takeoff_snap_segments[index])
+            for index in self._takeoff_snap_index.candidates(x, y, radius)
+        )
+        return [crossing for crossing in crossings if crossing is not None]
 
     def _query_pdf_line_snap(
         self, ost_x: float, ost_y: float, threshold_px: int
@@ -869,7 +988,7 @@ class PlacementModeMixin:
 
     def _add_preview_item(self, item, page_transform=None, target_list=None) -> None:
         if page_transform is not None:
-            item.setTransform(page_transform)
+            apply_page_transform(item, page_transform)
         self._scene.addItem(item)
         (target_list if target_list is not None else self._place_preview_items).append(
             item
@@ -901,12 +1020,14 @@ class PlacementModeMixin:
             return
         self._place_flashing = False
         if self._backout_orig_parent_path:
-            parent_items = self._uid_to_items.get(self._backout_parent_uid, [])
-            for item in parent_items:
-                if isinstance(item, QGraphicsPathItem):
-                    item.setPath(self._backout_orig_parent_path)
-                    break
+            parent_item = self._backout_parent_path_item()
+            if (
+                parent_item is not None
+                and parent_item is self._backout_orig_parent_item
+            ):
+                parent_item.setPath(self._backout_orig_parent_path)
             self._backout_orig_parent_path = None
+            self._backout_orig_parent_item = None
         for item in self._place_preview_items:
             with contextlib.suppress(TypeError, RuntimeError):
                 self._scene.removeItem(item)
@@ -1241,14 +1362,6 @@ class PlacementModeMixin:
         return True
 
     def _press_drag_annotation(self, event, scene_pos) -> bool:
-        if self._annotation_place_points and not self._annotation_place_dragging:
-            position, _snap_kind = self._drag_annotation_placement_position(scene_pos)
-            if self._commit_annotation_placement(self._annotation_place_type, position):
-                event.accept()
-                return True
-            self.update_annotation_place_preview(scene_pos)
-            event.accept()
-            return True
         ost_x, ost_y, _cx, _cy, _snap_kind = self._placement_snap_from_scene(scene_pos)
         self.clear_selection()
         self._annotation_place_points = [(ost_x, ost_y)]
@@ -1287,9 +1400,14 @@ class PlacementModeMixin:
             last_x, last_y, ost_x, ost_y, snap_kind
         )
         candidate = [*self._annotation_place_points, (ost_x, ost_y)]
-        if len(
-            candidate
-        ) < _MIN_SELF_INTERSECTING_POINTS or not polyline_self_intersects(candidate):
+        is_repeated = (
+            event.type() == QtCore.QEvent.Type.MouseButtonDblClick
+            or self._repeats_outline_end(self._annotation_place_points, ost_x, ost_y)
+        )
+        if not is_repeated and (
+            len(candidate) < _MIN_SELF_INTERSECTING_POINTS
+            or not polyline_self_intersects(candidate)
+        ):
             self._annotation_place_points.append((ost_x, ost_y))
         self.update_annotation_place_preview(scene_pos)
         event.accept()
@@ -1590,26 +1708,38 @@ class PlacementModeMixin:
     def _backout_rect_preview_corner(
         self, context: _PlacePreviewContext, x1: float, y1: float
     ) -> tuple[float, float]:
-        cx, cy = context.cx, context.cy
-        ost_x2 = context.ost_x
-        ost_y2 = context.ost_y
-        corners = [(x1, y1), (ost_x2, y1), (ost_x2, ost_y2), (x1, ost_y2)]
-        pos_flat = self._rectangle_position_from_corners(x1, y1, ost_x2, ost_y2)
-        all_inside = all(self.is_inside_parent(px, py) for px, py in corners)
+        self._backout_last_valid_ost = self._backout_rect_corner_that_fits(
+            x1, y1, context.ost_x, context.ost_y
+        )
+        if self._backout_last_valid_ost is None:
+            return context.cx, context.cy
+        valid_tx = context.cs.transform_vertices_to_2d(
+            list(self._backout_last_valid_ost)
+        )
+        return valid_tx[0], valid_tx[1]
+
+    def _backout_rect_corner_that_fits(
+        self, x1: float, y1: float, x2: float, y2: float
+    ) -> tuple[float, float] | None:
+        if self._backout_rect_fits(x1, y1, x2, y2):
+            return x2, y2
+        last_valid = self._backout_last_valid_ost
+        if last_valid is not None and self._backout_rect_fits(x1, y1, *last_valid):
+            return last_valid
+        return None
+
+    def _backout_rect_fits(self, x1: float, y1: float, x2: float, y2: float) -> bool:
         minimum = self._snap_increments if self._snap_increments > 0 else 1e-6
-        if (
-            all_inside
-            and _meets_placement_minimum(abs(ost_x2 - x1), minimum)
-            and _meets_placement_minimum(abs(ost_y2 - y1), minimum)
-            and not self._check_hole_overlap(pos_flat)
-        ):
-            self._backout_last_valid_ost = (ost_x2, ost_y2)
-        if self._backout_last_valid_ost:
-            valid_tx = context.cs.transform_vertices_to_2d(
-                list(self._backout_last_valid_ost)
+        position = self._rectangle_position_from_corners(x1, y1, x2, y2)
+        return (
+            _meets_placement_minimum(abs(x2 - x1), minimum)
+            and _meets_placement_minimum(abs(y2 - y1), minimum)
+            and all(
+                self.is_inside_parent(x, y)
+                for x, y in self._points_from_position(position)
             )
-            cx, cy = valid_tx[0], valid_tx[1]
-        return cx, cy
+            and not self._check_hole_overlap(position)
+        )
 
     def _update_area_rect_place_preview(self, context: _PlacePreviewContext) -> None:
         page_transform = context.page_transform
@@ -1806,6 +1936,7 @@ class PlacementModeMixin:
                 return
         self._place_points = [(ost_x, ost_y)]
         self._place_area_rect_dragging = True
+        self._backout_last_valid_ost = None
 
     def _continue_area_placement(
         self, event, scene_pos, cs, active_uid, ost_x, ost_y, snap_kind
@@ -1829,6 +1960,8 @@ class PlacementModeMixin:
             last_ox, last_oy, ost_x, ost_y, snap_kind
         )
         ost_x, ost_y = endpoint.final_x, endpoint.final_y
+        if self._repeats_outline_end(self._place_points, ost_x, ost_y):
+            return
         candidate = [*self._place_points, (ost_x, ost_y)]
         if polyline_self_intersects(candidate):
             flash_hex, _ = self._condition_preview_color_and_opacity(active_uid)
@@ -1839,6 +1972,14 @@ class PlacementModeMixin:
         ):
             self._place_points.append((ost_x, ost_y))
             self.update_place_preview(scene_pos)
+
+    def _repeats_outline_end(
+        self, points: list[tuple[float, float]], x: float, y: float
+    ) -> bool:
+        return any(
+            math.dist((x, y), end) <= _COINCIDENT_POINT_TOLERANCE
+            for end in (points[0], points[-1])
+        )
 
     def _close_area_placement(self) -> None:
         if not polygon_is_valid(self._place_points):
@@ -1881,26 +2022,14 @@ class PlacementModeMixin:
         min_len = self._snap_increments if self._snap_increments > 0 else 1e-6
         self._place_area_rect_dragging = False
         if self._backout_parent_uid:
-            use_valid = not (
-                _meets_placement_minimum(abs(ost_x2 - x1), min_len)
-                and _meets_placement_minimum(abs(ost_y2 - y1), min_len)
-            )
-            if not use_valid:
-                corners = [(x1, y1), (ost_x2, y1), (ost_x2, ost_y2), (x1, ost_y2)]
-                pos = self._rectangle_position_from_corners(x1, y1, ost_x2, ost_y2)
-                use_valid = not all(
-                    self.is_inside_parent(px, py) for px, py in corners
-                ) or self._check_hole_overlap(pos)
-            if use_valid and self._backout_last_valid_ost:
-                ost_x2, ost_y2 = self._backout_last_valid_ost
-            elif use_valid:
+            corner = self._backout_rect_corner_that_fits(x1, y1, ost_x2, ost_y2)
+            if corner is None:
                 self.update_place_preview(scene_pos)
                 self._backout_last_valid_ost = None
                 self._set_area_placement_in_progress(True)
                 event.accept()
                 return True
-            x2, y2 = ost_x2, ost_y2
-            pos = self._rectangle_position_from_corners(x1, y1, x2, y2)
+            pos = self._rectangle_position_from_corners(x1, y1, *corner)
             self.clear_place_preview()
             self._place_points = []
             self._backout_last_valid_ost = None
@@ -2123,6 +2252,9 @@ class PlacementModeMixin:
         for sibling in self._current_takeoffs.values():
             if sibling.parent_uid != self._backout_parent_uid:
                 continue
+            condition = self._current_conditions.get(sibling.condition_uid)
+            if condition is None or not condition.is_area:
+                continue
             sib_pos = cs.parse_position(sibling.position)
             if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
@@ -2143,13 +2275,14 @@ class PlacementModeMixin:
             return False
         cs = self._scene_builder.get_coordinate_system()
         new_path = position_polygon_path(cs, pos_flat)
+        new_outline = PlanOutline(cs.transform_vertices_to_2d(pos_flat))
         parent = self._current_takeoffs.get(parent_uid)
         if parent is None:
             return True
         parent_pos = cs.parse_position(parent.position)
         if parent_pos and len(parent_pos) >= _MIN_AREA_POSITION_LENGTH:
-            parent_path = position_polygon_path(cs, parent_pos)
-            if not path_is_inside(new_path, parent_path):
+            parent_outline = PlanOutline(cs.transform_vertices_to_2d(parent_pos))
+            if not new_outline.is_inside(parent_outline):
                 return True
         sibling_paths = []
         for sibling in self._current_takeoffs.values():
@@ -2164,6 +2297,8 @@ class PlacementModeMixin:
             if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
             sibling_paths.append(position_polygon_path(cs, sib_pos))
+            if new_outline.overlaps(PlanOutline(cs.transform_vertices_to_2d(sib_pos))):
+                return True
         if path_intersects_any(new_path, sibling_paths):
             return True
         backout_positions = [pos_flat]
@@ -2245,6 +2380,9 @@ class PlacementModeMixin:
         for child in self._current_takeoffs.values():
             if child.parent_uid != self._backout_parent_uid:
                 continue
+            condition = self._current_conditions.get(child.condition_uid)
+            if condition is None or not condition.is_area:
+                continue
             child_pos = cs.parse_position(child.position)
             if not child_pos or len(child_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
@@ -2252,13 +2390,22 @@ class PlacementModeMixin:
             child_path = closed_polygon_path(child_tx)
             combined = combined.subtracted(child_path)
         combined = combined.subtracted(hole_path)
-        parent_items = self._uid_to_items.get(self._backout_parent_uid, [])
-        for item in parent_items:
-            if isinstance(item, QGraphicsPathItem):
-                if not self._backout_orig_parent_path:
-                    self._backout_orig_parent_path = item.path()
-                item.setPath(combined)
-                break
+        parent_item = self._backout_parent_path_item()
+        if parent_item is None:
+            return
+        self._backout_orig_parent_path = parent_item.path()
+        self._backout_orig_parent_item = parent_item
+        parent_item.setPath(combined)
+
+    def _backout_parent_path_item(self) -> QGraphicsPathItem | None:
+        return next(
+            (
+                item
+                for item in self._uid_to_items.get(self._backout_parent_uid, [])
+                if isinstance(item, QGraphicsPathItem)
+            ),
+            None,
+        )
 
     def _set_area_placement_in_progress(self, in_progress: bool) -> None:
         if self._area_in_progress == in_progress:

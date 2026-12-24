@@ -12,6 +12,7 @@ the injected ``execute_paste`` callable.
 import inspect
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
@@ -49,6 +50,7 @@ from ost_visualizer.presentation.services.undo_redo_service import (
     AnnotationHistoryTarget,
     UndoRedoService,
 )
+from ost_visualizer.presentation.utils.plan_edit_saves import PlanItem
 
 BID = BidRef("bid.mdb", "7")
 DB = "bid.mdb"
@@ -438,6 +440,57 @@ class AnnotationWriteCoordinatorSaveTests(unittest.TestCase):
         )
         self.assertEqual(self.ctx.events, [])
         self.assertEqual(self.ctx.stored()[("a1", "rect")].position, [0, 0, 10, 10])
+
+
+class AnnotationWriteCoordinatorPlanItemsTests(unittest.TestCase):
+    KEY = ("annotation_position", "a1", "rect")
+
+    def setUp(self):
+        self.ctx = _Context()
+
+    def find(self, page, key=KEY, *, bid_ref=BID, shown=True):
+        (item,) = self.ctx.seed(_rect("a1", page))
+        keys = {("a1", "rect"): ["rect-a1"]} if shown else {}
+        view = SimpleNamespace(
+            find_annotation_keys_by_uid_type=lambda wanted: [
+                view_key for name in wanted for view_key in keys.get(name, [])
+            ],
+            get_annotation={"rect-a1": item}.get,
+            drawn_scale={"p2": (8.0, 8.0)}.get,
+            drawn_scale_fits=lambda _page: True,
+        )
+        found = self.ctx.coordinator.plan_items(bid_ref, view, [key])
+        self.assertEqual(list(found), [key])
+        return item, found[key]
+
+    def test_an_item_is_found_with_its_scales(self):
+        item, found = self.find("p2")
+        self.assertIs(found.loaded, item)
+        self.assertEqual(found, PlanItem(item, True, (2.0, 4.0), (8.0, 8.0)))
+
+    def test_an_item_that_is_not_shown_is_not_edited_in_place(self):
+        item, found = self.find("p2", shown=False)
+        self.assertEqual(found, PlanItem(item, False, (2.0, 4.0), (8.0, 8.0)))
+
+    def test_a_page_without_a_usable_scale_has_no_scale(self):
+        item, found = self.find("p3")
+        self.assertEqual(found, PlanItem(item, True))
+
+    def test_an_unknown_item_is_not_loaded(self):
+        for key in (
+            ("annotation_position", "a2", "rect"),
+            ("annotation_position", "a1", "oval"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(self.find("p2", key)[1], PlanItem())
+
+    def test_nothing_is_found_for_another_bid(self):
+        other = BidRef("bid.mdb", "8")
+        self.assertEqual(self.find("p2", bid_ref=other)[1], PlanItem())
+
+    def test_an_item_on_a_page_that_is_not_loaded_has_no_scale(self):
+        item, found = self.find("gone")
+        self.assertEqual(found, PlanItem(item, True))
 
 
 class AnnotationWriteCoordinatorPublishTests(unittest.TestCase):

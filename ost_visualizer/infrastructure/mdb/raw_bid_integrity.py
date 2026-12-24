@@ -80,7 +80,8 @@ class RawBidTakeoffPageMismatch:
     uid: str
 
     def format(self) -> str:
-        return f"{self.table}.UID={self.uid} has a parent on another Page"
+        uid = self.uid or "<no UID>"
+        return f"{self.table}.UID={uid} has a parent on another Page"
 
 
 @dataclass(frozen=True)
@@ -657,6 +658,25 @@ def prepare_raw_bid_data_for_export(raw_data: RawBidData) -> RawBidData:
             )
         if not resolution.skipped_count:
             return prepared
+
+
+def count_rows_left_out_of_export(
+    raw_data: RawBidData, prepared: RawBidData
+) -> dict[str, int]:
+    exported_counts = {table: len(rows) for table, rows in prepared.bid_tables.items()}
+    page_uids = _present_uids(prepared.bid_tables.get("BidPages", []), "UID")
+    for table in PAGE_SECTIONS:
+        exported_counts[table] = sum(
+            str(row.get("BidPageUID", "")) in page_uids
+            for row in prepared.page_tables.get(table, [])
+        )
+    left_out: dict[str, int] = {}
+    for tables in (raw_data.bid_tables, raw_data.page_tables):
+        for table, rows in tables.items():
+            count = len(rows) - exported_counts.get(table, len(rows))
+            if count:
+                left_out[table] = count
+    return left_out
 
 
 def _clear_missing_export_references(raw_data: RawBidData) -> None:

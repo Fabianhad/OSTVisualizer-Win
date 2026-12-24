@@ -2,13 +2,15 @@ import contextlib
 import logging
 import sys
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
 from ...application.utils.user_text import user_error_message
+from ...domain.entities.identity_refs import UsedItems, shortened_name
 from ...shared.texts import (
+    MASTER_DATA_IDENTITY_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_USED_BY,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
 from ..texts import (
@@ -17,6 +19,7 @@ from ..texts import (
     MESSAGEBOX_BUTTON_YES_TO_ALL,
     MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN,
     MESSAGEBOX_LOG_THE_EXCEPTION_TEXT_BELOW,
+    MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
     MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE,
     MESSAGEBOX_MESSAGE_DELETE_ITEMS,
     MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM,
@@ -285,19 +288,38 @@ def confirm_save_discard_cancel(
     return None
 
 
+def _in_use_lines(
+    items: list[tuple[str, str]],
+    used_uids: set[str],
+    used_by: str | Mapping[str, str],
+) -> str:
+    known = UsedItems.of(used_uids).users
+    lines = []
+    for name, uid in items:
+        users = known.get(str(uid)) or (
+            used_by if isinstance(used_by, str) else used_by.get(str(uid), "")
+        )
+        message = (
+            MASTER_DATA_IDENTITY_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_USED_BY
+            if users
+            else MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE
+        )
+        lines.append(message.format(name=shortened_name(name), users=users))
+    return "\n".join(lines)
+
+
 def confirm_multi_delete(
     parent: QtWidgets.QWidget,
     title: str,
     items: list[tuple[str, str]],
     used_uids: set[str],
+    *,
+    used_by: str | Mapping[str, str] = "",
 ) -> list[tuple[str, str]] | None:
     in_use = [(name, uid) for name, uid in items if str(uid) in used_uids]
     deletable = [(name, uid) for name, uid in items if str(uid) not in used_uids]
     if in_use and deletable:
-        in_use_lines = "\n".join(
-            MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE.format(name=name)
-            for name, _ in in_use
-        )
+        in_use_lines = _in_use_lines(in_use, used_uids, used_by)
         n = len(deletable)
         reply = QtWidgets.QMessageBox.question(
             parent,
@@ -314,10 +336,7 @@ def confirm_multi_delete(
         if reply != QtWidgets.QMessageBox.StandardButton.Yes:
             return None
     elif in_use:
-        in_use_lines = "\n".join(
-            MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE.format(name=name)
-            for name, _ in in_use
-        )
+        in_use_lines = _in_use_lines(in_use, used_uids, used_by)
         show_warning(parent, title, in_use_lines)
         return None
     else:
@@ -345,24 +364,25 @@ def queued_change_failure_message(error: BaseException) -> str:
     )
 
 
+def save_failure_message(error: BaseException) -> str:
+    return user_error_message(
+        error, MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE
+    )
+
+
 def confirm_all_or_nothing_delete(
     parent: QtWidgets.QWidget,
     title: str,
     items: list[tuple[str, str]],
     blocked_uids: set[str],
+    *,
+    used_by: str | Mapping[str, str] = "",
 ) -> bool:
     if not items:
         return False
-    blocked = [name for name, uid in items if str(uid) in blocked_uids]
+    blocked = [(name, uid) for name, uid in items if str(uid) in blocked_uids]
     if blocked:
-        show_warning(
-            parent,
-            title,
-            "\n".join(
-                MESSAGEBOX_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_IN_USE.format(name=name)
-                for name in blocked
-            ),
-        )
+        show_warning(parent, title, _in_use_lines(blocked, blocked_uids, used_by))
         return False
     message = (
         MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM

@@ -1,7 +1,7 @@
 import math
 from typing import Any
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -40,6 +40,7 @@ from ....components.plan_view.components.graphics_items import (
     NAMED_VIEW_LABEL_BACKGROUND_ITEM_KIND,
     NAMED_VIEW_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
+    set_text_layout,
 )
 from ....scene.plan_view_z_order import (
     ANNOTATION_BODY_Z,
@@ -54,10 +55,10 @@ from .annotation_renderer import (
     calculate_dimension_segments,
     canonical_highlight_quads,
     create_cloud_path_points,
+    upright_label_angle,
 )
 
 _MIN_DIMENSION_LENGTH = 1e-9
-_MAX_UPRIGHT_TEXT_ANGLE = 90.0
 _TEXT_ALIGN_RIGHT = 2
 _MIN_LINE_POINTS = 2
 
@@ -155,9 +156,6 @@ def update_dimension_text_item(
     offset = max(6.0, min(18.0, text_height * 0.45))
     center_x = (x1 + x2) / 2.0 - nx * offset
     center_y = (y1 + y2) / 2.0 - ny * offset
-    angle = math.degrees(math.atan2(dy, dx))
-    if angle > _MAX_UPRIGHT_TEXT_ANGLE or angle < -_MAX_UPRIGHT_TEXT_ANGLE:
-        angle += 180.0
     text_item.setPlainText(label)
     text_item.document().setDocumentMargin(0.0)
     text_item.setFont(font)
@@ -165,7 +163,8 @@ def update_dimension_text_item(
     text_item.setTextWidth(text_width)
     text_item.setPos(center_x - text_width / 2.0, center_y - text_height / 2.0)
     text_item.setTransformOriginPoint(text_width / 2.0, text_height / 2.0)
-    text_item.setRotation(angle)
+    text_item.setRotation(upright_label_angle(dx, dy))
+    set_text_layout(text_item, QPointF(dx, dy))
     text_item.setZValue(DIMENSION_LABEL_Z)
     return True
 
@@ -248,11 +247,8 @@ class AnnotationItemRenderer:
         anno_type = geom["type"]
         color = geom["color"]
         width = geom["width"]
-        if (
-            anno_type in (ANNOTATION_TYPE_OVAL, ANNOTATION_TYPE_RECT)
-            and "bounds" in geom
-        ):
-            return self._render_shape(anno_type, geom["bounds"], color, width)
+        if anno_type == ANNOTATION_TYPE_RECT and "bounds" in geom:
+            return self._render_shape(geom["bounds"], color, width)
         if (
             anno_type in (ANNOTATION_TYPE_LINE, ANNOTATION_TYPE_ARROW)
             and "line" in geom
@@ -375,7 +371,7 @@ class AnnotationItemRenderer:
         return [(item, None)]
 
     def _render_shape(
-        self, anno_type: str, bounds: dict, color: str, width: float
+        self, bounds: dict, color: str, width: float
     ) -> list[AnnotationItemResult]:
         min_x = bounds["min_x"]
         max_x = bounds["max_x"]
@@ -383,10 +379,7 @@ class AnnotationItemRenderer:
         max_y = bounds["max_y"]
         rect = QRectF(min_x, min_y, max_x - min_x, max_y - min_y)
         path = QPainterPath()
-        if anno_type == ANNOTATION_TYPE_OVAL:
-            path.addEllipse(rect)
-        else:
-            path.addRect(rect)
+        path.addRect(rect)
         item = self._create_path_item(path, color, width)
         if item is None:
             return []

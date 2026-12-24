@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pyodbc
 
 from ost_visualizer.infrastructure.sql.client_provisioning import (
+    SqlAuthenticatedClient,
     authenticate_runtime_client,
     provision_runtime_client,
     verify_runtime_client,
@@ -27,6 +28,11 @@ from tests.helpers.sql.creation_handoff_support import (
     _Connections as _creation_handoff_support__Connections,
     _error as _creation_handoff_support__error,
     _snapshot as _creation_handoff_support__snapshot,
+)
+from tests.helpers.sql.sqlite_permissions import (
+    BOSS_SID,
+    CLIENT_SID,
+    SqlitePermissionServer,
 )
 from tests.helpers.sql.strict_sql_fakes import (
     EXPECTED_DATABASE_METADATA_PREDICATE,
@@ -468,3 +474,193 @@ class ClientProvisioningMissingRowTests(unittest.TestCase):
                 SqlConnectionRequest(_creation_handoff_support__CREATOR),
                 client,
             )
+
+
+class ClientProvisioningOnRowsTests(unittest.TestCase):
+    """The login is read, mapped to a user and checked on real rows."""
+
+    CLIENT = SqlAuthenticatedClient("client", CLIENT_SID, "test-server")
+    DATABASE_RIGHTS = (
+        "CONTROL",
+        "ALTER",
+        "CREATE TABLE",
+        "CREATE SCHEMA",
+        "ALTER ANY USER",
+        "ALTER ANY ROLE",
+    )
+    SERVER_RIGHTS = (
+        "CONTROL SERVER",
+        "CREATE ANY DATABASE",
+        "ALTER ANY DATABASE",
+        "ALTER ANY LOGIN",
+        "ALTER ANY SERVER ROLE",
+        "IMPERSONATE ANY LOGIN",
+    )
+
+    def setUp(self):
+        self.server = SqlitePermissionServer()
+        patched = self.server.patched()
+        patched.__enter__()
+        self.addCleanup(patched.__exit__, None, None, None)
+        self.manager = self.server.manager()
+
+    def authenticate(self):
+        return authenticate_runtime_client(self.manager, self.server.request("client"))
+
+    def provision(self, client=CLIENT):
+        provision_runtime_client(self.manager, self.server.request("boss"), client)
+
+    def verify(self, client=CLIENT):
+        verify_runtime_client(self.manager, self.server.request("client"), client)
+
+    def test_a_plain_login_becomes_a_user_who_may_edit_and_nothing_more(self):
+        client = self.authenticate()
+        self.assertEqual(client, self.CLIENT)
+        self.provision(client)
+        users, members, _rights = self.server.principals()
+        self.assertEqual(
+            users, [("dbo", BOSS_SID, "dbo"), ("client", CLIENT_SID, "dbo")]
+        )
+        self.assertEqual(
+            members, [("db_datareader", "client"), ("db_datawriter", "client")]
+        )
+        self.verify(client)
+
+    def test_a_login_name_with_sql_signs_stays_one_name(self):
+        name = "client];--'name"
+        self.server.rows(
+            "UPDATE sys.server_principals SET name=? WHERE name='client'", name
+        )
+        self.provision(replace(self.CLIENT, login_name=name))
+        users, members, _rights = self.server.principals()
+        self.assertEqual(users[1:], [(name, CLIENT_SID, "dbo")])
+        self.assertEqual(members, [("db_datareader", name), ("db_datawriter", name)])
+
+    def test_a_refused_mapping_leaves_the_users_as_they_were(self):
+        def take_the_name():
+            self.server.add_user("client", b"somebody")
+
+        def recreate_the_login():
+            self.server.rows(
+                "UPDATE sys.server_principals SET sid=? WHERE name='client'", b"new-sid"
+            )
+
+        def replace_the_database():
+            self.server.rows("UPDATE ostv.DatabaseMetadata SET DatabaseGuid='other'")
+
+        for change in (take_the_name, recreate_the_login, replace_the_database):
+            with self.subTest(change=change.__name__):
+                self.doCleanups()
+                self.setUp()
+                change()
+                before = self.server.principals()
+                with self.assertRaises(SqlInfrastructureError):
+                    self.provision()
+                self.assertEqual(self.server.principals(), before)
+
+    def test_only_a_login_of_its_own_without_server_rights_is_accepted(self):
+        def login(sql, *params):
+            return lambda: self.server.rows(sql, *params)
+
+        def server_right(scope, permission, name="client"):
+            return login(
+                "INSERT INTO sys.extra_permissions VALUES (?, ?, ?)",
+                scope,
+                permission,
+                name,
+            )
+
+        kind = "UPDATE sys.server_principals SET type=? WHERE name='client'"
+        role = "INSERT INTO sys.server_role_members VALUES (?, ?)"
+        cases = (
+            ("Windows login", login(kind, "U"), True),
+            ("Windows group", login(kind, "G"), False),
+            (
+                "only through a group",
+                login(
+                    "UPDATE sys.server_principals SET type='G', name='group' "
+                    "WHERE name='client'"
+                ),
+                False,
+            ),
+            ("role of another login", login(role, "sysadmin", "boss"), True),
+            ("server role", login(role, "dbcreator", "client"), False),
+            (
+                "right of another login",
+                server_right("SERVER", "CONTROL SERVER", "boss"),
+                True,
+            ),
+            ("harmless right", server_right("SERVER", "CONNECT SQL"), True),
+            ("create a database", server_right("master", "CREATE DATABASE"), False),
+            *(
+                (permission, server_right("SERVER", permission), False)
+                for permission in self.SERVER_RIGHTS
+            ),
+        )
+        for name, change, accepted in cases:
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.provision()
+                change()
+                if accepted:
+                    self.assertEqual(self.authenticate(), self.CLIENT)
+                    self.verify()
+                    continue
+                with self.assertRaises(SqlInfrastructureError) as raised:
+                    self.authenticate()
+                self.assertEqual(
+                    raised.exception.details.code, SqlErrorCode.PERMISSION_DENIED
+                )
+
+    def test_a_user_with_more_rights_than_editing_needs_is_not_used(self):
+        def database_right(permission):
+            return lambda: self.server.rows(
+                "INSERT INTO sys.extra_permissions VALUES ('DATABASE', ?, 'client')",
+                permission,
+            )
+
+        cases = (
+            (
+                "owner role",
+                lambda: self.server.rows(
+                    "INSERT INTO sys.role_members VALUES ('db_owner', 'client')"
+                ),
+                "without database ownership",
+            ),
+            *(
+                (permission, database_right(permission), "without database ownership")
+                for permission in self.DATABASE_RIGHTS
+            ),
+            (
+                "server role",
+                lambda: self.server.rows(
+                    "INSERT INTO sys.server_role_members VALUES ('sysadmin', 'client')"
+                ),
+                "privileges will not be changed",
+            ),
+            (
+                "editing role lost",
+                lambda: self.server.rows(
+                    "DELETE FROM sys.role_members WHERE role='db_datawriter'"
+                ),
+                "required SQL database roles",
+            ),
+            (
+                "database replaced",
+                lambda: self.server.rows(
+                    "UPDATE ostv.DatabaseMetadata SET DatabaseGuid='other'"
+                ),
+                "identity changed",
+            ),
+        )
+        for name, change, message in cases:
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.provision()
+                database_right("SELECT")()
+                self.verify()
+                change()
+                with self.assertRaisesRegex(SqlInfrastructureError, message):
+                    self.verify()

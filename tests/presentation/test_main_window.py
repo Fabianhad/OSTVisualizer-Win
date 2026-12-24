@@ -6,6 +6,7 @@ import json
 import logging
 import logging as _a3_logging
 import os
+import sys
 import tempfile
 import tempfile as _a3_tempfile
 import threading
@@ -14,12 +15,13 @@ from contextlib import ExitStack as _A3ExitStack
 from dataclasses import asdict
 from pathlib import Path, Path as _A3Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtGui import QAction as _A3QAction
 from shiboken6 import delete, delete as _a3_delete, isValid as _a3_is_valid
 
+from ost_visualizer.application.dtos.ai_takeoff_dtos import AI_TAKEOFF_COMMANDS
 from ost_visualizer.application.dtos.collaboration_dtos import (
     CollaborationShutdownState,
     MutationOutcomeStatus,
@@ -31,6 +33,10 @@ from ost_visualizer.application.dtos.file_import_args import (
     RejectedProjectFileArg as _A3Rejected,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.file_loading_service import FileLoadingService
+from ost_visualizer.application.services.project_operations_service import (
+    ProjectOperationsService,
+)
 from ost_visualizer.application.use_cases.project import (
     import_project_files_from_args_use_case as import_args_use_case,
 )
@@ -85,13 +91,33 @@ from ost_visualizer.infrastructure.persistence.ai_takeoff_audit_log import (
 )
 from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.actions.action_ids import (
+    ACTION_ANNOTATION_WINDOW,
+    ACTION_BACKOUT_MODE,
+    ACTION_CONDITIONS_SIDEBAR,
+    ACTION_COPY,
+    ACTION_CUT,
+    ACTION_DELETE,
+    ACTION_DUPLICATE,
+    ACTION_LAYERS_SIDEBAR,
     ACTION_NEW_DATABASE,
     ACTION_NEW_FOLDER,
     ACTION_NEW_PROJECT,
+    ACTION_NEXT_PAGE,
     ACTION_OPEN_FILES,
+    ACTION_PAN_SIDEBAR,
+    ACTION_PASTE,
+    ACTION_PREVIOUS_PAGE,
+    ACTION_REDO,
+    ACTION_RESET_VIEW,
+    ACTION_SELECT_ALL,
+    ACTION_STATUS_BAR,
+    ACTION_UNDO,
+    ACTION_ZOOM_IN,
+    ACTION_ZOOM_OUT,
 )
 from ost_visualizer.presentation.components.condition_summary import ConditionSummaryTab
 from ost_visualizer.presentation.components.dock_host import DockHost
+from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.config import (
     MAIN_MARGINS,
     NO_SPACING,
@@ -104,6 +130,9 @@ from ost_visualizer.presentation.configurators.window_configurator import (
 )
 from ost_visualizer.presentation.coordinators.license_ui_coordinator import (
     LicenseUICoordinator as _A3LicenseUICoordinator,
+)
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
 )
 from ost_visualizer.presentation.coordinators.workspace_state_coordinator import (
     WorkspaceStateCoordinator as _A3WorkspaceStateCoordinator,
@@ -124,6 +153,9 @@ from ost_visualizer.presentation.managers.deferred_persistence_manager import (
 )
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
+from ost_visualizer.presentation.managers.waiting_changes_close_guard import (
+    WaitingChangesCloseGuard,
+)
 from ost_visualizer.presentation.services.ai_sidecar_rebind_prompt import (
     AiSidecarRebindPrompt as _A3AiSidecarRebindPrompt,
 )
@@ -137,9 +169,14 @@ from ost_visualizer.presentation.services.mcp_context_bridge import (
     McpContextBridge as _A3McpContextBridge,
 )
 from ost_visualizer.presentation.texts import (
+    ACTION_ALIGN_OVERLAY_IMAGE_LABEL,
+    ACTION_MOVE_OVERLAY_IMAGE_LABEL,
+    ACTION_RESET_OVERLAY_IMAGE_LABEL,
+    COMPONENT_BUILDER_ACTION_BACKOUT_MODE,
     MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
+    MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_PROJECT_FILES_INTO_THE,
     MAIN_WINDOW_TITLE,
@@ -154,19 +191,29 @@ from ost_visualizer.presentation.texts import (
     SHOW_TOOLBARS_MENU_TITLE,
     TAKEOFF_TOOLS_TOOLBAR_LABEL,
     VIEW_TOOLBAR_LABEL,
+    WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
+    WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED_YET,
 )
 from ost_visualizer.presentation.utils.dock_items import (
     DOCK_TAB_TAKEOFF,
     DOCK_TOOLBARS,
     TAKEOFF_STRIP_TOOLBARS,
 )
+from ost_visualizer.presentation.utils.messagebox import application_shutting_down
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
 from ost_visualizer.presentation.utils.plan_tool_registry import (
     PLAN_ANNOTATION_TOOL_SPECS,
+    PLAN_TOOL_ACTION_KEYS,
 )
 from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
+from ost_visualizer.shared.texts import (
+    LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE,
+)
+from tests.application.services import (
+    test_sql_collaboration_coordinator as sql_coordinator,
+)
 from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.startup_import import (
     FakeProjectView as _startup_import_FakeProjectView,
@@ -449,6 +496,15 @@ class MainWindowSummaryActionTests(unittest.TestCase):
         )
         MainWindow._paste_clipboard(window)
         self.assertEqual(calls, ["plan-paste"])
+
+
+def _abandonable_collaboration(name):
+    services = {
+        "sql_collaboration_coordinator": SimpleNamespace(
+            abandon_close_drain=lambda: None
+        )
+    }
+    return services[name]
 
 
 class MainWindowDeferredShutdownTests(unittest.TestCase):
@@ -779,6 +835,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             set_update_dialog_active=active_states.append
         )
         window.icon_provider = object()
+        window.app_controller = SimpleNamespace(get_service=_abandonable_collaboration)
         window.show = lambda: shown.append(True)
         dialog = SimpleNamespace(
             show_dialog=lambda: calls.append("show"),
@@ -789,7 +846,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             patch(
                 "ost_visualizer.presentation.main_window.UpdateDialog",
                 return_value=dialog,
-            ),
+            ) as dialog_factory,
             patch.object(
                 QtCore.QTimer,
                 "singleShot",
@@ -804,6 +861,9 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             )
             for callback in scheduled:
                 callback()
+        dialog_factory.assert_called_once_with(
+            window.icon_provider, window, {"version": "2.0"}
+        )
         critical.assert_called_once_with(
             window, MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE, "shutdown aborted"
         )
@@ -830,8 +890,11 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         with patch(
             "ost_visualizer.presentation.main_window.UpdateDialog",
             return_value=dialog,
-        ):
+        ) as dialog_factory:
             MainWindow._show_update_dialog(window, {"version": "2.0"})
+        dialog_factory.assert_called_once_with(
+            window.icon_provider, window, {"version": "2.0"}
+        )
         self.assertEqual(calls, ["show", "delete"])
         self.assertEqual(active_states, [True, False])
 
@@ -1070,10 +1133,12 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             logger_=logging.getLogger("tests.close_abort_deferred_persistence"),
         )
         drain_callbacks = []
+        abandoned = []
         collaboration = SimpleNamespace(
             shutdown_state=CollaborationShutdownState.RUNNING,
             drain_all_mutations_async=drain_callbacks.append,
             request_shutdown=lambda _callback: None,
+            abandon_close_drain=lambda: abandoned.append(True),
         )
         window = MainWindow.__new__(MainWindow)
         window._collaboration_shutdown_pending = True
@@ -1104,6 +1169,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         critical.assert_called_once_with(
             window, MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE, "drain failed"
         )
+        self.assertEqual(abandoned, [True])
         self.assertFalse(window._collaboration_shutdown_pending)
         self.assertTrue(
             manager.schedule(
@@ -1441,7 +1507,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             patch.object(
                 MainWindow.__mro__[1],
                 "closeEvent",
-                side_effect=lambda _event: calls.append("window_close"),
+                side_effect=lambda closed: calls.append(("window_close", closed)),
             ),
             patch.object(
                 QtCore.QCoreApplication,
@@ -1453,6 +1519,8 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
                 maintenance_pending=False, sql_creation_pending=False
             )
             MainWindow.closeEvent(window, event)
+        self.assertEqual(calls.count(("window_close", event)), 1)
+        calls[calls.index(("window_close", event))] = "window_close"
         self.assertEqual(len(captured.output), 3)
         for description in (
             "flush workspace state",
@@ -1680,6 +1748,7 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             request_shutdown=lambda callback: events.append(
                 ("request_shutdown", callback)
             ),
+            abandon_close_drain=lambda: events.append("abandon_close_drain"),
         )
         host = SimpleNamespace(
             events=events,
@@ -1708,7 +1777,9 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             _flush_deferred_persistence_before_close=lambda: (
                 MainWindow._flush_deferred_persistence_before_close(host)
             ),
-            _on_shutdown_mutation_drain_complete=lambda *args: None,
+            _on_shutdown_attempt_drained=lambda attempt, *answer: events.append(
+                ("drained", attempt is host._shutdown_attempt, *answer)
+            ),
             _on_collaboration_shutdown_complete=lambda *args: events.append(
                 ("complete", args)
             ),
@@ -1737,8 +1808,10 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
 
     def test_a_failed_flush_restores_the_window_and_the_deferred_callbacks(self):
         host = self.host(flush_result=False)
+        host._closing_anyway = True
         MainWindow._begin_application_shutdown(host)
         self.assertFalse(host._collaboration_shutdown_pending)
+        self.assertIs(host._closing_anyway, False)
         self.assertEqual(
             host.events,
             [
@@ -1757,15 +1830,12 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
         host = self.host(flush_result=True)
         MainWindow._begin_application_shutdown(host)
         self.assertTrue(host._collaboration_shutdown_pending)
-        self.assertEqual(
-            host.events,
-            [
-                "capture",
-                "begin_shutdown",
-                "prepare_shutdown",
-                ("drain", host._on_shutdown_mutation_drain_complete),
-            ],
-        )
+        *flushed, (name, answer) = host.events
+        self.assertEqual(flushed, ["capture", "begin_shutdown", "prepare_shutdown"])
+        self.assertEqual(name, "drain")
+        host.events.clear()
+        answer(False, "disk full")
+        self.assertEqual(host.events, [("drained", True, False, "disk full")])
 
     def test_a_drain_result_is_ignored_unless_a_shutdown_is_pending(self):
         host = self.host(pending=False)
@@ -1793,6 +1863,7 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
                 self.assertEqual(
                     host.events,
                     [
+                        "abandon_close_drain",
                         "abort_shutdown",
                         "show",
                         (
@@ -1865,12 +1936,16 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
     ):
         host = self.host()
         scheduled = []
-        with patch.object(
-            QtCore.QTimer,
-            "singleShot",
-            side_effect=lambda *args: scheduled.append(args),
+        with (
+            patch.object(
+                QtCore.QTimer,
+                "singleShot",
+                side_effect=lambda *args: scheduled.append(args),
+            ),
+            patch.object(main_window_module, "show_warning") as warning,
         ):
             MainWindow._on_collaboration_shutdown_complete(host, True, "")
+        warning.assert_not_called()
         self.assertFalse(host._collaboration_shutdown_pending)
         self.assertTrue(host._collaboration_shutdown_complete)
         self.assertEqual(host.events, ["discard"])
@@ -1905,6 +1980,579 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
         self.assertTrue(window._collaboration_shutdown_pending)
         self.assertEqual(scheduled, [(0, window._begin_application_shutdown)])
         self.assertFalse(event.accepted)
+
+
+class MainWindowWaitingChangesCloseTests(unittest.TestCase):
+    """Closing while changes wait for the connection, with a recording close guard."""
+
+    def host(self, *, waiting=0, prompt=None, closing_anyway=False, pending=True):
+        host = MainWindowShutdownSequenceTests.host(self, pending=pending)
+        events = host.events
+        host._closing_anyway = closing_anyway
+        host._close_guard = SimpleNamespace(
+            prompt=prompt,
+            waiting_count=lambda: events.append("count") or waiting,
+            ask=lambda *args: events.append(("ask", *args)),
+            discard_waiting_changes=lambda: events.append("discard_waiting"),
+            watch_shutdown=lambda expired: events.append(("watch", expired)),
+            stop_watching_shutdown=lambda: events.append("unwatch"),
+            report_saves_left_running=lambda: events.append("report_running"),
+        )
+        host._close_after_waiting_changes = lambda _discard: None
+        host._on_shutdown_save_wait_expired = lambda: None
+        host._on_shutdown_mutation_drain_complete = lambda *answer: (
+            MainWindow._on_shutdown_mutation_drain_complete(host, *answer)
+        )
+        return host
+
+    def drain(self, host, success, message=""):
+        with patch.object(
+            main_window_module,
+            "show_error",
+            lambda *args: host.events.append(("error", *args)),
+        ):
+            MainWindow._on_shutdown_mutation_drain_complete(host, success, message)
+
+    def test_a_close_without_waiting_changes_asks_nothing(self):
+        host = self.host(waiting=0)
+        self.assertIs(MainWindow._ask_about_waiting_changes(host), False)
+        self.assertEqual(host.events, ["count"])
+        host._close_guard = None
+        self.assertIs(MainWindow._ask_about_waiting_changes(host), False)
+
+    def test_a_close_with_waiting_changes_asks_with_their_count(self):
+        host = self.host(waiting=3)
+        self.assertIs(MainWindow._ask_about_waiting_changes(host), True)
+        self.assertEqual(
+            host.events,
+            ["count", ("ask", host, 3, host._close_after_waiting_changes)],
+        )
+
+    def test_the_answered_question_is_not_asked_again(self):
+        host = self.host(waiting=3, closing_anyway=True)
+        self.assertIs(MainWindow._ask_about_waiting_changes(host), False)
+        self.assertEqual(host.events, [])
+
+    def test_a_repeated_close_raises_the_question_that_is_still_open(self):
+        for closing_anyway in (False, True):
+            with self.subTest(closing_anyway=closing_anyway):
+                host = self.host(
+                    waiting=3, prompt=object(), closing_anyway=closing_anyway
+                )
+                self.assertIs(MainWindow._ask_about_waiting_changes(host), True)
+                self.assertEqual(
+                    host.events,
+                    [("ask", host, 0, host._close_after_waiting_changes)],
+                )
+
+    def test_close_stays_open_and_starts_nothing_while_the_question_is_asked(self):
+        window = MainWindow.__new__(MainWindow)
+        window.handlers = SimpleNamespace(
+            file_ops=SimpleNamespace(
+                maintenance_pending=False, sql_creation_pending=False
+            )
+        )
+        window._collaboration_shutdown_pending = False
+        window._collaboration_shutdown_complete = False
+        window._close_guard = self.host(waiting=2)._close_guard
+        window._close_guard.ask = Mock()
+        window.hide = lambda: self.fail("The window must stay visible")
+        event = FakeCloseEvent()
+        with patch.object(QtCore.QTimer, "singleShot") as timer:
+            MainWindow.closeEvent(window, event)
+        window._close_guard.ask.assert_called_once_with(
+            window, 2, window._close_after_waiting_changes
+        )
+        self.assertTrue(event.ignored)
+        self.assertFalse(event.accepted)
+        self.assertIs(window._collaboration_shutdown_pending, False)
+        timer.assert_not_called()
+
+    def test_the_answer_decides_whether_waiting_changes_are_dropped(self):
+        host = self.host()
+        MainWindow._close_after_waiting_changes(host, True)
+        self.assertIs(host._closing_anyway, True)
+        self.assertEqual(host.events, ["discard_waiting", "close"])
+        host.events.clear()
+        MainWindow._close_after_waiting_changes(host, False)
+        self.assertIs(host._closing_anyway, False)
+        self.assertEqual(host.events, ["close"])
+        host.events.clear()
+        host._close_guard = None
+        MainWindow._close_after_waiting_changes(host, True)
+        self.assertEqual(host.events, ["close"])
+
+    def test_the_wait_limit_starts_after_the_flush_and_before_the_drain(self):
+        host = self.host()
+        MainWindow._begin_application_shutdown(host)
+        self.assertEqual(
+            host.events[:4],
+            [
+                "capture",
+                "begin_shutdown",
+                "prepare_shutdown",
+                ("watch", host._on_shutdown_save_wait_expired),
+            ],
+        )
+        self.assertEqual([event[0] for event in host.events[4:]], ["drain"])
+
+    def test_a_save_that_outlasts_the_limit_brings_the_window_back(self):
+        host = self.host()
+        with patch.object(
+            main_window_module,
+            "show_error",
+            lambda *args: host.events.append(("error", *args)),
+        ):
+            MainWindow._on_shutdown_save_wait_expired(host)
+        self.assertEqual(
+            host.events,
+            [
+                "unwatch",
+                "count",
+                "abandon_close_drain",
+                "abort_shutdown",
+                "show",
+                (
+                    "error",
+                    host,
+                    MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
+                    MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
+                ),
+                "resume",
+            ],
+        )
+        self.assertIs(host._collaboration_shutdown_pending, False)
+
+    def test_the_wait_limit_is_ignored_once_the_shutdown_is_complete(self):
+        host = self.host()
+        host._collaboration_shutdown_complete = True
+        MainWindow._on_shutdown_save_wait_expired(host)
+        self.assertEqual(host.events, [])
+        self.assertIs(host._collaboration_shutdown_pending, True)
+
+    def test_a_connection_lost_while_closing_asks_instead_of_reporting_an_error(self):
+        host = self.host(waiting=4)
+        self.drain(host, False, "waiting for the connection")
+        self.assertEqual(
+            host.events,
+            [
+                "unwatch",
+                "count",
+                "abandon_close_drain",
+                "abort_shutdown",
+                "show",
+                "resume",
+                ("ask", host, 4, host._close_after_waiting_changes),
+            ],
+        )
+        self.assertIs(host._collaboration_shutdown_pending, False)
+
+    def test_close_anyway_goes_on_when_changes_still_wait(self):
+        host = self.host(waiting=4, closing_anyway=True)
+        self.drain(host, False, "waiting for the connection")
+        self.assertEqual(
+            host.events,
+            [
+                "unwatch",
+                "count",
+                "report_running",
+                ("request_shutdown", host._on_collaboration_shutdown_complete),
+            ],
+        )
+        self.assertIs(host._collaboration_shutdown_pending, True)
+
+    def test_close_anyway_does_not_hide_a_save_that_failed(self):
+        host = self.host(waiting=0, closing_anyway=True)
+        self.drain(host, False, "disk full")
+        self.assertEqual(
+            host.events,
+            [
+                "unwatch",
+                "count",
+                "abandon_close_drain",
+                "abort_shutdown",
+                "show",
+                ("error", host, MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE, "disk full"),
+                "resume",
+            ],
+        )
+        self.assertIs(host._closing_anyway, False)
+
+    def test_a_successful_drain_stops_the_limit_and_closes(self):
+        host = self.host(waiting=4)
+        self.drain(host, True)
+        self.assertEqual(
+            host.events,
+            [
+                "unwatch",
+                ("request_shutdown", host._on_collaboration_shutdown_complete),
+            ],
+        )
+
+    def test_one_close_asks_for_the_stop_once_however_often_it_is_answered(self):
+        host = self.host(waiting=4, closing_anyway=True)
+        host._on_shutdown_attempt_drained = lambda *answer: (
+            MainWindow._on_shutdown_attempt_drained(host, *answer)
+        )
+        MainWindow._begin_application_shutdown(host)
+        (answer,) = [event[1] for event in host.events if event[0] == "drain"]
+        host.events.clear()
+        MainWindow._on_shutdown_save_wait_expired(host)
+        answer(True, "")
+        self.assertEqual(
+            [event for event in host.events if event[0] == "request_shutdown"],
+            [("request_shutdown", host._on_collaboration_shutdown_complete)],
+        )
+
+
+class MainWindowAbandonedCloseTests(sql_coordinator._SecondPassBase):
+    """A close that stopped waiting for a slow save, over the real SQL coordinator,
+    close guard and delayed saves. Worker turns and timers run by hand."""
+
+    def setUp(self):
+        super().setUp()
+        _app()
+        self.log = []
+        self.timers = []
+        self.coordinator, self.first = self.ready_coordinator()
+        self.second = self.add_ready_runtime(self.coordinator, "SECOND", 9)
+        self.deferred = DeferredPersistenceManager(
+            SimpleNamespace(is_expected_deferred_write_blocked=lambda *_args: False),
+            SimpleNamespace(uses_sql_workspace=lambda _path: False),
+        )
+        self.addCleanup(self.deferred.cleanup)
+        self.guard = WaitingChangesCloseGuard(self.coordinator, self.deferred)
+        self.addCleanup(self.guard.stop_watching_shutdown)
+        window = MainWindow.__new__(MainWindow)
+        window._collaboration_shutdown_pending = False
+        window._collaboration_shutdown_complete = False
+        window._shutdown_deferred_callbacks = {}
+        window._close_guard = self.guard
+        window._deferred_persistence_manager = self.deferred
+        window.handlers = SimpleNamespace(
+            file_ops=SimpleNamespace(
+                maintenance_pending=False, sql_creation_pending=False
+            ),
+            ui_event=SimpleNamespace(
+                capture_current_page_state_for_shutdown=lambda: None
+            ),
+        )
+        window.app_controller = SimpleNamespace(
+            get_service=_strict_service(
+                "sql_collaboration_coordinator", self.coordinator
+            )
+        )
+        window._detached_plan_windows = lambda: ()
+        window.get_mesh_window = lambda: None
+        window.hide = lambda: self.log.append("hide")
+        window.show = lambda: self.log.append("show")
+        self.window = window
+        self.panel = StatusPanel()
+        self.addCleanup(self.panel.deleteLater)
+        ui = UIEventCoordinator.__new__(UIEventCoordinator)
+        ui._status_panel = self.panel
+        self.coordinator._event_bus.subscribe(
+            AppEvents.SLOW_SAVE_STATE_CHANGED, ui._on_slow_save_state_changed
+        )
+        for patcher in (
+            patch.object(
+                self.coordinator,
+                "request_shutdown",
+                lambda _callback: self.log.append("stop"),
+            ),
+            patch.object(
+                QtCore.QTimer,
+                "singleShot",
+                side_effect=lambda _delay, callback: self.timers.append(callback),
+            ),
+            patch.object(
+                main_window_module,
+                "show_error",
+                lambda _parent, _title, message: self.log.append(message),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def save(self, runtime, label):
+        generation = self.coordinator.queue_request(
+            sql_coordinator._placement_request(runtime.database_id, label),
+            lambda: (
+                self.log.append(f"saved {label}")
+                or sql_coordinator._committed_execution("1")
+            ),
+            lambda result: self.log.append(
+                (label, result.outcome_status, result.message)
+            ),
+        )
+        return generation != -1
+
+    def delay(self, runtime, label):
+        self.deferred.schedule(
+            "setting",
+            ("setting", runtime.database_id),
+            label,
+            lambda: self.save(runtime, label),
+        )
+
+    def run_timers(self):
+        while self.timers:
+            self.timers.pop(0)()
+
+    def give_up_a_close_while_the_first_database_saves(self):
+        self.save(self.first, "slow")
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.run_timers()
+        self.guard._shutdown_timer.timeout.emit()
+        self.assertEqual(
+            self.log,
+            ["hide", "show", MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED],
+        )
+        self.assertFalse(self.window._collaboration_shutdown_pending)
+        self.log.clear()
+
+    def finish_saves(self, runtime):
+        self.coordinator._process_mutation_requests(runtime)
+
+    def close_again(self):
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.run_timers()
+
+    def saved(self):
+        return [entry[6:] for entry in self.log if str(entry).startswith("saved ")]
+
+    def slow_save_line(self):
+        return any(
+            label.text() == "Waiting for a save to finish" and not label.isHidden()
+            for label in self.panel.findChildren(QtWidgets.QLabel)
+        )
+
+    def test_the_late_answer_of_an_abandoned_close_does_not_end_the_next_close(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.delay(self.second, "later")
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.run_timers()
+        self.finish_saves(self.first)
+        self.assertEqual(
+            self.log,
+            ["hide", "saved slow", ("slow", MutationOutcomeStatus.COMMITTED, "")],
+        )
+        self.assertTrue(self.window._collaboration_shutdown_pending)
+        self.finish_saves(self.second)
+        self.assertEqual(
+            self.log[3:],
+            ["saved later", ("later", MutationOutcomeStatus.COMMITTED, ""), "stop"],
+        )
+
+    def test_a_late_answer_before_the_next_close_saves_its_changes_is_ignored(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.delay(self.second, "later")
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.finish_saves(self.first)
+        self.assertNotIn("stop", self.log)
+        self.run_timers()
+        self.assertNotIn("stop", self.log)
+        self.finish_saves(self.second)
+        self.assertEqual(
+            self.log[-3:],
+            ["saved later", ("later", MutationOutcomeStatus.COMMITTED, ""), "stop"],
+        )
+
+    def test_edits_after_the_wait_limit_are_accepted_and_sent_after_the_slow_save(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.assertTrue(self.save(self.first, "second"))
+        self.assertTrue(self.save(self.first, "third"))
+        self.assertTrue(self.save(self.second, "elsewhere"))
+        self.assertEqual(self.log, [])
+        self.finish_saves(self.second)
+        self.assertEqual(self.saved(), ["elsewhere"])
+        for _ in range(3):
+            self.finish_saves(self.first)
+        self.assertEqual(self.saved(), ["elsewhere", "slow", "second", "third"])
+        self.assertNotIn("stop", self.log)
+
+    def test_a_second_close_waits_for_the_slow_save_and_the_queued_edits(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.save(self.first, "queued")
+        self.close_again()
+        self.assertTrue(self.guard._shutdown_timer.isActive())
+        self.finish_saves(self.first)
+        self.assertEqual(self.saved(), ["slow"])
+        self.assertNotIn("stop", self.log)
+        self.finish_saves(self.first)
+        self.assertEqual(self.saved(), ["slow", "queued"])
+        self.assertEqual(self.log[-1], "stop")
+        self.assertEqual(self.log.count("stop"), 1)
+
+    def test_a_second_close_can_be_given_up_too(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.save(self.first, "queued")
+        self.close_again()
+        self.guard._shutdown_timer.timeout.emit()
+        self.assertEqual(
+            self.log,
+            ["hide", "show", MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED],
+        )
+        self.assertTrue(self.save(self.first, "last"))
+        self.finish_saves(self.first)
+        self.assertTrue(self.slow_save_line())
+        self.finish_saves(self.first)
+        self.assertFalse(self.slow_save_line())
+        self.finish_saves(self.first)
+        self.assertEqual(self.saved(), ["slow", "queued", "last"])
+        self.assertNotIn("stop", self.log)
+        self.close_again()
+        self.assertEqual(self.log[-1], "stop")
+
+    def test_a_failed_save_the_abandoned_close_saw_still_stops_the_next_close(self):
+        self.coordinator.queue_request(
+            sql_coordinator._placement_request(self.first.database_id, "refused"),
+            Mock(side_effect=ValueError("refused")),
+            lambda result: self.log.append(result.outcome_status),
+        )
+        self.save(self.first, "slow")
+        self.close_again()
+        self.finish_saves(self.first)
+        self.guard._shutdown_timer.timeout.emit()
+        self.finish_saves(self.first)
+        self.log.clear()
+        self.close_again()
+        self.assertNotIn("stop", self.log)
+        self.assertIn("1 change was not saved", self.log[-1])
+        self.log.clear()
+        self.close_again()
+        self.assertEqual(self.log, ["hide", "stop"])
+
+    def test_giving_up_a_close_leaves_a_file_waiting_for_the_same_save(self):
+        unloaded = []
+        self.save(self.first, "slow")
+        self.coordinator.drain_database_mutations_async(
+            self.first.database_id,
+            lambda success, message: unloaded.append((success, message)),
+        )
+        self.close_again()
+        self.guard._shutdown_timer.timeout.emit()
+        self.assertEqual(unloaded, [])
+        self.finish_saves(self.first)
+        self.assertEqual(unloaded, [(True, "")])
+        self.assertTrue(self.save(self.first, "after"))
+        self.assertNotIn("stop", self.log)
+
+    def test_the_status_bar_says_a_save_is_running_until_it_ends(self):
+        self.panel.set_collaboration_state("healthy", "")
+        self.panel.show_unsaved_change_notice("another message")
+        self.save(self.first, "quick")
+        self.finish_saves(self.first)
+        self.save(self.first, "slow")
+        self.close_again()
+        self.assertFalse(self.slow_save_line())
+        self.guard._shutdown_timer.timeout.emit()
+        self.assertTrue(self.slow_save_line())
+        self.assertEqual(self.panel.unsaved_change_label.text(), "another message")
+        self.assertFalse(self.panel.unsaved_change_label.isHidden())
+        self.assertFalse(self.panel.collaboration_label.isHidden())
+        self.save(self.first, "queued")
+        self.finish_saves(self.first)
+        self.assertFalse(self.slow_save_line())
+        self.assertEqual(self.panel.unsaved_change_label.text(), "another message")
+        self.finish_saves(self.first)
+        self.assertFalse(self.slow_save_line())
+
+    def test_a_write_the_close_did_not_wait_for_does_not_keep_the_line(self):
+        self.save(self.first, "slow")
+        self.coordinator.queue_request(
+            sql_coordinator._placement_request(
+                self.first.database_id, "view", lifecycle_critical=False
+            ),
+            lambda: sql_coordinator._committed_execution("1"),
+            lambda _result: None,
+        )
+        self.close_again()
+        self.assertEqual(self.coordinator.saves_still_running(), 1)
+        self.guard._shutdown_timer.timeout.emit()
+        self.assertTrue(self.slow_save_line())
+        self.finish_saves(self.first)
+        self.assertFalse(self.slow_save_line())
+
+    def test_a_file_still_waits_for_the_reconnect_after_a_close_was_given_up(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.coordinator._keep_queued_writes(self.first)
+        self.assertFalse(self.slow_save_line())
+        unloaded = []
+        self.coordinator.drain_database_mutations_async(
+            self.first.database_id, lambda *answer: unloaded.append(answer)
+        )
+        self.assertEqual(unloaded, [])
+
+    def test_a_file_still_waits_for_the_reconnect_after_a_close_drain_ended(self):
+        closed = []
+        self.coordinator.drain_all_mutations_async(
+            lambda *answer: closed.append(answer)
+        )
+        self.assertEqual(closed, [(True, "")])
+        self.save(self.first, "waiting")
+        self.coordinator._keep_queued_writes(self.first)
+        unloaded = []
+        self.coordinator.drain_database_mutations_async(
+            self.first.database_id, lambda *answer: unloaded.append(answer)
+        )
+        self.assertEqual(unloaded, [])
+
+    def test_the_status_line_goes_only_when_both_databases_have_saved(self):
+        announced = []
+        self.coordinator._event_bus.subscribe(
+            AppEvents.SLOW_SAVE_STATE_CHANGED,
+            lambda **payload: announced.append(payload["running"]),
+        )
+        for order in ((self.first, self.second), (self.second, self.first)):
+            with self.subTest(first_to_end=order[0].database_id):
+                self.save(self.first, f"one {order[0].generation}")
+                self.save(self.second, f"two {order[0].generation}")
+                self.close_again()
+                self.guard._shutdown_timer.timeout.emit()
+                self.assertTrue(self.slow_save_line())
+                self.finish_saves(order[0])
+                self.assertTrue(self.slow_save_line())
+                self.finish_saves(order[1])
+                self.assertFalse(self.slow_save_line())
+        self.assertEqual(announced, [True, False] * 2)
+
+    def test_the_status_line_goes_when_the_database_is_closed(self):
+        self.give_up_a_close_while_the_first_database_saves()
+        self.assertTrue(self.slow_save_line())
+        self.coordinator._detach_runtime(self.second.database_id, "closed")
+        self.assertTrue(self.slow_save_line())
+        self.coordinator._detach_runtime(self.first.database_id, "closed")
+        self.assertFalse(self.slow_save_line())
+
+    def test_closing_anyway_reports_the_saves_of_the_other_database_it_leaves(self):
+        self.save(self.first, "waiting")
+        self.coordinator._keep_queued_writes(self.first)
+        self.save(self.second, "slow")
+        self.save(self.second, "queued")
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        box = self.guard.prompt
+        self.assertIsNotNone(box)
+        with self.assertLogs("ost_visualizer", "WARNING") as logged:
+            [anyway] = [
+                button
+                for button in box.buttons()
+                if button.text() == WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY
+            ]
+            with patch.object(
+                self.window,
+                "close",
+                lambda: MainWindow.closeEvent(self.window, FakeCloseEvent()),
+            ):
+                anyway.click()
+            self.run_timers()
+            self.assertNotIn("stop", self.log)
+            self.guard._shutdown_timer.timeout.emit()
+        self.assertEqual(self.log[-1], "stop")
+        self.assertIn(
+            WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED_YET % 2,
+            [record.getMessage() for record in logged.records],
+        )
 
 
 class MainWindowTakeoffPageNavigationTests(unittest.TestCase):
@@ -2005,6 +2653,15 @@ class MainWindowTakeoffPageNavigationTests(unittest.TestCase):
         self.assertEqual(window.calls, ["add", ("navigate", "c")])
         window = self.window(
             ["a", "b"], "b", add_allowed=True, tab_active=True, add_result=False
+        )
+        MainWindow.go_next_takeoff_page(window)
+        self.assertEqual(window.calls, ["add"])
+
+    def test_an_added_page_that_is_not_listed_yet_is_not_opened(self):
+        order = ["a"]
+        window = self.window(order, "a", add_allowed=True, tab_active=True)
+        window.handlers.cover_sheet.add_blank_page_from_takeoff_tab = lambda: (
+            window.calls.append("add") or order.clear() or True
         )
         MainWindow.go_next_takeoff_page(window)
         self.assertEqual(window.calls, ["add"])
@@ -2652,7 +3309,7 @@ class MainWindowStartupImportTests(unittest.TestCase):
 
     def test_ready_startup_import_batches_pending_args_once(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             first = root / "first.ost"
             second = root / "second.osp"
             first.write_text("ost")
@@ -2766,6 +3423,7 @@ class MainWindowStartupImportTests(unittest.TestCase):
         window.app_controller = SimpleNamespace(
             load_files_from_config=lambda: loads.append(True) or ["target.mdb"],
             has_any_databases=lambda: True,
+            get_service=_abandonable_collaboration,
         )
         window.handlers = SimpleNamespace(
             ui_event=SimpleNamespace(sync_after_startup_load=lambda: None)
@@ -2887,30 +3545,6 @@ class MainWindowStartupImportTests(unittest.TestCase):
             MainWindow._show_main_window(window)
         self.assertEqual(timer.callbacks, [])
 
-    def test_normal_main_window_show_schedules_update_and_database_prompt(self):
-        window = _startup_import__startup_import_window()
-        calls = []
-        window._workspace_state_coordinator = SimpleNamespace(
-            show_main_window=lambda: calls.append("show")
-        )
-        window.raise_ = lambda: calls.append("raise")
-        window.activateWindow = lambda: calls.append("activate")
-        window._update_service = object()
-        window._needs_create_database_prompt = True
-        timer = _startup_import_FakeTimerQueue()
-        original_single_shot = main_window_module.QtCore.QTimer.singleShot
-        try:
-            main_window_module.QtCore.QTimer.singleShot = timer.singleShot
-            MainWindow._show_main_window(window)
-        finally:
-            main_window_module.QtCore.QTimer.singleShot = original_single_shot
-        self.assertEqual(calls, ["show", "raise", "activate"])
-        self.assertEqual(
-            timer.callbacks,
-            [window._check_for_updates, window._prompt_create_database],
-        )
-        self.assertFalse(window._needs_create_database_prompt)
-
     def test_queued_create_database_prompt_is_ignored_after_shutdown_starts(self):
         window = _startup_import__startup_import_window()
         window._collaboration_shutdown_pending = True
@@ -2933,6 +3567,31 @@ class MainWindowStartupImportTests(unittest.TestCase):
             side_effect=AssertionError("Denied access must not open the dialog"),
         ):
             MainWindow._prompt_create_database(window)
+
+    def test_a_cancelled_database_prompt_creates_nothing_and_releases_the_dialog(self):
+        window = _startup_import__startup_import_window()
+        asked = []
+        window.ui_access_manager = SimpleNamespace(
+            is_allowed=lambda feature: asked.append(feature) or True
+        )
+        window.icon_provider = object()
+        window._create_database_with_progress = lambda: self.fail(
+            "A cancelled prompt must not create a database"
+        )
+        dialog = Mock()
+        dialog.exec.return_value = QtWidgets.QDialog.DialogCode.Rejected
+        with (
+            patch.object(
+                main_window_module, "CreateDatabaseDialog", return_value=dialog
+            ) as factory,
+            patch.object(main_window_module, "isValid", return_value=True),
+            patch.object(main_window_module, "show_warning") as warning,
+        ):
+            MainWindow._prompt_create_database(window)
+        factory.assert_called_once_with(window.icon_provider, window)
+        dialog.deleteLater.assert_called_once_with()
+        warning.assert_not_called()
+        self.assertEqual(asked, [Feature.CREATE_DATABASE])
 
     def test_create_database_prompt_does_not_continue_when_shutdown_starts_in_dialog(
         self,
@@ -3081,18 +3740,34 @@ class MainWindowStartupImportTests(unittest.TestCase):
             ],
         )
 
-    def test_database_creation_that_cannot_be_loaded_publishes_no_file_opened(self):
-        window = _startup_import__startup_import_window()
-        window._create_database_with_progress = lambda: "new.mdb"
-        window._file_loading_service = SimpleNamespace(
-            load_file=lambda path: SimpleNamespace(success=False, file_path=path)
-        )
-        window.event_bus = SimpleNamespace(
-            publish=lambda *_args, **_kwargs: self.fail(
-                "A failed load must not publish"
-            )
-        )
-        MainWindow._complete_create_database_prompt(window)
+    def test_a_created_database_that_cannot_be_opened_says_why(self):
+        for reason, shown in (
+            ("The file is in use.", "The file is in use."),
+            ("", LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE),
+        ):
+            with self.subTest(reason=reason):
+                operations = ProjectOperationsService(None, None)
+                operations.configure_use_cases(
+                    SimpleNamespace(last_error=reason, execute=lambda _path: False),
+                    None,
+                    None,
+                    None,
+                )
+                window = _startup_import__startup_import_window()
+                window._create_database_with_progress = lambda: "C:/jobs/New Jobs.mdb"
+                window._file_loading_service = FileLoadingService(operations, None)
+                window.event_bus = SimpleNamespace(
+                    publish=lambda *_args, **_kwargs: self.fail(
+                        "A failed load must not publish"
+                    )
+                )
+                with patch.object(main_window_module, "show_warning") as warning:
+                    MainWindow._complete_create_database_prompt(window)
+                warning.assert_called_once_with(
+                    window,
+                    "Error Loading File",
+                    f"Failed to load New Jobs:\n{shown}",
+                )
 
     def test_database_prompt_tolerates_parent_destroying_dialog(self):
         delete = importlib.import_module("shiboken6").delete
@@ -3300,6 +3975,7 @@ class MainWindowStartupImportTests(unittest.TestCase):
     def test_async_startup_import_completion_replays_when_shutdown_is_aborted(self):
         window = _startup_import__startup_import_window()
         window._project_file_import_running = True
+        window.app_controller = SimpleNamespace(get_service=_abandonable_collaboration)
         window._collaboration_shutdown_pending = True
         selections = []
         summaries = []
@@ -3677,7 +4353,8 @@ class DialogLifecycleTests(unittest.TestCase):
             main_window_module.ProgressDialog = (
                 _dialog_lifecycle_support_FakeProgressDialog
             )
-            result = MainWindow._create_database_with_progress(window)
+            with self.assertNoLogs(main_window_module.logger, level="ERROR"):
+                result = MainWindow._create_database_with_progress(window)
         finally:
             main_window_module.ProgressDialog = original_dialog
         dialog = _dialog_lifecycle_support_FakeProgressDialog.instances[0]
@@ -3687,6 +4364,21 @@ class DialogLifecycleTests(unittest.TestCase):
         self.assertEqual(dialog.delete_calls, 1)
         self.assertTrue(dialog.cleaned_up)
         self.assertTrue(dialog.deleted)
+
+    def test_create_database_progress_dialog_that_raises_is_still_released(self):
+        window = MainWindow.__new__(MainWindow)
+        dialog = Mock()
+        dialog.exec.side_effect = _exec_failed()
+        with (
+            patch.object(main_window_module, "ProgressDialog", return_value=dialog),
+            patch.object(main_window_module, "isValid", return_value=True),
+            self.assertRaisesRegex(RuntimeError, "exec failed"),
+        ):
+            MainWindow._create_database_with_progress(window)
+        self.assertEqual(
+            [call[0] for call in dialog.method_calls],
+            ["exec", "cleanup", "deleteLater"],
+        )
 
     def test_create_database_worker_error_is_logged_and_reports_no_path(self):
         window = MainWindow.__new__(MainWindow)
@@ -4341,6 +5033,15 @@ class MainWindowAiTakeoffTests(unittest.TestCase):
             * 3,
         )
         self.assertFalse(self.audit_dir.exists())
+        window._ai_audit_log = SimpleNamespace(
+            record=Mock(side_effect=PermissionError("denied"))
+        )
+        with self.assertLogs(main_window_module.logger, logging.WARNING) as captured:
+            window._record_ai_tool("list_sheets", {}, "ok")
+        self.assertEqual(
+            [record.getMessage() for record in captured.records],
+            ["AI takeoff audit entry not written: PermissionError"],
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -4575,6 +5276,34 @@ class MainWindowA3EditCommandTests(unittest.TestCase):
         window._delete_selected()
         self.assertEqual([entry[0] for entry in window.log], ["summary.delete"])
 
+    def test_takeoff_delete_goes_to_the_view_that_has_the_focus(self):
+        _app()
+        viewer = QtWidgets.QWidget()
+        self.addCleanup(viewer.deleteLater)
+        child = QtWidgets.QWidget(viewer)
+        elsewhere = QtWidgets.QWidget()
+        self.addCleanup(elsewhere.deleteLater)
+        for name, opengl_viewer, focus, expected in (
+            ("viewer", viewer, viewer, "viewer.delete"),
+            ("inside the viewer", viewer, child, "viewer.delete"),
+            ("elsewhere", viewer, elsewhere, "plan.delete"),
+            ("nowhere", viewer, None, "plan.delete"),
+            ("no viewer", None, elsewhere, "plan.delete"),
+        ):
+            with self.subTest(focus=name):
+                window = self._window(
+                    TAB_INDEX_TAKEOFF, access=_A3Access({Feature.EDIT_PLAN_ITEMS})
+                )
+                window.opengl_viewer = opengl_viewer
+                viewer.delete_selected = lambda log=window.log: log.append(
+                    ("viewer.delete",)
+                )
+                with patch.object(
+                    QtWidgets.QApplication, "focusWidget", return_value=focus
+                ):
+                    window._delete_selected()
+                self.assertEqual([entry[0] for entry in window.log], [expected])
+
     def test_project_tree_delete_requires_deletable_bids_or_projects(self):
         window = self._window(access=_A3Access(delete_bids=False))
         window._delete_selected()
@@ -4752,6 +5481,7 @@ class MainWindowA3EditCommandTests(unittest.TestCase):
         state.get_selected_bid_ref = lambda: self.A
         self.assertEqual(window._get_bid_paste_target(), ("C:/jobs/a.mdb", None))
         state.get_selected_bid_refs = lambda: [self.A]
+        state.selected_file_path = "C:/jobs/other.mdb"
         self.assertEqual(window._get_bid_paste_target(), ("C:/jobs/a.mdb", "proj"))
         state.selected_project_uids = ["p1", "p2"]
         self.assertIsNone(window._get_bid_paste_target())
@@ -5266,8 +5996,105 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
             self.assertEqual(scheduled, [(0, window._run_pending_project_file_imports)])
             self.assertTrue(window._project_file_import_scheduled)
 
-    def test_a_pending_run_reschedules_instead_of_overlapping_a_running_import(self):
+    def test_a_run_with_nothing_queued_leaves_the_selection_alone(self):
         window = _startup_import__startup_import_window()
+        window._startup_load_complete = True
+        window._main_window_ready = True
+        window._project_file_import_scheduled = True
+        window._import_project_files_with_progress = Mock()
+        window._select_project_file_import_result = Mock()
+        with patch.object(QtCore.QTimer, "singleShot") as timer:
+            window._run_pending_project_file_imports()
+            window._schedule_pending_project_file_imports()
+        window._import_project_files_with_progress.assert_not_called()
+        window._select_project_file_import_result.assert_not_called()
+        timer.assert_not_called()
+        self.assertFalse(window._project_file_import_scheduled)
+        self.assertFalse(window._project_file_import_running)
+
+    def test_the_loaded_flag_is_set_before_the_waiting_files_are_scheduled(self):
+        window = _startup_import__startup_import_window()
+        window._main_window_ready = True
+        window._pending_project_file_args = [object()]
+        window.app_controller = SimpleNamespace(
+            load_files_from_config=list, has_any_databases=lambda: True
+        )
+        scheduled = []
+        with patch.object(
+            QtCore.QTimer,
+            "singleShot",
+            side_effect=lambda delay, callback: scheduled.append((delay, callback)),
+        ):
+            window._load_files_from_config()
+        self.assertEqual(
+            scheduled,
+            [
+                (0, window._restore_deferred_workspace_state),
+                (0, window._run_pending_project_file_imports),
+            ],
+        )
+
+    def _async_import_window(self):
+        _app()
+        window = _startup_import__startup_import_window()
+        QtWidgets.QMainWindow.__init__(window)
+        self.addCleanup(window.deleteLater)
+        window._startup_load_complete = True
+        window._main_window_ready = True
+        window._project_file_import_running = True
+        return window
+
+    def test_an_async_import_selects_the_project_before_it_shows_the_result(self):
+        window = self._async_import_window()
+        steps = []
+        window._select_project_file_import_result = lambda result: steps.append(
+            ("select", result)
+        )
+        window._show_project_file_import_result = lambda result: steps.append(
+            ("show", result)
+        )
+        result = self._result()
+        window._complete_async_project_file_imports(result)
+        self.assertEqual(steps, [("select", result), ("show", result)])
+
+    def test_a_failing_async_completion_does_not_block_later_imports(self):
+        window = self._async_import_window()
+        window._pending_project_file_args = [object()]
+        window._select_project_file_import_result = Mock(side_effect=_import_boom())
+        with (
+            patch.object(QtCore.QTimer, "singleShot") as timer,
+            self.assertRaisesRegex(RuntimeError, "import boom"),
+        ):
+            window._complete_async_project_file_imports(self._result())
+        self.assertFalse(window._project_file_import_running)
+        timer.assert_called_once_with(0, window._run_pending_project_file_imports)
+
+    def test_the_success_line_names_the_imported_file_not_the_failed_one(self):
+        result = self._result(
+            results=[
+                import_args_use_case.ProjectFileImportResult(
+                    source_path="bad.ost", success=False, message="Corrupt file."
+                ),
+                import_args_use_case.ProjectFileImportResult(
+                    source_path="ok.ost", success=True, message="Imported."
+                ),
+            ]
+        )
+        self.assertEqual(
+            MainWindow._format_project_file_import_details(
+                _startup_import__startup_import_window(), result
+            ).splitlines(),
+            [
+                'Successfully imported "ok.ost" into the database.',
+                "bad.ost: Corrupt file.",
+            ],
+        )
+
+    def test_a_pending_run_waits_while_another_import_runs(self):
+        window = _startup_import__startup_import_window()
+        window._import_project_files_with_progress = lambda _args: self.fail(
+            "Two imports must not overlap"
+        )
         window._startup_load_complete = True
         window._main_window_ready = True
         window._pending_project_file_args = [object()]
@@ -5281,8 +6108,19 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
         ):
             window._run_pending_project_file_imports()
         self.assertFalse(window._project_file_import_scheduled)
+        self.assertTrue(window._project_file_import_running)
         self.assertEqual(scheduled, [])
         self.assertEqual(len(window._pending_project_file_args), 1)
+
+    def test_a_second_start_without_files_schedules_no_import(self):
+        window = _startup_import__startup_import_window()
+        window._startup_load_complete = True
+        window._main_window_ready = True
+        window._pending_project_file_args = []
+        with patch.object(QtCore.QTimer, "singleShot") as single_shot:
+            window.enqueue_project_file_args(import_args_use_case.ProjectFileArgs())
+        single_shot.assert_not_called()
+        self.assertEqual(window._pending_project_file_args, [])
 
     def test_arguments_queued_during_an_import_are_scheduled_after_it_finishes(self):
         window = _startup_import__startup_import_window()
@@ -5859,6 +6697,44 @@ class MainWindowA3DetachedWindowActionTests(unittest.TestCase):
                 self.assertIs(kwargs["initial_is_maximized"], not explicit)
                 self.assertIs(kwargs["initial_is_fullscreen"], not explicit)
 
+    def test_an_explicit_geometry_without_flags_opens_a_normal_window(self):
+        state = WorkspaceState()
+        for saved in (
+            state.detached_windows.annotation_view,
+            state.detached_windows.view_window,
+        ):
+            saved.is_maximized = True
+            saved.is_fullscreen = True
+        for name in ("annotation", "view"):
+            with self.subTest(name=name):
+                window = self._window(annotation_open=name == "view")
+                window._workspace_state_model = SimpleNamespace(state=state)
+                getattr(window, f"set_{name}_window_visible")(
+                    True,
+                    initial_geometry=QtCore.QByteArray(b"explicit"),
+                    navigation_source=DetachedViewNavigationSource.WINDOW_TOGGLE,
+                )
+                ((opened, _args, options),) = [
+                    entry for entry in self.log if entry[0].endswith(".open")
+                ]
+                self.assertEqual(opened, f"{name}.open")
+                self.assertIs(options["initial_is_maximized"], False)
+                self.assertIs(options["initial_is_fullscreen"], False)
+
+    def test_a_saved_state_without_geometry_keeps_the_given_maximized_flag(self):
+        window = self._window()
+        for saved in (False, True):
+            for given in (False, True):
+                with self.subTest(saved=saved, given=given):
+                    self.assertEqual(
+                        window._resolve_detached_initial_state(
+                            SimpleNamespace(geometry_b64=None, is_maximized=saved),
+                            None,
+                            given,
+                        ),
+                        (None, given),
+                    )
+
     def test_closing_the_annotation_window_closes_a_dependent_view_first(self):
         window = self._window(annotation_open=True, view_lifecycle=True)
         window._annotation_window_action.setChecked(True)
@@ -6076,6 +6952,9 @@ class MainWindowA3PassThroughAndStateTests(unittest.TestCase):
         node["file_path"] = "C:/Jobs/Other.mdb"
         self.assertIsNone(window.get_selected_database_context_file_path())
         node["file_path"] = ""
+        self.assertIsNone(window.get_selected_database_context_file_path())
+        del node["file_path"]
+        node["kind"] = "project"
         self.assertIsNone(window.get_selected_database_context_file_path())
         window.project_view = SimpleNamespace(get_selected_node_state=lambda: None)
         self.assertIsNone(window.get_selected_database_context_file_path())
@@ -6711,6 +7590,38 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
         self.assertNotIn("unknown", window.get_workspace_toolbar_visibility_state())
         self.assertEqual(self.hidden_dock_toolbars(), [window.VIEW_TOOLBAR_KEY])
         self.assertEqual(self.saves, [])
+
+    def test_a_restored_state_shows_and_hides_the_main_toolbar_without_saving(self):
+        window = self._window()
+        for visible in (False, True):
+            with self.subTest(visible=visible):
+                window.set_workspace_toolbar_visibility_state({"main_toolbar": visible})
+                self.assertIs(window._main_toolbar.isHidden(), not visible)
+        self.assertEqual(self.saves, [])
+
+    def test_the_toolbar_menu_opens_at_the_pointer_and_is_deleted_when_closed(self):
+        window = self._window()
+        menu = QtWidgets.QMenu()
+        self.addCleanup(menu.deleteLater)
+        window.createPopupMenu = lambda: menu
+        with patch.object(QtWidgets.QMenu, "popup") as popup:
+            window._show_toolbars_menu(QtCore.QPoint(3, 4))
+        popup.assert_called_once_with(QtCore.QPoint(3, 4))
+        self.assertTrue(menu.testAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose))
+
+    def test_changing_the_returned_dock_hosts_does_not_change_the_window(self):
+        window = self._window()
+        window.get_dock_hosts().clear()
+        self.assertEqual(window.get_dock_hosts(), {DOCK_TAB_TAKEOFF: self.dock})
+
+    def test_one_app_option_is_updated_alone(self):
+        window = self._window()
+        window._config_service = Mock()
+        window.update_app_option("show_edges", False)
+        self.assertEqual(
+            window._config_service.mock_calls,
+            [call.update_app_options({"show_edges": False})],
+        )
 
     def test_the_toolbar_popup_menu_lists_every_toolbar_and_toggles_the_preference(
         self,
@@ -7403,10 +8314,28 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         model = cls.controller.get_service("workspace_state_model")
         saved_state = model.state
         saved_state.takeoff_workspace.annotation_styles = {"rect": cls.saved_rect_style}
+        saved_state.main_window.state_b64 = cls._saved_layout_with_hidden_toolbar()
         model.update_state(saved_state)
-        cls.window = MainWindow(cls.controller)
+        cls.construction_errors = []
+        with patch.object(
+            sys, "excepthook", lambda *error: cls.construction_errors.append(error[1])
+        ):
+            cls.window = MainWindow(cls.controller)
         cls.construction_log = list(cls.calls)
         cls.calls.clear()
+
+    @staticmethod
+    def _saved_layout_with_hidden_toolbar():
+        previous = QtWidgets.QMainWindow()
+        toolbar = QtWidgets.QToolBar()
+        toolbar.setObjectName("mainToolbar")
+        previous.addToolBar(toolbar)
+        toolbar.hide()
+        layout = previous.saveState(
+            _A3WorkspaceStateCoordinator.MAIN_WINDOW_STATE_VERSION
+        )
+        previous.deleteLater()
+        return bytes(layout.toBase64()).decode("ascii")
 
     @classmethod
     def tearDownClass(cls):
@@ -7485,6 +8414,13 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
                 action.setChecked(original)
                 self.assertEqual(self.calls[-1], (name, (original,)))
 
+    def test_a_layout_saved_with_a_hidden_toolbar_restores_without_errors(self):
+        self.assertIn(
+            ("_on_workspace_toolbar_visibility_changed", ("main_toolbar", False)),
+            self.construction_log,
+        )
+        self.assertEqual(self.construction_errors, [])
+
     def test_the_main_toolbar_reports_its_own_visibility(self):
         window = self.window
         for toolbar, key in ((window._main_toolbar, window.MAIN_TOOLBAR_KEY),):
@@ -7561,9 +8497,16 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
                 self.assertEqual(getattr(tree, attribute), expected)
         self.assertEqual(tree.top_tree.on_move_bids, window._move_project_bids)
         self.assertEqual(tree.top_tree.on_can_move_bids, window._can_move_project_bids)
-        self.assertTrue(
-            tree.on_can_import_project_file("ost", "C:/x.mdb", None) in (True, False)
-        )
+        for allowed in (True, False):
+            with patch.object(
+                window.ui_access_manager,
+                "can_import_project_file",
+                return_value=allowed,
+            ) as can_import:
+                self.assertIs(
+                    tree.on_can_import_project_file("ost", "C:/x.mdb", "p1"), allowed
+                )
+            can_import.assert_called_once_with("C:/x.mdb", "p1")
 
     def test_ui_event_coordinator_receives_the_composed_widgets(self):
         window = self.window
@@ -7677,6 +8620,7 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         self.assertIs(window._project_file_import_scheduled, False)
         self.assertIs(window._project_file_import_running, False)
         self.assertEqual(window._pending_project_file_args, [])
+        self.assertEqual(window._shutdown_deferred_callbacks, {})
         self.assertIs(window._collaboration_shutdown_pending, False)
         self.assertIs(window._collaboration_shutdown_complete, False)
         self.assertIsNone(window.splash_screen)
@@ -7698,8 +8642,11 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
 
     def test_startup_schedules_the_config_load_and_the_first_show(self):
         window = self.window
-        self.assertIn((0, window._load_files_from_config), self.timer_calls)
-        self.assertIn((0, window._show_main_window), self.timer_calls)
+        startup = (window._load_files_from_config, window._show_main_window)
+        self.assertEqual(
+            [entry for entry in self.timer_calls if entry[1] in startup],
+            [(0, callback) for callback in startup],
+        )
 
     def test_the_window_registers_itself_and_keeps_its_collaborators(self):
         window = self.window
@@ -7725,7 +8672,9 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
     ):
         window = self.window
         toolbar = self._toolbar()
-        self.assertFalse(window._select_all_action.shortcut().isEmpty())
+        self.assertEqual(
+            window._select_all_action.shortcut(), QtGui.QKeySequence("Ctrl+A")
+        )
         self.assertIs(
             window.handlers.delete._duplicate_action, toolbar._duplicate_action
         )
@@ -7804,16 +8753,21 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
         window = self.window
         toolbar = self._toolbar()
         ui_event = window.handlers.ui_event
-        self.assertIsNotNone(toolbar._cover_sheet_button)
-        self.assertIsNotNone(toolbar._select_action)
-        self.assertIsNotNone(toolbar._place_action)
-        self.assertIsNotNone(toolbar._backout_action)
-        self.assertIsNotNone(toolbar._move_overlay_action)
-        self.assertIsNotNone(toolbar._align_overlay_action)
-        self.assertIsNotNone(toolbar._reset_overlay_image_action)
+        self.assertIs(toolbar._cover_sheet_button, window._cover_sheet_button)
+        tools = window._plan_tool_actions
+        self.assertIs(toolbar._select_action, tools["select_tool"])
+        self.assertIs(toolbar._place_action, tools["place_tool"])
         self.assertEqual(
-            len(toolbar._annotation_tool_actions), len(PLAN_ANNOTATION_TOOL_SPECS)
+            toolbar._annotation_tool_actions,
+            [tools[spec.action_key] for spec in PLAN_ANNOTATION_TOOL_SPECS],
         )
+        for action, text in (
+            (toolbar._backout_action, COMPONENT_BUILDER_ACTION_BACKOUT_MODE),
+            (toolbar._move_overlay_action, ACTION_MOVE_OVERLAY_IMAGE_LABEL),
+            (toolbar._align_overlay_action, ACTION_ALIGN_OVERLAY_IMAGE_LABEL),
+            (toolbar._reset_overlay_image_action, ACTION_RESET_OVERLAY_IMAGE_LABEL),
+        ):
+            self.assertEqual(action.text(), text)
         self.assertIs(toolbar._settings_bar, window._settings_bar)
         self.assertIs(ui_event._settings_bar, window._settings_bar)
         self.assertIs(toolbar._bid_layers_sidebar, window._bid_layers_sidebar)
@@ -7868,10 +8822,9 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             self.assertEqual(
                 view._context_menu_command_trigger, controller.trigger_menu_action
             )
-        self.assertEqual(
-            window.plan_view._context_menu_action_state,
-            controller.get_menu_action_state,
-        )
+            self.assertEqual(
+                view._context_menu_action_state, controller.get_menu_action_state
+            )
 
     def test_update_dialog_requests_reach_the_update_dialog(self):
         self.window.update_dialog_requested.emit({"version": "9.9"})
@@ -7916,7 +8869,7 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
     ):
         window = self.window
         self._toolbar()._cover_sheet_button.clicked.emit()
-        self.assertIn("cover_sheet.open", [call[0] for call in self.calls])
+        self.assertEqual([call[0] for call in self.calls], ["cover_sheet.open"])
         self.calls.clear()
         window._ai_takeoff_bridge.rebind_suggested.emit()
         self.assertEqual([call[0] for call in self.calls], ["ai_rebind.offer"])
@@ -7959,6 +8912,198 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             window.handlers.ui_event, "get_mesh_window", return_value=sentinel
         ):
             self.assertIs(window.get_mesh_window(), sentinel)
+
+    def test_each_menu_entry_shares_its_own_toolbar_action(self):
+        window = self.window
+        toolbar = self._toolbar()
+        shared = window.menu_controller._shared_actions
+        for key, action in (
+            (ACTION_UNDO, toolbar._undo_action),
+            (ACTION_REDO, toolbar._redo_action),
+            (ACTION_CUT, toolbar._cut_action),
+            (ACTION_COPY, toolbar._copy_action),
+            (ACTION_PASTE, toolbar._paste_action),
+            (ACTION_DUPLICATE, toolbar._duplicate_action),
+            (ACTION_DELETE, toolbar._delete_action),
+            (ACTION_SELECT_ALL, window._select_all_action),
+            (ACTION_BACKOUT_MODE, toolbar._backout_action),
+            (ACTION_PAN_SIDEBAR, window.get_pan_toggle_action()),
+            (ACTION_CONDITIONS_SIDEBAR, window.get_conditions_toggle_action()),
+            (ACTION_LAYERS_SIDEBAR, window.get_layers_toggle_action()),
+            (ACTION_STATUS_BAR, window.get_status_bar_action()),
+            (ACTION_ANNOTATION_WINDOW, window.get_annotation_window_action()),
+            *((key, window._plan_tool_actions[key]) for key in PLAN_TOOL_ACTION_KEYS),
+        ):
+            with self.subTest(key=key):
+                self.assertIs(shared[key], action)
+        for key, text in (
+            (ACTION_ZOOM_IN, "Zoom In"),
+            (ACTION_ZOOM_OUT, "Zoom Out"),
+            (ACTION_RESET_VIEW, "Reset View"),
+            (ACTION_NEXT_PAGE, "Next Page"),
+            (ACTION_PREVIOUS_PAGE, "Previous Page"),
+        ):
+            with self.subTest(key=key):
+                self.assertEqual(shared[key].text(), text)
+
+    def test_a_close_with_waiting_changes_asks_before_the_window_hides(self):
+        window = self.window
+        guard = window._close_guard
+        event = FakeCloseEvent()
+        self.assertIs(
+            guard._collaboration,
+            self.controller.get_service("sql_collaboration_coordinator"),
+        )
+        self.assertIs(guard._deferred_persistence, window._deferred_persistence_manager)
+        with (
+            patch.object(guard, "waiting_count", return_value=2),
+            patch.object(guard, "ask") as ask,
+            patch.object(window, "hide") as hide,
+        ):
+            MainWindow.closeEvent(window, event)
+        ask.assert_called_once_with(window, 2, window._close_after_waiting_changes)
+        hide.assert_not_called()
+        self.assertTrue(event.ignored)
+        self.assertIs(window._collaboration_shutdown_pending, False)
+
+    def test_message_boxes_know_when_the_window_is_shutting_down(self):
+        window = self.window
+        with patch.object(window, "_collaboration_shutdown_pending", True):
+            self.assertIs(application_shutting_down(), True)
+
+    def test_undo_is_refused_without_permission_to_edit_plan_items(self):
+        window = self.window
+        with patch.object(
+            window.ui_access_manager, "is_allowed", return_value=False
+        ) as is_allowed:
+            self.assertFalse(window._undo_service._is_write_allowed())
+        is_allowed.assert_called_once_with(Feature.EDIT_PLAN_ITEMS)
+
+    def test_file_operations_receive_every_database_service(self):
+        window = self.window
+        provider = window._infrastructure_provider
+        file_ops = window.handlers.file_ops
+        for attribute, service in (
+            (
+                "_database_maintenance",
+                self.controller.get_service("database_maintenance_service"),
+            ),
+            ("_credential_store", provider.get_credential_store()),
+            (
+                "_database_descriptor_registry",
+                provider.get_database_descriptor_registry(),
+            ),
+            (
+                "_database_capability_service",
+                self.controller.get_service("database_capability_service"),
+            ),
+            ("ui_state_manager", window.ui_state_manager),
+        ):
+            with self.subTest(attribute=attribute):
+                self.assertIsNotNone(service)
+                self.assertIs(getattr(file_ops, attribute), service)
+        for attribute, service in (
+            ("_database_catalog", provider.get_database_catalog()),
+            ("_sql_database_creator", provider.get_sql_database_creator()),
+        ):
+            with self.subTest(attribute=attribute):
+                self.assertIs(type(getattr(file_ops, attribute)), type(service))
+        self.assertEqual(file_ops._unload_file_fn, self.controller.unload_file)
+        self.assertEqual(
+            window.menu_controller._create_new_database_fn,
+            window._create_database_with_progress,
+        )
+        self.assertIs(
+            window.handlers.cover_sheet._config_service,
+            self.controller.get_service("config_service"),
+        )
+
+    def test_each_export_format_has_its_own_exporter(self):
+        export = self.window.handlers.export
+        for name in ("pdf_exporter", "ost_exporter", "osp_exporter"):
+            with self.subTest(name=name):
+                self.assertIs(getattr(export, name), self.controller.get_service(name))
+
+    def test_ai_changes_are_checked_filed_and_audited_through_the_window(self):
+        window = self.window
+        applier = window._ai_applier
+        for attribute, expected in (
+            ("_access_check", window._ai_takeoff_write_denial),
+            ("_layer_uid", window._ai_takeoff_layer_uid),
+            ("_area_uid", window._ai_takeoff_area_uid),
+            ("_audit", window._record_ai_event),
+            ("_record_assumptions", window._ai_sidecars.record_assumptions),
+            (
+                "_apply_blocked",
+                self.controller.get_service("ai_takeoff_apply_gate"),
+            ),
+            ("_undo_refused", window._ai_undo_notice.show),
+        ):
+            with self.subTest(attribute=attribute):
+                self.assertEqual(getattr(applier, attribute), expected)
+        self.assertEqual(
+            window._ai_approval._is_sql,
+            window._project_write_service.uses_sql_collaboration_mutations,
+        )
+        for prompt in (
+            window._ai_approval,
+            window._ai_rebind_prompt,
+            window._ai_undo_notice,
+        ):
+            self.assertIs(prompt._parent_widget(), window)
+
+    def test_the_ai_bridge_offers_every_command_behind_the_access_check(self):
+        window = self.window
+        bridge = window._ai_takeoff_bridge
+        self.assertEqual(bridge.commands, AI_TAKEOFF_COMMANDS)
+        self.assertEqual(bridge._access_allowed, window._ai_takeoff_access_allowed)
+        self.assertEqual(bridge._audit, window._record_ai_tool)
+
+    def test_the_window_owns_its_long_lived_helpers(self):
+        window = self.window
+        for helper in (
+            window._deferred_persistence_manager,
+            window._close_guard,
+            window._mcp_context_bridge,
+            window._ai_undo_notice,
+            window._ai_approval,
+            window._ai_rebind_prompt,
+            window._ai_takeoff_bridge,
+        ):
+            with self.subTest(helper=type(helper).__name__):
+                self.assertIs(helper.parent(), window)
+
+    def test_a_panel_closed_in_the_dock_unchecks_its_own_toggle(self):
+        window = self.window
+        host = window._dock_hosts[DOCK_TAB_TAKEOFF]
+        for panel, action, setter in (
+            ("pan_panel", window.get_pan_toggle_action(), "set_pan_sidebar_visible"),
+            (
+                "conditions_panel",
+                window.get_conditions_toggle_action(),
+                "set_conditions_sidebar_visible",
+            ),
+            (
+                "layers_panel",
+                window.get_layers_toggle_action(),
+                "set_layers_sidebar_visible",
+            ),
+        ):
+            with self.subTest(panel=panel):
+                shown = action.isChecked()
+                self.addCleanup(action.setChecked, shown)
+                self.calls.clear()
+                host.item_visibility_changed.emit(panel, not shown)
+                self.assertIs(action.isChecked(), not shown)
+                self.assertEqual([entry[0] for entry in self.calls], [setter])
+
+    def test_the_dock_menu_request_opens_the_toolbars_menu(self):
+        window = self.window
+        with patch.object(QtWidgets.QMenu, "popup") as popup:
+            window._dock_hosts[DOCK_TAB_TAKEOFF].item_menu_requested.emit(
+                QtCore.QPoint(5, 6)
+            )
+        popup.assert_called_once_with(QtCore.QPoint(5, 6))
 
 
 class MainWindowA3BaseClassDelegationTests(unittest.TestCase):

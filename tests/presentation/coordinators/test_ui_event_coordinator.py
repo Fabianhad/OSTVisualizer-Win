@@ -13,6 +13,7 @@ from typing import ClassVar
 from unittest.mock import Mock, call, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
 from shiboken6 import delete
 
 import tests.integration.pages.test_set_scale_apply as scale_fixture
@@ -37,6 +38,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     SynchronizationConflict,
     SynchronizationConflictKind,
     SynchronizationState,
+    lock_holder_message,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
@@ -69,6 +71,7 @@ from ost_visualizer.application.interfaces.i_database_catalog import (
 )
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
+    DeleteValidationResult,
     WriteReloadResult,
 )
 from ost_visualizer.application.use_cases.project.condition_summary_service import (
@@ -200,6 +203,8 @@ from ost_visualizer.presentation.texts import (
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
     LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED,
+    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED,
+    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     SET_SCALE_DIALOG_TITLE_SET_SCALE,
     UI_EVENT_COORDINATOR_LABEL_A_PAGE,
     UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF,
@@ -221,7 +226,7 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED_VERSION_NOT_CONFIRMED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED,
     UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_IT_USES,
-    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_LAYER,
     UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE,
     UI_EVENT_COORDINATOR_TITLE_LAYER_VISIBILITY,
@@ -250,6 +255,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
@@ -2874,7 +2880,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             "a lock refusal opens no dialog, so the plan is not reset for one"
         )
         coordinator._status_panel = SimpleNamespace(notices=[])
-        coordinator._status_panel.show_lock_refusal_notice = (
+        coordinator._status_panel.show_unsaved_change_notice = (
             coordinator._status_panel.notices.append
         )
         ui_event_coordinator = importlib.import_module(
@@ -2938,6 +2944,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 lock_holder=None,
                 conflict=None,
                 connection_lost=False,
+                outlasted_a_close=False,
             )
 
         with (
@@ -3070,12 +3077,14 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         )
         failed = SimpleNamespace(
             outcome_status=MutationOutcomeStatus.CONFLICT,
+            rejection_reason=None,
             authoritative_result=None,
         )
         callbacks[0](failed)
         self.assertEqual(errors, [("sql-database", "Bid Areas", failed)])
         self.assertEqual(completed, [(False, None)])
         access.allowed = False
+        access.is_bid_locked = lambda: False
         self.assertFalse(
             coordinator._save_bid_areas_async(
                 bid_ref,
@@ -11039,7 +11048,12 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
                 "placement": type(
                     "FakePlacement",
                     (),
-                    {"force_exit": lambda self: coordinator_calls.append("force_exit")},
+                    {
+                        "is_active": False,
+                        "force_exit": lambda self: coordinator_calls.append(
+                            "force_exit"
+                        ),
+                    },
                 )(),
                 "flush_deferred_for_file": lambda self, _file_path: True,
                 "highlight_sidebar": lambda self, uids, reveal=True: (
@@ -12423,6 +12437,9 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         calls = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
+        coordinator._sql_collaboration = SimpleNamespace(
+            uses_sql_collaboration=lambda _path: False
+        )
         coordinator._deferred_persistence = SimpleNamespace(
             flush_for_file=lambda file_path: calls.append(("flush", file_path)) or True,
             cancel_for_file=lambda file_path: calls.append(("cancel", file_path)),
@@ -12478,6 +12495,9 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         calls = []
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._is_cleaning_up = False
+        coordinator._sql_collaboration = SimpleNamespace(
+            uses_sql_collaboration=lambda _path: False
+        )
         coordinator._deferred_persistence = SimpleNamespace(
             cancel_for_file=lambda file_path: calls.append(("cancel", file_path)),
         )
@@ -13457,7 +13477,10 @@ class BidLockPermissionTests(unittest.TestCase):
             is_database_editable=lambda: False,
         )
         coordinator._deferred_persistence = SimpleNamespace(
-            cancel_for_file=lambda file_path: calls.append(("cancel", file_path))
+            cancel_for_file=lambda file_path: calls.append(("cancel", file_path)),
+        )
+        coordinator._sql_collaboration = SimpleNamespace(
+            uses_sql_collaboration=lambda _file_path: False
         )
         coordinator.main_window = SimpleNamespace(
             menu_controller=SimpleNamespace(
@@ -14169,7 +14192,9 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
         coordinator._on_database_refreshed(file_path="a.mdb")
         self.assertEqual(calls, ["start"])
 
-    def _capability_coordinator(self, selected_file_path, editable, calls):
+    def _capability_coordinator(
+        self, selected_file_path, editable, calls, *, sql=False
+    ):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.ui_state_manager = SimpleNamespace(
             selected_file_path=selected_file_path
@@ -14179,7 +14204,13 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
             is_database_editable=lambda: editable,
         )
         coordinator._deferred_persistence = SimpleNamespace(
-            cancel_for_file=lambda file_path: calls.append(("cancel", file_path))
+            hold_file=lambda file_path: calls.append(("hold", file_path)),
+            cancel_for_file=lambda file_path: calls.append(("cancel", file_path)),
+        )
+        coordinator._sql_collaboration = SimpleNamespace(
+            uses_sql_collaboration=lambda file_path: (
+                sql and file_path == selected_file_path
+            )
         )
         coordinator._mesh_window = None
         coordinator._update_menu_state = lambda: calls.append("menu")
@@ -14190,6 +14221,16 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
         coordinator = self._capability_coordinator("sql-db-1", False, calls)
         coordinator._on_database_capabilities_changed()
         self.assertEqual(calls, ["refresh", ("cancel", "sql-db-1"), "menu"])
+
+    def test_a_sql_capability_change_holds_the_delayed_saves(self):
+        for editable, held in ((False, [("hold", "sql-db-1")]), (True, [])):
+            with self.subTest(editable=editable):
+                calls = []
+                coordinator = self._capability_coordinator(
+                    "sql-db-1", editable, calls, sql=True
+                )
+                coordinator._on_database_capabilities_changed("sql-db-1")
+                self.assertEqual(calls, ["refresh", *held, "menu"])
 
     def test_capability_change_without_selected_database_never_cancels_deferred_state(
         self,
@@ -14220,6 +14261,7 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
             with self.subTest(state=state):
                 cancelled = []
                 held = []
+                given_up = []
                 exits = []
                 hidden = []
                 coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -14228,7 +14270,9 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
                 )
                 coordinator._status_panel = None
                 coordinator._deferred_persistence = SimpleNamespace(
-                    cancel_for_file=cancelled.append, hold_file=held.append
+                    cancel_for_file=cancelled.append,
+                    hold_file=held.append,
+                    give_up_saves=given_up.append,
                 )
                 coordinator._placement = SimpleNamespace(
                     force_exit=lambda exits=exits: exits.append(True)
@@ -14243,6 +14287,7 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
                 )
                 stopped = (held, cancelled) if state in kept else (cancelled, held)
                 self.assertEqual(stopped, (["sql-database-id"], []))
+                self.assertEqual(given_up, cancelled)
                 self.assertEqual(exits, [True])
                 self.assertEqual(hidden, [True])
 
@@ -14443,7 +14488,7 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
         )
         return coordinator, record
 
-    def test_bid_area_save_blocked_by_a_locked_bid_is_not_started_and_silent(self):
+    def test_bid_area_save_blocked_by_a_locked_bid_is_not_started_and_told(self):
         bid_ref = BidRef("sql-database", "8")
         for handle in (None, object()):
             with self.subTest(lease=handle is not None):
@@ -14464,7 +14509,11 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
                 self.assertEqual(len(record.saves), 1)
                 self.assertEqual(completed, [])
                 self.assertEqual(record.errors, [])
-                warning.assert_not_called()
+                warning.assert_called_once_with(
+                    "window",
+                    "Bid Areas",
+                    "Your change was not saved. The bid is locked.",
+                )
                 self.assertEqual(log.call_count, 1)
 
     def test_other_queue_rejections_of_a_bid_area_save_still_warn(self):
@@ -14541,7 +14590,11 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
             ):
                 dialog._on_item_changed(item, 0)
                 self.assertFalse(dialog.flush_pending_save())
-            coordinator_warning.assert_not_called()
+            coordinator_warning.assert_called_once_with(
+                "window",
+                "Bid Areas",
+                "Your change was not saved. The bid is locked.",
+            )
             dialog_warning.assert_not_called()
             self.assertEqual(record.errors, [])
             self.assertEqual(len(record.saves), 1)
@@ -15794,9 +15847,12 @@ class UIEventCoordinatorBidLockedRejectionDialogTests(unittest.TestCase):
                 ) as dialog_warning,
             ):
                 callback(_bid_locked_rejection())
-                callback(_bid_locked_rejection())
                 self.app.processEvents()
-            coordinator_warning.assert_not_called()
+            coordinator_warning.assert_called_once_with(
+                "window",
+                "Bid Areas",
+                "Your change was not saved. The bid is locked.",
+            )
             coordinator_critical.assert_not_called()
             dialog_warning.assert_not_called()
             self.assertEqual(prepared, [])
@@ -18388,9 +18444,133 @@ class Sp3a5bWiringTests(unittest.TestCase):
         panel = SimpleNamespace(
             reload_requested=SimpleNamespace(connect=connected.append)
         )
+        coordinator._deferred_persistence = SimpleNamespace(
+            save_failed=SimpleNamespace(connect=connected.append)
+        )
         coordinator.set_status_panel(panel)
         self.assertIs(coordinator._status_panel, panel)
-        self.assertEqual(connected, [coordinator._on_status_reload_requested])
+        self.assertEqual(
+            connected,
+            [
+                coordinator._on_status_reload_requested,
+                coordinator._on_delayed_save_failed,
+            ],
+        )
+
+    def test_a_failed_delayed_save_shows_one_status_notice_and_no_dialog(self):
+        def failed(status=MutationOutcomeStatus.REJECTED, **options):
+            return QueuedMutationResult(
+                database_id="db",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=status,
+                **options,
+            )
+
+        general = "A page or layer change could not be saved."
+        stale = SynchronizationConflict(
+            database_id="db", resource=ResourceRef("page", "11", 1), reason="changed"
+        )
+        cases = (
+            ("access", None, [general]),
+            ("refused", failed(message="refused"), [general]),
+            (
+                "lock held",
+                failed(message="Alice has it", lock_holder=LockHolder("Alice", "PC")),
+                ["Alice has it"],
+            ),
+            (
+                "connection lost",
+                failed(connection_lost=True),
+                [LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE],
+            ),
+            (
+                "stopped behind another failure",
+                failed(
+                    MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                    message=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+                ),
+                [
+                    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                        reason=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+                    )
+                ],
+            ),
+            (
+                "bid locked after the edit",
+                failed(rejection_reason=MutationRejectionReason.BID_LOCKED),
+                ["Your change was not saved. The bid is locked."],
+            ),
+            (
+                "bid locked during a slow save",
+                failed(
+                    rejection_reason=MutationRejectionReason.BID_LOCKED,
+                    outlasted_a_close=True,
+                ),
+                ["Your change was not saved. The bid is locked."],
+            ),
+            (
+                "changed elsewhere, shown by the conflict event",
+                failed(MutationOutcomeStatus.CONFLICT, conflict=stale),
+                [],
+            ),
+            (
+                "shown by the slow save report",
+                failed(
+                    message="Alice has it",
+                    lock_holder=LockHolder("Alice", "PC"),
+                    outlasted_a_close=True,
+                ),
+                [],
+            ),
+        )
+        module = importlib.import_module(
+            "ost_visualizer.presentation.coordinators.ui_event_coordinator"
+        )
+        for name, result, expected in cases:
+            with self.subTest(name):
+                notices = []
+                coordinator = _sp3a5b_bare()
+                coordinator._is_cleaning_up = False
+                coordinator._status_panel = SimpleNamespace(
+                    show_unsaved_change_notice=notices.append
+                )
+                with (
+                    patch.object(module, "show_warning") as warning,
+                    patch.object(module, "show_error") as error,
+                ):
+                    coordinator._on_delayed_save_failed(result)
+                    coordinator._is_cleaning_up = True
+                    coordinator._on_delayed_save_failed(result)
+                self.assertEqual(notices, expected)
+                warning.assert_not_called()
+                error.assert_not_called()
+
+    def test_a_failed_delayed_save_logs_no_layer_name(self):
+        coordinator = _sp3a5b_bare()
+        coordinator._is_cleaning_up = False
+        coordinator._status_panel = SimpleNamespace(
+            show_unsaved_change_notice=lambda _message: None
+        )
+        named = 'The layer "Secret" was not saved.'
+        for options in (
+            {},
+            {"connection_lost": True},
+            {"lock_holder": LockHolder("Alice", "PC")},
+        ):
+            with self.subTest(options), self.assertLogs(level="DEBUG") as logs:
+                logging.getLogger(__name__).info("start")
+                coordinator._on_delayed_save_failed(
+                    QueuedMutationResult(
+                        database_id="db",
+                        runtime_generation=1,
+                        operation_id=str(uuid.uuid4()),
+                        outcome_status=MutationOutcomeStatus.REJECTED,
+                        message=named,
+                        **options,
+                    )
+                )
+                self.assertNotIn("Secret", "".join(logs.output))
 
     def test_the_status_bar_reload_holds_delayed_saves_then_reloads(self):
         coordinator = _sp3a5b_bare()
@@ -18400,6 +18580,7 @@ class Sp3a5bWiringTests(unittest.TestCase):
         coordinator._deferred_persistence = SimpleNamespace(
             cancel_for_file=lambda database_id: log.append(("cancel", database_id)),
             hold_file=lambda database_id: log.append(("hold", database_id)),
+            save_failed=SimpleNamespace(connect=lambda _slot: None),
         )
         coordinator._sql_collaboration = SimpleNamespace(
             request_reload=lambda database_id: (
@@ -20859,6 +21040,9 @@ class Sp3a5cSubscriptionTests(unittest.TestCase):
         ("REMOTE_HIERARCHY_CHANGED", "_on_remote_hierarchy_changed"),
         ("REMOTE_PLAN_PROJECTION_REQUESTED", "_on_remote_plan_projection_requested"),
         ("COLLABORATION_STATE_CHANGED", "_on_collaboration_state_changed"),
+        ("KEPT_WRITES_EXPIRED", "_on_kept_writes_expired"),
+        ("SLOW_SAVE_STATE_CHANGED", "_on_slow_save_state_changed"),
+        ("SLOW_SAVE_FAILED", "_on_slow_save_failed"),
         (
             "COLLABORATION_MUTATION_STATE_CHANGED",
             "_on_collaboration_mutation_state_changed",
@@ -21529,7 +21713,7 @@ class Sp3a5cBidAreaSaveTests(unittest.TestCase):
     )
 
     @staticmethod
-    def _coordinator(*, allowed=True, result=None):
+    def _coordinator(*, allowed=True, locked=False, result=None):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.saves = []
         coordinator.features = []
@@ -21540,7 +21724,9 @@ class Sp3a5cBidAreaSaveTests(unittest.TestCase):
             coordinator.features.append(feature)
             return allowed
 
-        coordinator.ui_access_manager = SimpleNamespace(is_allowed=is_allowed)
+        coordinator.ui_access_manager = SimpleNamespace(
+            is_allowed=is_allowed, is_bid_locked=lambda: locked
+        )
         coordinator._project_write_service = SimpleNamespace(
             save_bid_areas_result=lambda *args, **kwargs: (
                 coordinator.saves.append((args, kwargs)) or result
@@ -21564,6 +21750,14 @@ class Sp3a5cBidAreaSaveTests(unittest.TestCase):
         self.assertEqual(coordinator.features, [Feature.EDIT_PAGE_SETTINGS])
         self.assertEqual(coordinator.saves, [])
 
+    def test_dialog_save_of_a_locked_bid_is_refused_with_the_lock_as_reason(self):
+        coordinator = self._coordinator(allowed=False, locked=True)
+        refused = self._save(coordinator)
+        self.assertFalse(refused.write_success)
+        self.assertEqual(refused.user_message, "The bid is locked.")
+        self.assertEqual(coordinator.saves, [])
+        self.assertEqual(coordinator.warnings, [])
+
     def test_dialog_save_defers_the_refresh_publication_to_the_dialog_session(self):
         result = SimpleNamespace(write_success=True, refresh_failed=False)
         coordinator = self._coordinator(result=result)
@@ -21579,10 +21773,10 @@ class Sp3a5cBidAreaSaveTests(unittest.TestCase):
         )
         self.assertEqual(coordinator.warnings, [])
 
-    def test_failed_write_returns_none_without_a_refresh_warning(self):
+    def test_failed_write_returns_its_result_without_a_refresh_warning(self):
         result = SimpleNamespace(write_success=False, refresh_failed=True)
         coordinator = self._coordinator(result=result)
-        self.assertIsNone(self._save(coordinator))
+        self.assertIs(self._save(coordinator), result)
         self.assertEqual(len(coordinator.saves), 1)
         self.assertEqual(coordinator.warnings, [])
 
@@ -21595,16 +21789,39 @@ class Sp3a5cBidAreaSaveTests(unittest.TestCase):
         )
 
     def test_async_save_without_permission_completes_false_and_returns_false(self):
-        coordinator = self._coordinator(allowed=False)
-        completions = []
-        returned = coordinator._save_bid_areas_async(
-            BidRef("db.mdb", "8"),
-            {"changes": 1},
-            lambda *args: completions.append(args),
-        )
-        self.assertIs(returned, False)
-        self.assertEqual(completions, [(False, None)])
-        self.assertEqual(coordinator.features, [Feature.EDIT_PAGE_SETTINGS])
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                coordinator = self._coordinator(allowed=False, locked=locked)
+                coordinator._status_panel = Mock()
+                completions = []
+                with patch(f"{_SP3A5C_MODULE}.show_warning") as warning:
+                    for _attempt in range(2):
+                        self.assertIs(
+                            coordinator._save_bid_areas_async(
+                                BidRef("db.mdb", "8"),
+                                {"changes": 1},
+                                lambda *args, _completions=completions: (
+                                    _completions.append(args)
+                                ),
+                            ),
+                            False,
+                        )
+                warning.assert_not_called()
+                self.assertEqual(
+                    coordinator._status_panel.mock_calls,
+                    [
+                        call.show_unsaved_change_notice(
+                            "Your change was not saved. The bid is locked.",
+                            repeated=True,
+                        )
+                    ]
+                    * 2
+                    if locked
+                    else [],
+                )
+                self.assertEqual(completions, [(False, None)] * 2)
+                self.assertEqual(coordinator.saves, [])
+                self.assertEqual(coordinator.features, [Feature.EDIT_PAGE_SETTINGS] * 2)
 
     def test_public_async_save_forwards_without_a_lease_handle_and_returns_its_result(
         self,
@@ -22027,10 +22244,7 @@ class Sp3a5cBidAreaAsyncQueueTests(unittest.TestCase):
         coordinator = self._coordinator(queue)
         completions = []
         with (
-            patch(
-                f"{_SP3A5C_MODULE}.show_warning",
-                new=lambda *args, **_options: self.fail(f"unexpected dialog {args}"),
-            ),
+            patch(f"{_SP3A5C_MODULE}.show_warning") as warning,
             self.assertLogs(_SP3A5C_MODULE, level="WARNING") as logged,
         ):
             returned = coordinator._save_bid_areas_async(
@@ -22042,6 +22256,42 @@ class Sp3a5cBidAreaAsyncQueueTests(unittest.TestCase):
             [(record.levelname, record.getMessage()) for record in logged.records],
             [("WARNING", "Bid Areas blocked: the active bid is locked")],
         )
+        warning.assert_called_once_with(
+            coordinator.main_window,
+            "Bid Areas",
+            "Your change was not saved. The bid is locked.",
+        )
+
+    def test_only_a_locked_bid_refusal_shows_the_locked_message(self):
+        for reason, messages in (
+            (MutationRejectionReason.BID_LOCKED, 1),
+            (None, 0),
+        ):
+            with self.subTest(reason=reason):
+                callbacks = []
+                coordinator = self._coordinator(
+                    lambda *args, _callbacks=callbacks: _callbacks.append(args[-1])
+                )
+                coordinator.present_queued_mutation_error = Mock()
+                completions = []
+                refused = SimpleNamespace(
+                    outcome_status=MutationOutcomeStatus.REJECTED,
+                    rejection_reason=reason,
+                )
+                with patch(f"{_SP3A5C_MODULE}.show_warning") as warning:
+                    coordinator._save_bid_areas_async(
+                        BidRef("db.mdb", "8"),
+                        {},
+                        lambda *args, _completions=completions: _completions.append(
+                            args
+                        ),
+                    )
+                    callbacks[0](refused)
+                self.assertEqual(warning.call_count, messages)
+                coordinator.present_queued_mutation_error.assert_called_once_with(
+                    "db.mdb", "Bid Areas", refused
+                )
+                self.assertEqual(completions, [(False, None)])
 
     def test_queue_errors_are_shown_with_the_bid_areas_title(self):
         for error in (RuntimeError("queue down"), ValueError("bad changes")):
@@ -22137,7 +22387,14 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
     @classmethod
     def _open(cls, opener, dialog_name, sql, file_path=FILE_PATH):
         env = SimpleNamespace(
-            dialogs=[], sessions=[], execs=[], calls=[], file_path=file_path
+            dialogs=[],
+            sessions=[],
+            execs=[],
+            calls=[],
+            file_path=file_path,
+            delete_validation=DeleteValidationResult(
+                ["3", "4"], ["3", "4"], "condition_type_in_use"
+            ),
         )
 
         class FakeDialog:
@@ -22199,7 +22456,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
 
             def validate_condition_types_delete(self, path, uids):
                 env.calls.append(("validate_delete", path, uids))
-                return SimpleNamespace(blocked_uids=[3, 4])
+                return env.delete_validation
 
             def queue_pay_classes_save(self, *args, **kwargs):
                 return ("queue_pay_classes_save", args, kwargs)
@@ -22355,6 +22612,13 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             {"3", "4"},
         )
         self.assertIn(("validate_delete", env.file_path, [7, 8]), env.calls)
+        env.delete_validation = DeleteValidationResult(
+            ["7"], ["7"], "condition_type_usage_unavailable"
+        )
+        with self.assertRaisesRegex(
+            RuntimeError, "^Condition type usage could not be read$"
+        ):
+            kwargs["callbacks"].blocked_delete_uids_fn(["7"])
         self.assertEqual([item.uid for item in kwargs["callbacks"].reload_fn()], [12])
         self.assertEqual(
             kwargs["callbacks"].save_fn({"k": 1}),
@@ -24301,10 +24565,13 @@ class Sp3a5eInvalidateImageSourcesTests(unittest.TestCase):
 
 
 class Sp3a5eDatabaseRefreshedTests(unittest.TestCase):
-    def _coordinator(self, log, selected=BidRef("db-a", "1")):
+    def _coordinator(self, log, selected=BidRef("db-a", "1"), *, sql=False):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._sql_collaboration = SimpleNamespace(
+            uses_sql_collaboration=lambda path: sql and path == "db-a"
+        )
         coordinator._deferred_persistence = _sp3a5e_fake(
-            log, "deferred", ("cancel_for_file",)
+            log, "deferred", ("cancel_for_file", "keep_settings_after_reload")
         )
         coordinator.project_data = _sp3a5e_fake(
             log,
@@ -24338,6 +24605,16 @@ class Sp3a5eDatabaseRefreshedTests(unittest.TestCase):
             _sp3a5e_stub(coordinator, log, name)
         _sp3a5e_stub(coordinator, log, "_flush_deferred_for_file", result=True)
         return coordinator
+
+    def test_a_reloaded_sql_database_keeps_its_waiting_page_and_layer_saves(self):
+        log = []
+        coordinator = self._coordinator(log, sql=True)
+        coordinator._on_database_refreshed(file_path="db-a", external_change=True)
+        self.assertEqual(
+            _sp3a5e_calls(log, "deferred.keep_settings_after_reload"), [(("db-a",), {})]
+        )
+        self.assertEqual(_sp3a5e_calls(log, "deferred.cancel_for_file"), [])
+        self.assertEqual(len(_sp3a5e_calls(log, "undo.clear")), 1)
 
     def test_external_change_ignores_page_scale_refresh_and_rebuilds_tree(self):
         log = []
@@ -26004,14 +26281,22 @@ class Sp3a5eConditionsChangedTests(unittest.TestCase):
                     expected,
                 )
 
-    def test_reconstructed_conditions_are_accepted_for_update_and_reorder_only(self):
+    def test_reconstructed_conditions_are_accepted_unless_one_is_created(self):
         folder = CollaborationResourceType.CONDITION_FOLDER.value
         cases = (
             ("update", ["name"], ["update"], True),
             ("reorder", ["name"], ["reorder"], True),
             ("update and reorder", ["name"], ["update", "reorder"], True),
             ("create", ["name"], ["create"], False),
-            ("delete", ["name"], ["delete"], False),
+            ("delete", ["name"], ["delete"], True),
+            ("update and delete", ["name"], ["update", "delete"], True),
+            (
+                "update, reorder and delete",
+                ["name"],
+                ["update", "reorder", "delete"],
+                True,
+            ),
+            ("delete and create", ["name"], ["delete", "create"], False),
             ("update and create", ["name"], ["update", "create"], False),
             ("folder only without operations", [folder], [], True),
             ("folder with create", [folder], ["create"], False),
@@ -26243,7 +26528,14 @@ class Sp3a5eCollaborationStatusTests(unittest.TestCase):
         coordinator._deferred_persistence = _sp3a5e_fake(
             log,
             "deferred",
-            ("cancel_for_file", "hold_file", "release_file", "held_count"),
+            (
+                "cancel_for_file",
+                "give_up_held_saves",
+                "give_up_saves",
+                "hold_file",
+                "release_file",
+                "held_count",
+            ),
             returns={"held_count": 0},
         )
         coordinator._placement = _sp3a5e_fake(log, "placement", ("force_exit",))
@@ -26268,6 +26560,7 @@ class Sp3a5eCollaborationStatusTests(unittest.TestCase):
                     "set_collaboration_mutation_state",
                     "set_collaboration_presence",
                     "set_waiting_saves",
+                    "set_slow_save_running",
                 ),
             )
             if panel
@@ -26356,6 +26649,41 @@ class Sp3a5eCollaborationStatusTests(unittest.TestCase):
                 "panel.set_collaboration_state",
             ],
         )
+
+    def test_expired_waiting_writes_give_up_the_held_saves(self):
+        for database_id in ("db-a", "db-b"):
+            with self.subTest(database_id):
+                log = []
+                coordinator = self._coordinator(log)
+                coordinator._on_kept_writes_expired(database_id)
+                shown = (
+                    [
+                        ("deferred.held_count", ("db-a",), {}),
+                        ("panel.set_waiting_saves", (0,), {}),
+                    ]
+                    if database_id == "db-a"
+                    else []
+                )
+                self.assertEqual(
+                    log,
+                    [("deferred.give_up_held_saves", (database_id,), {}), *shown],
+                )
+
+    def test_a_slow_save_is_shown_whatever_database_is_selected(self):
+        log = []
+        coordinator = self._coordinator(log)
+        coordinator._on_slow_save_state_changed(running=True)
+        coordinator._on_slow_save_state_changed(running=False)
+        self.assertEqual(
+            log,
+            [
+                ("panel.set_slow_save_running", (True,), {}),
+                ("panel.set_slow_save_running", (False,), {}),
+            ],
+        )
+        coordinator._status_panel = None
+        coordinator._on_slow_save_state_changed(running=True)
+        self.assertEqual(len(log), 2)
 
     def test_failed_synchronization_of_other_database_only_holds_its_saves(self):
         log = []
@@ -27455,9 +27783,12 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         self.addCleanup(panel.deleteLater)
         panel.set_collaboration_state("healthy", "")
         shown = []
-        label = panel.plan_edit_notice_label
-        set_text = label.setText
-        label.setText = lambda text: (shown.append(text), set_text(text))
+        for label in (panel.unsaved_change_label, panel.plan_edit_notice_label):
+            set_text = label.setText
+            label.setText = lambda text, set_text=set_text: (
+                shown.append(text),
+                set_text(text),
+            )
 
         def enter(database_id, resource, message=""):
             log.append(("enter_resource_conflict", database_id, resource))
@@ -27487,6 +27818,7 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         coordinator.main_window = "window"
         coordinator.event_bus = EventBus()
         coordinator.ui_state_manager = SimpleNamespace(selected_file_path="db")
+        coordinator.project_data = SimpleNamespace(get_current_bid_ref=lambda: None)
         coordinator._plan_view_handler = None
         coordinator._placement = SimpleNamespace(force_exit=lambda: None)
         return coordinator, panel, log, shown
@@ -27508,6 +27840,11 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         label = panel.plan_edit_notice_label
         return "" if label.isHidden() else label.text()
 
+    @staticmethod
+    def _lasting(panel):
+        label = panel.unsaved_change_label
+        return "" if label.isHidden() else label.text()
+
     def test_a_stale_write_without_a_draft_is_dropped_with_a_short_notice(self):
         coordinator, panel, log, shown = self._coordinator()
         with self.assertLogs(_SP3A5E_MODULE, level="INFO") as logs:
@@ -27525,6 +27862,14 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         self.assertEqual(shown, [_TAKEOFF_NOT_APPLIED])
         panel._lock_refusal_notice_timer.timeout.emit()
         self.assertEqual(self._notice(panel), "")
+
+    def test_a_failed_save_before_the_status_bar_exists_is_no_error(self):
+        coordinator, panel, _log, shown = self._coordinator()
+        coordinator._status_panel = None
+        coordinator._show_unsaved_change("lost")
+        coordinator._status_panel = panel
+        coordinator._show_unsaved_change("lost")
+        self.assertEqual(shown, ["lost"])
 
     def test_a_burst_of_stale_writes_says_it_once_and_never_reloads(self):
         coordinator, _panel, log, shown = self._coordinator()
@@ -27601,7 +27946,7 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                     message.format(item=UI_EVENT_COORDINATOR_LABEL_A_PAGE),
                 )
 
-    def test_a_dependency_notice_never_covers_a_more_important_status(self):
+    def test_a_dependency_notice_is_told_beside_a_more_important_status(self):
         coordinator, panel, _log, _shown = self._coordinator()
         panel.set_collaboration_mutation_state("uncertain", 1, "Unknown")
         self._stale(
@@ -27609,17 +27954,50 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
             resource_type="condition",
             dependency=ConflictDependency.DELETED.value,
         )
-        self.assertEqual(self._notice(panel), "")
+        self.assertEqual(
+            self._notice(panel),
+            "Your change was not applied because a condition it uses was deleted in "
+            "another session.",
+        )
+        self.assertFalse(panel.collaboration_label.isHidden())
         self.assertEqual(self.dialogs, [])
 
-    def test_the_notice_never_covers_a_more_important_status(self):
-        coordinator, panel, log, _shown = self._coordinator()
-        panel.set_collaboration_mutation_state("uncertain", 1, "Unknown")
-        self._stale(coordinator)
-        self.assertEqual(self._notice(panel), "")
-        self.assertEqual(log, [])
-        self.assertEqual(self.created, [])
-        self.assertEqual(self.dialogs, [])
+    def test_a_dropped_page_or_layer_change_names_the_item_of_the_open_bid(self):
+        data = SimpleNamespace(
+            get_current_bid_ref=lambda: BidRef("db", "8"),
+            get_all_pages=lambda: [
+                SimpleNamespace(uid="p1", name="A-1"),
+                SimpleNamespace(uid="p2", name=""),
+            ],
+            get_bid_layer_snapshot=lambda: [
+                SimpleNamespace(uid=1, name="Walls"),
+                SimpleNamespace(uid="p1", name="Other"),
+            ],
+        )
+        cases = (
+            ("page", "p1", "8", 'the page "A-1"'),
+            ("page", "p2", "8", "a page"),
+            ("page", "p3", "8", "a page"),
+            ("page", "p1", "9", "a page"),
+            ("layer", "1", "8", 'the layer "Walls"'),
+            ("layer", "2", "8", "a layer"),
+            ("takeoff", "1", "8", "a takeoff"),
+        )
+        for kind, uid, bid_uid, label in cases:
+            with self.subTest(kind=kind, uid=uid, bid_uid=bid_uid):
+                coordinator, _panel, _log, shown = self._coordinator()
+                coordinator.project_data = data
+                self._stale(
+                    coordinator, resource_type=kind, resource_id=uid, bid_uid=bid_uid
+                )
+                self.assertEqual(
+                    shown,
+                    [
+                        UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_TO_WAS_NOT_APPLIED.format(
+                            item=label
+                        )
+                    ],
+                )
 
     def test_an_unrelated_open_editor_gets_no_dialog(self):
         coordinator, panel, log, _shown = self._coordinator(drafts=True)
@@ -27735,7 +28113,7 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         )
 
     def test_writes_queued_behind_the_reload_dialog_open_no_warning_box(self):
-        coordinator, _panel, log, shown = self._coordinator()
+        coordinator, panel, log, shown = self._coordinator()
         self._stale(coordinator, draft_id="draft-1")
         self.assertEqual(len(self.created), 1)
         log.clear()
@@ -27743,7 +28121,14 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
             self._queued_behind(coordinator)
         self.assertEqual(self.dialogs, [])
         self.assertEqual(log, [])
-        self.assertEqual(shown, [])
+        lost = (
+            "Your change was not saved because an earlier change conflicted with a "
+            "change made in another session."
+        )
+        more = f"{lost} At least one other change was also not saved."
+        self.assertEqual(shown, [lost, more])
+        self.assertEqual(panel.unsaved_change_label.text(), more)
+        self.assertFalse(panel.unsaved_change_label.isHidden())
         prefix = "Write queued behind a stale SQL write was not applied: "
         cancelled = (
             SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED
@@ -27766,9 +28151,112 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         # 2026-12-18: the two not-ready refusals are a status notice now;
         # only the cancelled write keeps its warning.
         self.assertEqual(len(self.dialogs), 1)
-        self.assertEqual(
-            shown, [UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE]
+        first = LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+            reason=SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
         )
+        self.assertEqual(
+            shown,
+            [first, f"{first} At least one other change was also not saved."],
+        )
+
+    @staticmethod
+    def _failed_slow_save(**values):
+        return QueuedMutationResult(
+            **{
+                "database_id": "db",
+                "runtime_generation": 1,
+                "operation_id": str(uuid.uuid4()),
+                "outcome_status": MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                "message": "The server timed out.",
+                "outlasted_a_close": True,
+                **values,
+            }
+        )
+
+    def test_a_failed_slow_save_is_a_lasting_notice_and_never_a_box(self):
+        not_saved = LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED
+        holder = LockHolder("bob", "PC-2")
+        for values, notice in (
+            ({}, not_saved.format(reason="The server timed out.")),
+            (
+                {"message": ""},
+                not_saved.format(
+                    reason=UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED
+                ),
+            ),
+            (
+                {"connection_lost": True},
+                LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
+            ),
+            (
+                {"lock_holder": holder, "message": lock_holder_message(holder)},
+                lock_holder_message(holder),
+            ),
+        ):
+            with self.subTest(values=values):
+                coordinator, panel, log, shown = self._coordinator()
+                coordinator._is_cleaning_up = False
+                result = self._failed_slow_save(**values)
+                coordinator.present_queued_mutation_error("db", "Rename Page", result)
+                coordinator._on_slow_save_failed(result=result)
+                panel.set_collaboration_state("disconnected", "")
+                self.assertEqual(self._lasting(panel), notice)
+                self.assertEqual(shown, [notice])
+                self.assertEqual((self.dialogs, log), ([], []))
+
+    def test_a_failed_slow_save_with_a_message_of_its_own_adds_none(self):
+        stale = SynchronizationConflict("db", ResourceRef("page", "p1", 8), self.STALE)
+        cases = (
+            {
+                "outcome_status": MutationOutcomeStatus.REJECTED,
+                "rejection_reason": MutationRejectionReason.BID_LOCKED,
+            },
+            {"outcome_status": MutationOutcomeStatus.CONFLICT, "conflict": stale},
+        )
+        for values in cases:
+            with self.subTest(values=values):
+                coordinator, _panel, _log, shown = self._coordinator()
+                coordinator._is_cleaning_up = False
+                result = self._failed_slow_save(**values)
+                coordinator.present_queued_mutation_error("db", "Rename Page", result)
+                coordinator._on_slow_save_failed(result=result)
+                self.assertEqual((self.dialogs, shown), ([], []))
+
+    def test_a_slow_save_cancelled_behind_the_reload_dialog_is_told_once(self):
+        coordinator, _panel, _log, shown = self._coordinator()
+        coordinator._is_cleaning_up = False
+        self._stale(coordinator, draft_id="draft-1")
+        result = self._failed_slow_save(
+            outcome_status=MutationOutcomeStatus.CANCELLED_BEFORE_START,
+            message=SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
+        )
+        coordinator.present_queued_mutation_error("db", "Rename Page", result)
+        coordinator._on_slow_save_failed(result=result)
+        self.assertEqual(
+            shown,
+            [UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER],
+        )
+        self.assertEqual(self.dialogs, [])
+
+    def test_a_dropped_edit_is_told_beside_a_more_important_status(self):
+        for state in ("reconciliation_required", "read_only", "uncertain"):
+            with self.subTest(state):
+                coordinator, panel, _log, _shown = self._coordinator()
+                if state == "uncertain":
+                    panel.set_collaboration_mutation_state(state, 1, "?")
+                else:
+                    panel.set_collaboration_state(state, "Lost")
+                status = panel.collaboration_label.text()
+                self._stale(coordinator)
+                self.assertEqual(self._notice(panel), _TAKEOFF_NOT_APPLIED)
+                self.assertEqual(panel.collaboration_label.text(), status)
+                self.assertFalse(panel.collaboration_label.isHidden())
+
+    def test_a_failed_slow_save_is_not_shown_while_the_window_closes(self):
+        coordinator, _panel, _log, shown = self._coordinator()
+        coordinator._is_cleaning_up = True
+        coordinator._on_slow_save_failed(result=self._failed_slow_save())
+        self.assertEqual(shown, [])
 
     def test_only_a_write_lost_to_the_connection_is_a_notice(self):
         did_not_commit = (
@@ -27778,10 +28266,12 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
         not_ready = (
             SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR
         )
+        expired = SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN
         failed = MutationOutcomeStatus.FAILED_BEFORE_COMMIT
         for status, message, connection_lost, quiet in (
             (failed, did_not_commit, True, True),
             (MutationOutcomeStatus.CANCELLED_BEFORE_START, stopped, False, True),
+            (MutationOutcomeStatus.CANCELLED_BEFORE_START, expired, False, True),
             (MutationOutcomeStatus.REJECTED, not_ready, False, True),
             (MutationOutcomeStatus.REJECTED, did_not_commit, False, False),
             (failed, not_ready, False, False),
@@ -27803,10 +28293,7 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                     coordinator.present_queued_mutation_error(
                         "db", "Rename Page", result
                     )
-                lost = (
-                    f"SQL write {result.operation_id} was not saved while the "
-                    f"connection was down: {message}"
-                )
+                lost = f"SQL write {result.operation_id} was not saved: {message}"
                 self.assertEqual(
                     [
                         record.getMessage()
@@ -27817,9 +28304,15 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     shown,
-                    [UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE]
-                    if quiet
-                    else [],
+                    []
+                    if not quiet
+                    else [
+                        LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
+                        if connection_lost
+                        else LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                            reason=message
+                        )
+                    ],
                 )
                 self.assertEqual(len(self.dialogs), 0 if quiet else 1)
                 self.assertEqual(log, [] if quiet else [("prepare", "db")])
@@ -27849,6 +28342,52 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                     ),
                 )
                 self.assertEqual(len(self.dialogs), 1)
+
+    def test_a_lost_write_stays_visible_when_the_database_turns_read_only(self):
+        holder = LockHolder("bob", "PC-2")
+
+        def refused(**values):
+            return lambda coordinator: coordinator.present_queued_mutation_error(
+                "db",
+                "Rename Page",
+                self._failed_slow_save(outlasted_a_close=False, **values),
+            )
+
+        for name, lose in (
+            ("connection", refused(connection_lost=True)),
+            (
+                "holder",
+                refused(lock_holder=holder, message=lock_holder_message(holder)),
+            ),
+            (
+                "notice event",
+                lambda coordinator: coordinator._on_status_notice(
+                    "2 changes were not saved.", unsaved_change=True
+                ),
+            ),
+            (
+                "holder event",
+                lambda coordinator: coordinator._on_lock_refusal_notice(
+                    lock_holder_message(holder), unsaved_change=True
+                ),
+            ),
+        ):
+            with self.subTest(name):
+                coordinator, panel, _log, shown = self._coordinator()
+                coordinator._is_cleaning_up = False
+                lose(coordinator)
+                (notice,) = shown
+                placed = "1 takeoff was not placed."
+                coordinator._on_status_notice(placed)
+                self.assertEqual(shown, [notice, placed])
+                panel._lock_refusal_notice_timer.timeout.emit()
+                panel.set_collaboration_state("read_only", "")
+                self.assertEqual(self._lasting(panel), notice)
+                lose(coordinator)
+                self.assertEqual(
+                    self._lasting(panel),
+                    f"{notice} At least one other change was also not saved.",
+                )
 
     def test_another_database_still_warns_while_one_recovers(self):
         coordinator, _panel, _log, _shown = self._coordinator()
@@ -27887,9 +28426,12 @@ class StatusNoticeTests(unittest.TestCase):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator._status_panel = panel
         shown = []
-        label = panel.plan_edit_notice_label
-        set_text = label.setText
-        label.setText = lambda text: (shown.append(text), set_text(text))
+        for label in (panel.unsaved_change_label, panel.plan_edit_notice_label):
+            set_text = label.setText
+            label.setText = lambda text, set_text=set_text: (
+                shown.append(text),
+                set_text(text),
+            )
         return coordinator, panel, shown
 
     def test_a_notice_shows_once_and_clears(self):
@@ -27900,6 +28442,22 @@ class StatusNoticeTests(unittest.TestCase):
         self.assertFalse(panel.plan_edit_notice_label.isHidden())
         panel._lock_refusal_notice_timer.timeout.emit()
         self.assertTrue(panel.plan_edit_notice_label.isHidden())
+
+    def test_a_bid_areas_save_refused_again_and_again_is_one_lasting_notice(self):
+        coordinator, panel, shown = self._coordinator()
+        coordinator.ui_access_manager = SimpleNamespace(
+            is_allowed=lambda _feature: False, is_bid_locked=lambda: True
+        )
+        locked = "Your change was not saved. The bid is locked."
+        for _attempt in range(3):
+            coordinator._save_bid_areas_async(
+                BidRef("db", "8"), {}, lambda *_args: None
+            )
+        self.assertEqual(shown, [locked])
+        self.assertFalse(panel._lock_refusal_notice_timer.isActive())
+        self.assertFalse(panel.unsaved_change_label.isHidden())
+        QTest.mouseClick(panel.unsaved_change_label, QtCore.Qt.MouseButton.LeftButton)
+        self.assertTrue(panel.unsaved_change_label.isHidden())
 
     def test_a_notice_never_covers_a_more_important_status(self):
         for state, pending in (("recovering", 1), ("uncertain", 1)):
@@ -34403,13 +34961,52 @@ class Sp3a5hQueuedPageImageCompleteTests(unittest.TestCase):
         coordinator._on_queued_page_image_complete(result, "Replace Overlay Image")
         return log
 
-    def test_committed_and_cancelled_outcomes_show_no_error(self):
-        for status in (
-            MutationOutcomeStatus.COMMITTED,
-            MutationOutcomeStatus.CANCELLED_BEFORE_START,
-        ):
-            with self.subTest(status=status):
-                self.assertEqual(self._run(_sp3a5h_result(status)), [])
+    def test_a_committed_change_shows_nothing(self):
+        self.assertEqual(self._run(_sp3a5h_result(MutationOutcomeStatus.COMMITTED)), [])
+
+    def test_a_cancelled_change_is_told_once_in_the_status_bar(self):
+        stopped = SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+        expired = SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN
+        cases = (
+            ("behind a failed save", {"message": stopped}, set(), [stopped]),
+            ("given up after the limit", {"message": expired}, set(), [expired]),
+            (
+                "told by the close",
+                {"message": stopped, "outlasted_a_close": True},
+                set(),
+                [],
+            ),
+        )
+        for name, options, recovering, reasons in cases:
+            with self.subTest(name):
+                coordinator = _sp3a5b_bare()
+                coordinator._is_cleaning_up = False
+                coordinator._stale_write_recoveries = recovering
+                notices = []
+                coordinator._status_panel = SimpleNamespace(
+                    show_unsaved_change_notice=notices.append
+                )
+                with (
+                    patch(f"{_SP3A5E_MODULE}.show_warning") as warning,
+                    patch(f"{_SP3A5E_MODULE}.show_error") as error,
+                ):
+                    coordinator._on_queued_page_image_complete(
+                        _sp3a5h_result(
+                            MutationOutcomeStatus.CANCELLED_BEFORE_START, **options
+                        ),
+                        "Replace Overlay Image",
+                    )
+                self.assertEqual(
+                    notices,
+                    [
+                        LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                            reason=reason
+                        )
+                        for reason in reasons
+                    ],
+                )
+                warning.assert_not_called()
+                error.assert_not_called()
 
     def test_conflict_with_resolution_data_shows_no_error(self):
         conflict = SynchronizationConflict(
@@ -34424,6 +35021,7 @@ class Sp3a5hQueuedPageImageCompleteTests(unittest.TestCase):
         for status in (
             MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
             MutationOutcomeStatus.CONFLICT,
+            MutationOutcomeStatus.CANCELLED_BEFORE_START,
         ):
             with self.subTest(status=status):
                 result = _sp3a5h_result(status)
@@ -35341,7 +35939,7 @@ class Sp3a5iDeferredLayerVisibilityTests(unittest.TestCase):
                 (
                     "schedule_layer_show",
                     ("a.mdb", "5", False),
-                    ["project_value", "restore_authoritative"],
+                    ["bid_uid", "project_value", "restore_authoritative"],
                 ),
                 (
                     "_project_layer_visibility_if_current",
@@ -36325,6 +36923,24 @@ class Sp3a5iLayersBatchDeleteTests(unittest.TestCase):
             error.call_args.args[2],
             f"Failed to delete 3 layers. No layer was deleted. {DB_LOCKED_HINT}",
         )
+
+    def test_a_layer_taken_into_use_is_named_instead_of_the_general_message(self):
+        in_use = 'Cannot delete "Walls" because it is used by zones in bid "Pier".'
+        for operation, delete_layers in (
+            ("delete_layer_result", lambda c: c._on_layer_deleted("l1")),
+            ("delete_layers", lambda c: c._on_layers_deleted(self.UIDS)),
+        ):
+            with self.subTest(operation=operation):
+                coordinator = self._stubbed()
+                coordinator._project_write_service.errors[operation] = RuntimeError(
+                    in_use
+                )
+                with patch(_sp3a5i_MODULE + ".show_error") as error:
+                    delete_layers(coordinator)
+                self.assertEqual(error.call_args.args[1:3], ("Delete Layer", in_use))
+                self.assertEqual(
+                    coordinator.log[-1], ("load_bid_layers_sidebar", (), {})
+                )
 
     def test_access_batch_written_but_not_refreshed_warns_once(self):
         coordinator = self._stubbed()

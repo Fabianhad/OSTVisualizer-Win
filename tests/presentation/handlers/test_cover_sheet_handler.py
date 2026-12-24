@@ -1,6 +1,9 @@
+import datetime as dt
 import importlib
+import itertools
 import os
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
@@ -9,6 +12,7 @@ from unittest.mock import patch
 from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseLoss,
 )
+from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.presentation.handlers.cover_sheet_handler import (
@@ -19,21 +23,25 @@ from ost_visualizer.presentation.texts import (
     COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
     COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
     COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
+    LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED,
 )
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
+    FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
 from tests.helpers.raised import Raised
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from ost_visualizer.application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ost_visualizer.application.dtos.collaboration_dtos import (
     AuthoritativeMutationResult,
+    ConcurrencyToken,
     EditLeaseHandle,
     EditLeaseResult,
+    ExpectedResourceVersion,
     MutationOutcomeStatus,
     MutationRejectionReason,
     QueuedMutationResult,
@@ -42,11 +50,13 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetFolder,
     CoverSheetPage,
+    JobStatus,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
+from ost_visualizer.presentation.dialogs.cover_sheet.context import CoverSheetContext
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
     CoverSheetDialogSources,
 )
@@ -198,27 +208,12 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         self.app.processEvents()
 
     @staticmethod
-    def _expected_blank_page_updates(data, *, sequence, sheet_no):
+    def _expected_blank_page_updates(data, *, sheet_no):
         return {
-            "job_status_uid": data.job_status_uid,
-            "job_name": data.job_name,
-            "estimator_uid": data.estimator_uid,
-            "notes": data.notes,
-            "bid_date": data.bid_date,
-            "bid_no": data.bid_no,
-            "job_id": data.job_id,
-            "measure_base": data.measure_base,
-            "takeoff_increments": data.takeoff_increments,
-            "scale_style": data.scale_style,
-            "scale_factor1": data.scale_factor1,
-            "scale_factor2": data.scale_factor2,
-            "page_width": data.page_width,
-            "page_height": data.page_height,
             "pages": [
                 {
                     "uid": None,
                     "folder_uid": None,
-                    "sequence": sequence,
                     "sheet_no": sheet_no,
                     "name": "",
                     "width": data.page_width,
@@ -422,7 +417,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(queued[0][:2], ("sql-database", "7"))
         self.assertEqual(
             queued[0][2],
-            self._expected_blank_page_updates(data, sequence=2, sheet_no="00001"),
+            self._expected_blank_page_updates(data, sheet_no="00001"),
         )
 
     def test_mdb_add_blank_page_uses_cover_sheet_save_workflow(self):
@@ -450,9 +445,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 return False
 
             @staticmethod
-            def save_cover_sheet(database_id, bid_uid, updates):
+            def save_cover_sheet_result(database_id, bid_uid, updates):
                 saved.append((database_id, bid_uid, updates))
-                return True
+                return WriteReloadResult(write_success=True, reload_success=True)
 
         handler = CoverSheetHandler(
             window=object(),
@@ -483,7 +478,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(saved[0][:2], ("bid.mdb", "7"))
         self.assertEqual(
             saved[0][2],
-            self._expected_blank_page_updates(data, sequence=2, sheet_no="00001"),
+            self._expected_blank_page_updates(data, sheet_no="00001"),
         )
 
     def test_add_blank_page_numbers_after_highest_numeric_sheet_in_nested_folders(
@@ -528,9 +523,9 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 return False
 
             @staticmethod
-            def save_cover_sheet(database_id, bid_uid, updates):
+            def save_cover_sheet_result(database_id, bid_uid, updates):
                 saved.append(updates)
-                return True
+                return WriteReloadResult(write_success=True, reload_success=True)
 
         handler = CoverSheetHandler(
             window=object(),
@@ -562,7 +557,6 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
         with mock.patch.object(module, "confirm", return_value=True):
             self.assertTrue(handler.add_blank_page_from_takeoff_tab())
         self.assertEqual(len(saved), 1)
-        self.assertEqual(saved[0]["pages"][0]["sequence"], 5)
         self.assertEqual(saved[0]["pages"][0]["sheet_no"], "00012")
 
     def test_add_blank_page_declines_without_saving_for_locked_bid_or_unconfirmed(
@@ -613,6 +607,11 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 critical.assert_not_called()
 
     def test_mdb_add_blank_page_reports_save_failure(self):
+        for error in (None, RuntimeError("driver text")):
+            with self.subTest(error=error):
+                self._check_failed_blank_page(error)
+
+    def _check_failed_blank_page(self, error):
         data = _path_support__cover_sheet_data()
         window = object()
 
@@ -622,8 +621,10 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 return False
 
             @staticmethod
-            def save_cover_sheet(database_id, bid_uid, updates):
-                return False
+            def save_cover_sheet_result(database_id, bid_uid, updates):
+                if error is not None:
+                    raise error
+                return WriteReloadResult()
 
         handler = CoverSheetHandler(
             window=window,
@@ -661,7 +662,26 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             window,
             COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
             f"Failed to add page. {DB_LOCKED_HINT}",
+            *([error] if error is not None else []),
         )
+
+    def test_mdb_blank_page_stored_without_a_refresh_counts_as_added(self):
+        shown = []
+        handler = CoverSheetHandler.__new__(CoverSheetHandler)
+        module = "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        with patch(
+            f"{module}.show_warning", side_effect=lambda *args: shown.append(args)
+        ):
+            self.assertIs(
+                handler._save_or_report(
+                    lambda: WriteReloadResult(write_success=True),
+                    COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
+                    "Failed to add page. {db_locked_hint}",
+                    "window",
+                ),
+                True,
+            )
+        self.assertEqual([args[:2] for args in shown], [("window", "Refresh Error")])
 
     def test_unlocked_sql_cover_sheet_invokes_async_save_instead_of_returning_it(self):
         queued = []
@@ -723,6 +743,10 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
             @staticmethod
             def uses_sql_collaboration_mutations(_database_id):
                 return True
+
+            @staticmethod
+            def edit_versions(_database_id, _resources):
+                return ()
 
             @staticmethod
             def queue_cover_sheet_save(
@@ -1008,10 +1032,13 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 "sql-database", "project-1", _path_support__cover_sheet_data()
             )
 
-    def _open_mdb_cover_sheet(self, *, save_result, locked, dialog_result):
+    def _open_mdb_cover_sheet(self, *, save_result, locked=False, accept=True):
         saved = []
         status_updates = []
-        window = object()
+        locks = list(locked) if isinstance(locked, list) else [locked]
+        updates = {"job_status_uid": "status-2"}
+        if locked is not True:
+            updates["notes"] = "Updated"
         data = _path_support__cover_sheet_data()
         data.job_status_uid = "status-1"
 
@@ -1021,26 +1048,38 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 return False
 
             @staticmethod
-            def save_cover_sheet(database_id, bid_uid, updates):
+            def save_cover_sheet_result(database_id, bid_uid, updates):
                 saved.append((database_id, bid_uid, updates))
+                if isinstance(save_result, Exception):
+                    raise save_result
                 return save_result
 
             @staticmethod
-            def update_bid_job_status(database_id, bid_uid, job_status_uid):
+            def save_bid_job_status_result(database_id, bid_uid, job_status_uid):
                 status_updates.append((database_id, bid_uid, job_status_uid))
+                if isinstance(save_result, Exception):
+                    raise save_result
                 return save_result
 
         class FakeDialog(_path_support__FakeCoverSheetDialog):
             @staticmethod
             def get_updates():
-                return {"job_status_uid": "status-2", "notes": "Updated"}
+                return updates
+
+        may_close = []
+
+        def execute(dialog, _event_bus):
+            if accept:
+                may_close.append(dialog.save(dialog.get_updates()))
 
         handler = CoverSheetHandler(
-            window=window,
+            window=object(),
             icon_provider=_path_support__FakeIconProvider(),
             services=CoverSheetHandlerServices(
                 project_data_service=SimpleNamespace(
-                    is_current_bid_locked=lambda: locked,
+                    is_current_bid_locked=lambda: (
+                        locks.pop(0) if len(locks) > 1 else locks[0]
+                    ),
                     get_assigned_area_uids_with_stored_takeoff=set,
                     get_master_data_uids_in_use=lambda _id, _kind: set(),
                 ),
@@ -1072,69 +1111,122 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
 
         with (
             mock.patch.object(module, "CoverSheetDialog", FakeDialog),
-            mock.patch.object(
-                module, "exec_with_ost_blocking", return_value=dialog_result
-            ),
+            mock.patch.object(module, "exec_with_ost_blocking", execute),
             mock.patch.object(module, "show_error") as critical,
+            mock.patch.object(module, "show_warning") as warning,
         ):
             handler.open_cover_sheet()
-        return saved, status_updates, critical, window, FakeDialog.instance
+        return SimpleNamespace(
+            saved=saved,
+            status_updates=status_updates,
+            critical=critical,
+            warning=warning,
+            dialog=FakeDialog.instance,
+            may_close=may_close,
+        )
 
-    def test_mdb_cover_sheet_accepted_saves_dialog_updates_synchronously(self):
-        saved, status_updates, critical, _window, dialog = self._open_mdb_cover_sheet(
-            save_result=True,
-            locked=False,
-            dialog_result=QtWidgets.QDialog.DialogCode.Accepted,
+    def test_mdb_cover_sheet_saves_the_dialog_updates_before_it_closes(self):
+        run = self._open_mdb_cover_sheet(
+            save_result=WriteReloadResult(write_success=True, reload_success=True)
         )
         self.assertEqual(
-            saved,
-            [
-                (
-                    "bid.mdb",
-                    "7",
-                    {"job_status_uid": "status-2", "notes": "Updated"},
-                )
-            ],
+            run.saved,
+            [("bid.mdb", "7", {"job_status_uid": "status-2", "notes": "Updated"})],
         )
-        self.assertEqual(status_updates, [])
-        critical.assert_not_called()
-        self.assertTrue(dialog.deleted)
+        self.assertEqual(run.may_close, [True])
+        self.assertEqual(run.status_updates, [])
+        run.critical.assert_not_called()
+        run.warning.assert_not_called()
+        self.assertTrue(run.dialog.deleted)
 
     def test_mdb_cover_sheet_rejected_saves_nothing(self):
-        saved, status_updates, critical, _window, dialog = self._open_mdb_cover_sheet(
-            save_result=True,
-            locked=False,
-            dialog_result=QtWidgets.QDialog.DialogCode.Rejected,
+        run = self._open_mdb_cover_sheet(
+            save_result=WriteReloadResult(write_success=True, reload_success=True),
+            accept=False,
         )
-        self.assertEqual((saved, status_updates), ([], []))
-        critical.assert_not_called()
-        self.assertTrue(dialog.deleted)
+        self.assertEqual((run.saved, run.status_updates), ([], []))
+        run.critical.assert_not_called()
+        self.assertTrue(run.dialog.deleted)
         # The dialog reads the import naming option through the handler.
-        self.assertEqual(dialog.pdf_page_naming_fn(), "extracted")
+        self.assertEqual(run.dialog.pdf_page_naming_fn(), "extracted")
 
-    def test_mdb_cover_sheet_save_failure_is_reported(self):
-        saved, _status_updates, critical, window, dialog = self._open_mdb_cover_sheet(
-            save_result=False,
-            locked=False,
-            dialog_result=QtWidgets.QDialog.DialogCode.Accepted,
-        )
-        self.assertEqual(len(saved), 1)
-        critical.assert_called_once_with(
-            window,
+    def test_mdb_cover_sheet_save_failure_is_reported_and_keeps_the_dialog(self):
+        run = self._open_mdb_cover_sheet(save_result=WriteReloadResult())
+        self.assertEqual(len(run.saved), 1)
+        self.assertEqual(run.may_close, [False])
+        run.critical.assert_called_once_with(
+            run.dialog,
             "Cover Sheet",
             f"Failed to save cover sheet data. {DB_LOCKED_HINT}",
         )
-        self.assertTrue(dialog.deleted)
+        run.warning.assert_not_called()
+
+    def test_a_raised_cover_sheet_save_error_is_reported(self):
+        refusal = "Every page folder needs a name. Enter a name and save again."
+        for text, message in (
+            ("driver text", f"Failed to save cover sheet data. {DB_LOCKED_HINT}"),
+            (refusal, refusal),
+        ):
+            with self.subTest(text=text):
+                error = RuntimeError(text)
+                run = self._open_mdb_cover_sheet(save_result=error)
+                self.assertEqual(run.may_close, [False])
+                run.critical.assert_called_once_with(
+                    run.dialog, "Cover Sheet", message, error
+                )
+
+    def test_a_locked_job_status_failure_shows_its_cause_or_its_own_text(self):
+        message = f"Failed to save job status. {DB_LOCKED_HINT}"
+        denied = FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED
+        for result, expected in (
+            (WriteReloadResult(), message),
+            (RuntimeError("driver text"), message),
+            (PermissionError(13, "raw"), denied),
+        ):
+            with self.subTest(result=result):
+                run = self._open_mdb_cover_sheet(save_result=result, locked=True)
+                self.assertEqual(run.may_close, [False])
+                run.critical.assert_called_once_with(
+                    run.dialog,
+                    "Cover Sheet",
+                    expected,
+                    *([result] if isinstance(result, Exception) else []),
+                )
+
+    def test_a_stored_save_whose_refresh_fails_says_it_was_saved_and_closes(self):
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                run = self._open_mdb_cover_sheet(
+                    save_result=WriteReloadResult(write_success=True), locked=locked
+                )
+                self.assertEqual(run.may_close, [True])
+                run.critical.assert_not_called()
+                run.warning.assert_called_once_with(
+                    run.dialog,
+                    "Refresh Error",
+                    "The change was saved, but the project tree could not be "
+                    "refreshed. Reopen the database to see the change.",
+                )
+
+    def test_a_bid_locked_while_the_access_sheet_was_open_is_told_and_not_saved(self):
+        run = self._open_mdb_cover_sheet(
+            save_result=WriteReloadResult(write_success=True, reload_success=True),
+            locked=[False, True],
+        )
+        self.assertEqual((run.saved, run.status_updates), ([], []))
+        self.assertEqual(run.may_close, [False])
+        run.warning.assert_called_once_with(run.dialog, *_BID_LOCKED_WARNING[1:])
+        run.critical.assert_not_called()
 
     def test_mdb_locked_cover_sheet_saves_only_the_job_status(self):
-        saved, status_updates, critical, _window, _dialog = self._open_mdb_cover_sheet(
-            save_result=True,
+        run = self._open_mdb_cover_sheet(
+            save_result=WriteReloadResult(write_success=True, reload_success=True),
             locked=True,
-            dialog_result=QtWidgets.QDialog.DialogCode.Accepted,
         )
-        self.assertEqual(saved, [])
-        self.assertEqual(status_updates, [("bid.mdb", "7", "status-2")])
-        critical.assert_not_called()
+        self.assertEqual(run.saved, [])
+        self.assertEqual(run.status_updates, [("bid.mdb", "7", "status-2")])
+        self.assertEqual(run.may_close, [True])
+        run.critical.assert_not_called()
 
     def test_denied_initial_sql_lease_closes_session_and_never_opens_dialog(self):
         data = _path_support__cover_sheet_data()
@@ -1262,10 +1354,10 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
 
 class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
     """Decisions H2 and H3: the Cover Sheet's Bid Areas save (the shared BidAreasDialog)
-    treats the SQL write service's locked-active-Bid refusal as 'not started': it only
-    logs (no dialog, no queued-mutation error) and returns False, so the dialog keeps its
-    draft and the lease session gets its handle back. Any other queue rejection still
-    opens the critical dialog."""
+    treats the SQL write service's locked-active-Bid refusal as 'not started': it logs,
+    says that the bid is locked (no queued-mutation error) and returns False, so the
+    dialog keeps its draft and the lease session gets its handle back. Any other queue
+    rejection still opens the critical dialog."""
 
     MODULE = "ost_visualizer.presentation.handlers.cover_sheet_handler"
 
@@ -1295,7 +1387,7 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
         handler._present_mutation_error = lambda *args: errors.append(args)
         return handler, saves, errors
 
-    def test_locked_bid_refusal_is_not_started_and_silent(self):
+    def test_locked_bid_refusal_is_not_started_and_told(self):
 
         bid_ref = BidRef("sql-database", "7")
         for options in ({}, {"edit_lease_handle": object()}):
@@ -1304,6 +1396,7 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
                 completed = []
                 with (
                     patch(f"{self.MODULE}.show_error") as critical,
+                    patch(f"{self.MODULE}.show_warning") as warning,
                     patch(f"{self.MODULE}.logger.warning") as log,
                 ):
                     started = handler._save_bid_areas_async(
@@ -1317,6 +1410,9 @@ class CoverSheetBidAreasLockedBidTests(unittest.TestCase):
                 self.assertEqual(completed, [])
                 self.assertEqual(errors, [])
                 critical.assert_not_called()
+                warning.assert_called_once_with(
+                    "window", "Bid Areas", _BID_LOCKED_WARNING[2]
+                )
                 self.assertEqual(log.call_count, 1)
 
     def test_other_queue_rejections_still_open_the_critical_dialog(self):
@@ -1339,8 +1435,8 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
     """Decision Q2: the Cover Sheet save (the whole payload: Bid settings, pages, page
     folders, Apply to all and the deleted page uids are ONE queue_cover_sheet_save)
     treats the SQL write service's locked-active-Bid refusal as 'not started' like the
-    Bid Areas save: one warning, no dialog, no queued-mutation error, False, so the
-    dialog keeps its draft and the lease session gets its handle back. Any other queue
+    Bid Areas save: one log line, no queued-mutation error, False, and a message when
+    the sheet is open, so the dialog keeps its draft and the lease session gets its handle back. Any other queue
     rejection still opens the critical dialog."""
 
     MODULE = "ost_visualizer.presentation.handlers.cover_sheet_handler"
@@ -1379,7 +1475,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         handler._present_mutation_error = lambda *args: errors.append(args)
         return handler, saves, errors
 
-    def test_locked_bid_refusal_is_not_started_and_silent(self):
+    def test_locked_bid_refusal_is_not_started_and_told_only_by_the_sheet(self):
 
         updates = {"job_name": "N", "deleted_page_uids": ["20"], "pages": []}
         for options in ({}, {"edit_lease_handle": object()}):
@@ -1388,6 +1484,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
                 completed = []
                 with (
                     patch(f"{self.MODULE}.show_error") as critical,
+                    patch(f"{self.MODULE}.show_warning") as warning,
                     self.assertLogs(self.MODULE, "WARNING") as logs,
                 ):
                     started = handler._save_cover_sheet_async(
@@ -1403,6 +1500,10 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
                 self.assertEqual(completed, [])
                 self.assertEqual(errors, [])
                 critical.assert_not_called()
+                self.assertEqual(
+                    [call.args for call in warning.call_args_list],
+                    [("window", *_BID_LOCKED_WARNING[1:])] if options else [],
+                )
                 self.assertEqual(
                     logs.output,
                     [
@@ -1547,10 +1648,12 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
             dialog.edit_notes.setPlainText("Draft notes")
             with (
                 patch(f"{self.MODULE}.show_error") as critical,
+                patch(f"{self.MODULE}.show_warning") as warning,
                 patch(f"{self.MODULE}.logger.warning") as log,
             ):
                 dialog.accept()
             critical.assert_not_called()
+            warning.assert_called_once_with("window", *_BID_LOCKED_WARNING[1:])
             self.assertEqual(log.call_count, 1)
             self.assertEqual(errors, [])
             self.assertEqual(len(queued), 1)
@@ -1703,8 +1806,9 @@ class CoverSheetSaveUnexpectedFailureTests(unittest.TestCase):
 class CoverSheetBidLockedRejectionTests(unittest.TestCase):
     """Decision B4 at the Cover Sheet handler: a queued Cover Sheet write (or Bid Areas
     save) that the SQL writer refused with REJECTED / bid_locked is handled like the
-    queue-time refusal: no dialog (the coordinator's present_queued_mutation_error is
-    silent for the reason, and so is the handler's own fallback without a coordinator),
+    queue-time refusal: one message from the open sheet and no other dialog (the
+    coordinator's present_queued_mutation_error is silent for the reason, and so is the
+    handler's own fallback without a coordinator),
     the save completes False, and the real dialog keeps its draft, stays open and
     interactive and the lease session holds a freshly acquired lease again. A rejection
     WITHOUT the reason keeps its critical dialog. Real handler, real
@@ -1777,7 +1881,7 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
             )
         critical.assert_called_once_with("window", "Cover Sheet", "busy")
 
-    def test_every_cover_sheet_save_completes_false_silently_and_once(self):
+    def test_every_refused_save_completes_false_once_and_only_bid_areas_tells(self):
         saves = {}
 
         def queued(name):
@@ -1813,12 +1917,14 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(sorted(saves), ["areas", "cover", "create", "status"])
         with (
             patch(f"{self.MODULE}.show_error") as critical,
+            patch(f"{self.MODULE}.show_warning") as warning,
             patch(f"{self.COORDINATOR}.show_error") as coordinator_critical,
             patch(f"{self.COORDINATOR}.show_warning") as coordinator_warning,
         ):
             for callback in saves.values():
                 callback(self._result())
         critical.assert_not_called()
+        warning.assert_called_once_with("window", "Bid Areas", _BID_LOCKED_WARNING[2])
         coordinator_critical.assert_not_called()
         coordinator_warning.assert_not_called()
         self.assertEqual(prepared, [])
@@ -1921,12 +2027,14 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
             self.assertIs(queued[0][2]["edit_lease_handle"], first)
             with (
                 patch(f"{self.MODULE}.show_error") as critical,
+                patch(f"{self.MODULE}.show_warning") as warning,
                 patch(f"{self.COORDINATOR}.show_error") as coordinator_critical,
                 patch(f"{self.COORDINATOR}.show_warning") as coordinator_warning,
             ):
                 queued[0][1](self._result())
                 queued[0][1](self._result())
             critical.assert_not_called()
+            warning.assert_called_with("window", *_BID_LOCKED_WARNING[1:])
             coordinator_critical.assert_not_called()
             coordinator_warning.assert_not_called()
             self.assertEqual(prepared, [])
@@ -1959,6 +2067,7 @@ class _SecondPassRecordingCoverSheetDialog:
         self.kwargs = kwargs
         self.deleted = False
         self.rejected = 0
+        self.lock_losses = 0
         type(self).instance = self
 
     def get_updates(self):
@@ -1966,6 +2075,9 @@ class _SecondPassRecordingCoverSheetDialog:
 
     def reject(self):
         self.rejected += 1
+
+    def report_edit_lock_lost(self):
+        self.lock_losses += 1
 
     def deleteLater(self):
         self.deleted = True
@@ -2001,10 +2113,13 @@ class _SecondPassCoverSheetHarness:
             SimpleNamespace(uid="p1"),
             SimpleNamespace(uid="p2"),
             SimpleNamespace(uid="p3"),
+            SimpleNamespace(uid="p4"),
         ]
         self.takeoffs = {"p1": [object()]}
         self.annotations = {"p2": [object()]}
         self.delete_content = {"p3"}
+        self.areas_in_use = {"area-in-use"}
+        self.values_may_be_stale = False
         self.exec_result = QtWidgets.QDialog.DialogCode.Rejected
         self.on_exec = lambda dialog: None
         harness = self
@@ -2050,7 +2165,7 @@ class _SecondPassCoverSheetHarness:
                 return harness.locked
 
             def get_assigned_area_uids_with_stored_takeoff(self):
-                return set()
+                return harness.areas_in_use
 
             def get_master_data_uids_in_use(self, file_path, kind):
                 harness.calls.append(("project_data_in_use", (file_path, kind)))
@@ -2076,6 +2191,9 @@ class _SecondPassCoverSheetHarness:
         class WriteService:
             def uses_sql_collaboration_mutations(self, _file_path):
                 return harness.sql
+
+            def edit_versions(self, _file_path, _resources):
+                return ()
 
             def _queue(self, name, args, callback, kwargs):
                 harness.queued.append((name, args, callback, kwargs))
@@ -2114,13 +2232,15 @@ class _SecondPassCoverSheetHarness:
                     "bid_create", (file_path, project_uid, updates), callback, kw
                 )
 
-            def save_cover_sheet(self, file_path, bid_uid, updates):
-                harness.calls.append(("sync_save", (file_path, bid_uid, updates)))
-                return True
+            def save_cover_sheet_result(self, file_path, bid_uid, updates, **options):
+                harness.calls.append(
+                    ("sync_save", (file_path, bid_uid, updates, *options.items()))
+                )
+                return WriteReloadResult(write_success=True, reload_success=True)
 
-            def update_bid_job_status(self, file_path, bid_uid, status_uid):
+            def save_bid_job_status_result(self, file_path, bid_uid, status_uid):
                 harness.calls.append(("sync_status", (file_path, bid_uid, status_uid)))
-                return True
+                return WriteReloadResult(write_success=True, reload_success=True)
 
         class Coordinator:
             def request_collaboration_edit(
@@ -2143,7 +2263,13 @@ class _SecondPassCoverSheetHarness:
                     dependency_resources=tuple(dependency_resources),
                 )
                 harness.requested.append(handle)
-                callback(EditLeaseResult(True, handle=handle))
+                callback(
+                    EditLeaseResult(
+                        True,
+                        handle=handle,
+                        values_may_be_stale=harness.values_may_be_stale,
+                    )
+                )
 
             def end_collaboration_edit(self, handle):
                 harness.ended.append(handle)
@@ -2163,7 +2289,7 @@ class _SecondPassCoverSheetHarness:
                 project_read_service=self.read,
                 project_write_service=self.write,
                 infrastructure_provider=SimpleNamespace(
-                    get_pdf_page_sizes=lambda _path: []
+                    get_pdf_page_sizes=lambda path: [(1.0, 2.0, "sizes of " + path)]
                 ),
                 event_bus=self.event_bus,
                 ui_state_manager=SimpleNamespace(
@@ -2360,6 +2486,44 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
             ],
         )
 
+    def test_the_dialog_gets_its_context_the_areas_in_use_and_the_pdf_sizes(self):
+        for sql in (True, False):
+            with self.subTest(sql=sql):
+                harness = _SecondPassCoverSheetHarness(self, sql=sql)
+                dialog = harness.open()
+                context = dialog.kwargs["context"]
+                self.assertIsInstance(context, CoverSheetContext)
+                self.assertEqual(context.bid_ref, BidRef(harness.file_path, "7"))
+                self.assertTrue(context.save_cover_sheet({"job_name": "Saved"}))
+                self.assertEqual(
+                    harness.calls[-1],
+                    ("sync_save", (harness.file_path, "7", {"job_name": "Saved"})),
+                )
+                sources = dialog.kwargs["sources"]
+                self.assertEqual(sources.get_used_area_uids_fn(), {"area-in-use"})
+                self.assertEqual(
+                    sources.pdf_page_sizes_fn("a.pdf"),
+                    [(1.0, 2.0, "sizes of a.pdf")],
+                )
+
+    def test_a_grant_before_the_newest_changes_arrived_says_so(self):
+        for stale in (True, False):
+            with self.subTest(stale=stale):
+                harness = _SecondPassCoverSheetHarness(self, sql=True)
+                harness.values_may_be_stale = stale
+                notices = []
+                harness.event_bus.subscribe(
+                    AppEvents.STATUS_NOTICE,
+                    lambda message, notices=notices, **_options: notices.append(
+                        message
+                    ),
+                )
+                self.assertIsNotNone(harness.open())
+                self.assertEqual(
+                    notices,
+                    [LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED] * stale,
+                )
+
     def test_sql_open_leases_the_cover_sheet_master_data_and_every_bid_area(self):
         harness = _SecondPassCoverSheetHarness(self, sql=True)
         harness.open()
@@ -2396,12 +2560,13 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                     "notes": "Updated",
                 }
                 dialog = harness.open()
+                self.assertIsNone(dialog.kwargs["sources"].save_cover_sheet_fn)
                 self.assertEqual(harness.calls_named("sync_save", "sync_status"), [])
                 self.assertEqual(harness.queued, [])
                 self.assertEqual(harness.critical, [])
                 self.assertTrue(dialog.deleted)
 
-    def test_a_lost_lease_rejects_the_open_dialog_and_the_session_still_closes(self):
+    def test_a_lost_lease_is_told_to_the_open_dialog_and_the_session_still_closes(self):
         harness = _SecondPassCoverSheetHarness(self, sql=True)
 
         def lose(dialog):
@@ -2421,9 +2586,29 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
 
         harness.on_exec = lose
         dialog = harness.open()
-        self.assertEqual(dialog.rejected, 1)
+        self.assertEqual((dialog.rejected, dialog.lock_losses), (0, 1))
         self.assertEqual(harness.ended, [])
         self.assertTrue(dialog.deleted)
+
+    def test_sql_open_without_a_coordinator_is_refused_before_a_lease(self):
+        harness = _SecondPassCoverSheetHarness(self, sql=True)
+        harness.handler.set_ui_event_coordinator(None)
+        _SecondPassRecordingCoverSheetDialog.instance = None
+        with self.assertRaises(RuntimeError):
+            harness.open()
+        self.assertEqual(harness.requested, [])
+        self.assertIsNone(_SecondPassRecordingCoverSheetDialog.instance)
+
+    def test_values_unreadable_after_the_grant_release_the_lease(self):
+        harness = _SecondPassCoverSheetHarness(self, sql=True)
+        reads = [harness.data, None]
+        harness.project_data.get_cover_sheet_snapshot = lambda *_args: reads.pop(0)
+        _SecondPassRecordingCoverSheetDialog.instance = None
+        self.assertIsNone(harness.open())
+        self.assertEqual(reads, [])
+        self.assertEqual(len(harness.critical), 1)
+        self.assertEqual(harness.ended, harness.requested)
+        self.assertEqual(len(harness.requested), 1)
 
     def test_sql_nested_master_data_saves_use_their_queue_title_family_and_lease(self):
         cases = (
@@ -2499,6 +2684,23 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         )
         callback(harness.callback())
         self.assertEqual(results, [(True, {})])
+
+    def test_a_master_data_save_carries_the_lock_of_its_opener(self):
+        harness = _SecondPassCoverSheetHarness(self, sql=True)
+        harness.open()
+        lock = harness.requested[0]
+        self.assertTrue(
+            harness.handler.save_master_data_async(
+                "sql-database",
+                "Employees",
+                harness.write.queue_employees_save,
+                {"new": []},
+                lambda *_args: None,
+                "employees",
+                edit_lease_handle=lock,
+            )
+        )
+        self.assertEqual(harness.queued[-1][3], {"edit_lease_handle": lock})
 
     def test_master_data_queue_refusals_open_one_critical_dialog_and_return_false(self):
         for error in (RuntimeError("queue is closed"), ValueError("bad payload")):
@@ -2629,6 +2831,39 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         self.assertEqual(results, [(False, None)])
         self.assertEqual(harness.presented, [("sql-database", "Bid Areas", rejected)])
 
+    def test_a_refusal_for_another_reason_does_not_say_that_the_bid_is_locked(self):
+        for name in ("_save_bid_areas_async", "_save_cover_sheet_async"):
+            for status, reason, told in (
+                (MutationOutcomeStatus.CONFLICT, None, 0),
+                (MutationOutcomeStatus.REJECTED, None, 0),
+                (
+                    MutationOutcomeStatus.REJECTED,
+                    MutationRejectionReason.BID_LOCKED,
+                    1,
+                ),
+            ):
+                with self.subTest(name=name, status=status, reason=reason):
+                    harness = _SecondPassCoverSheetHarness(self, sql=True)
+                    results = []
+                    refused = replace(
+                        harness.callback(status, message="stale"),
+                        rejection_reason=reason,
+                    )
+                    with mock.patch(
+                        "ost_visualizer.presentation.handlers.cover_sheet_handler"
+                        ".show_warning"
+                    ) as warning:
+                        getattr(harness.handler, name)(
+                            BidRef("sql-database", "7"),
+                            {},
+                            lambda *args, _results=results: _results.append(args[0]),
+                            edit_lease_handle=object(),
+                        )
+                        harness.queued[-1][2](refused)
+                    self.assertEqual(warning.call_count, told)
+                    self.assertEqual(results, [False])
+                    self.assertEqual(len(harness.presented), 1)
+
     def test_bid_areas_queue_refusal_with_a_lease_opens_the_critical_dialog(self):
         harness = _SecondPassCoverSheetHarness(self, sql=True)
         lease = object()
@@ -2691,7 +2926,6 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         for current, updates in (
             ("status-1", {"job_status_uid": "status-1", "notes": "n"}),
             (None, {"job_status_uid": None}),
-            ("", {}),
             (None, {"job_status_uid": ""}),
         ):
             with self.subTest(current=current, updates=updates):
@@ -2761,7 +2995,9 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
             with self.subTest(locked=locked):
                 harness = _SecondPassCoverSheetHarness(self, sql=True, locked=locked)
                 outcomes = []
-                dialog_updates = {"job_status_uid": "status-2", "notes": "Updated"}
+                dialog_updates = {"job_status_uid": "status-2"}
+                if not locked:
+                    dialog_updates["notes"] = "Updated"
 
                 def drive(
                     dialog,
@@ -2806,12 +3042,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
             def append(success):
                 return outcomes.append(success)
 
-            outcomes.append(
-                save(
-                    {"job_status_uid": "status-1", "notes": "edited"},
-                    append,
-                )
-            )
+            outcomes.append(save({"job_status_uid": "status-1"}, append))
 
         harness.on_exec = drive
         harness.open()
@@ -2852,12 +3083,15 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         ):
             with self.subTest(status=status):
                 harness = _SecondPassCoverSheetHarness(self, sql=False, locked=True)
-                harness.exec_result = QtWidgets.QDialog.DialogCode.Accepted
+                closes = []
+                harness.on_exec = lambda dialog, closes=closes: closes.append(
+                    dialog.kwargs["sources"].save_cover_sheet_fn(dialog.get_updates())
+                )
                 _SecondPassRecordingCoverSheetDialog.updates = {
-                    "job_status_uid": status,
-                    "notes": "Updated",
+                    "job_status_uid": status
                 }
                 harness.open()
+                self.assertEqual(closes, [True])
                 self.assertEqual(
                     [args for _n, args in harness.calls_named("sync_status")],
                     expect_update,
@@ -2867,50 +3101,41 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
 
     def test_locked_status_change_reports_failure_and_treats_none_like_empty(self):
         handler = CoverSheetHandler.__new__(CoverSheetHandler)
-        handler.window = "window"
         updated = []
 
         class Context:
-            result = True
+            result = WriteReloadResult(write_success=True, reload_success=True)
 
             def update_bid_job_status(self, status_uid):
                 updated.append(status_uid)
                 return self.result
 
         context = Context()
-        for current, new in (("", None), (None, ""), ("s", "s")):
-            with self.subTest(current=current, new=new):
+        module = "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        for current, new, result, saved, expected in (
+            ("", None, True, [], True),
+            (None, "", True, [], True),
+            ("s", "s", True, [], True),
+            (None, "t", True, ["t"], True),
+            ("a", "b", False, ["b"], False),
+        ):
+            with (
+                self.subTest(current=current, new=new),
+                mock.patch(f"{module}.show_error") as critical,
+            ):
                 updated.clear()
-                with mock.patch(
-                    "ost_visualizer.presentation.handlers.cover_sheet_handler"
-                    ".show_error"
-                ) as critical:
-                    self.assertIs(
-                        handler._save_locked_bid_status_change(
-                            context, current, {"job_status_uid": new}
-                        ),
-                        False,
-                    )
-                self.assertEqual((updated, critical.call_count), ([], 0))
-        self.assertIs(
-            handler._save_locked_bid_status_change(
-                context, None, {"job_status_uid": "t"}
-            ),
-            True,
-        )
-        self.assertEqual(updated, ["t"])
-        context.result = False
-        with mock.patch(
-            "ost_visualizer.presentation.handlers.cover_sheet_handler.show_error"
-        ) as critical:
-            self.assertIs(
-                handler._save_locked_bid_status_change(
-                    context, "a", {"job_status_uid": "b"}
-                ),
-                False,
-            )
+                if not result:
+                    context.result = WriteReloadResult()
+                self.assertIs(
+                    handler._save_locked_bid_status_change(
+                        context, current, {"job_status_uid": new}, "dialog"
+                    ),
+                    expected,
+                )
+                self.assertEqual(updated, saved)
+                self.assertEqual(critical.call_count, 0 if expected else 1)
         critical.assert_called_once_with(
-            "window", "Cover Sheet", f"Failed to save job status. {DB_LOCKED_HINT}"
+            "dialog", "Cover Sheet", f"Failed to save job status. {DB_LOCKED_HINT}"
         )
 
     def test_add_blank_page_reads_the_selected_bid_and_reports_missing_data(self):
@@ -2962,7 +3187,6 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
             self.assertIs(harness.handler.add_blank_page_from_takeoff_tab(), True)
         updates = harness.queued[-1][1][2]
         self.assertEqual(updates["pages"][0]["sheet_no"], "00001")
-        self.assertEqual(updates["pages"][0]["sequence"], 2)
 
     def test_add_blank_page_returns_false_without_a_selected_bid(self):
         harness = _SecondPassCoverSheetHarness(self, sql=True)
@@ -2974,6 +3198,1055 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         ) as confirm:
             self.assertIs(harness.handler.add_blank_page_from_takeoff_tab(), False)
         confirm.assert_not_called()
+
+
+_BID_LOCKED_WARNING = (
+    None,
+    "Cover Sheet",
+    "Your change was not saved. The bid is locked.",
+)
+_LOCKED_BY_STATUS_MESSAGE = (
+    "The bid is locked by its job status. These changes were not saved: {fields}. "
+    "To save them, choose a job status that does not lock the bid."
+)
+_LOCK_LOST_MESSAGE = (
+    "The edit lock was lost, so the cover sheet cannot be saved right now. "
+    "Your changes are still in the cover sheet. Click OK there to try again."
+)
+
+
+class _LockLossHarness(_SecondPassCoverSheetHarness):
+    """The real dialog, handler and lease session over a fake SQL queue. The fake
+    queue keeps one version for each stored item and stores a save only when the
+    versions sent with it still match. No SQL Server is used."""
+
+    def __init__(self, test, *, locked=False, sql=True):
+        super().__init__(test, sql=sql, locked=locked)
+        self.window = None
+        self.handler.window = None
+        self.snapshot_statuses = [
+            JobStatus(uid="5", name="Open"),
+            JobStatus(uid="6", name="Closed", locked=True),
+        ]
+        self.data.job_statuses = list(self.snapshot_statuses)
+        self.data.job_status_uid = "6" if locked else "5"
+        self.snapshot_employees = []
+        self.snapshot_pay_classes = []
+        self.areas = []
+        self.replies = []
+        self.waiting = []
+        self.notices = []
+        self.warnings = []
+        self.versions = {}
+        self.cached = {}
+        self.stored = []
+        self.steps_ran = False
+        harness = self
+
+        def request_collaboration_edit(
+            database_id,
+            resources,
+            callback,
+            *,
+            dependency_resources=(),
+            operation_id="",
+            owning_surface="desktop",
+        ):
+            handle = EditLeaseHandle(
+                database_id=database_id,
+                draft_id=f"draft-{len(harness.requested) + 1}",
+                runtime_generation=len(harness.requested) + 1,
+                operation_id=operation_id,
+                owning_surface=owning_surface,
+                resources=tuple(resources),
+                dependency_resources=tuple(dependency_resources),
+            )
+            harness.requested.append(handle)
+            reply = harness.replies.pop(0) if harness.replies else "grant"
+            if reply == "grant":
+                harness.cached = dict(harness.versions)
+                callback(EditLeaseResult(True, handle=handle))
+            elif reply == "wait":
+                harness.waiting.append((handle, callback))
+            else:
+                callback(EditLeaseResult(False, reply))
+
+        def edit_versions(_database_id, resources):
+            return tuple(
+                ExpectedResourceVersion(resource, harness._version(resource))
+                for resource in resources
+            )
+
+        self.coordinator.request_collaboration_edit = request_collaboration_edit
+        self.write.edit_versions = edit_versions
+
+    def _version(self, resource):
+        number = self.cached.get(resource.resource_type, 1)
+        return ConcurrencyToken(bytes([number]) * 8)
+
+    def changed_by_someone_else(self, resource_type):
+        self.versions[resource_type] = self.versions.get(resource_type, 1) + 1
+
+    def lose(self, handle=None):
+        lease = handle or self.requested[-1]
+        self.event_bus.publish(
+            AppEvents.EDIT_LEASE_LOST,
+            loss=EditLeaseLoss(
+                database_id=lease.database_id,
+                draft_id=lease.draft_id,
+                runtime_generation=lease.runtime_generation,
+                operation_id=lease.operation_id,
+                owning_surface=lease.owning_surface,
+                resources=lease.resources,
+                reason="trust-lost",
+            ),
+        )
+        self.settle()
+
+    def settle(self):
+        for _ in range(3):
+            QtWidgets.QApplication.processEvents()
+
+    def run_queued_save(self):
+        _name, args, callback, kwargs = self.queued[-1]
+        self.cached = dict(self.versions)
+        for item in kwargs.get("opened_versions", ()):
+            number = self.versions.get(item.resource.resource_type, 1)
+            if item.expected.value != bytes([number]) * 8:
+                callback(self.callback(MutationOutcomeStatus.CONFLICT))
+                self.settle()
+                return
+        self.stored.append(args[-1])
+        callback(self.callback())
+        self.settle()
+
+    def open(self):
+        module = "ost_visualizer.presentation.handlers.cover_sheet_handler."
+        dialog_module = "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
+        with (
+            patch(module + "CoverSheetDialog", _RealCoverSheetDialog),
+            patch(module + "exec_with_ost_blocking", self._show_and_drive),
+            patch(module + "show_error", self._record_error),
+            patch(module + "show_warning", self._record_warning),
+            patch(dialog_module + "show_warning", self._record_notice),
+            patch(dialog_module + "show_error", self._record_error),
+        ):
+            self.handler.open_cover_sheet()
+        self.test.assertTrue(self.steps_ran)
+        return self.dialog
+
+    def open_new_bid(self, project_uid):
+        menu = importlib.import_module(
+            "ost_visualizer.presentation.controllers.menu_controller"
+        )
+        controller = menu.MenuController.__new__(menu.MenuController)
+        controller.window = None
+        controller.icon_provider = _path_support__FakeIconProvider()
+        controller._event_bus = self.event_bus
+        controller._workspace_state_model = make_workspace_state_model()
+        controller._infrastructure_provider = SimpleNamespace(
+            get_pdf_page_sizes=lambda _path: []
+        )
+        controller.ui_access_manager = SimpleNamespace(
+            can_create_bid=lambda _file_path, _project_uid: True,
+            has_license=lambda: True,
+        )
+        controller._project_write_service = self.write
+        controller._project_read_service = self.read
+        controller.project_data = self.project_data
+        controller.handlers = SimpleNamespace(cover_sheet=self.handler)
+        self.loaded_projects = {project_uid: object()}
+        self.project_data.get_settings_defaults_snapshot = lambda _file_path: {}
+        self.project_data.get_hierarchy = lambda: SimpleNamespace(
+            loaded_files=[
+                SimpleNamespace(
+                    file_path=self.file_path, bid_projects=self.loaded_projects
+                )
+            ]
+        )
+        with (
+            patch.object(menu, "CoverSheetDialog", _RealCoverSheetDialog),
+            patch.object(menu, "exec_with_ost_blocking", self._show_and_drive),
+            patch(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog.show_warning",
+                self._record_notice,
+            ),
+            patch(
+                "ost_visualizer.presentation.dialogs.cover_sheet.dialog.show_error",
+                self._record_error,
+            ),
+        ):
+            controller.new_project_at(self.file_path, project_uid)
+        self.test.assertTrue(self.steps_ran)
+
+    def _record_error(self, *args, **_options):
+        self.critical.append(args)
+
+    def _record_warning(self, *args, **_options):
+        self.warnings.append(args)
+
+    def _record_notice(self, parent, title, message, *_args, **_options):
+        self.notices.append((parent, title, message))
+
+    def _show_and_drive(self, dialog, _event_bus):
+        self.dialog = dialog
+        dialog.show()
+        self.settle()
+        self.steps_ran = True
+        try:
+            self.on_exec(dialog)
+        finally:
+            self.open_at_end = dialog.isVisible()
+            self.end_result = dialog.result()
+            dialog._operation_pending = False
+            dialog.reject()
+        return self.end_result
+
+
+def _RealCoverSheetDialog(*args, **kwargs):
+    support = importlib.import_module(
+        "tests.presentation.dialogs.cover_sheet.path_support"
+    )
+    return support.CoverSheetDialog(*args, **kwargs)
+
+
+class CoverSheetLockLossTests(unittest.TestCase):
+    """Owner rule: on SQL the Cover Sheet stays open when its edit lock is lost."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _path_support__app()
+
+    def tearDown(self):
+        self.app.processEvents()
+
+    def _open(
+        self,
+        steps,
+        *,
+        stored_status=None,
+        extra_locked=False,
+        extra_open=False,
+        **options,
+    ):
+        harness = _LockLossHarness(self, **options)
+        if stored_status is not None:
+            harness.data.job_status_uid = stored_status
+        if extra_locked or extra_open:
+            extra = JobStatus(uid="7", name="Third", locked=extra_locked)
+            harness.snapshot_statuses.append(extra)
+            harness.data.job_statuses.append(extra)
+        harness.on_exec = lambda dialog: steps(harness, dialog)
+        harness.open()
+        return harness
+
+    def _assert_open_with_notices(self, harness, dialog, count):
+        self.assertTrue(dialog.isVisible())
+        self.assertFalse(dialog._closed)
+        self.assertTrue(dialog.ok_button.isEnabled())
+        self.assertEqual(
+            harness.notices, [(dialog, "Cover Sheet", _LOCK_LOST_MESSAGE)] * count
+        )
+
+    def _type(self, dialog):
+        dialog.edit_notes.setPlainText("Typed notes")
+        dialog._tab_widget.setCurrentIndex(1)
+        item = dialog.plan_tree.topLevelItem(0)
+        dialog.plan_tree.setCurrentItem(item)
+        return dialog.get_updates()
+
+    def test_a_lost_lock_keeps_the_sheet_and_everything_typed(self):
+        def steps(harness, dialog):
+            typed = self._type(dialog)
+            current = dialog.plan_tree.currentItem()
+            harness.lose()
+            harness.lose(harness.requested[0])
+            self._assert_open_with_notices(harness, dialog, 1)
+            self.assertEqual(dialog.get_updates(), typed)
+            self.assertEqual(dialog.edit_notes.toPlainText(), "Typed notes")
+            self.assertEqual(dialog._tab_widget.currentIndex(), 1)
+            self.assertIs(dialog.plan_tree.currentItem(), current)
+
+        harness = self._open(steps)
+        self.assertEqual(harness.queued, [])
+        self.assertEqual(harness.stored, [])
+        self.assertEqual(harness.ended, [])
+
+    def test_ok_after_the_lock_is_regained_saves_and_closes(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            harness.lose()
+            dialog.accept()
+            self.assertEqual(len(harness.requested), 2)
+            self.assertIs(
+                harness.queued[-1][3]["edit_lease_handle"], harness.requested[1]
+            )
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+            self.assertEqual(len(harness.notices), 1)
+
+        harness = self._open(steps)
+        self.assertEqual([row["notes"] for row in harness.stored], ["Typed notes"])
+        self.assertEqual(harness.end_result, QtWidgets.QDialog.DialogCode.Accepted)
+        self.assertEqual(harness.ended, [harness.requested[1]])
+
+    def test_ok_while_the_lock_is_still_lost_shows_the_same_message(self):
+        def steps(harness, dialog):
+            typed = self._type(dialog)
+            harness.lose()
+            harness.replies = ["held by someone else", "no connection"]
+            for count in (2, 3):
+                dialog.accept()
+                harness.settle()
+                self._assert_open_with_notices(harness, dialog, count)
+            self.assertEqual(dialog.get_updates(), typed)
+
+        harness = self._open(steps)
+        self.assertEqual(harness.queued, [])
+        self.assertEqual(harness.critical, [])
+        self.assertEqual(harness.ended, [])
+
+    def test_the_sheet_waits_without_closing_while_the_lock_is_requested(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            harness.lose()
+            harness.replies = ["wait"]
+            dialog.accept()
+            for close in (dialog.accept, dialog.reject, dialog.close):
+                close()
+            self.assertTrue(dialog.isVisible())
+            self.assertFalse(dialog.ok_button.isEnabled())
+            self.assertEqual(len(harness.requested), 2)
+            handle, answer = harness.waiting.pop()
+            answer(EditLeaseResult(True, handle=handle))
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+
+        harness = self._open(steps)
+        self.assertEqual(len(harness.stored), 1)
+
+    def test_cancel_close_and_escape_after_a_loss_store_nothing(self):
+        def escape(dialog):
+            QtWidgets.QApplication.sendEvent(
+                dialog,
+                QtGui.QKeyEvent(
+                    QtCore.QEvent.Type.KeyPress,
+                    QtCore.Qt.Key.Key_Escape,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                ),
+            )
+
+        for name, leave in (
+            ("cancel", lambda dialog: dialog.reject()),
+            ("x", lambda dialog: dialog.close()),
+            ("escape", escape),
+        ):
+            with self.subTest(name):
+
+                def steps(harness, dialog, leave=leave):
+                    self._type(dialog)
+                    harness.lose()
+                    self._assert_open_with_notices(harness, dialog, 1)
+                    leave(dialog)
+                    self.assertFalse(dialog.isVisible())
+
+                harness = self._open(steps)
+                self.assertEqual(harness.end_result, 0)
+                self.assertEqual((harness.queued, harness.ended), ([], []))
+                self.assertEqual(len(harness.requested), 1)
+
+    def test_a_lock_granted_after_the_sheet_is_gone_is_released(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            harness.lose()
+            harness.replies = ["wait"]
+            dialog.accept()
+            self.assertEqual(len(harness.waiting), 1)
+
+        harness = self._open(steps)
+        handle, answer = harness.waiting.pop()
+        answer(EditLeaseResult(True, handle=handle))
+        self.assertEqual(harness.ended, [handle])
+        self.assertEqual(harness.queued, [])
+
+    def test_a_bid_changed_while_the_lock_was_gone_is_not_overwritten(self):
+        for resource_type, deletes in (
+            ("cover_sheet", False),
+            ("bid", False),
+            ("pages_collection", False),
+            ("conditions_collection", True),
+            ("takeoffs_collection", True),
+            ("annotations_collection", True),
+        ):
+            with self.subTest(resource_type):
+
+                def steps(
+                    harness, dialog, resource_type=resource_type, deletes=deletes
+                ):
+                    self._type(dialog)
+                    if deletes:
+                        dialog._deleted_page_uids.append("p1")
+                    harness.lose()
+                    harness.changed_by_someone_else(resource_type)
+                    for _ in range(2):
+                        dialog.accept()
+                        harness.run_queued_save()
+                        self._assert_open_with_notices(harness, dialog, 1)
+                    self.assertEqual(len(harness.presented), 2)
+                    self.assertEqual(dialog.edit_notes.toPlainText(), "Typed notes")
+
+                harness = self._open(steps)
+                self.assertEqual(harness.stored, [])
+                self.assertEqual(len(harness.requested), 2)
+                self.assertEqual(harness.ended, [harness.requested[1]])
+
+    def test_changed_page_contents_do_not_stop_a_save_that_deletes_no_page(self):
+        for locked in (False, True):
+            for resource_type in (
+                "conditions_collection",
+                "takeoffs_collection",
+                "annotations_collection",
+            ):
+                with self.subTest(resource_type, locked=locked):
+
+                    def steps(
+                        harness, dialog, resource_type=resource_type, locked=locked
+                    ):
+                        if locked:
+                            dialog.combo_job_status.setCurrentIndex(0)
+                        else:
+                            self._type(dialog)
+                        harness.lose()
+                        harness.changed_by_someone_else(resource_type)
+                        dialog.accept()
+                        self.assertEqual(
+                            [
+                                version.resource.resource_type
+                                for version in harness.queued[-1][3]["opened_versions"]
+                            ],
+                            ["cover_sheet", "bid", "pages_collection"],
+                        )
+                        harness.run_queued_save()
+                        self.assertFalse(dialog.isVisible())
+
+                    harness = self._open(steps, locked=locked)
+                    self.assertEqual(
+                        harness.stored, ["5" if locked else {"notes": "Typed notes"}]
+                    )
+                    self.assertEqual(harness.presented, [])
+
+    def test_ok_without_a_change_closes_and_asks_for_no_lock(self):
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+
+                def steps(harness, dialog, lost=lost):
+                    if lost:
+                        harness.lose()
+                    dialog.accept()
+                    self.assertFalse(dialog.isVisible())
+
+                harness = self._open(steps)
+                self.assertEqual(
+                    harness.end_result, QtWidgets.QDialog.DialogCode.Accepted
+                )
+                self.assertEqual((harness.queued, harness.stored), ([], []))
+                self.assertEqual(len(harness.requested), 1)
+
+    def test_each_edited_field_alone_is_queued_for_the_server(self):
+        edits = (
+            (lambda sheet: sheet.edit_project_name.setText("N"), {"job_name": "N"}),
+            (lambda sheet: sheet.edit_notes.setPlainText("T"), {"notes": "T"}),
+            (lambda sheet: sheet.edit_job_id.setText("J"), {"job_id": "J"}),
+            (lambda sheet: sheet.edit_bid_no.setText("41"), {"bid_no": 41}),
+            (
+                lambda sheet: sheet.edit_takeoff_increments.setText("3.5"),
+                {"takeoff_increments": 3.5},
+            ),
+            (
+                lambda sheet: sheet.combo_job_status.setCurrentIndex(1),
+                {"job_status_uid": 6},
+            ),
+            (
+                lambda sheet: sheet.date_edit.setDate(QtCore.QDate(2027, 4, 16)),
+                {"bid_date": dt.datetime(2027, 4, 16, 8, 0)},
+            ),
+        )
+        for edit, changes in edits:
+            with self.subTest(changes):
+
+                def steps(harness, dialog, edit=edit):
+                    edit(dialog)
+                    dialog.accept()
+                    harness.run_queued_save()
+                    self.assertFalse(dialog.isVisible())
+
+                self.assertEqual(self._open(steps).stored, [changes])
+
+    def test_a_bid_locked_meanwhile_is_told_once_and_keeps_the_sheet(self):
+        def raises(*_args, **_options):
+            raise ActiveBidLockedError
+
+        def steps(harness, dialog):
+            typed = self._type(dialog)
+            queue = harness.write.queue_cover_sheet_save
+            harness.write.queue_cover_sheet_save = raises
+            with self.assertLogs(
+                "ost_visualizer.presentation.handlers.cover_sheet_handler", "WARNING"
+            ):
+                dialog.accept()
+            harness.write.queue_cover_sheet_save = queue
+            self.assertEqual(harness.warnings, [_BID_LOCKED_WARNING])
+            self._assert_open_with_notices(harness, dialog, 0)
+            dialog.accept()
+            harness.queued[-1][2](
+                harness.callback(
+                    MutationOutcomeStatus.REJECTED,
+                    rejection_reason=MutationRejectionReason.BID_LOCKED,
+                )
+            )
+            self.assertEqual(harness.warnings, [_BID_LOCKED_WARNING] * 2)
+            self._assert_open_with_notices(harness, dialog, 0)
+            self.assertEqual(dialog.get_updates(), typed)
+            dialog.accept()
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+
+        harness = self._open(steps)
+        self.assertEqual(harness.stored, [{"notes": "Typed notes"}])
+        self.assertEqual(harness.critical, [])
+
+    def test_a_locked_bid_whose_lock_was_lost_shows_only_the_lost_message(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            dialog.accept()
+            harness.lose()
+            harness.queued[-1][2](
+                harness.callback(
+                    MutationOutcomeStatus.REJECTED,
+                    rejection_reason=MutationRejectionReason.BID_LOCKED,
+                )
+            )
+            harness.settle()
+            self._assert_open_with_notices(harness, dialog, 1)
+
+        self.assertEqual(self._open(steps).warnings, [])
+
+    def _saved(self, harness):
+        if harness.sql:
+            return [(args[2], options) for _name, args, _cb, options in harness.queued]
+        return [
+            (changes, dict(options))
+            for _name, (_file, _bid, changes, *options) in harness.calls_named(
+                "sync_save", "sync_status"
+            )
+        ]
+
+    def _ok(self, harness, dialog):
+        dialog.accept()
+        if harness.sql and harness.queued:
+            harness.run_queued_save()
+
+    def test_unlocking_a_bid_saves_everything_typed_in_one_save(self):
+        def typed_after(dialog):
+            dialog.combo_job_status.setCurrentIndex(0)
+            self._type(dialog)
+            dialog.edit_project_name.setText("New name")
+
+        def chosen_again(dialog):
+            typed_after(dialog)
+            dialog.combo_job_status.setCurrentIndex(1)
+            dialog.combo_job_status.setCurrentIndex(0)
+
+        def cleared(dialog):
+            typed_after(dialog)
+            dialog.combo_job_status.setCurrentIndex(-1)
+
+        for sql in (True, False):
+            for stored in ("6", "99"):
+                for edit, status in (
+                    (typed_after, 5),
+                    (chosen_again, 5),
+                    (cleared, None),
+                ):
+                    with self.subTest(edit.__name__, sql=sql, stored=stored):
+
+                        def steps(harness, dialog, edit=edit):
+                            edit(dialog)
+                            self._ok(harness, dialog)
+                            self.assertFalse(dialog.isVisible())
+
+                        harness = self._open(
+                            steps, locked=True, sql=sql, stored_status=stored
+                        )
+                        ((changes, options),) = self._saved(harness)
+                        self.assertEqual(
+                            changes,
+                            {
+                                "job_status_uid": status,
+                                "job_name": "New name",
+                                "notes": "Typed notes",
+                            },
+                        )
+                        self.assertIs(options["opens_locked_bid"], True)
+                        self.assertEqual((harness.warnings, harness.critical), ([], []))
+
+    def test_changes_that_a_locked_bid_cannot_take_are_named_and_kept(self):
+        for sql in (True, False):
+            for index, fields in (
+                (1, "Notes"),
+                (2, "Job status, Notes"),
+            ):
+                with self.subTest(sql=sql, fields=fields):
+
+                    def steps(harness, dialog, index=index, fields=fields):
+                        dialog.combo_job_status.setCurrentIndex(0)
+                        self._type(dialog)
+                        dialog.combo_job_status.setCurrentIndex(index)
+                        typed = dialog.get_updates()
+                        for count in (1, 2):
+                            dialog.accept()
+                            self.assertTrue(dialog.isVisible())
+                            self.assertEqual(
+                                harness.warnings,
+                                [
+                                    (
+                                        dialog,
+                                        "Cover Sheet",
+                                        _LOCKED_BY_STATUS_MESSAGE.format(fields=fields),
+                                    )
+                                ]
+                                * count,
+                            )
+                        self.assertEqual(self._saved(harness), [])
+                        self.assertEqual(dialog.get_updates(), typed)
+                        dialog.combo_job_status.setCurrentIndex(0)
+                        self._ok(harness, dialog)
+                        self.assertFalse(dialog.isVisible())
+
+                    harness = self._open(steps, locked=True, sql=sql, extra_locked=True)
+                    self.assertEqual(
+                        [changes for changes, _options in self._saved(harness)],
+                        [{"job_status_uid": 5, "notes": "Typed notes"}],
+                    )
+
+    def test_the_message_names_each_changed_field_once(self):
+        names = (
+            ("job_status_uid", "Job status"),
+            ("job_name", "Project name"),
+            ("estimator_uid", "Estimator"),
+            ("bid_date", "Bid date"),
+            ("bid_no", "No."),
+            ("job_id", "Job No."),
+            ("notes", "Notes"),
+            ("measure_base", "Base measurement"),
+            ("takeoff_increments", "Takeoff in increments of"),
+            ("page_width", "Page size"),
+            ("scale_style", "Scale style"),
+            ("scale_factor1", "Scale"),
+            ("pages", "Plan Organizer"),
+        )
+        handler = self._open(lambda *_args: None, locked=True).handler
+        data = SimpleNamespace(job_statuses=[])
+        module = "ost_visualizer.presentation.handlers.cover_sheet_handler.show_warning"
+
+        def told(updates):
+            with patch(module) as warning:
+                self.assertTrue(
+                    handler._refuses_locked_bid_changes(data, updates, None)
+                )
+            message = warning.call_args.args[2]
+            return message.split("not saved: ")[1].split(". To save")[0]
+
+        for key, name in names[1:]:
+            self.assertEqual(told({key: 1}), name)
+        for key in ("new_folders", "folders", "deleted_page_uids"):
+            self.assertEqual(told({key: [1]}), "Plan Organizer")
+        self.assertEqual(
+            told(
+                {
+                    **{key: 1 for key, _name in names},
+                    "page_height": 1,
+                    "scale_factor2": 1,
+                    "folders": [1],
+                }
+            ),
+            ", ".join(name for _key, name in names),
+        )
+
+    def test_a_refused_unlocking_save_is_told_and_can_be_repeated(self):
+        for sql in (True, False):
+            with self.subTest(sql=sql):
+
+                def steps(harness, dialog, sql=sql):
+                    dialog.combo_job_status.setCurrentIndex(0)
+                    typed = self._type(dialog)
+                    if sql:
+                        dialog.accept()
+                        harness.queued[-1][2](
+                            harness.callback(
+                                MutationOutcomeStatus.REJECTED,
+                                rejection_reason=MutationRejectionReason.BID_LOCKED,
+                            )
+                        )
+                        self.assertEqual(harness.warnings, [_BID_LOCKED_WARNING])
+                    else:
+                        save = harness.write.save_cover_sheet_result
+                        harness.write.save_cover_sheet_result = (
+                            lambda *_args, **_options: WriteReloadResult()
+                        )
+                        dialog.accept()
+                        harness.write.save_cover_sheet_result = save
+                        self.assertEqual(
+                            harness.critical,
+                            [
+                                (
+                                    dialog,
+                                    "Cover Sheet",
+                                    f"Failed to save cover sheet data. {DB_LOCKED_HINT}",
+                                )
+                            ],
+                        )
+                    self.assertTrue(dialog.isVisible())
+                    self.assertEqual(dialog.get_updates(), typed)
+                    self._ok(harness, dialog)
+                    self.assertFalse(dialog.isVisible())
+
+                harness = self._open(steps, locked=True, sql=sql)
+                self.assertEqual(
+                    self._saved(harness)[-1][0],
+                    {"job_status_uid": 5, "notes": "Typed notes"},
+                )
+
+    def test_a_lost_lock_is_taken_again_before_the_bid_is_unlocked(self):
+        def steps(harness, dialog):
+            dialog.combo_job_status.setCurrentIndex(0)
+            self._type(dialog)
+            harness.lose()
+            harness.changed_by_someone_else("bid")
+            dialog.accept()
+            self.assertEqual(len(harness.requested), 2)
+            self.assertIs(harness.queued[-1][3]["opens_locked_bid"], True)
+            harness.run_queued_save()
+            self.assertTrue(dialog.isVisible())
+
+        self.assertEqual(self._open(steps, locked=True).stored, [])
+
+    def test_a_bid_that_was_unlocked_meanwhile_is_saved_like_any_other(self):
+        for sql, chosen in itertools.product((True, False), (0, 1)):
+            with self.subTest(sql=sql, chosen=chosen):
+
+                def steps(harness, dialog, chosen=chosen):
+                    dialog.combo_job_status.setCurrentIndex(0)
+                    self._type(dialog)
+                    dialog.combo_job_status.setCurrentIndex(chosen)
+                    harness.locked = False
+                    self._ok(harness, dialog)
+                    self.assertFalse(dialog.isVisible())
+
+                harness = self._open(steps, locked=True, sql=sql)
+                ((changes, options),) = self._saved(harness)
+                self.assertEqual(changes["notes"], "Typed notes")
+                self.assertEqual("job_status_uid" in changes, chosen == 0)
+                self.assertNotIn("opens_locked_bid", options)
+
+    def test_a_bid_locked_meanwhile_is_not_opened_by_another_status(self):
+        for sql in (True, False):
+            with self.subTest(sql=sql):
+
+                def steps(harness, dialog):
+                    self._type(dialog)
+                    dialog.combo_job_status.setCurrentIndex(2)
+                    harness.locked = True
+                    dialog.accept()
+                    self.assertNotIn(
+                        "opens_locked_bid",
+                        harness.queued[-1][3] if harness.sql else {},
+                    )
+                    if harness.sql:
+                        dialog._operation_pending = False
+
+                harness = self._open(steps, sql=sql, extra_open=True)
+                if not sql:
+                    self.assertEqual(self._saved(harness), [])
+                    self.assertEqual(
+                        harness.warnings, [(harness.dialog, *_BID_LOCKED_WARNING[1:])]
+                    )
+
+    def test_a_locked_bid_changed_meanwhile_keeps_its_stored_job_status(self):
+        def steps(harness, dialog):
+            dialog.combo_job_status.setCurrentIndex(0)
+            harness.lose()
+            harness.changed_by_someone_else("bid")
+            dialog.accept()
+            self.assertEqual(harness.queued[-1][0], "job_status")
+            harness.run_queued_save()
+            self.assertTrue(dialog.isVisible())
+
+        harness = self._open(steps, locked=True)
+        self.assertEqual(harness.stored, [])
+
+    def test_a_save_without_a_loss_sends_no_opening_versions(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            dialog.accept()
+            self.assertNotIn("opened_versions", harness.queued[-1][3])
+            harness.run_queued_save()
+
+        self.assertEqual(len(self._open(steps).stored), 1)
+
+    def test_another_selected_bid_is_never_saved_over(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            harness.lose()
+            harness.handler.ui_state_manager = SimpleNamespace(
+                get_selected_bid_ref=lambda: BidRef(harness.file_path, "8")
+            )
+            dialog.accept()
+            harness.settle()
+            self._assert_open_with_notices(harness, dialog, 2)
+
+        harness = self._open(steps)
+        self.assertEqual(harness.queued, [])
+        self.assertEqual(harness.ended, [harness.requested[1]])
+
+    def test_a_committed_save_closes_as_saved_although_the_lock_was_lost(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            dialog.accept()
+            harness.lose()
+            self.assertTrue(dialog.isVisible())
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+
+        harness = self._open(steps)
+        self.assertEqual(harness.end_result, QtWidgets.QDialog.DialogCode.Accepted)
+        self.assertEqual(len(harness.stored), 1)
+        self.assertEqual(harness.notices, [])
+
+    def test_a_failed_save_whose_lock_was_lost_shows_only_the_lost_message(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            dialog.accept()
+            harness.lose()
+            self.assertEqual(harness.notices, [])
+            harness.queued[-1][2](harness.callback(MutationOutcomeStatus.CONFLICT))
+            harness.settle()
+            self._assert_open_with_notices(harness, dialog, 1)
+            self.assertEqual(harness.presented, [])
+            dialog.accept()
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+
+        harness = self._open(steps)
+        self.assertEqual(len(harness.requested), 2)
+        self.assertEqual(len(harness.stored), 1)
+
+    def test_an_unknown_outcome_keeps_waiting_after_a_loss(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            dialog.accept()
+            harness.lose()
+            finish = harness.queued[-1][2]
+            finish(harness.callback(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN))
+            harness.settle()
+            dialog.reject()
+            self.assertTrue(dialog.isVisible())
+            self.assertFalse(dialog.ok_button.isEnabled())
+            self.assertEqual(harness.notices, [])
+            finish(harness.callback())
+            self.assertFalse(dialog.isVisible())
+
+        harness = self._open(steps)
+        self.assertEqual(len(harness.queued), 1)
+
+    def test_a_nested_save_without_the_lock_is_refused(self):
+        def steps(harness, dialog):
+            harness.lose()
+            answers = []
+            for save in (
+                dialog._save_job_statuses_async_fn,
+                dialog._save_employees_async_fn,
+                dialog._save_pay_classes_async_fn,
+                dialog._save_bid_areas_async_fn,
+            ):
+                started = save({}, lambda *result: answers.append(result))
+                self.assertFalse(started)
+            harness.settle()
+            self.assertEqual(answers, [(False, None)] * 4)
+            self._assert_open_with_notices(harness, dialog, 5)
+
+        harness = self._open(steps)
+        self.assertEqual(harness.queued, [])
+        self.assertEqual(len(harness.requested), 1)
+
+    def test_a_nested_save_that_was_stored_is_reported_as_stored(self):
+        def steps(harness, dialog):
+            answers = []
+            dialog._save_job_statuses_async_fn(
+                {"new": []}, lambda *result: answers.append(result)
+            )
+            harness.lose()
+            harness.queued[-1][2](harness.callback())
+            harness.settle()
+            self.assertEqual(answers, [(True, {})])
+            self._assert_open_with_notices(harness, dialog, 1)
+
+        self._open(steps)
+
+    def test_the_lock_is_asked_for_the_rows_that_exist_now(self):
+        def steps(harness, dialog):
+            self._type(dialog)
+            harness.lose()
+            harness.snapshot_statuses.append(JobStatus(uid="7", name="New"))
+            harness.areas = [SimpleNamespace(uid="a2")]
+            dialog.accept()
+            self.assertEqual(len(harness.requested), 2)
+            second = harness.requested[1].resources
+            self.assertIn(ResourceRef("job_status", "7"), second)
+            self.assertIn(ResourceRef("area", "a2", 7), second)
+            self.assertEqual(
+                set(second)
+                - {ResourceRef("job_status", "7"), ResourceRef("area", "a2", 7)},
+                set(harness.requested[0].resources),
+            )
+            self.assertEqual(
+                harness.requested[1].dependency_resources,
+                harness.requested[0].dependency_resources,
+            )
+
+        self._open(steps)
+
+    def test_the_message_belongs_to_the_nested_dialog_that_is_open(self):
+        def steps(harness, dialog):
+            seen = []
+
+            def lose_inside():
+                nested = dialog._active_sub_dialog
+                harness.lose()
+                seen.append((nested, nested.isVisible(), list(harness.notices)))
+                nested.reject()
+
+            QtCore.QTimer.singleShot(0, lose_inside)
+            dialog._open_job_statuses_dialog()
+            ((nested, visible, notices),) = seen
+            self.assertTrue(visible)
+            self.assertEqual(notices, [(nested, "Cover Sheet", _LOCK_LOST_MESSAGE)])
+            self.assertTrue(dialog.isVisible())
+
+        self._open(steps)
+
+    def test_the_message_waits_for_the_file_picker(self):
+        def steps(harness, dialog):
+            shown_inside = []
+
+            def pick(*_args, **_options):
+                harness.lose()
+                shown_inside.extend(harness.notices)
+                return [], ""
+
+            with patch.object(QtWidgets.QFileDialog, "getOpenFileNames", pick):
+                dialog._import_image_pages()
+            harness.settle()
+            self.assertEqual(shown_inside, [])
+            self._assert_open_with_notices(harness, dialog, 1)
+
+        self._open(steps)
+
+    def test_the_new_bid_window_follows_the_same_rule(self):
+        def steps(harness, dialog):
+            dialog.edit_project_name.setText("Typed name")
+            harness.lose()
+            self.assertTrue(dialog.isVisible())
+            harness.snapshot_statuses.append(JobStatus(uid="7", name="New"))
+            harness.replies = ["held by someone else"]
+            dialog.accept()
+            harness.settle()
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(
+                harness.notices, [(dialog, "New Project", _LOCK_LOST_MESSAGE)] * 2
+            )
+            self.assertEqual(harness.queued, [])
+            dialog.accept()
+            self.assertIn(
+                ResourceRef("job_status", "7"), harness.requested[-1].resources
+            )
+            self.assertIn(
+                ResourceRef("project_bids", "project-1"),
+                harness.requested[-1].resources,
+            )
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+
+        harness = _LockLossHarness(self)
+        harness.on_exec = lambda dialog: steps(harness, dialog)
+        harness.open_new_bid("project-1")
+        self.assertEqual([row["job_name"] for row in harness.stored], ["Typed name"])
+        self.assertEqual(harness.ended, [harness.requested[-1]])
+
+    def test_the_new_bid_window_creates_nothing_in_a_project_that_is_gone(self):
+        def steps(harness, dialog):
+            harness.lose()
+            harness.loaded_projects.clear()
+            dialog.accept()
+            harness.settle()
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(len(harness.notices), 2)
+            dialog.reject()
+
+        harness = _LockLossHarness(self)
+        harness.on_exec = lambda dialog: steps(harness, dialog)
+        harness.open_new_bid("project-1")
+        self.assertEqual((harness.queued, harness.stored), ([], []))
+        self.assertEqual(harness.ended, [harness.requested[1]])
+
+    def test_the_new_bid_window_needs_its_own_database_loaded(self):
+        def steps(harness, dialog):
+            harness.lose()
+            harness.project_data.get_hierarchy = lambda: SimpleNamespace(
+                loaded_files=[
+                    SimpleNamespace(
+                        file_path="another-database", bid_projects={"project-1": 1}
+                    )
+                ]
+            )
+            dialog.accept()
+            harness.settle()
+            self.assertTrue(dialog.isVisible())
+
+        harness = _LockLossHarness(self)
+        harness.on_exec = lambda dialog: steps(harness, dialog)
+        harness.open_new_bid("project-1")
+        self.assertEqual(harness.queued, [])
+
+    def test_a_new_bid_without_a_project_can_be_saved_after_a_loss(self):
+        def steps(harness, dialog):
+            dialog.edit_project_name.setText("Without a project")
+            harness.lose()
+            harness.loaded_projects.clear()
+            self.assertEqual(
+                harness.notices, [(dialog, "New Project", _LOCK_LOST_MESSAGE)]
+            )
+            dialog.accept()
+            self.assertEqual(len(harness.notices), 1)
+            self.assertEqual(len(harness.requested), 2)
+            self.assertIn(
+                ResourceRef("project_bids", "orphan"), harness.requested[-1].resources
+            )
+            self.assertEqual(
+                [(name, args[:2]) for name, args, *_rest in harness.queued],
+                [("bid_create", ("sql-database", None))],
+            )
+            self.assertTrue(dialog.isVisible())
+            harness.run_queued_save()
+            self.assertFalse(dialog.isVisible())
+
+        harness = _LockLossHarness(self)
+        harness.on_exec = lambda dialog: steps(harness, dialog)
+        harness.open_new_bid(None)
+        self.assertEqual(
+            [row["job_name"] for row in harness.stored], ["Without a project"]
+        )
+        self.assertEqual(harness.ended, [harness.requested[-1]])
 
 
 def _second_pass_unexpected_modal(name):

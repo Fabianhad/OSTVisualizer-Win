@@ -1,6 +1,7 @@
 import contextlib
 import gc
 import importlib
+import itertools
 import logging
 import os
 import unittest
@@ -13,6 +14,7 @@ from typing import ClassVar
 from unittest.mock import call, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtTest import QTest
 from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
@@ -30,6 +32,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceLock,
     ResourceRef,
+    SynchronizationConflict,
     SynchronizationState,
 )
 from ost_visualizer.application.dtos.detached_view_navigation import (
@@ -108,6 +111,7 @@ from ost_visualizer.presentation.texts import (
     COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
     COMPONENTS_WINDOW_TITLE_NAMED_VIEW,
     COMPONENTS_WINDOW_TITLE_OPEN_PAGE,
+    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     NAMED_VIEWS_TOOLTIP,
     SCALE_LABEL,
     SCALE_TOOLTIP,
@@ -142,6 +146,9 @@ from ost_visualizer.presentation.windows.view_window import (
     _VIEW_WINDOW_CONFIG,
     ViewWindow,
 )
+from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+)
 from tests.helpers.raised import Raised
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
@@ -156,12 +163,18 @@ from tests.presentation.coordinators.hotlink_navigation_support import (
     _named_view_annotation,
     _rect_annotation,
 )
+from tests.presentation.handlers.test_plan_view_action_handler import (
+    forbid_message_boxes,
+    load_plan_items,
+    numbered_plan_items,
+    real_plan_view,
+)
 from tests.presentation.windows.detached_access_support import _full_plan_surface_access
 from tests.presentation.windows.detached_annotation_support import (
     FakeAnnotationProjectData,
     FakeAnnotationWriteService,
     FakeDetachedLoadPlanView,
-    FakeDetachedPlanView,
+    FakeDetachedPlanView as _FakeDetachedPlanView,
     FakeEventBus,
     FakeQueuedProjectWriteService,
     FakeUndoService,
@@ -181,6 +194,23 @@ from tests.presentation.windows.detached_lifecycle_support import (
 )
 
 _WINDOW_MODULE = "ost_visualizer.presentation.windows.components.window"
+
+
+def _lasting_notice(window):
+    label = window._unsaved_change_label
+    return "" if label is None or label.isHidden() else label.text()
+
+
+class FakeDetachedPlanView(_FakeDetachedPlanView):
+    shows_refused_properties = False
+
+    def shows_plan_change(self, kind, change):
+        if kind != "annotation_position":
+            return self.shows_refused_properties
+        uid, _annotation_type, _target, shown = change
+        annotation = self.annotations.get(uid)
+        return annotation is not None and list(annotation.position) == list(shown)
+
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -253,7 +283,12 @@ def _bus_down() -> RuntimeError:
     return RuntimeError("bus down")
 
 
-class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
+class _NoMessageBoxTestCase(unittest.TestCase):
+    def setUp(self):
+        forbid_message_boxes(self)
+
+
+class WorkspaceStateCoordinatorDetachedWindowTests(_NoMessageBoxTestCase):
     @staticmethod
     def _cleanup_window_fixture(retained):
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
@@ -475,7 +510,7 @@ class WorkspaceStateCoordinatorDetachedWindowTests(unittest.TestCase):
         self.assertIsNone(window.event_bus)
 
 
-class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
+class _DetachedPageViewManagerLifecycleFixture(_NoMessageBoxTestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -543,6 +578,7 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         window._geometry_edit_refusal = None
         window._geometry_edit_refused_resources = ()
         window._lock_refusal_notice = ""
+        window._unsaved_change_label = None
         window._lock_refusal_notice_timer = QtCore.QTimer()
         window._lock_refusal_notice_timer.setSingleShot(True)
         window._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
@@ -551,6 +587,9 @@ class _DetachedPageViewManagerLifecycleFixture(unittest.TestCase):
         )
         self.addCleanup(window._lock_refusal_notice_timer.stop)
         window._resource_edit_check = None
+        bar = QtWidgets.QStatusBar()
+        self.addCleanup(bar.deleteLater)
+        window.statusBar = lambda: bar
         project_data, event_bus = self._attach_annotation_write_coordinator(
             window, window._ann_write_svc, annotations
         )
@@ -811,6 +850,38 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         changes = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
         window._on_annotation_text_properties_flushed(changes)
         self.assertEqual(plan_view.restored_text_properties, [changes])
+
+    def test_detached_blank_named_view_rename_is_refused_and_restored(self):
+        for sql in (False, True):
+            for name in ("", "  "):
+                with self.subTest(sql=sql, name=name):
+                    queued = FakeQueuedProjectWriteService() if sql else None
+                    undo = FakeUndoService()
+                    window, plan_view, write = self._make_annotation_clipboard_window(
+                        [
+                            BidAnnotation(
+                                uid="nv1", annotation_type="namedview", page_uid="p1"
+                            )
+                        ],
+                        project_write_service=queued,
+                        undo_service=undo,
+                    )
+                    changes = [("nv1", "namedview", {"Text": "Lobby"}, {"Text": name})]
+                    with patch(
+                        "ost_visualizer.presentation.utils.named_view_validation."
+                        "show_warning"
+                    ) as warning:
+                        window._on_annotation_text_properties_flushed(changes)
+                    self.assertEqual(plan_view.restored_text_properties, [changes])
+                    self.assertEqual(write.text_property_calls, [])
+                    self.assertEqual(queued.property_calls if sql else [], [])
+                    self.assertEqual(undo.pushes, [])
+                    warning.assert_called_once_with(
+                        window,
+                        "Named View",
+                        "Named view name cannot be empty.",
+                        validation=True,
+                    )
 
     def test_detached_duplicate_named_view_shows_message_and_writes_zero_specs(self):
         write_service = FakeAnnotationWriteService()
@@ -2499,11 +2570,19 @@ class DetachedPageViewWindowOnElementsDeletedTests(
             )
             return queued_write.property_calls[0][0][4]
 
-        return (("delete", delete), ("property edit", properties))
+        def insert(window, queued_write):
+            window._on_annotation_created("rect", [1.0, 2.0, 5.0, 6.0], "p1")
+            return queued_write.paste_calls[0][0][2]
+
+        return (
+            ("delete", delete),
+            ("property edit", properties),
+            ("annotation", insert),
+        )
 
     def test_detached_writes_refused_by_another_session_name_the_holder(self):
-        """2026-12-18: the holder is named in the window's status bar for a
-        few seconds and logged at INFO; no dialog opens."""
+        """2026-12-18, 2026-12-24: the holder is named in the window's status bar
+        until the notice is clicked and logged at INFO; no dialog opens."""
         for name, start in self._holder_cases():
             with self.subTest(name):
                 window, queued_write = self._holder_window()
@@ -2517,16 +2596,204 @@ class DetachedPageViewWindowOnElementsDeletedTests(
                 ):
                     callback(self._holder_result())
                 dialog.assert_not_called()
-                self.assertEqual(bar.currentMessage(), self.HELD)
-                self.assertTrue(window._lock_refusal_notice_timer.isActive())
+                self.assertEqual(_lasting_notice(window), self.HELD)
+                self.assertFalse(window._lock_refusal_notice_timer.isActive())
                 self.assertEqual(
                     [record.levelname for record in logs.records], ["INFO"]
                 )
 
-    def test_detached_other_failures_and_a_locked_bid_show_no_holder_dialog(self):
+    def _lost_cases(self):
+        def move(window, queued_write):
+            window._on_positions_flushed([], [("a1", "text", [1.0, 1.0], [2.0, 2.0])])
+            return queued_write.geometry_calls[0][0][2]
+
+        return (*self._holder_cases(), ("move", move))
+
+    def _started(self, start):
+        window, queued_write = self._holder_window()
+        bar = QtWidgets.QStatusBar()
+        self.addCleanup(bar.deleteLater)
+        window.statusBar = lambda: bar
+        published = []
+        window.event_bus = SimpleNamespace(
+            publish=lambda event, **values: published.append((event, values))
+        )
+        return window, bar, published, start(window, queued_write)
+
+    def test_a_detached_edit_that_was_not_stored_is_told_in_its_own_window(self):
+        for label, fields, notice in (
+            (
+                "cancelled",
+                {
+                    "outcome_status": MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                    "message": "SQL collaboration stopped.",
+                },
+                "Your change was not saved. SQL collaboration stopped.",
+            ),
+            (
+                "given up",
+                {
+                    "outcome_status": MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                    "connection_lost": True,
+                },
+                LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
+            ),
+            (
+                "failed",
+                {"message": "A rule refused it."},
+                "Your change was not saved. A rule refused it.",
+            ),
+        ):
+            for name, start in self._lost_cases():
+                with self.subTest(label, edit=name):
+                    window, bar, published, callback = self._started(start)
+                    with patch.object(messagebox_module, "_report") as dialog:
+                        callback(self._holder_result(lock_holder=None, **fields))
+                    dialog.assert_not_called()
+                    self.assertEqual(_lasting_notice(window), notice)
+                    self.assertEqual(bar.currentMessage(), "")
+                    window._report_lock_refusal(self.HELD, "edit_lease_refused", ())
+                    self.assertEqual(bar.currentMessage(), self.HELD)
+                    self.assertFalse(
+                        [event for event, _ in published if event in self.NOTICES]
+                    )
+                    window._lock_refusal_notice_timer.timeout.emit()
+                    self.assertEqual(bar.currentMessage(), "")
+                    self.assertEqual(_lasting_notice(window), notice)
+                    window._unsaved_change_label.clear_notice()
+                    self.assertEqual(_lasting_notice(window), "")
+
+    NOTICES = (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE)
+
+    def test_several_lost_detached_edits_share_one_notice(self):
+        for name, start in self._lost_cases():
+            with self.subTest(name):
+                window, bar, _published, callback = self._started(start)
+                window._show_unsaved_change("Your change was not saved. First.")
+                for _more in range(2):
+                    window._show_unsaved_change("Your change was not saved. Other.")
+                callback(self._holder_result(lock_holder=None, message="Last."))
+                self.assertEqual(bar.currentMessage(), "")
+                self.assertEqual(
+                    _lasting_notice(window),
+                    "Your change was not saved. First. "
+                    "At least one other change was also not saved.",
+                )
+
+    def test_a_detached_result_told_elsewhere_or_not_lost_says_nothing(self):
+        for fields in (
+            {"outcome_status": MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN},
+            {"outcome_status": MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED},
+            {"outlasted_a_close": True},
+            {
+                "outcome_status": MutationOutcomeStatus.CONFLICT,
+                "conflict": SynchronizationConflict(
+                    "bid.mdb", ResourceRef("annotation", "text/a1", 7), "changed"
+                ),
+            },
+        ):
+            for name, start in self._lost_cases():
+                with self.subTest(name, fields=tuple(fields)):
+                    _window, bar, _published, callback = self._started(start)
+                    callback(self._holder_result(lock_holder=None, **fields))
+                    self.assertEqual(bar.currentMessage(), "")
+
+    def test_an_edit_lost_after_its_window_closed_is_told_once_in_the_main_window(self):
+        lost = {"lock_holder": None, "message": "A rule refused it."}
+        for label, fields, expected in (
+            (
+                "failed",
+                lost,
+                (
+                    AppEvents.STATUS_NOTICE,
+                    "Your change was not saved. A rule refused it.",
+                ),
+            ),
+            ("held", {}, (AppEvents.LOCK_REFUSAL_NOTICE, self.HELD)),
+        ):
+            for name, start in self._lost_cases():
+                with self.subTest(label, edit=name):
+                    window, bar, published, callback = self._started(start)
+                    window._is_closing = True
+                    result = self._holder_result(**fields)
+                    with (
+                        patch.object(messagebox_module, "_report") as dialog,
+                        self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
+                    ):
+                        callback(
+                            self._holder_result(
+                                outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+                            )
+                        )
+                        callback(result)
+                        callback(result)
+                    dialog.assert_not_called()
+                    self.assertEqual(len(logs.records), 1)
+                    self.assertEqual(bar.currentMessage(), "")
+                    self.assertEqual(
+                        [item for item in published if item[0] in self.NOTICES],
+                        [
+                            (
+                                expected[0],
+                                {"message": expected[1], "unsaved_change": True},
+                            )
+                        ],
+                    )
+
+    def test_an_edit_told_in_its_window_is_not_told_again_after_the_close(self):
+        for name, start in self._lost_cases():
+            with self.subTest(name):
+                window, bar, published, callback = self._started(start)
+                result = self._holder_result(lock_holder=None, message="First.")
+                callback(result)
+                self.assertEqual(bar.currentMessage(), "")
+                self.assertEqual(
+                    _lasting_notice(window), "Your change was not saved. First."
+                )
+                window._is_closing = True
+                callback(result)
+                self.assertFalse([e for e, _ in published if e in self.NOTICES])
+
+    def test_an_edit_saved_or_told_elsewhere_after_the_close_says_nothing(self):
+        for fields in (
+            {"outcome_status": MutationOutcomeStatus.COMMITTED},
+            {"outcome_status": MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN},
+            {"outlasted_a_close": True},
+        ):
+            for name, start in self._lost_cases():
+                with self.subTest(name, fields=tuple(fields)):
+                    window, _bar, published, callback = self._started(start)
+                    window._is_closing = True
+                    callback(self._holder_result(lock_holder=None, **fields))
+                    self.assertFalse([e for e, _ in published if e in self.NOTICES])
+
+    def test_a_detached_edit_that_could_not_be_queued_is_told_once(self):
+        methods = {
+            "delete": "queue_plan_items_delete",
+            "property edit": "queue_plan_properties",
+            "annotation": "queue_plan_items_paste",
+            "move": "queue_plan_geometry",
+        }
+        for name, start in self._lost_cases():
+            with self.subTest(name):
+                window, queued_write = self._holder_window()
+                with (
+                    patch.object(
+                        queued_write, methods[name], side_effect=KeyError("secret-7")
+                    ),
+                    self.assertLogs(lock_refusal_module.logger, "INFO") as logs,
+                    self.assertRaises(KeyError),
+                ):
+                    start(window, queued_write)
+                self.assertTrue(
+                    _lasting_notice(window).startswith("Your change was not saved. ")
+                )
+                self.assertEqual(len(logs.records), 1)
+                self.assertNotIn("secret-7", _lasting_notice(window) + logs.output[0])
+
+    def test_a_detached_write_to_a_locked_bid_shows_no_message(self):
         for name, start in self._holder_cases():
             for result in (
-                self._holder_result(lock_holder=None),
                 self._holder_result(
                     outcome_status=MutationOutcomeStatus.REJECTED,
                     rejection_reason=MutationRejectionReason.BID_LOCKED,
@@ -4029,7 +4296,7 @@ class DetachedPageViewWindowLoadPageContentTests(
         )
 
 
-class DetachedWindowRestoreLifecycleTests(unittest.TestCase):
+class DetachedWindowRestoreLifecycleTests(_NoMessageBoxTestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -4221,7 +4488,7 @@ class DetachedPageViewWindowStaleTerminalDeliveryTests(
         callback_a(failure_a)
         self.assertEqual(plan_view.restored_positions, [([], first)])
         self.assertEqual(plan_view.pending_mutation_uids, set())
-        second = [("a1", "text", [2.0, 2.0], [3.0, 3.0])]
+        second = [("a1", "text", [1.0, 1.0], [3.0, 3.0])]
         window._on_positions_flushed([], second)
         self.assertEqual(len(queued_write.geometry_calls), 2)
         self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
@@ -4563,6 +4830,8 @@ class DetachedPageViewWindowBidLockedRejectionTests(
 
 
 _RECORDING_PLAN_VIEW_METHODS = (
+    "drawn_scale",
+    "drawn_scale_fits",
     "set_selection_enabled",
     "set_editing_enabled",
     "set_annotation_only_selection",
@@ -4745,7 +5014,7 @@ def _discard_recording_window(window):
     delete(window)
 
 
-class DetachedWindowSecondPassTests(unittest.TestCase):
+class DetachedWindowSecondPassTests(_NoMessageBoxTestCase):
     """Real DetachedPageViewWindow instances built around _RecordingPlanView: the
     first-pass tests drove __new__ windows (no constructor, no widgets) or toolbar
     windows whose plan view fake declared different signal signatures than the real
@@ -5266,7 +5535,7 @@ def _three_page_bid():
     return bid
 
 
-class DetachedWindowNavigationTests(unittest.TestCase):
+class DetachedWindowNavigationTests(_NoMessageBoxTestCase):
     """Page and named-view navigation, scale and area projection of real windows."""
 
     @classmethod
@@ -5899,7 +6168,7 @@ class _RecordingTimer:
         self.log.append(("deleteLater",))
 
 
-class DetachedWindowShowAndFocusTests(unittest.TestCase):
+class DetachedWindowShowAndFocusTests(_NoMessageBoxTestCase):
     """Initial show, page-ready timers and named-view focus of real windows."""
 
     @classmethod
@@ -6414,7 +6683,7 @@ class DetachedWindowShowAndFocusTests(unittest.TestCase):
                     dialog.assert_not_called()
 
 
-class DetachedWindowLoadAndToolTests(unittest.TestCase):
+class DetachedWindowLoadAndToolTests(_NoMessageBoxTestCase):
     """Page loading, cursor/tool state and capability projection of real windows."""
 
     @classmethod
@@ -7557,7 +7826,7 @@ class _FailingCombo:
         raise _popup_cleanup_failed()
 
 
-class DetachedWindowCleanupSecondPassTests(unittest.TestCase):
+class DetachedWindowCleanupSecondPassTests(_NoMessageBoxTestCase):
     """Cleanup ordering, per-step failure reporting, optional collaborators and the
     destroyed Qt wrapper (the first-pass test left the clipboard, history service
     and hotlink adapter None and so skipped their steps)."""
@@ -8302,6 +8571,199 @@ class DetachedWindowDuplicateAndInvalidatedCompletionTests(
                 callback(result)
                 self.assertEqual(undo.finished, [token])
 
+    def test_edits_drawn_before_a_scale_refresh_are_sent_at_the_page_scale(self):
+        window, plan_view, queued, undo = self._fixture(
+            annotation_type="line", position=[1.0, 1.0, 2.0, 2.0]
+        )
+        plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=1.0, scale_factor2=1.0
+        )
+        window._test_project_data.pages["p1"].scale_factor2 = 2
+        window._on_positions_flushed(
+            [], [("a1", "line", [1.0, 1.0, 2.0, 2.0], [3.0, 3.0, 4.0, 4.0])]
+        )
+        self.assertEqual(
+            queued.geometry_calls[0][1]["annotation_positions"],
+            [("a1", "line", [6.0, 6.0, 8.0, 8.0])],
+        )
+        queued.geometry_calls[0][0][2](_committed())
+        undo.async_pushes[0][0](lambda _result: None)
+        self.assertEqual(
+            queued.geometry_calls[1][1]["annotation_positions"],
+            [("a1", "line", [2.0, 2.0, 4.0, 4.0])],
+        )
+        window._on_annotation_created("line", [1.0, 2.0, 3.0, 4.0], "p1")
+        (spec,) = queued.paste_calls[0][0][1].annotation_specs
+        self.assertEqual(spec.position, [2.0, 4.0, 6.0, 8.0])
+
+    def _drawn_fixture(self):
+        window, plan_view, queued, undo = self._fixture(
+            annotation_type="line", position=[1.0, 1.0, 2.0, 2.0]
+        )
+        plan_view._current_page = SimpleNamespace(
+            uid="p1", scale_factor1=1.0, scale_factor2=1.0
+        )
+        return window, plan_view, queued, undo
+
+    @staticmethod
+    def _rescale(window, *, reload_plan):
+        window._test_project_data.pages["p1"].scale_factor2 = 2
+        if reload_plan:
+            window.plan_view._current_page.scale_factor2 = 2.0
+
+    def test_a_paste_after_a_scale_change_keeps_the_real_size_of_its_page(self):
+        for reload_plan, missing, width in (
+            (False, False, 2.0),
+            (True, False, 2.0),
+            (True, True, 1.0),
+        ):
+            with self.subTest(reload_plan=reload_plan, missing=missing):
+                window, _plan_view, queued, _undo = self._drawn_fixture()
+                window._on_copy_requested(["a1"])
+                if missing:
+                    for item in window._annotation_clipboard_svc.annotations:
+                        item.page_uid = "gone"
+                self._rescale(window, reload_plan=reload_plan)
+                window._on_paste_requested()
+                (spec,) = queued.paste_calls[0][0][1].annotation_specs
+                self.assertEqual(spec.position[2] - spec.position[0], width)
+
+    def test_a_note_deleted_from_an_older_drawing_comes_back_at_the_page_scale(self):
+        window, plan_view, queued, undo = self._drawn_fixture()
+        note = plan_view.annotations["a1"]
+        note.annotation_type = "text"
+        note.position = [1.0, 1.0, 2.0, 2.0, 0.5, 12.0]
+        self._rescale(window, reload_plan=False)
+        window._on_elements_deleted(["a1"])
+        queued.delete_calls[0][0][4](_committed())
+        undo.async_pushes[0][0](lambda _result: None)
+        (spec,) = queued.paste_calls[0][0][1].annotation_specs
+        self.assertEqual(spec.position, [2.0, 2.0, 4.0, 4.0, 0.5, 12.0])
+
+    def test_a_scale_change_during_the_named_view_question_keeps_the_place(self):
+        window, plan_view, queued, undo = self._drawn_fixture()
+        view = _named_view_annotation("nv1", "Lobby")
+        hotlink = _hotlink_annotation("hl1", "nv1")
+        window._test_project_data.annotations.extend([view, hotlink])
+        hotlink.page_uid = "p2"
+        other_page = Page(uid="p2", name="Page 2", scale_factor1=1, scale_factor2=1)
+        window._test_project_data.pages["p2"] = other_page
+        window.page_data = PageViewDto(
+            page=window.page_data.page,
+            ordered_pages=[*window.page_data.ordered_pages, other_page],
+        )
+        window._linked_hotlink_resolver = lambda _uids: [hotlink]
+        plan_view.annotations["nv1"] = view
+
+        def rescale_and_confirm(*_args, **_options):
+            self._rescale(window, reload_plan=True)
+            other_page.scale_factor2 = 3
+            return True
+
+        with patch(
+            "ost_visualizer.presentation.windows.components.window.confirm",
+            side_effect=rescale_and_confirm,
+        ):
+            window._on_elements_deleted(["nv1"])
+        queued.delete_calls[0][0][4](_committed())
+        undo.async_pushes[0][0](lambda _result: None)
+        positions = {
+            spec.annotation_type: spec.position
+            for spec in queued.paste_calls[0][0][1].annotation_specs
+        }
+        self.assertEqual(
+            positions["hotlink"], [value * 3 for value in hotlink.position]
+        )
+        self.assertEqual(
+            positions["namedview"][:4], [value * 2 for value in view.position[:4]]
+        )
+
+    def test_only_a_chosen_hotlink_dropped_by_a_page_reload_is_told(self):
+        message = "The hotlink was not placed because the page was reloaded."
+        chosen = SimpleNamespace(create_new=False, named_view_uid="nv1")
+        for label, change, result, expected in (
+            ("chosen", "reload", chosen, message),
+            ("cancelled", "reload", None, ""),
+            (
+                "new named view",
+                "reload",
+                SimpleNamespace(create_new=True, named_view_uid=""),
+                "",
+            ),
+            (
+                "nothing chosen",
+                "reload",
+                SimpleNamespace(create_new=False, named_view_uid=""),
+                "",
+            ),
+            ("page deleted", "delete", chosen, ""),
+            ("another bid", "bid", chosen, ""),
+            ("another page", "page", chosen, ""),
+            ("access lost", "access", chosen, ""),
+            ("closing", "close", chosen, ""),
+            ("beside an unsaved change", "unsaved", chosen, message),
+        ):
+            with self.subTest(label):
+                window, plan_view, queued, _undo = self._drawn_fixture()
+                window._named_views = [("nv1", "p1", "Page 1", "Lobby")]
+                if change == "unsaved":
+                    window._show_unsaved_change("Your change was not saved.")
+
+                def leave(change=change, result=result, window=window, view=plan_view):
+                    page = Page(uid="p1", name="Page 1")
+                    if change == "page":
+                        view.current_page_uid = "p2"
+                    elif change == "delete":
+                        window.page_data = PageViewDto(page=None, ordered_pages=[])
+                    else:
+                        window.page_data = PageViewDto(page=page, ordered_pages=[page])
+                    if change == "bid":
+                        window.view = SimpleNamespace(bid_ref=BidRef("bid.mdb", "8"))
+                    elif change == "access":
+                        window._access_state = PlanSurfaceAccessState()
+                    elif change == "close":
+                        window._is_closing = True
+                    codes = QtWidgets.QDialog.DialogCode
+                    return codes.Accepted if result else codes.Rejected
+
+                dialog = SimpleNamespace(
+                    exec=leave,
+                    result_data=lambda result=result: result,
+                    deleteLater=lambda: None,
+                )
+                with patch(
+                    "ost_visualizer.presentation.windows.components.window."
+                    "SelectNamedViewDialog",
+                    return_value=dialog,
+                ):
+                    window._on_hotlink_placement_requested([5.0, 6.0], "p1")
+                self.assertEqual(queued.paste_calls, [])
+                self.assertEqual(plan_view.activate_calls, [])
+                self.assertEqual(window.statusBar().currentMessage(), expected)
+
+    def test_a_hot_link_follows_a_plan_redrawn_during_its_dialog(self):
+        window, plan_view, queued, _undo = self._drawn_fixture()
+        window._named_views = [("nv1", "p1", "Page 1", "Lobby")]
+        window._test_project_data.pages["p1"].scale_factor2 = 2
+
+        def accept():
+            plan_view._current_page.scale_factor2 = 2.0
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+        dialog = SimpleNamespace(
+            exec=accept,
+            result_data=lambda: SimpleNamespace(create_new=False, named_view_uid="nv1"),
+            deleteLater=lambda: None,
+        )
+        with patch(
+            "ost_visualizer.presentation.windows.components.window."
+            "SelectNamedViewDialog",
+            return_value=dialog,
+        ):
+            window._on_hotlink_placement_requested([5.0, 6.0], "p1")
+        (spec,) = queued.paste_calls[0][0][1].annotation_specs
+        self.assertEqual(spec.position, [10.0, 12.0])
+
     def test_history_replay_uses_the_page_scale_captured_at_submission(self):
         window, _plan_view, queued, undo = self._fixture(
             annotation_type="line", position=[1.0, 1.0, 2.0, 2.0]
@@ -8377,7 +8839,7 @@ class DetachedWindowDuplicateAndInvalidatedCompletionTests(
         self.assertIs(window._can_copy_selected_annotations(), False)
 
 
-class DetachedWindowToolbarLayoutContractTests(unittest.TestCase):
+class DetachedWindowToolbarLayoutContractTests(_NoMessageBoxTestCase):
     """Constant-driven layout of the real toolbar widgets (the recording plan view
     keeps the first-pass fakes out of the picture): margins, spacing, fixed widths,
     tooltips, tool checkability, widget order, stretch and the exclusive cursor group.
@@ -8687,7 +9149,7 @@ class DetachedWindowHistoryGuardAndRefreshTests(
         window.plan_view = plan_view
 
 
-class DetachedWindowConstructionWiringTests(unittest.TestCase):
+class DetachedWindowConstructionWiringTests(_NoMessageBoxTestCase):
     """Constructor wiring of the real window that the signal/handler tests above do
     not observe: timers, popup size relays, the hotlink adapter, stored
     collaborators, defaults that set_initial_window_state/load_view overwrite, and
@@ -9405,7 +9867,7 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         window._on_plan_item_selection_changed([])
         self.assertEqual(bar.currentMessage(), "")
 
-    def test_a_gesture_refused_without_a_holder_posts_no_notice(self):
+    def test_a_gesture_refused_without_a_holder_is_told_as_not_saved(self):
         window, plan_view, queued, _bar, posted = self._refusing_window()
         changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
         window._on_positions_flushed([], changes)
@@ -9422,13 +9884,22 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
             )
         warning.assert_not_called()
         self.assertEqual(posted, [])
+        self.assertEqual(
+            _lasting_notice(window),
+            "Your change was not saved. This item is being edited by another user.",
+        )
         self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
-    def test_a_refused_gesture_with_nothing_to_name_or_mark_posts_no_notice(self):
+    def test_a_refused_gesture_with_nothing_to_name_or_mark_is_told_as_not_saved(self):
         held = "This item is being edited by Alice on PC-7."
-        for label, message, selected in (
-            ("no message", "", {"a1"}),
-            ("deselected meanwhile", held, set()),
+        for label, message, selected, notice in (
+            (
+                "no message",
+                "",
+                {"a1"},
+                "Your change was not saved. The operation could not be completed.",
+            ),
+            ("deselected meanwhile", held, set(), held),
         ):
             with self.subTest(case=label):
                 window, plan_view, queued, _bar, posted = self._refusing_window()
@@ -9447,6 +9918,7 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
                     )
                 )
                 self.assertEqual(posted, [])
+                self.assertEqual(_lasting_notice(window), notice)
                 self.assertFalse(getattr(plan_view, "geometry_edit_refused", False))
 
     def test_a_refusal_about_an_earlier_selection_leaves_the_present_one(self):
@@ -9481,6 +9953,29 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         self.assertEqual(timer.interval(), LOCK_REFUSAL_NOTICE_MS)
         timer.timeout.emit()
         self.assertEqual(window.statusBar().currentMessage(), "")
+
+    def test_a_constructed_window_keeps_an_unsaved_change_until_it_is_clicked(self):
+        window = _recording_window(self)
+        window.resize(1300, 600)
+        window.show()
+        width = window.minimumSizeHint().width()
+        notice = "Your change was not saved. " + "A long reason. " * 30
+        window._show_unsaved_change(notice)
+        label = window._unsaved_change_label
+        QtWidgets.QApplication.processEvents()
+        self.assertTrue(label.isVisible())
+        self.assertFalse(window._lock_refusal_notice_timer.isActive())
+        self.assertEqual(window.width(), 1300)
+        self.assertLessEqual(window.minimumSizeHint().width(), width)
+        self.assertTrue(window.statusBar().rect().contains(label.geometry()))
+        self.assertIn("Click to hide this message.", label.toolTip())
+        self.assertGreater(label.x(), 300)
+        QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton)
+        self.assertFalse(label.isVisible())
+        window._show_unsaved_change("Your change was not saved. Other.")
+        self.assertEqual(_lasting_notice(window), "Your change was not saved. Other.")
+        window._show_unsaved_change("Your change was not saved. Other.")
+        self.assertIn("At least one other change", _lasting_notice(window))
 
     def test_a_refused_property_edit_keeps_the_held_gesture_lease(self):
         window, _plan_view, queued, handle = self._property_lease_window()
@@ -9569,7 +10064,7 @@ def _named_view_target_view():
     )
 
 
-class DetachedWindowPreconditionBranchTests(unittest.TestCase):
+class DetachedWindowPreconditionBranchTests(_NoMessageBoxTestCase):
     """Single-precondition breaks of guard conditions whose first-pass tests broke
     several preconditions at once (so each guard was masked by an earlier one)."""
 
@@ -9777,14 +10272,10 @@ class DetachedWindowLeaseAndContextGuardTests(_DetachedPageViewManagerLifecycleF
             window._annotation_keys_for_identities({("a1", "text")}), set()
         )
         self.assertEqual(window._annotation_page_uids_for_keys({"a1"}), ())
-        self.assertIs(
-            window._annotation_shows_position("a1", "text", [1.0, 1.0]), False
-        )
         window._set_annotation_items_pending(
             BidRef("bid.mdb", "7"), {("a1", "text")}, True
         )
         window.plan_view = plan_view
-        self.assertIs(window._annotation_shows_position("a1", "text", None), False)
         self.assertEqual(window._annotation_page_uids_for_keys({"a1"}), ("p1",))
         window.page_data = None
         self.assertIsNone(window._page_entity_for_uid("p1"))
@@ -11389,7 +11880,7 @@ class DetachedWindowPlacementBranchTests(_DetachedPageViewManagerLifecycleFixtur
         self.assertTrue(line.isChecked())
 
 
-class DetachedWindowToolbarConstantWiringTests(unittest.TestCase):
+class DetachedWindowToolbarConstantWiringTests(_NoMessageBoxTestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -12068,6 +12559,23 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo_service.forward_mutations, [])
 
+    def test_the_history_token_of_a_note_is_freed_when_its_notice_fails_too(self):
+        window, _plan_view, _queued_write, undo_service = self._window(
+            RuntimeError("queue unavailable"), {"queue_plan_items_paste"}
+        )
+
+        def broken(*_args, **_options):
+            raise _cleanup_step_failed()
+
+        window._notify_lost_edit = broken
+        with (
+            self.assertLogs(window.logger, "ERROR"),
+            self.assertRaisesRegex(RuntimeError, "queue unavailable"),
+        ):
+            window._on_annotation_created("rect", [1.0, 2.0, 30.0, 40.0], "p1")
+        self.assertEqual(undo_service.forward_mutations, [])
+        self.assertEqual(len(undo_service.finished), 1)
+
     def test_a_property_queue_error_restores_the_edit_frees_marks_and_token(self):
         text_changes = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
         style_changes = [("a1", "text", {"Color": "#000000"}, {"Color": "#ffffff"})]
@@ -12117,6 +12625,11 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
                 self.assertIs(raised.exception, error)
                 self.assertEqual(queued_write.delete_calls, [])
                 self._assert_freed(window, plan_view, undo_service, {"a1"})
+                self.assertEqual(
+                    _lasting_notice(window),
+                    "Your change was not saved. "
+                    + SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+                )
 
     def test_an_insert_queue_error_frees_the_token_and_adds_no_history(self):
         for error_name, make_error in _WINDOW_QUEUE_ERRORS:
@@ -12451,7 +12964,7 @@ class DetachedWindowA3GapTests(_DetachedPageViewManagerLifecycleFixture):
         self.assertEqual(queued.geometry_calls, [])
 
 
-class DetachedWindowLockHolderTooltipTests(unittest.TestCase):
+class DetachedWindowLockHolderTooltipTests(_NoMessageBoxTestCase):
     """A detached window names who holds the hovered item, like the main plan
     view: the window resolves the item from its own page and asks the poll's
     lock state, only on Qt's ToolTip event."""
@@ -12596,6 +13109,22 @@ class DetachedWindowLockHolderTooltipTests(unittest.TestCase):
             with self.subTest(uid=uid, held="another item"):
                 self.assertEqual(window._plan_item_lock_message(uid), "")
 
+    def test_the_lock_holder_of_an_item_is_looked_up_for_it_and_its_children_only(self):
+        plan_view = SimpleNamespace(
+            get_takeoff=lambda uid: Takeoff(uid=uid, condition_uid="c"),
+            get_annotation=lambda uid: None,
+        )
+        asked = []
+        window = self._window(plan_view, {}, asked)
+        window.page_data.takeoffs.extend(
+            Takeoff(uid=uid, condition_uid="c", page_uid="p1", parent_uid=parent)
+            for uid, parent in (("t4", "0"), ("t5", ""), ("t6", None), ("t7", "t3"))
+        )
+        self.assertEqual(window._plan_item_lock_message("t1"), "")
+        self.assertEqual(
+            asked, [ResourceRef("takeoff", uid, 7) for uid in ("t1", "t3")]
+        )
+
     def test_without_a_lookup_or_a_saved_bid_no_holder_is_named(self):
         holders = {ResourceRef("takeoff", "t1", 7): LockHolder("Alice", "PC-7")}
         plan_view = SimpleNamespace(
@@ -12670,6 +13199,69 @@ class DetachedWindowLeaseRecoveryTests(_DetachedPageViewManagerLifecycleFixture)
     def _select(window, plan_view, uids):
         plan_view.set_selected_uids(set(uids))
         window._on_plan_item_selection_changed(list(uids))
+
+    def test_a_property_edit_that_cancelled_a_waiting_request_asks_again_once(self):
+        for status in (
+            MutationOutcomeStatus.COMMITTED,
+            MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+        ):
+            with self.subTest(status=status.name):
+                window, plan_view, queued, _undo = self._fixture()
+                window._on_geometry_edit_lease_requested(["a1"])
+                complete = self._write("property", window, queued)
+                self.assertEqual(len(queued.edit_lease_requests), 1)
+                complete(
+                    DetachedWindowScaleAndTakeoffProjectionTests._property_result(
+                        MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+                    )
+                )
+                self.assertEqual(len(queued.edit_lease_requests), 1)
+                result = DetachedWindowScaleAndTakeoffProjectionTests._property_result(
+                    status
+                )
+                complete(result)
+                complete(result)
+                self.assertEqual(len(queued.edit_lease_requests), 2)
+                self.assertEqual(
+                    queued.edit_lease_requests[1][1], queued.edit_lease_requests[0][1]
+                )
+                handle = DetachedWindowGestureLeaseLifecycleTests._grant(window, queued)
+                self.assertIs(window._geometry_edit_lease_handle, handle)
+                self.assertEqual(plan_view.geometry_lease_granted, {"a1"})
+
+    def test_a_property_edit_asks_for_no_lock_it_did_not_cancel(self):
+        for case in ("none waiting", "deselected", "requested", "granted", "closing"):
+            with self.subTest(case=case):
+                window, plan_view, queued, _undo = self._fixture()
+                if case != "none waiting":
+                    window._on_geometry_edit_lease_requested(["a1"])
+                complete = self._write("property", window, queued)
+                handle = None
+                if case == "deselected":
+                    plan_view.set_selected_uids(set())
+                elif case in {"requested", "granted"}:
+                    plan_view.set_selected_uids({"a1"})
+                    window._on_geometry_edit_lease_requested(["a1"])
+                if case == "granted":
+                    handle = DetachedWindowGestureLeaseLifecycleTests._grant(
+                        window, queued
+                    )
+                window._is_closing = case == "closing"
+                requests = len(queued.edit_lease_requests)
+                complete(_committed())
+                self.assertEqual(len(queued.edit_lease_requests), requests)
+                self.assertIs(window._geometry_edit_lease_handle, handle)
+                self.assertEqual(queued.ended_edit_leases, [])
+
+    def test_a_property_edit_whose_held_lock_was_lost_asks_for_no_new_lock(self):
+        window, plan_view, queued, handle = self._leased()
+        complete = self._write("property", window, queued)
+        self._lose(window, handle)
+        self.assertIsNone(window._geometry_edit_lease_handle)
+        self.assertEqual(set(plan_view.get_selected_uids()), {"a1"})
+        complete(_committed())
+        self.assertEqual(len(queued.edit_lease_requests), 1)
+        self.assertIsNone(window._geometry_edit_lease_handle)
 
     def test_a_lost_lease_is_asked_for_once_when_the_connection_is_healthy(self):
         window, plan_view, queued, handle = self._leased()
@@ -12852,6 +13444,222 @@ class DetachedWindowLeaseRecoveryTests(_DetachedPageViewManagerLifecycleFixture)
                 )
 
 
+class DetachedWindowReloadedEditTests(_DetachedPageViewManagerLifecycleFixture):
+    """What the real plan of a window shows after a reload while saves wait."""
+
+    KINDS = (
+        (
+            "position",
+            lambda annotation: annotation.position,
+            lambda view, change: view.restore_flushed_positions([], [change]),
+            lambda window, change: window._on_positions_flushed([], [change]),
+        ),
+        (
+            "text",
+            lambda annotation: dict(annotation.properties),
+            lambda view, change: view.restore_annotation_text_properties([change]),
+            lambda window, change: window._on_annotation_text_properties_flushed(
+                [change]
+            ),
+        ),
+        (
+            "style",
+            lambda annotation: {"Width": annotation.width},
+            lambda view, change: view.restore_annotation_styles([change]),
+            lambda window, change: window._on_annotation_styles_flushed([change]),
+        ),
+    )
+
+    def session(self):
+        self.window, _view, self.queued, _undo = DetachedWindowSqlQueueTests._fixture(
+            self
+        )
+        self.view = self.window.plan_view = real_plan_view(self)
+        self.window._scale_combo = None
+        self.window._refresh_annotation_tool_access = lambda: None
+        self.versions = itertools.count()
+        self.load(numbered_plan_items(0)[1])
+
+    def load(self, annotation):
+        self.window._test_project_data.annotations = [annotation]
+        page = load_plan_items(self.view, {}, [annotation], next(self.versions))
+        self.window.page_data = PageViewDto(page=page, ordered_pages=[page])
+
+    def refresh(self, annotation):
+        self.window._test_project_data.annotations = [annotation]
+        self.view.refresh_current_page_overlays(
+            self.view._current_page,
+            [],
+            {},
+            {},
+            bid_ref=BidRef("bid.mdb", "7"),
+            annotations=[annotation],
+        )
+
+    def shown(self):
+        (annotation,) = self.view._current_annotations.values()
+        return annotation
+
+    def edit(self, kind, old, new):
+        _name, value, show, send = kind
+        before, after = (value(numbered_plan_items(n)[1]) for n in (old, new))
+        show(self.view, ("a1", "rect", after, before))
+        self.assertEqual(value(self.shown()), after)
+        send(self.window, ("a1", "rect", before, after))
+
+    def answer(self, index, result):
+        calls = [args for args, _kwargs in self.queued.geometry_calls]
+        calls += [args for args, _kwargs in self.queued.property_calls]
+        next(value for value in calls[index] if callable(value))(result)
+
+    def assert_one_notice(self):
+        notice = _lasting_notice(self.window)
+        self.assertTrue(notice.startswith("Your change was not saved. "), notice)
+        self.assertNotIn("other change", notice)
+
+    def test_an_edit_refused_after_a_reload_shows_what_the_reload_read(self):
+        for kind in self.KINDS:
+            for answers in ((_failed,), (_failed, _failed), (_committed, _failed)):
+                with self.subTest(kind[0], answers=[call.__name__ for call in answers]):
+                    self.session()
+                    for number in range(len(answers)):
+                        self.edit(kind, number, number + 1)
+                    value = kind[1]
+                    newest = value(numbered_plan_items(len(answers))[1])
+                    self.load(numbered_plan_items(50, "#ff0000")[1])
+                    for index, answer in enumerate(answers):
+                        self.assertEqual(value(self.shown()), newest)
+                        self.answer(index, answer())
+                    self.assertEqual(
+                        self.shown(), numbered_plan_items(50, "#ff0000")[1]
+                    )
+                    if answers.count(_failed) == 1:
+                        self.answer(len(answers) - 1, _failed())
+                        self.assert_one_notice()
+
+    def close(self):
+        self.window._is_closing = True
+        self.window.plan_view = None
+        self.window._annotation_write_coordinator = None
+
+    def test_an_edit_refused_after_the_window_closed_leaves_the_model(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                self.close()
+                self.answer(0, _failed())
+                (stored,) = self.window._test_project_data.annotations
+                self.assertEqual(kind[1](stored), kind[1](numbered_plan_items(0)[1]))
+
+    def test_an_edit_saved_after_the_window_closed_is_known_to_the_next_undo(self):
+        for kind, name in zip(
+            self.KINDS,
+            ("annotation_position", "annotation_text", "annotation_style"),
+            strict=True,
+        ):
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                bid_ref = BidRef("bid.mdb", "7")
+                values = [kind[1](numbered_plan_items(n)[1]) for n in (1, 2)]
+                later = PlanEditSaves().begin_changes(
+                    bid_ref,
+                    {name: [("a1", "rect", *values)]},
+                    self.window._plan_items(bid_ref),
+                )
+                self.close()
+                self.answer(0, _committed())
+                self.assertEqual(
+                    later.answer(True), {name: [("a1", "rect", values[0])]}
+                )
+
+    def test_a_saved_edit_stays_and_the_change_of_another_user_joins_it(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                self.load(numbered_plan_items(0, "#ff0000")[1])
+                _name, value, *_ = kind
+                self.assertEqual(value(self.shown()), value(numbered_plan_items(1)[1]))
+                self.refresh(numbered_plan_items(1, "#ff0000")[1])
+                self.answer(0, _committed())
+                self.assertEqual(self.shown(), numbered_plan_items(1, "#ff0000")[1])
+
+    def show_page(self, page_uid):
+        here = page_uid == "p1"
+        page = Page(uid=page_uid, name=page_uid)
+        self.view.load_page(
+            page,
+            [],
+            {},
+            {},
+            bid_ref=BidRef("bid.mdb", "7"),
+            annotations=self.window._test_project_data.annotations if here else [],
+        )
+        self.window.page_data = PageViewDto(page=page, ordered_pages=[page])
+
+    def test_an_edit_refused_while_another_page_is_shown_is_gone_on_return(self):
+        for kind in self.KINDS:
+            for edits in (1, 2):
+                with self.subTest(kind[0], edits=edits):
+                    self.session()
+                    for number in range(edits):
+                        self.edit(kind, number, number + 1)
+                    self.show_page("p2")
+                    for index in range(edits):
+                        self.answer(index, _failed())
+                    self.show_page("p1")
+                    self.assertEqual(self.shown(), numbered_plan_items(0)[1])
+
+    def test_undo_of_an_edit_made_over_a_refused_one_returns_to_the_stored_value(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                undo = self.window._undo_svc = UndoRedoService()
+                undo.set_active_bid(BidRef("bid.mdb", "7"))
+                self.edit(kind, 0, 1)
+                self.edit(kind, 1, 2)
+                self.answer(0, _failed())
+                self.answer(1, _committed())
+                self.assertIs(undo.undo(), True)
+                args, keywords = (
+                    *self.queued.geometry_calls,
+                    *self.queued.property_calls,
+                )[2]
+                ((*_identity, sent),) = keywords.get("annotation_positions") or args[3]
+                self.assertEqual(sent, kind[1](numbered_plan_items(0)[1]))
+
+    def test_an_unsent_move_that_the_reload_sends_is_refused_to_the_loaded_place(self):
+        self.session()
+        self.view.positions_flushed.connect(self.window._on_positions_flushed)
+        moved = numbered_plan_items(1)[1].position
+        self.view._position_before_edit["a1"] = self.shown().position
+        self.shown().position = list(moved)
+        self.view._dirty_ann_positions["a1"] = ("rect", list(moved))
+        self.load(numbered_plan_items(50)[1])
+        self.assertEqual(self.shown().position, moved)
+        self.answer(0, _failed())
+        self.assertEqual(self.shown(), numbered_plan_items(50)[1])
+
+    def test_an_edit_refused_while_the_user_types_shows_the_loaded_value_later(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                self.load(numbered_plan_items(50)[1])
+                self.window.set_access_state(
+                    PlanSurfaceAccessState(interaction_active=True)
+                )
+                self.answer(0, _failed())
+                value = kind[1]
+                self.assertEqual(value(self.shown()), value(numbered_plan_items(1)[1]))
+                self.window.set_access_state(_full_plan_surface_access())
+                self.app.processEvents()
+                self.assertEqual(self.shown(), numbered_plan_items(50)[1])
+                self.assert_one_notice()
+
+
 class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
     """What a refused move puts back when the page or the selection changed while
     the write was queued."""
@@ -12862,6 +13670,8 @@ class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
         window, plan_view, queued, undo = DetachedWindowSqlQueueTests._fixture(self)
         page = Page(uid="p1", name="Original")
         window.page_data = PageViewDto(page=page, ordered_pages=[page])
+        window._scale_combo = None
+        window._refresh_annotation_tool_access = lambda: None
         return window, plan_view, queued, undo
 
     def test_a_refused_move_on_a_reloaded_page_restores_only_what_it_still_shows(self):
@@ -12886,13 +13696,116 @@ class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
                 self.assertEqual(plan_view.restored_positions, restored)
                 self.assertEqual(plan_view.selected_uids, {"theirs"})
 
+    def _change_cases(self):
+        return (
+            (
+                "move",
+                lambda window: window._on_positions_flushed([], [self.MOVE]),
+                lambda queued: queued.geometry_calls[0][0][2],
+                lambda plan_view: plan_view.restored_positions,
+                [([], [self.MOVE])],
+            ),
+            (
+                "text",
+                lambda window: window._on_annotation_text_properties_flushed(
+                    [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
+                ),
+                lambda queued: queued.property_calls[0][0][4],
+                lambda plan_view: plan_view.restored_text_properties,
+                [[("a1", "text", {"Text": "Old"}, {"Text": "New"})]],
+            ),
+            (
+                "style",
+                lambda window: window._on_annotation_styles_flushed(
+                    [("a1", "text", {"Width": 1.0}, {"Width": 2.0})]
+                ),
+                lambda queued: queued.property_calls[0][0][4],
+                lambda plan_view: getattr(plan_view, "restored_annotation_styles", []),
+                [("a1", "text", {"Width": 1.0}, {"Width": 2.0})],
+            ),
+        )
+
+    def _shown(self, plan_view, shown=True):
+        plan_view.annotations["a1"].position = [2.0, 2.0] if shown else [7.0, 7.0]
+        plan_view.shows_refused_properties = shown
+
+    def test_a_refused_change_returns_when_typing_or_placing_ends(self):
+        editable = _full_plan_surface_access()
+        busy = PlanSurfaceAccessState(interaction_active=True)
+        for name, flush, answer, restored, expected in self._change_cases():
+            with self.subTest(name):
+                window, plan_view, queued, _undo = self._fixture()
+                window.set_access_state(editable)
+                flush(window)
+                self._shown(plan_view)
+                window.set_access_state(busy)
+                answer(queued)(_failed())
+                self.app.processEvents()
+                self.assertEqual(restored(plan_view), [])
+                self.assertEqual(plan_view.pending_mutation_uids, set())
+                window.set_access_state(editable)
+                window.set_access_state(busy)
+                self.app.processEvents()
+                self.assertEqual(restored(plan_view), [])
+                window.set_access_state(editable)
+                self.assertEqual(restored(plan_view), [])
+                self.app.processEvents()
+                self.assertEqual(restored(plan_view), expected)
+                self.assertEqual(window._waiting_restores, ())
+
+    def test_a_waiting_change_stays_away_when_the_window_moved_on(self):
+        editable = _full_plan_surface_access()
+
+        def replaced(_window, plan_view):
+            self._shown(plan_view, False)
+
+        def other_page(_window, plan_view):
+            plan_view.current_page_uid = "9"
+
+        def no_edit_access(window, _plan_view):
+            window._access_state = PlanSurfaceAccessState()
+
+        def closing(window, _plan_view):
+            window._is_closing = True
+
+        for move_on in (replaced, other_page, no_edit_access, closing):
+            for name, flush, answer, restored, _expected in self._change_cases():
+                with self.subTest(name, case=move_on.__name__):
+                    window, plan_view, queued, _undo = self._fixture()
+                    window.set_access_state(editable)
+                    flush(window)
+                    self._shown(plan_view)
+                    window.set_access_state(
+                        PlanSurfaceAccessState(interaction_active=True)
+                    )
+                    answer(queued)(_failed())
+                    window.set_access_state(editable)
+                    move_on(window, plan_view)
+                    self.app.processEvents()
+                    self.assertEqual(restored(plan_view), [])
+
+    def test_a_refused_property_kept_over_a_reload_returns_while_it_is_shown(self):
+        for name, flush, answer, restored, expected in self._change_cases()[1:]:
+            for shown in (True, False):
+                with self.subTest(name, shown=shown):
+                    window, plan_view, queued, _undo = self._fixture()
+                    flush(window)
+                    page = Page(uid="p1", name="Reloaded")
+                    window.page_data = PageViewDto(page=page, ordered_pages=[page])
+                    self._shown(plan_view, shown)
+                    answer(queued)(_failed())
+                    self.assertEqual(restored(plan_view), expected if shown else [])
+
     def test_a_refused_move_restores_nothing_without_edit_access(self):
         window, plan_view, queued, _undo = self._fixture()
         window._on_positions_flushed([], [self.MOVE])
         plan_view.annotations["a1"].position = [2.0, 2.0]
+        plan_view.selected_uids = {"theirs"}
         window._access_state = PlanSurfaceAccessState()
         queued.geometry_calls[0][0][2](_failed())
         self.assertEqual(plan_view.restored_positions, [])
+        self.assertEqual(plan_view.selected_uids, {"theirs"})
+        self.assertEqual(window._waiting_restores, ())
 
     def test_a_refused_edit_keeps_a_selection_made_during_the_write(self):
         for operation in ("geometry", "properties"):
@@ -12905,15 +13818,37 @@ class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
                 callback(_failed())
                 self.assertEqual(plan_view.selected_uids, {"theirs"})
 
-    def test_overlapping_moves_mark_the_newer_edit_until_one_has_finished(self):
+    def test_a_refused_property_change_selects_nothing_without_edit_access(self):
+        for name, flush, answer, _restored, _expected in self._change_cases()[1:]:
+            with self.subTest(name):
+                window, plan_view, queued, _undo = self._fixture()
+                window.set_access_state(_full_plan_surface_access())
+                flush(window)
+                window.set_access_state(PlanSurfaceAccessState())
+                plan_view.selected_uids = set()
+                answer(queued)(_failed())
+                self.assertEqual(plan_view.selected_uids, set())
+
+    def test_a_lease_stays_while_editing_stays_allowed(self):
+        window, _plan_view, queued, _undo = self._fixture()
+        window._clear_geometry_edit_refusal_on_access_change = lambda: None
+        window.plan_view = None
+        lease = window._geometry_edit_lease_handle = object()
+        window.set_access_state(_full_plan_surface_access())
+        self.assertIs(window._geometry_edit_lease_handle, lease)
+        self.assertEqual(queued.ended_edit_leases, [])
+        window.set_access_state(PlanSurfaceAccessState())
+        self.assertEqual(queued.ended_edit_leases, [lease])
+
+    def test_a_move_stays_a_local_edit_until_its_last_save_is_answered(self):
         window, plan_view, queued, _undo = self._fixture()
         window._on_positions_flushed([], [self.MOVE])
-        self.assertEqual(plan_view.newer_local_edit_calls[-1], set())
-        window._on_positions_flushed([], [("a1", "text", [2.0, 2.0], [3.0, 3.0])])
         self.assertEqual(plan_view.newer_local_edit_calls[-1], {"a1"})
-        queued.geometry_calls[0][0][2](_committed())
-        self.assertEqual(plan_view.newer_local_edit_calls[-1], set())
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
+        window._on_positions_flushed([], [("a1", "text", [2.0, 2.0], [3.0, 3.0])])
+        for index, waiting in ((0, {"a1"}), (1, set())):
+            queued.geometry_calls[index][0][2](_committed())
+            self.assertEqual(plan_view.newer_local_edit_calls[-1], waiting)
+            self.assertEqual(plan_view.pending_mutation_uids, waiting)
 
     def test_pending_marks_show_nothing_while_no_bid_is_open(self):
         for label, view in (
@@ -12926,4 +13861,6 @@ class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
                 window._set_annotation_items_pending(
                     BidRef("bid.mdb", "7"), {("a1", "text")}, True
                 )
+                window._keep_unanswered_edits_shown()
                 self.assertEqual(plan_view.pending_mutation_uids, set())
+                self.assertEqual(plan_view.newer_local_edit_calls, [set()])

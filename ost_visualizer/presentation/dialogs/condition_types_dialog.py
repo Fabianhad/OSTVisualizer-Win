@@ -4,8 +4,13 @@ from dataclasses import dataclass
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
+from ...application.utils.user_text import user_error_message
 from ...domain.entities.cdn_type import CdnType
 from ...domain.services.file_error_reasons import user_failure_message
+from ...shared.texts import (
+    BULK_WRITE_HELPERS_LABEL_CONDITIONS,
+    PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
+)
 from ..config import (
     CDNTYPE_BUTTON_WIDTH,
     CDNTYPE_WINDOW_HEIGHT,
@@ -26,7 +31,6 @@ from ..texts import (
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE,
-    CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
     CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
     CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
@@ -391,7 +395,9 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
-                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE,
+                user_error_message(
+                    exc, CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_RENAME_CONDITION_TYPE
+                ),
                 exc,
             )
             return
@@ -468,7 +474,9 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
-                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE,
+                user_error_message(
+                    exc, CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE
+                ),
                 exc,
             )
             return False
@@ -521,7 +529,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
-                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
+                PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
                 exc,
             )
             return
@@ -530,6 +538,7 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             CONDITION_TYPES_DIALOG_TITLE_DELETE_CONDITION_TYPE,
             pairs,
             blocked_uids,
+            used_by=BULK_WRITE_HELPERS_LABEL_CONDITIONS,
         )
         if to_delete is None:
             return
@@ -550,7 +559,9 @@ class ConditionTypesDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES,
-                CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
+                user_error_message(
+                    exc, CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE
+                ),
                 exc,
             )
             return

@@ -256,6 +256,11 @@ class AnnotationLayerOwnershipTests(unittest.TestCase):
                 bid_write_guard=guard,
                 project_data_service=self.data,
             ),
+            SimpleNamespace(
+                annotation_specs_at_stored_scale=lambda _database, _bid, specs: (
+                    lambda: specs
+                )
+            ),
         )
 
     def test_action_rejection_has_no_projection_or_history_and_can_retry(self):

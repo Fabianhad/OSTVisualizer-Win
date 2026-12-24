@@ -1,3 +1,4 @@
+from ....application.dtos.write_reload_result import WriteReloadResult
 from ....domain.entities.identity_refs import BidRef
 
 
@@ -68,16 +69,25 @@ class CoverSheetContext:
             return False
         return bool(self._write.reload_and_notify(self._bid_ref.file_path))
 
-    def save_cover_sheet(self, updates) -> bool:
+    def save_cover_sheet(
+        self, updates, *, opens_locked_bid: bool = False
+    ) -> WriteReloadResult:
         if not self._flush_pending_visual_state():
-            return False
-        return self._write.save_cover_sheet(
+            return WriteReloadResult()
+        if opens_locked_bid:
+            return self._write.save_cover_sheet_result(
+                self._bid_ref.file_path,
+                self._bid_ref.bid_uid,
+                updates,
+                opens_locked_bid=True,
+            )
+        return self._write.save_cover_sheet_result(
             self._bid_ref.file_path, self._bid_ref.bid_uid, updates
         )
 
-    def update_bid_job_status(self, job_status_uid) -> bool:
+    def update_bid_job_status(self, job_status_uid) -> WriteReloadResult:
         if not self._flush_pending_visual_state():
-            return False
-        return self._write.update_bid_job_status(
+            return WriteReloadResult()
+        return self._write.save_bid_job_status_result(
             self._bid_ref.file_path, self._bid_ref.bid_uid, job_status_uid
         )

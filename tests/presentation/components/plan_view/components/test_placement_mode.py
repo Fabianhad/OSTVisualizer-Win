@@ -1,11 +1,15 @@
+import dataclasses
+import gc
+import itertools
 import math
 import os
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QPointF, Qt
@@ -36,9 +40,12 @@ from ost_visualizer.presentation.components.plan_view.components.placement_mode 
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.scene.plan_view_z_order import (
     TAKEOFF_PREVIEW_BODY_Z,
+    TAKEOFF_PREVIEW_INDICATOR_Z,
+    TAKEOFF_PREVIEW_OUTLINE_Z,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
     annotation_default_style,
+    dimension_annotation_properties,
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
 )
@@ -85,6 +92,12 @@ _PARENT_SIZE = 10
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+class _ClickEvent(_interaction_support__PlacementMouseEvent):
+    @staticmethod
+    def type():
+        return QtCore.QEvent.Type.MouseButtonPress
 
 
 class PreviewSurface(QtWidgets.QGraphicsView, PlacementModeMixin):
@@ -742,6 +755,7 @@ class SnapSegmentCacheTests(unittest.TestCase):
         harness = _snap_support_PlacementHarness()
         harness._load_geometry_ready = False
         self.assertIsNone(harness._query_pdf_line_snap(10.0, 20.0, 8))
+        harness._ensure_pdf_snap_index()
         self.assertEqual(_snap_support_FakePDFRenderer.open_calls, 0)
         self.assertTrue(harness._pdf_snap_index_dirty)
         harness._load_geometry_ready = True
@@ -760,27 +774,302 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertEqual(_snap_support_FakePDFRenderer.extract_calls, 1)
         self.assertFalse(harness._pdf_snap_index_dirty)
 
-    def test_pdf_snap_extraction_uses_shared_pdfium_lock(self):
-        class RecordingLock:
-            def __init__(self):
-                self.entered = 0
-                self.exited = 0
+    def test_every_pdfium_call_runs_under_the_shared_lock(self):
+        lock = MagicMock()
+        held = []
+        lock.__enter__.side_effect = lambda: held.append(True)
+        lock.__exit__.side_effect = lambda *_: held.clear()
+        calls = []
 
-            def __enter__(self):
-                self.entered += 1
+        def recorded(name):
+            method = getattr(_snap_support_FakePDFRenderer, name)
 
-            def __exit__(self, _exc_type, _exc, _tb):
-                self.exited += 1
+            def call(renderer, *args):
+                calls.append((name, bool(held), *args[:1]))
+                return method(renderer, *args)
 
-        lock = RecordingLock()
-        original_lock = placement_mode.pdfium_lock
-        placement_mode.pdfium_lock = lock
-        try:
-            _snap_support_PlacementHarness()._ensure_pdf_snap_index()
-        finally:
-            placement_mode.pdfium_lock = original_lock
-        self.assertEqual(lock.entered, 2)
-        self.assertEqual(lock.exited, 2)
+            return call
+
+        expected = [
+            ("open", True, "drawing.pdf"),
+            ("extract_path_segments", True, 3),
+            ("extract_path_items", True, 3),
+            ("page_info", True, 3),
+            ("close", True),
+        ]
+        with (
+            patch.object(placement_mode, "pdfium_lock", lock),
+            patch.multiple(
+                _snap_support_FakePDFRenderer,
+                **{call[0]: recorded(call[0]) for call in expected},
+            ),
+        ):
+            harness = _snap_support_PlacementHarness()
+            harness._current_page.page_index = 3
+            harness._ensure_pdf_snap_index()
+            self.assertEqual(calls, expected)
+            calls.clear()
+            with (
+                patch.object(
+                    _snap_support_FakePDFRenderer, "page_info", side_effect=RuntimeError
+                ),
+                self.assertLogs(placement_mode.logger, "ERROR"),
+            ):
+                self.assertIsNone(
+                    placement_mode.extract_pdf_snap_segments(harness._pdf_snap_source())
+                )
+            self.assertEqual(calls[-1], ("close", True))
+        self.assertEqual(held, [])
+
+    def _segments(self, layer="main", fallback=(200.0, 100.0), **sizes):
+        source = _snap_support_PlacementHarness()._pdf_snap_source()
+        source = source._replace(
+            layer=layer,
+            fallback_width_pts=fallback[0],
+            fallback_height_pts=fallback[1],
+            overlay_rect=(5.0, 7.0, 400.0, 300.0),
+        )
+        page = {
+            "raw_segments": [(10.0, 20.0, 40.0, 5.0)],
+            "media_width": 0.0,
+            "media_height": 0.0,
+            **sizes,
+        }
+        with patch.multiple(_snap_support_FakePDFRenderer, **page):
+            return placement_mode.extract_pdf_snap_segments(source)
+
+    def test_pdf_lines_are_measured_from_the_top_of_the_right_page_box(self):
+        media = {"media_width": 200.0, "media_height": 80.0}
+        crop = {"crop_width": 200.0, "crop_height": 60.0}
+        unknown = {"page_info": lambda *_: None}
+        for label, options, expected in (
+            ("page", {}, (20, 160, 80, 190)),
+            ("media box", media, (20, 120, 80, 150)),
+            ("media width only", {"media_width": 200.0}, (20, 160, 80, 190)),
+            ("media height only", {"media_height": 80.0}, (20, 160, 80, 190)),
+            ("crop box", {**media, **crop}, (20, 80, 80, 110)),
+            ("crop height only", {**media, "crop_height": 60.0}, (20, 120, 80, 150)),
+            ("crop width only", {**media, "crop_width": 200.0}, (20, 120, 80, 150)),
+            ("turned", {**media, "intrinsic_rotation": 180}, (380, 40, 320, 10)),
+            ("size from the view", unknown, (20, 160, 80, 190)),
+            ("no width", {"page_width": 0.0}, (20, 160, 80, 190)),
+            ("no height", {"page_height": 0.0}, (20, 160, 80, 190)),
+            ("small page", {"page_height": 0.5}, (20, -39, 80, -9)),
+            ("overlay", {"layer": "overlay"}, (50, 494, 170, 584)),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self._segments(**options), [expected])
+
+    def test_pdf_lines_without_a_page_size_give_no_snap_targets(self):
+        unknown = {"page_info": lambda *_: None}
+        for label, options in (
+            ("no width", {**unknown, "fallback": (0.0, 100.0)}),
+            ("no height", {**unknown, "fallback": (100.0, 0.0)}),
+            ("overlay", {**unknown, "layer": "overlay"}),
+            ("overlay height", {"layer": "overlay", "page_height": 0.0}),
+            ("overlay width", {"layer": "overlay", "page_width": 0.0}),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self._segments(**options), [])
+
+    def test_overlay_points_are_scaled_turned_and_moved(self):
+        move = placement_mode.overlay_source_point_to_page_point
+        rect = (5.0, 7.0, 200.0, 150.0)
+        root = math.sqrt(3.0)
+        for rotation, expected in (
+            (0.0, (25.0, 67.0)),
+            (math.pi / 6, (10 * root - 25.0, 17.0 + 30 * root)),
+            (math.pi / 2, (-55.0, 27.0)),
+        ):
+            with self.subTest(rotation=rotation):
+                point = move(10.0, 20.0, 100.0, 50.0, rect, rotation)
+                self.assertAlmostEqual(point[0], expected[0])
+                self.assertAlmostEqual(point[1], expected[1])
+        self.assertEqual(
+            move(10.0, 20.0, 0.5, 0.5, (5.0, 7.0, 0.5, 0.5), 0.0), (15.0, 27.0)
+        )
+        for width, height, box in (
+            (0.0, 50.0, rect),
+            (100.0, 0.0, rect),
+            (-0.5, 50.0, rect),
+            (100.0, -0.5, rect),
+            (100.0, 50.0, (5.0, 7.0, 0.0, 150.0)),
+            (100.0, 50.0, (5.0, 7.0, 200.0, 0.0)),
+            (100.0, 50.0, (5.0, 7.0, -0.5, 150.0)),
+            (100.0, 50.0, (5.0, 7.0, 200.0, -0.5)),
+        ):
+            with self.subTest(width=width, height=height, box=box):
+                point = move(10.0, 20.0, width, height, box, 1.0)
+                self.assertEqual(point, (10.0, 20.0))
+
+    def test_only_points_of_the_overlay_are_moved(self):
+        harness = _snap_support_PlacementHarness()
+        move = harness._pdf_intelligence_point_to_page_point
+        page = harness._current_page
+        page.overlay_rect_page_points = lambda: (5.0, 7.0, 20.0, 30.0)
+        self.assertEqual(move("main", 3.0, 4.0, 10.0, 10.0), (3.0, 4.0))
+        self.assertEqual(move("overlay", 3.0, 4.0, 10.0, 10.0), (11.0, 19.0))
+        for width, height in ((0.0, 10.0), (10.0, 0.0)):
+            self.assertEqual(move("overlay", 3.0, 4.0, width, height), (3.0, 4.0))
+        harness._current_page = None
+        self.assertEqual(move("overlay", 3.0, 4.0, 10.0, 10.0), (3.0, 4.0))
+
+    def test_the_pdf_source_takes_its_size_from_the_shown_page_first(self):
+        harness = _snap_support_PlacementHarness()
+        source = harness._pdf_snap_source()
+        self.assertEqual(source.overlay_rect, (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual(source.overlay_rotation, 0.0)
+        page = harness._current_page
+        keys = {source.cache_key}
+        for shown, stored, expected in (
+            ((300.0, 150.0), (77.0, 88.0), (300.0, 150.0)),
+            ((300.0, 151.0), (77.0, 88.0), (300.0, 151.0)),
+            ((0.0, 0.0), (77.0, 88.0), (77.0, 88.0)),
+            ((0.0, 0.0), (77.0, 89.0), (77.0, 89.0)),
+            ((0.0, 0.0), (78.0, 89.0), (78.0, 89.0)),
+            ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0)),
+        ):
+            with self.subTest(shown=shown, stored=stored):
+                harness._pdf_width_pts, harness._pdf_height_pts = shown
+                page.width_pts, page.height_pts = stored
+                source = harness._pdf_snap_source()
+                size = (source.fallback_width_pts, source.fallback_height_pts)
+                self.assertEqual(size, expected)
+                keys.add(source.cache_key)
+        self.assertEqual(len(keys), 7)
+
+    def test_each_file_is_read_once_until_the_page_shows_another(self):
+        service = _snap_support_DeferredJobService()
+        harness = _snap_support_PlacementHarness()
+        harness._rendering_service = service
+
+        def show(path):
+            harness._current_page.image_path = path
+            harness._invalidate_snap_index()
+            return harness._ensure_pdf_snap_index()
+
+        first = show("a.pdf")
+        self.assertIs(show("a.pdf"), first)
+        self.assertEqual((service.submitted, service.cancelled), (1, []))
+        service.finish()
+        self.assertIsNone(harness._pdf_snap_request_id)
+        loaded = show("a.pdf")
+        self.assertEqual(loaded.size(), 1)
+        self.assertEqual((service.submitted, service.cancelled), (1, []))
+        waiting = show("b.pdf")
+        self.assertEqual(waiting.size(), 0)
+        self.assertEqual((service.submitted, service.cancelled), (2, []))
+        self.assertEqual(show("a.pdf").size(), 0)
+        self.assertEqual((service.submitted, service.cancelled), (3, ["job-2"]))
+        service.finish(1)
+        self.assertEqual(show("a.pdf").size(), 1)
+        for path in ("picture.png", ""):
+            self.assertEqual(show(path).size(), 0)
+        self.assertEqual((service.submitted, service.cancelled), (3, ["job-2"]))
+        for path in ("c.pdf", "", "picture.png", "c.pdf"):
+            show(path)
+        self.assertEqual(
+            (service.submitted, service.cancelled), (5, ["job-2", "job-4"])
+        )
+
+    def test_a_waiting_job_does_not_keep_a_closed_view(self):
+        service = _snap_support_DeferredJobService()
+        harness = _snap_support_PlacementHarness()
+        harness._rendering_service = service
+        harness._ensure_pdf_snap_index()
+        closed = weakref.ref(harness)
+        del harness
+        gc.collect()
+        self.assertIsNone(closed())
+        service.finish()
+
+    def test_a_job_without_a_result_leaves_an_empty_incomplete_index(self):
+        index = _snap_support_FakeSnapIndex()
+        index.build([(1.0, 2.0, 3.0, 4.0)])
+        for success, value in ((False, (index, True)), (True, None)):
+            with self.subTest(success=success):
+                service = _snap_support_DeferredJobService()
+                harness = _snap_support_PlacementHarness()
+                harness._rendering_service = service
+                harness._ensure_pdf_snap_index()
+                request_id, _job, callback = service.pending.pop()
+                callback(RenderResult(request_id, success, value, None))
+                self.assertEqual(harness._pdf_snap_index.size(), 0)
+                self.assertFalse(harness._pdf_snap_index_complete)
+
+    def test_the_takeoff_index_is_built_once_per_change(self):
+        harness = _snap_support_PlacementHarness()
+        index = harness._ensure_takeoff_snap_index()
+        for builds in (1, 2):
+            for _ in range(2):
+                self.assertIs(harness._ensure_takeoff_snap_index(), index)
+                self.assertEqual(len(index.build_calls), builds)
+            harness._invalidate_snap_index()
+
+    def test_the_pdf_line_switch_wins_over_a_loaded_index(self):
+        harness = _snap_support_PlacementHarness()
+        _snap_support_FakeSnapIndex.query_result = hit = (1.0, 2.0, 1, 0)
+        self.assertEqual(harness._query_pdf_line_snap(1.0, 2.0, 8), hit)
+        for name in ("_snap_to_pdf_lines_enabled", "_load_geometry_ready"):
+            with self.subTest(name):
+                setattr(harness, name, False)
+                self.assertIsNone(harness._query_pdf_line_snap(1.0, 2.0, 8))
+                setattr(harness, name, True)
+
+    def test_unusable_takeoffs_do_not_hide_the_borders_of_later_ones(self):
+        harness = _snap_support_PlacementHarness()
+        area = Condition("area", condition_type=Condition.TYPE_AREA)
+        harness._current_conditions.update(
+            area=area,
+            hidden=dataclasses.replace(area, uid="hidden", layer_visible=False),
+            curved=Condition(
+                "curved", condition_type=Condition.TYPE_LINEAR, is_curved_segment=True
+            ),
+            count=Condition(
+                "count", condition_type=Condition.TYPE_COUNT, width=2.0, depth=2.0
+            ),
+        )
+        triangle = [0.0, 0.0, 9.0, 0.0, 9.0, 9.0]
+        harness._current_takeoffs = {
+            str(index): Takeoff(str(index), condition, position=position)
+            for index, (condition, position) in enumerate(
+                (
+                    ("hidden", triangle),
+                    ("curved", [0.0, 0.0, 9.0, 0.0]),
+                    ("linear", [5.0, 5.0]),
+                    ("area", [0.0, 0.0, 1.0, 1.0]),
+                    ("count", [5.0]),
+                    ("area", [*triangle, 9.0, 9.0, 7.0]),
+                    ("area", triangle),
+                )
+            )
+        }
+        self.assertEqual(
+            harness._build_takeoff_snap_segments(),
+            [(0.0, 0.0, 9.0, 0.0), (9.0, 0.0, 9.0, 9.0), (9.0, 9.0, 0.0, 0.0)] * 2,
+        )
+
+    def test_every_part_of_a_bent_line_gives_both_borders(self):
+        harness = _snap_support_PlacementHarness()
+        harness._current_conditions["linear"].thickness = 10.0
+        harness._current_takeoffs = {
+            "1": Takeoff(
+                "1",
+                "linear",
+                position=[0.0, 0.0, 30.0, 40.0, 30.0, 90.0, 60.0, 90.0],
+            )
+        }
+        self.assertEqual(
+            harness._build_takeoff_snap_segments(),
+            [
+                (-4.0, 3.0, 26.0, 43.0),
+                (4.0, -3.0, 34.0, 37.0),
+                (25.0, 40.0, 25.0, 90.0),
+                (35.0, 40.0, 35.0, 90.0),
+                (30.0, 95.0, 60.0, 95.0),
+                (30.0, 85.0, 60.0, 85.0),
+            ],
+        )
 
     def test_grid_fallback_still_rounds_when_snap_index_is_empty(self):
 
@@ -983,6 +1272,20 @@ class SnapSegmentCacheTests(unittest.TestCase):
         harness = _snap_support_PlacementHarness()
         harness._mouse_unpressed_snap_angle = 0
         self.assertEqual(harness._snap_angle(0.0, 0.0, 10.0, 3.0), (10.0, 3.0))
+
+    def test_a_slanted_distance_is_rounded_in_both_directions(self):
+        harness = _snap_support_PlacementHarness()
+        harness._snap_increments = 10.0
+        x, y = harness._snap_placement_distance(1.0, 2.0, 1.0 + 5.4, 2.0 + 7.2)
+        self.assertAlmostEqual(x, 7.0)
+        self.assertAlmostEqual(y, 10.0)
+
+    def test_the_smallest_snap_angle_is_one_degree(self):
+        harness = _snap_support_PlacementHarness()
+        harness._mouse_unpressed_snap_angle = 1
+        angle = math.radians(10.4)
+        x, y = harness._snap_angle(0, 0, 100 * math.cos(angle), 100 * math.sin(angle))
+        self.assertAlmostEqual(math.degrees(math.atan2(y, x)), 10.0)
 
     def test_configured_pressed_mouse_snap_angle_uses_shift_state(self):
 
@@ -1588,7 +1891,7 @@ class TakeoffLifecyclePlacementTests(unittest.TestCase):
         else:
             view.handle_place_release_linear(event)
 
-    def test_minimum_fractional_linear_and_area_release_preserves_preview(self):
+    def test_a_drag_of_the_minimum_size_creates_what_the_preview_showed(self):
         for family in (Condition.TYPE_LINEAR, Condition.TYPE_AREA):
             for direction in (-1, 1):
                 with self.subTest(family=family, direction=direction):
@@ -1614,6 +1917,9 @@ class TakeoffLifecyclePlacementTests(unittest.TestCase):
                         ]
                     )
                     self.assertEqual([args[1] for args in view.created], [expected])
+                    corners = set(zip(expected[::2], expected[1::2], strict=True))
+                    shown = [handle[:2] for handle in view.handle_points]
+                    self.assertEqual(set(shown[: len(corners)]), corners)
 
     def test_backout_release_without_mouse_move_accepts_minimum_fractional_size(self):
         view = self.harness(Condition.TYPE_AREA, (0.2, 0.2), (0.3, 0.3), backout=True)
@@ -1814,8 +2120,8 @@ class AnnotationPlacementTests(unittest.TestCase):
             with self.subTest(annotation_type=annotation_type):
                 view = _interaction_support_AnnotationPlacementHarness()
                 self.assertTrue(view._enter_annotation_place_mode(annotation_type))
-                press = _interaction_support__PlacementMouseEvent(1, 2)
-                release = _interaction_support__PlacementMouseEvent(1, 2)
+                press = _ClickEvent(1, 2)
+                release = _ClickEvent(1, 2)
                 self.assertTrue(view.handle_annotation_place_press(press))
                 self.assertTrue(view.handle_annotation_place_release(release))
                 self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
@@ -1839,8 +2145,8 @@ class AnnotationPlacementTests(unittest.TestCase):
                 with self.subTest(annotation_type=annotation_type):
                     view = _interaction_support_AnnotationPlacementHarness()
                     self.assertTrue(view._enter_annotation_place_mode(annotation_type))
-                    press = _interaction_support__PlacementMouseEvent(0, 0)
-                    release = _interaction_support__PlacementMouseEvent(10, 8)
+                    press = _ClickEvent(0, 0)
+                    release = _ClickEvent(10, 8)
                     self.assertTrue(view.handle_annotation_place_press(press))
                     self.assertTrue(view._annotation_area_rect_dragging)
                     view.update_annotation_place_preview(QtCore.QPointF(10.0, 8.0))
@@ -1882,8 +2188,8 @@ class AnnotationPlacementTests(unittest.TestCase):
 
     def test_area_takeoff_click_drag_rectangle_placement_is_unchanged(self):
         view = _interaction_support_AreaPlacementHarness()
-        press = _interaction_support__PlacementMouseEvent(0, 0)
-        release = _interaction_support__PlacementMouseEvent(10, 8)
+        press = _ClickEvent(0, 0)
+        release = _ClickEvent(10, 8)
         view.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(view._place_points, [(0.0, 0.0)])
@@ -1901,8 +2207,8 @@ class AnnotationPlacementTests(unittest.TestCase):
 
     def test_area_takeoff_simple_click_starts_point_placement_lock(self):
         view = _interaction_support_AreaPlacementHarness()
-        press = _interaction_support__PlacementMouseEvent(0, 0)
-        release = _interaction_support__PlacementMouseEvent(0, 0)
+        press = _ClickEvent(0, 0)
+        release = _ClickEvent(0, 0)
         view.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertTrue(view._place_area_rect_dragging)
@@ -1919,8 +2225,8 @@ class AnnotationPlacementTests(unittest.TestCase):
     def test_backout_click_drag_rectangle_does_not_enter_placement_lock(self):
         view = _interaction_support_AreaPlacementHarness()
         view.enable_backout_placement()
-        press = _interaction_support__PlacementMouseEvent(0, 0)
-        release = _interaction_support__PlacementMouseEvent(10, 8)
+        press = _ClickEvent(0, 0)
+        release = _ClickEvent(10, 8)
         view.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertTrue(view._place_area_rect_dragging)
@@ -1945,8 +2251,8 @@ class AnnotationPlacementTests(unittest.TestCase):
     def test_backout_simple_click_starts_point_placement_lock(self):
         view = _interaction_support_AreaPlacementHarness()
         view.enable_backout_placement()
-        press = _interaction_support__PlacementMouseEvent(0, 0)
-        release = _interaction_support__PlacementMouseEvent(0, 0)
+        press = _ClickEvent(0, 0)
+        release = _ClickEvent(0, 0)
         view.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertTrue(view._place_area_rect_dragging)
@@ -1969,8 +2275,8 @@ class AnnotationPlacementTests(unittest.TestCase):
                 layer_visible=True,
             )
         }
-        press = _interaction_support__PlacementMouseEvent(1, 2)
-        release = _interaction_support__PlacementMouseEvent(13, 14)
+        press = _ClickEvent(1, 2)
+        release = _ClickEvent(13, 14)
         view.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertTrue(view._place_linear_dragging)
@@ -1999,8 +2305,8 @@ class AnnotationPlacementTests(unittest.TestCase):
             with self.subTest(annotation_type=annotation_type):
                 view = _interaction_support_AnnotationPlacementHarness()
                 self.assertTrue(view._enter_annotation_place_mode(annotation_type))
-                press = _interaction_support__PlacementMouseEvent(1, 2)
-                release = _interaction_support__PlacementMouseEvent(13, 14)
+                press = _ClickEvent(1, 2)
+                release = _ClickEvent(13, 14)
                 self.assertTrue(view.handle_annotation_place_press(press))
                 self.assertTrue(press.accepted)
                 self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
@@ -2028,8 +2334,8 @@ class AnnotationPlacementTests(unittest.TestCase):
     def test_named_view_single_click_does_not_create_draft(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("namedview"))
-        press = _interaction_support__PlacementMouseEvent(1, 2)
-        release = _interaction_support__PlacementMouseEvent(1, 2)
+        press = _ClickEvent(1, 2)
+        release = _ClickEvent(1, 2)
         self.assertTrue(view.handle_annotation_place_press(press))
         self.assertTrue(view.handle_annotation_place_release(release))
         self.assertEqual(view.named_view_drafts, [])
@@ -2040,7 +2346,7 @@ class AnnotationPlacementTests(unittest.TestCase):
     def test_hotlink_annotation_tool_requests_named_view_selection_on_press(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
-        press = _interaction_support__PlacementMouseEvent(9, 11)
+        press = _ClickEvent(9, 11)
         self.assertTrue(view.handle_annotation_place_press(press))
         self.assertTrue(press.accepted)
         self.assertEqual(
@@ -2054,51 +2360,39 @@ class AnnotationPlacementTests(unittest.TestCase):
     def test_hotlink_annotation_release_consumes_placement_gesture(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
-        press = _interaction_support__PlacementMouseEvent(9, 11)
+        press = _ClickEvent(9, 11)
         self.assertTrue(view.handle_annotation_place_press(press))
-        release = _interaction_support__PlacementMouseEvent(9, 11)
+        release = _ClickEvent(9, 11)
         self.assertTrue(view.handle_annotation_place_release(release))
         self.assertTrue(release.accepted)
-        second_release = _interaction_support__PlacementMouseEvent(9, 11)
+        second_release = _ClickEvent(9, 11)
         self.assertFalse(view.handle_annotation_place_release(second_release))
         self.assertFalse(second_release.accepted)
 
     def test_hotlink_annotation_release_survives_tool_reactivation_after_dialog(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
-        self.assertTrue(
-            view.handle_annotation_place_press(
-                _interaction_support__PlacementMouseEvent(9, 11)
-            )
-        )
+        self.assertTrue(view.handle_annotation_place_press(_ClickEvent(9, 11)))
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
-        release = _interaction_support__PlacementMouseEvent(9, 11)
+        release = _ClickEvent(9, 11)
         self.assertTrue(view.handle_annotation_place_release(release))
         self.assertTrue(release.accepted)
 
     def test_point_annotation_pending_release_is_cleared_when_exiting_tool(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
-        self.assertTrue(
-            view.handle_annotation_place_press(
-                _interaction_support__PlacementMouseEvent(9, 11)
-            )
-        )
+        self.assertTrue(view.handle_annotation_place_press(_ClickEvent(9, 11)))
         view._exit_annotation_place_mode()
-        release = _interaction_support__PlacementMouseEvent(9, 11)
+        release = _ClickEvent(9, 11)
         self.assertFalse(view.handle_annotation_place_release(release))
         self.assertFalse(release.accepted)
 
     def test_point_annotation_pending_release_is_cleared_when_switching_tool(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
-        self.assertTrue(
-            view.handle_annotation_place_press(
-                _interaction_support__PlacementMouseEvent(9, 11)
-            )
-        )
+        self.assertTrue(view.handle_annotation_place_press(_ClickEvent(9, 11)))
         self.assertTrue(view._enter_annotation_place_mode("rect"))
-        release = _interaction_support__PlacementMouseEvent(9, 11)
+        release = _ClickEvent(9, 11)
         self.assertFalse(view.handle_annotation_place_release(release))
         self.assertFalse(release.accepted)
 
@@ -2108,8 +2402,8 @@ class AnnotationPlacementTests(unittest.TestCase):
         try:
             view = _interaction_support_AnnotationPlacementHarness()
             self.assertTrue(view._enter_annotation_place_mode("ink"))
-            press = _interaction_support__PlacementMouseEvent(1, 2)
-            release = _interaction_support__PlacementMouseEvent(9, 10)
+            press = _ClickEvent(1, 2)
+            release = _ClickEvent(9, 10)
             self.assertTrue(view.handle_annotation_place_press(press))
             self.assertTrue(view._annotation_place_dragging)
             self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
@@ -2138,16 +2432,8 @@ class AnnotationPlacementTests(unittest.TestCase):
     def test_tiny_ink_annotation_drag_does_not_persist(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("ink"))
-        self.assertTrue(
-            view.handle_annotation_place_press(
-                _interaction_support__PlacementMouseEvent(1, 2)
-            )
-        )
-        self.assertTrue(
-            view.handle_annotation_place_release(
-                _interaction_support__PlacementMouseEvent(1, 2)
-            )
-        )
+        self.assertTrue(view.handle_annotation_place_press(_ClickEvent(1, 2)))
+        self.assertTrue(view.handle_annotation_place_release(_ClickEvent(1, 2)))
         self.assertEqual(view.annotation_created.emitted, [])
         self.assertFalse(view._annotation_place_dragging)
         self.assertEqual(view._annotation_place_points, [])
@@ -2218,17 +2504,15 @@ class AnnotationPlacementTests(unittest.TestCase):
             with self.subTest(annotation_type=annotation_type):
                 view = _interaction_support_AnnotationPlacementHarness()
                 self.assertTrue(view._enter_annotation_place_mode(annotation_type))
-                first_press = _interaction_support__PlacementMouseEvent(0, 0)
-                first_release = _interaction_support__PlacementMouseEvent(0, 0)
+                first_press = _ClickEvent(0, 0)
+                first_release = _ClickEvent(0, 0)
                 self.assertTrue(view.handle_annotation_place_press(first_press))
                 self.assertTrue(view.handle_annotation_place_release(first_release))
                 self.assertEqual(view.area_progress_states, [True])
                 for point in ((12, 0), (6, 8)):
                     self.assertTrue(
                         view.handle_annotation_place_press(
-                            _interaction_support__PlacementMouseEvent(
-                                point[0], point[1]
-                            )
+                            _ClickEvent(point[0], point[1])
                         )
                     )
                 self.assertEqual(
@@ -2246,11 +2530,7 @@ class AnnotationPlacementTests(unittest.TestCase):
                     self.assertFalse(
                         _interaction_support__path_has_curve(paths[0].path())
                     )
-                self.assertTrue(
-                    view.handle_annotation_place_press(
-                        _interaction_support__PlacementMouseEvent(1, 1)
-                    )
-                )
+                self.assertTrue(view.handle_annotation_place_press(_ClickEvent(1, 1)))
                 self.assertEqual(
                     view.annotation_created.emitted,
                     [
@@ -2269,16 +2549,8 @@ class AnnotationPlacementTests(unittest.TestCase):
             with self.subTest(annotation_type=annotation_type):
                 view = _interaction_support_AnnotationPlacementHarness()
                 self.assertTrue(view._enter_annotation_place_mode(annotation_type))
-                self.assertTrue(
-                    view.handle_annotation_place_press(
-                        _interaction_support__PlacementMouseEvent(1, 2)
-                    )
-                )
-                self.assertTrue(
-                    view.handle_annotation_place_release(
-                        _interaction_support__PlacementMouseEvent(1, 2)
-                    )
-                )
+                self.assertTrue(view.handle_annotation_place_press(_ClickEvent(1, 2)))
+                self.assertTrue(view.handle_annotation_place_release(_ClickEvent(1, 2)))
                 self.assertEqual(view.area_progress_states, [True])
                 self.assertTrue(view._enter_annotation_place_mode("rect"))
                 self.assertEqual(view.area_progress_states, [True, False])
@@ -2833,13 +3105,13 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
     def test_place_press_while_flashing_or_hidden_only_accepts(self):
         harness = _RecordingAreaPressHarness()
         harness._place_flashing = True
-        press = _interaction_support__PlacementMouseEvent(1, 2)
+        press = _ClickEvent(1, 2)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness._place_points, [])
         harness._place_flashing = False
         harness._current_conditions["area"].layer_visible = False
-        press = _interaction_support__PlacementMouseEvent(1, 2)
+        press = _ClickEvent(1, 2)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness._place_points, [])
@@ -2850,14 +3122,14 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
         harness._current_conditions["area"] = Condition(
             uid="area", condition_type=Condition.TYPE_ATTACHMENT, layer_visible=True
         )
-        press = _interaction_support__PlacementMouseEvent(3, 4)
+        press = _ClickEvent(3, 4)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness.calls, [("find_parent", "area", [3.0, 4.0], 0.0)])
         self.assertEqual(harness.hole_created.emitted, [])
         self.assertEqual(harness.selection_updates, 0)
         harness.attachment_parent = "parent-1"
-        press = _interaction_support__PlacementMouseEvent(3, 4)
+        press = _ClickEvent(3, 4)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(
@@ -2872,7 +3144,7 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
         harness._current_conditions["area"] = Condition(
             uid="area", condition_type=Condition.TYPE_COUNT, layer_visible=True
         )
-        press = _interaction_support__PlacementMouseEvent(3, 4)
+        press = _ClickEvent(3, 4)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(
@@ -2896,7 +3168,7 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
                 harness.inside_parent = inside
                 harness._place_session_uid = session
                 harness._backout_active_uid = "area"
-                press = _interaction_support__PlacementMouseEvent(3, 4)
+                press = _ClickEvent(3, 4)
                 harness.handle_place_press(press)
                 self.assertTrue(press.accepted)
                 self.assertEqual(harness._place_points, [])
@@ -2906,7 +3178,7 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
     def test_area_press_near_first_point_closes_valid_polygon(self):
         harness = _RecordingAreaPressHarness()
         harness._place_points = _square_area_points()
-        press = _interaction_support__PlacementMouseEvent(2, 2)
+        press = _ClickEvent(2, 2)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness.calls, [("finish",)])
@@ -2920,11 +3192,11 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
         harness.enable_backout_placement()
         harness._place_points = _square_area_points()
         harness.hole_overlap = True
-        harness.handle_place_press(_interaction_support__PlacementMouseEvent(2, 2))
+        harness.handle_place_press(_ClickEvent(2, 2))
         self.assertEqual(harness.calls, [])
         self.assertEqual(harness.hole_created.emitted, [])
         harness.hole_overlap = False
-        press = _interaction_support__PlacementMouseEvent(2, 2)
+        press = _ClickEvent(2, 2)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness.calls, [("finish",)])
@@ -2943,7 +3215,7 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
     def test_area_press_near_first_point_ignores_invalid_polygon(self):
         harness = _RecordingAreaPressHarness()
         harness._place_points = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]
-        press = _interaction_support__PlacementMouseEvent(1, 1)
+        press = _ClickEvent(1, 1)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness.calls, [])
@@ -2953,13 +3225,13 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
     def test_area_press_far_from_first_point_appends_or_flashes(self):
         harness = _RecordingAreaPressHarness()
         harness._place_points = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0)]
-        press = _interaction_support__PlacementMouseEvent(30, 50)
+        press = _ClickEvent(30, 50)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness._place_points[-1], (30.0, 50.0))
         self.assertEqual(harness.preview_updates, 1)
         harness._place_points = [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (60.0, 40.0)]
-        press = _interaction_support__PlacementMouseEvent(20, -20)
+        press = _ClickEvent(20, -20)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
         self.assertEqual(harness.calls, [("flash", "#123456")])
@@ -2971,14 +3243,14 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
         harness.enable_backout_placement()
         harness._place_points = [(0.0, 0.0), (40.0, 0.0)]
         harness.inside_parent = False
-        harness.handle_place_press(_interaction_support__PlacementMouseEvent(40, 40))
+        harness.handle_place_press(_ClickEvent(40, 40))
         self.assertEqual(harness._place_points, [(0.0, 0.0), (40.0, 0.0)])
         harness.inside_parent = True
         harness.in_sibling_hole = True
-        harness.handle_place_press(_interaction_support__PlacementMouseEvent(40, 40))
+        harness.handle_place_press(_ClickEvent(40, 40))
         self.assertEqual(harness._place_points, [(0.0, 0.0), (40.0, 0.0)])
         harness.in_sibling_hole = False
-        harness.handle_place_press(_interaction_support__PlacementMouseEvent(40, 40))
+        harness.handle_place_press(_ClickEvent(40, 40))
         self.assertEqual(harness._place_points[-1], (40.0, 40.0))
         self.assertEqual(harness.preview_updates, 1)
 
@@ -2989,11 +3261,11 @@ class AnnotationPlaceBranchCharacterizationTests(unittest.TestCase):
 
     def test_press_and_release_ignore_non_placeable_tool(self):
         view = _interaction_support_AnnotationPlacementHarness()
-        press = _interaction_support__PlacementMouseEvent(1, 2)
+        press = _ClickEvent(1, 2)
         self.assertFalse(view.handle_annotation_place_press(press))
         self.assertFalse(press.accepted)
         view._annotation_place_points = [(1.0, 2.0)]
-        release = _interaction_support__PlacementMouseEvent(1, 2)
+        release = _ClickEvent(1, 2)
         self.assertFalse(view.handle_annotation_place_release(release))
         self.assertFalse(release.accepted)
 
@@ -3001,45 +3273,19 @@ class AnnotationPlaceBranchCharacterizationTests(unittest.TestCase):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("hotlink"))
         view._current_bid_page_uid = None
-        press = _interaction_support__PlacementMouseEvent(9, 11)
+        press = _ClickEvent(9, 11)
         self.assertFalse(view.handle_annotation_place_press(press))
         self.assertFalse(press.accepted)
         self.assertEqual(view.hotlink_placement_requested.emitted, [])
         self.assertEqual(view._selected_uids, {"old"})
         self.assertFalse(view._point_annotation_release_pending)
 
-    def test_drag_annotation_second_click_commits_or_keeps_preview(self):
-        view = _interaction_support_AnnotationPlacementHarness()
-        self.assertTrue(view._enter_annotation_place_mode("line"))
-        view._annotation_place_points = [(1.0, 2.0)]
-        view._annotation_place_dragging = False
-        press = _interaction_support__PlacementMouseEvent(13, 14)
-        self.assertTrue(view.handle_annotation_place_press(press))
-        self.assertTrue(press.accepted)
-        self.assertEqual(
-            view.annotation_created.emitted,
-            [("line", [1.0, 2.0, 13.0, 14.0], "page-1")],
-        )
-        view._annotation_place_points = [(1.0, 2.0)]
-        view._annotation_place_dragging = False
-        previews = []
-        view.update_annotation_place_preview = lambda scene_pos: previews.append(
-            (scene_pos.x(), scene_pos.y())
-        )
-        press = _interaction_support__PlacementMouseEvent(1, 2)
-        self.assertTrue(view.handle_annotation_place_press(press))
-        self.assertTrue(press.accepted)
-        self.assertEqual(len(view.annotation_created.emitted), 1)
-        self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
-        self.assertFalse(view._annotation_place_dragging)
-        self.assertEqual(previews, [(1.0, 2.0)])
-
     def test_area_annotation_press_clears_stale_rect_drag_flag(self):
         view = _interaction_support_AnnotationPlacementHarness()
         self.assertTrue(view._enter_annotation_place_mode("polygon"))
         view._annotation_place_points = [(0.0, 0.0)]
         view._annotation_area_rect_dragging = True
-        press = _interaction_support__PlacementMouseEvent(10, 0)
+        press = _ClickEvent(10, 0)
         self.assertTrue(view.handle_annotation_place_press(press))
         self.assertTrue(press.accepted)
         self.assertFalse(view._annotation_area_rect_dragging)
@@ -3052,7 +3298,7 @@ class AnnotationPlaceBranchCharacterizationTests(unittest.TestCase):
                 self.assertTrue(view._enter_annotation_place_mode(annotation_type))
                 view._annotation_place_points = [(1.0, 2.0)]
                 view._annotation_place_dragging = False
-                release = _interaction_support__PlacementMouseEvent(5, 6)
+                release = _ClickEvent(5, 6)
                 self.assertFalse(view.handle_annotation_place_release(release))
                 self.assertFalse(release.accepted)
                 self.assertEqual(view._annotation_place_points, [(1.0, 2.0)])
@@ -3063,3 +3309,2257 @@ class AnnotationPlaceBranchCharacterizationTests(unittest.TestCase):
             view._commit_annotation_placement("bogus", [0.0, 0.0, 12.0, 0.0])
         )
         self.assertEqual(view.annotation_created.emitted, [])
+
+
+class DrawnDimensionOnTurnedPagesTests(fixtures._LoadedPlanViewFixture):
+    """The label of a dimension being drawn is where the placed one shows it."""
+
+    ORIENTATIONS = tuple(
+        {"rotation": rotation, "flip_x": flip_x, "flip_y": flip_y}
+        for flip_y in (False, True)
+        for flip_x in (False, True)
+        for rotation in (0, 90, 180, 270)
+    )
+    page_options: ClassVar[dict] = {}
+
+    def _page(self, uid="p1"):
+        return dataclasses.replace(super()._page(uid), **self.page_options)
+
+    @staticmethod
+    def _place(item):
+        placed = item.sceneTransform()
+        center = placed.map(item.boundingRect().center())
+        return (
+            center,
+            placed.map(QPointF(1.0, 0.0)) - placed.map(QPointF()),
+            placed.determinant(),
+        )
+
+    def _shown(self, items):
+        items = list(items)
+        label = next(item for item in items if isinstance(item, QGraphicsTextItem))
+        line = next(item for item in items if isinstance(item, QGraphicsPathItem))
+        self.assertTrue(label.isVisible())
+        return self._place(label), line.mapToScene(line.path().boundingRect())
+
+    def test_the_label_and_line_of_a_drawn_dimension_match_the_placed_dimension(self):
+        for options in self.ORIENTATIONS:
+            for start, end in (
+                ((400.0, 400.0), (600.0, 400.0)),
+                ((600.0, 400.0), (400.0, 400.0)),
+                ((500.0, 400.0), (500.0, 560.0)),
+                ((500.0, 560.0), (500.0, 400.0)),
+                ((420.0, 420.0), (580.0, 540.0)),
+            ):
+                with self.subTest(page=options, start=start, end=end):
+                    self.page_options = options
+                    view = self._loaded_view(scale=0.5)
+                    created = []
+                    view.annotation_created.connect(
+                        lambda _kind, position, _page_uid, created=created: (
+                            created.append(position)
+                        )
+                    )
+                    self.assertTrue(view.activate_annotation_placement("dimension"))
+                    self._press(view, self._viewport_pos(view, start))
+                    self._move(view, self._viewport_pos(view, end))
+                    drawn, drawn_line = self._shown(view._place_preview_items)
+                    self._release(view, self._viewport_pos(view, end))
+                    self.assertEqual(len(created), 1)
+                    loaded = self._loaded_view(
+                        annotations=[
+                            BidAnnotation(
+                                "5",
+                                "dimension",
+                                "p1",
+                                position=created[0],
+                                properties=dimension_annotation_properties(),
+                            )
+                        ],
+                        scale=0.5,
+                    )
+                    (items,) = loaded._uid_to_items.values()
+                    placed, placed_line = self._shown(items)
+                    self.assertEqual(drawn_line, placed_line)
+                    self.assertAlmostEqual(drawn[2], 1.0, places=9)
+                    self.assertAlmostEqual(placed[2], 1.0, places=9)
+                    for part in (0, 1):
+                        for axis in ("x", "y"):
+                            self.assertAlmostEqual(
+                                getattr(drawn[part], axis)(),
+                                getattr(placed[part], axis)(),
+                                places=6,
+                            )
+
+
+def _box(left, top, right, bottom):
+    corners = (left, top, right, top, right, bottom, left, bottom)
+    return [float(value) for value in corners]
+
+
+def _shown_paths(view):
+    return [
+        item
+        for item in view._place_preview_items
+        if isinstance(item, QGraphicsPathItem)
+    ]
+
+
+def _handles(view):
+    return [
+        (round(item.pos().x()), round(item.pos().y()), item.rect().width())
+        for item in view._place_preview_items
+        if isinstance(item, QtWidgets.QGraphicsRectItem)
+    ]
+
+
+def _path_points(path):
+    elements = [path.elementAt(index) for index in range(path.elementCount())]
+    return [(round(element.x, 3), round(element.y, 3)) for element in elements]
+
+
+def _bounds(path):
+    return [round(value, 3) for value in path.boundingRect().getCoords()]
+
+
+class _DrawingFixture(fixtures._LoadedPlanViewFixture):
+    """A shown page where one unit is two scene units and mouse events are real."""
+
+    SQUARE: ClassVar[list[float]] = _box(200, 200, 400, 400)
+    CREATED = ("takeoff_created", "hole_created", "annotation_created")
+    TAKEOFF_TOOLS = ("area", "labelled", "line", "named_line", "count", "attachment")
+
+    page_options: ClassVar[dict] = {}
+
+    def _page(self, uid="p1"):
+        return dataclasses.replace(
+            super()._page(uid),
+            width_pts=612.0,
+            height_pts=792.0,
+            scale_factor1=1.0,
+            scale_factor2=72.0,
+            **self.page_options,
+        )
+
+    @staticmethod
+    def _takeoff(uid, position, *, condition="area", parent=""):
+        return Takeoff(
+            uid,
+            condition,
+            "p1",
+            position=[float(value) for value in position],
+            parent_uid=parent,
+        )
+
+    def _drawing_view(self, takeoffs=(), *, increment=1.0, scale=1):
+        view = self._loaded_view(takeoffs, center=(300.0, 300.0), scale=scale)
+        view._snap_increments = increment
+        view._snap_to_takeoffs_enabled = False
+        view._snap_to_pdf_lines_enabled = False
+        view.set_mouse_snap_angles(0, 0)
+        self.created = []
+        for name in self.CREATED:
+            getattr(view, name).connect(
+                lambda *args, name=name: self.created.append((name, *args))
+            )
+        return view
+
+    def _tool_view(self, tool, *children, **options):
+        parent = self._takeoff("7", self.SQUARE)
+        view = self._drawing_view([parent, *children], **options)
+        self._start_tool(view, tool)
+        return view
+
+    def _backout_view(self, *children, **options):
+        return self._tool_view("backout", *children, **options)
+
+    def _start_tool(self, view, tool):
+        if tool == "backout":
+            self.assertTrue(view.enter_backout_mode("7"))
+            tool = "area"
+        if tool in self.TAKEOFF_TOOLS:
+            self.assertTrue(view.activate_place_for_condition(tool))
+        else:
+            tool = "line" if tool == "line_note" else tool
+            self.assertTrue(view.activate_annotation_placement(tool))
+
+    def _press_at(self, view, x, y):
+        self._press(view, self._viewport_pos(view, (x, y)))
+
+    def _move_to(self, view, x, y):
+        self._move(view, self._viewport_pos(view, (x, y)))
+
+    def _release_at(self, view, x, y):
+        self._release(view, self._viewport_pos(view, (x, y)))
+
+    def _drag_between(self, view, start, end):
+        self._press_at(view, *start)
+        self._move_to(view, *end)
+        self._release_at(view, *end)
+
+    def _click(self, view, *points):
+        for point in points:
+            self._press_at(view, *point)
+            self._release_at(view, *point)
+
+    def _reload(self, view, takeoffs):
+        view._refresh_overlays(
+            self._page(),
+            takeoffs,
+            view._current_conditions,
+            view._current_color_map,
+            [],
+            None,
+            None,
+        )
+
+    @staticmethod
+    def _draft(view):
+        return view._place_points or view._annotation_place_points
+
+
+class BackoutDraftTests(_DrawingFixture):
+    """A cancelled or outdated backout draft leaves nothing behind."""
+
+    def test_a_cancelled_drag_leaves_no_corner_for_the_next_click(self):
+        for label, press, release in (
+            ("click", (350, 350), (350, 350)),
+            ("drag that ends outside", (350, 350), (420, 420)),
+        ):
+            with self.subTest(label):
+                view = self._backout_view()
+                self._press_at(view, 220, 220)
+                self._move_to(view, 260, 260)
+                self._key(view, Qt.Key.Key_Escape)
+                self._release_at(view, 260, 260)
+                self._press_at(view, *press)
+                self._release_at(view, *release)
+                self.assertEqual(self.created, [])
+                self.assertEqual(view._place_points, [(350.0, 350.0)])
+
+    def test_a_parent_changed_during_the_preview_keeps_its_new_outline(self):
+        wide = _box(200, 200, 500, 400)
+
+        def refresh_all(view):
+            self._reload(view, [self._takeoff("7", wide)])
+
+        def refresh_one(view):
+            self.assertTrue(
+                view.refresh_current_page_overlays(
+                    self._page(),
+                    [self._takeoff("7", wide)],
+                    view._current_conditions,
+                    view._current_color_map,
+                    annotations=[],
+                    changed_takeoff_uids=["7"],
+                )
+            )
+
+        for refresh in (refresh_all, refresh_one):
+            for finish in ("cancel", "move and cancel", "close"):
+                with self.subTest(refresh=refresh.__name__, finish=finish):
+                    view = self._backout_view()
+                    self._click(view, (220, 220), (260, 220))
+                    self._move_to(view, 260, 260)
+                    refresh(view)
+                    if finish == "close":
+                        self._click(view, (260, 260), (220, 220))
+                        self.assertEqual(len(self.created), 1)
+                    if finish == "move and cancel":
+                        self._move_to(view, 250, 260)
+                    view.cancel_place_mode()
+                    self.assertEqual(
+                        _bounds(view._uid_to_items["7"][0].path()),
+                        [400.0, 400.0, 1000.0, 800.0],
+                    )
+
+    def test_a_restored_parent_is_not_restored_again_after_a_change(self):
+        view = self._backout_view()
+        self._press_at(view, 220, 220)
+        self._move_to(view, 260, 260)
+        self._key(view, Qt.Key.Key_Escape)
+        changed = QPainterPath()
+        changed.addRect(0.0, 0.0, 9.0, 9.0)
+        parent = view._uid_to_items["7"][0]
+        parent.setPath(changed)
+        self._move_to(view, 300, 300)
+        view.clear_place_preview()
+        self.assertEqual(parent.path(), changed)
+
+    def test_a_cancelled_preview_restores_the_unchanged_parent(self):
+        view = self._backout_view()
+        item = view._uid_to_items["7"][0]
+        before = QPainterPath(item.path())
+        inside_hole = QPointF(500.0, 450.0)
+        self._click(view, (220, 220), (270, 220))
+        self._move_to(view, 270, 270)
+        self._move_to(view, 270, 280)
+        self.assertFalse(item.path().contains(inside_hole))
+        view.cancel_place_mode()
+        self.assertEqual(item.path(), before)
+        self.assertTrue(item.path().contains(inside_hole))
+
+
+class RepeatedPointTests(_DrawingFixture):
+    """A click that adds no new corner must not make the outline unclosable."""
+
+    TOOLS = ("area", "backout", "polygon", "cloud")
+    CORNERS = ((220, 220), (260, 220), (260, 260), (220, 260))
+    OUTLINE: ClassVar[list[float]] = _box(220, 220, 260, 260)
+
+    def _assert_closes(self, view):
+        self.assertTrue(view._area_in_progress)
+        self._click(view, self.CORNERS[0])
+        self.assertEqual([entry[2] for entry in self.created], [self.OUTLINE])
+        self.assertEqual(self._draft(view), [])
+        self.assertFalse(view._area_in_progress)
+
+    def test_every_corner_clicked_twice_still_closes(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                for corner in self.CORNERS:
+                    self._click(view, corner, corner)
+                self._assert_closes(view)
+
+    def test_a_second_click_snapped_to_the_same_grid_point_is_ignored(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._tool_view(tool, increment=10.0)
+                self._click(view, *self.CORNERS[:2], (262, 221), *self.CORNERS[2:])
+                self._assert_closes(view)
+
+    def test_a_click_snapped_onto_the_first_point_is_ignored(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._tool_view(tool, increment=10.0)
+                view._snap_to_grid_threshold_px = 20
+                self._click(view, *self.CORNERS, (224, 225))
+                self.assertEqual(self.created, [])
+                self.assertEqual(self._draft(view), list(self.CORNERS))
+                self._assert_closes(view)
+
+    def test_a_double_click_with_a_moved_pointer_adds_one_corner(self):
+        for tool in self.TOOLS:
+            for dx, dy in ((1, 0), (0, 2), (-1, 1), (-2, -1)):
+                with self.subTest(tool=tool, dx=dx, dy=dy):
+                    view = self._tool_view(tool, increment=0.0)
+                    self._click(view, *self.CORNERS)
+                    last = self._viewport_pos(view, self.CORNERS[-1])
+                    self._double_click(view, last + QtCore.QPoint(dx, dy))
+                    self.assertEqual(self._draft(view), list(self.CORNERS))
+                    self._assert_closes(view)
+
+    def test_the_second_half_of_a_double_click_can_close_an_annotation(self):
+        for tool in ("polygon", "cloud"):
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                self._click(view, *self.CORNERS)
+                self._double_click(view, self._viewport_pos(view, self.CORNERS[0]))
+                self.assertEqual([entry[2] for entry in self.created], [self.OUTLINE])
+
+    def _double_click(self, view, position):
+        self._send(
+            view,
+            QtCore.QEvent.Type.MouseButtonDblClick,
+            position,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        self._release(view, position)
+
+    def test_a_close_but_different_point_is_kept(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                self._click(view, (220, 220), (221, 220))
+                self.assertEqual(self._draft(view), [(220.0, 220.0), (221.0, 220.0)])
+
+
+class BackoutParentRemovedTests(_DrawingFixture):
+    """A backout draft whose parent disappears never becomes a positive area."""
+
+    def test_finishing_after_the_parent_is_gone_creates_nothing(self):
+        def lose_by_reload(view):
+            self._reload(view, [])
+
+        def lose_by_change(view):
+            self.assertTrue(
+                view.refresh_current_page_overlays(
+                    self._page(),
+                    [],
+                    view._current_conditions,
+                    view._current_color_map,
+                    annotations=[],
+                    changed_takeoff_uids=["7"],
+                )
+            )
+
+        def leave_from_the_toolbar(view):
+            view.cancel_backout_mode()
+
+        for lose in (lose_by_reload, lose_by_change, leave_from_the_toolbar):
+            for draft in ("outline", "rectangle"):
+                with self.subTest(lose=lose.__name__, draft=draft):
+                    view = self._backout_view()
+                    if draft == "outline":
+                        self._click(view, (220, 220), (260, 220))
+                        self._move_to(view, 260, 260)
+                    else:
+                        self._press_at(view, 220, 220)
+                        self._move_to(view, 260, 260)
+                    lose(view)
+                    self.assertFalse(view.backout_mode_active)
+                    self.assertEqual(view._place_points, [])
+                    self.assertEqual(view._place_preview_items, [])
+                    self.assertFalse(view._area_in_progress)
+                    if draft == "outline":
+                        self._click(view, (260, 260))
+                    self._release_at(view, 260, 260)
+                    self.assertEqual(self.created, [])
+
+    def test_a_refresh_that_keeps_the_parent_keeps_the_draft(self):
+        view = self._backout_view()
+        self._click(view, (220, 220), (260, 220))
+        self._reload(view, [self._takeoff("7", self.SQUARE)])
+        self._click(view, (260, 260), (220, 220))
+        self.assertEqual(
+            self.created,
+            [
+                (
+                    "hole_created",
+                    "area",
+                    [220.0, 220.0, 260.0, 220.0, 260.0, 260.0],
+                    "p1",
+                    "7",
+                )
+            ],
+        )
+
+    def test_a_lost_parent_does_not_touch_a_plain_area_draft(self):
+        view = self._drawing_view([self._takeoff("7", self.SQUARE)])
+        self._start_tool(view, "area")
+        self._click(view, (220, 220), (260, 220))
+        self._reload(view, [])
+        self.assertEqual(view._place_points, [(220.0, 220.0), (260.0, 220.0)])
+
+
+class BackoutParentChangedTests(_DrawingFixture):
+    """What is stored fits the parent as it is then, not as it was in the preview."""
+
+    MOVED = _box(200, 200, 300, 300)
+    REFRESHES = ("everything", "changed items")
+
+    def _change(self, view, refresh, *takeoffs):
+        if refresh == "everything":
+            self._reload(view, takeoffs)
+            return
+        self.assertTrue(
+            view.refresh_current_page_overlays(
+                self._page(),
+                list(takeoffs),
+                view._current_conditions,
+                view._current_color_map,
+                annotations=[],
+                changed_takeoff_uids=[takeoff.uid for takeoff in takeoffs],
+            )
+        )
+
+    def _changes(self):
+        parent = self._takeoff("7", self.SQUARE)
+        hole = self._takeoff("8", _box(365, 365, 375, 375), parent="7")
+        symbol = self._takeoff("9", (370, 370), condition="attachment", parent="7")
+        turned = self._takeoff("7", (300, 220, 380, 300, 300, 380, 220, 300))
+        return {
+            "moved": (self._takeoff("7", self.MOVED),),
+            "turned": (turned,),
+            "new hole": (parent, hole),
+            "new attachment": (parent, symbol),
+        }
+
+    def test_a_held_rectangle_that_no_longer_fits_is_refused(self):
+        for refresh in self.REFRESHES:
+            for name, takeoffs in self._changes().items():
+                for end in ((390, 390), (450, 450)):
+                    with self.subTest(refresh=refresh, change=name, end=end):
+                        view = self._backout_view()
+                        self._press_at(view, 350, 350)
+                        self._move_to(view, 390, 390)
+                        self._change(view, refresh, *takeoffs)
+                        self._release_at(view, *end)
+                        self.assertEqual(self.created, [])
+                        self.assertEqual(view._place_points, [(350.0, 350.0)])
+                        self.assertIsNone(view._backout_last_valid_ost)
+                        self.assertTrue(view._area_in_progress)
+
+    def test_the_preview_drops_a_rectangle_that_no_longer_fits(self):
+        for name, takeoffs in self._changes().items():
+            with self.subTest(name):
+                view = self._backout_view()
+                self._press_at(view, 350, 350)
+                self._move_to(view, 390, 390)
+                self._change(view, "everything", *takeoffs)
+                self._move_to(view, 450, 450)
+                self.assertIsNone(view._backout_last_valid_ost)
+
+    def test_a_held_rectangle_that_still_fits_is_stored(self):
+        view = self._backout_view()
+        self._press_at(view, 350, 350)
+        self._move_to(view, 390, 390)
+        self._reload(view, [self._takeoff("7", _box(340, 340, 395, 395))])
+        self._move_to(view, 450, 450)
+        self._release_at(view, 450, 450)
+        self.assertEqual(
+            self.created,
+            [("hole_created", "area", _box(350, 350, 390, 390), "p1", "7")],
+        )
+
+    def test_an_outline_that_no_longer_fits_is_not_closed(self):
+        corners = ((350, 350), (390, 350), (390, 390))
+        for refresh in self.REFRESHES:
+            for name, takeoffs in self._changes().items():
+                with self.subTest(refresh=refresh, change=name):
+                    view = self._backout_view()
+                    self._click(view, *corners)
+                    self._change(view, refresh, *takeoffs)
+                    self._click(view, corners[0])
+                    self.assertEqual(self.created, [])
+                    self.assertEqual(view._place_points, list(corners))
+
+    def test_an_attachment_looks_for_its_parent_at_the_click(self):
+        view = self._tool_view("attachment")
+        self._move_to(view, 370, 370)
+        self._reload(view, [self._takeoff("7", self.MOVED)])
+        self._click(view, (370, 370))
+        self.assertEqual(self.created, [])
+
+
+class BackoutAtParentEdgeTests(_DrawingFixture):
+    """A backout reaches every edge and corner of its parent, never beyond."""
+
+    ORIENTATIONS = (
+        {},
+        {"rotation": 90},
+        {"rotation": 180},
+        {"rotation": 270},
+        {"flip_x": True},
+        {"flip_y": True, "rotation": 90},
+    )
+    L_SHAPE = (200, 200, 400, 200, 400, 300, 300, 300, 300, 400, 200, 400)
+    UNEVEN_PARENTS: ClassVar[dict] = {
+        "sloped": (200, 200, 410, 230, 380, 410, 215, 390),
+        "sloped decimals": (203.7, 204.2, 402.1, 213.3, 381.9, 403.8, 207.4, 391.6),
+        "straight decimals": (200.1, 200.3, 400.7, 200.3, 400.7, 400.9, 200.1, 400.9),
+    }
+
+    def _view_of(self, parent, *children):
+        view = self._drawing_view([self._takeoff("7", parent), *children])
+        self._start_tool(view, "backout")
+        return view
+
+    def _drag_backout(self, view, start, end):
+        self.created.clear()
+        self._press_at(view, *start)
+        self._move_to(view, (start[0] + end[0]) // 2 + 1, (start[1] + end[1]) // 2 + 1)
+        self._move_to(view, *end)
+        self._release_at(view, *end)
+        return [entry[2] for entry in self.created]
+
+    def test_drags_reach_and_start_on_every_corner(self):
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            view = self._view_of(self.SQUARE)
+            for corner in ((200, 200), (400, 200), (400, 400), (200, 400)):
+                for start, end in (((300, 300), corner), (corner, (300, 300))):
+                    with self.subTest(page=page, start=start, end=end):
+                        self.assertEqual(
+                            self._drag_backout(view, start, end),
+                            [_box(*start, *end)],
+                        )
+
+    def test_an_outline_can_follow_the_right_and_bottom_edges(self):
+        for page in self.ORIENTATIONS:
+            with self.subTest(page=page):
+                self.page_options = page
+                view = self._view_of(self.SQUARE)
+                self._click(view, (400, 250), (400, 400), (250, 400), (400, 250))
+                self.assertEqual(
+                    [entry[2] for entry in self.created],
+                    [[400.0, 250.0, 400.0, 400.0, 250.0, 400.0]],
+                )
+
+    def _snapping_view_of(self, parent):
+        view = self._drawing_view([self._takeoff("7", parent)], increment=0.0)
+        view._snap_to_grid_enabled = False
+        view._snap_to_takeoffs_enabled = True
+        self._start_tool(view, "backout")
+        return view
+
+    def test_every_point_of_a_parent_edge_can_be_used_in_an_outline(self):
+        inner = (300, 295)
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            for name, parent in self.UNEVEN_PARENTS.items():
+                view = self._snapping_view_of(parent)
+                corners = list(zip(parent[::2], parent[1::2], strict=True))
+                for start, end in itertools.pairwise([*corners, corners[0]]):
+                    for part in (0.13, 0.27, 0.36, 0.61, 0.74, 0.88):
+                        with self.subTest(
+                            page=page, parent=name, start=start, part=part
+                        ):
+                            point = [
+                                a + (b - a) * part
+                                for a, b in zip(start, end, strict=True)
+                            ]
+                            self.created.clear()
+                            self._click(view, start, point, inner)
+                            self.assertEqual(len(view._place_points), 3)
+                            self.assertEqual(view._place_points[0], start)
+                            self._click(view, start)
+                            self.assertEqual(len(self.created), 1)
+                            view._reset_place_session_state()
+
+    def test_a_rectangle_ends_exactly_on_an_uneven_corner(self):
+        left, top, right, bottom = 200.1, 200.3, 400.7, 400.9
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            view = self._snapping_view_of(_box(left, top, right, bottom))
+            for x, y in ((left, top), (right, top), (right, bottom), (left, bottom)):
+                with self.subTest(page=page, x=x, y=y):
+                    [outwards] = self._drag_backout(view, (300, 300), (x, y))
+                    self.assertEqual(outwards[4:6], [x, y])
+                    [inwards] = self._drag_backout(view, (x, y), (300, 300))
+                    self.assertEqual(inwards[:2], [x, y])
+
+    def test_the_closing_edge_of_a_parent_counts_as_edge(self):
+        for parent, point in (
+            ((400, 400, 200, 400, 200, 200, 400, 200), (400, 300)),
+            ((200, 400, 200, 200, 400, 200, 400, 400), (300, 400)),
+            (
+                (400, 400, 200, 400, 200, 200, 300, 200, 300, 300, 400, 300),
+                (400, 350),
+            ),
+        ):
+            with self.subTest(point):
+                view = self._view_of(parent)
+                self._press_at(view, *point)
+                self.assertEqual(view._place_points, [point])
+
+    def test_an_outline_across_an_uneven_notch_is_not_closed(self):
+        notched = (200, 200, 401, 202, 400, 301, 301, 302, 300, 400, 207, 400)
+        for page in self.ORIENTATIONS:
+            with self.subTest(page=page):
+                self.page_options = page
+                view = self._snapping_view_of(notched)
+                self._click(view, (207, 400), (200, 200), (400, 301), (207, 400))
+                self.assertEqual(len(view._place_points), 3)
+                self.assertEqual(self.created, [])
+
+    def test_a_hole_outside_that_only_touches_edges_is_refused(self):
+        parent = (200.1, 200.3, 400.7, 202.1, 400.2, 300.6, 300.9, 296.3)
+        parent = (*parent, 300.4, 400.1, 205.0, 400.1)
+        view = self._snapping_view_of(parent)
+        hole = [300.9, 296.3, 378.33890923577326, 378.70261160375776]
+        hole += [350.54999999999995, 298.45000000000005]
+        self.assertTrue(view._check_hole_overlap(hole))
+
+    def test_a_hole_over_another_one_is_refused_when_corners_touch(self):
+        other = (194.0, 223.111, 424.139, 194.6, 421.719, 419.9, 226.965, 384.3)
+        view = self._view_of(
+            _box(100, 100, 500, 500), self._takeoff("8", other, parent="7")
+        )
+        hole = [422.929, 307.25, 354.3784983270568, 332.032456192817]
+        hole += [404.64252100905026, 291.61999216363625]
+        self.assertTrue(view._check_hole_overlap(hole))
+
+    def test_a_snap_point_is_the_stored_one(self):
+        first = (203.7, 204.2, 402.1, 213.3, 381.9, 403.8, 207.4, 391.6)
+        second = _box(350.3, 250.9, 450.1, 350.7)
+        view = self._drawing_view(
+            [self._takeoff("7", first), self._takeoff("8", second)], increment=0.0
+        )
+        view._snap_to_takeoffs_enabled = True
+
+        def snapped(x, y):
+            position = self._viewport_pos(view, (x, y))
+            hit = view._placement_snap_from_scene(view.mapToScene(position))
+            return hit[:2], hit[4]
+
+        self.assertEqual(snapped(204, 204), ((203.7, 204.2), placement_mode.ENDPOINT))
+        self.assertEqual(
+            snapped(450, 300),
+            ((450.1, (250.9 + 350.7) / 2), placement_mode.MIDPOINT),
+        )
+        self.assertEqual(
+            snapped(450, 270)[0][0],
+            450.1,
+        )
+        crossing_x = 402.1 - 20.2 * (250.9 - 213.3) / 190.5
+        (x, y), kind = snapped(398, 251)
+        self.assertEqual(kind, placement_mode.INTERSECTION)
+        self.assertAlmostEqual(x, crossing_x, delta=1e-10)
+        self.assertAlmostEqual(y, 250.9, delta=1e-10)
+
+    def test_a_snap_point_without_its_stored_line_is_used_as_found(self):
+        view = self._snapping_view_of(_box(200.1, 200.3, 400.7, 400.9))
+        index = view._ensure_takeoff_snap_index()
+        corner = index.query(200.0, 200.0, 10.0, True)
+        crossing = (corner[0], corner[1], placement_mode.INTERSECTION, corner[3])
+        for name, lines in (
+            ("none", []),
+            ("another line", [(200.1, 200.8, 400.7, 200.8)] * 4),
+        ):
+            for found in (corner, crossing):
+                with self.subTest(name, kind=found[2]):
+                    view._takeoff_snap_segments = lines
+                    self.assertEqual(view._exact_takeoff_snap(*found), found)
+
+    def test_two_lines_cross_where_both_run(self):
+        cross = placement_mode._segment_line_crossing
+        self.assertEqual(cross((0, 0, 10, 5), (2, 7, 6, -3)), (4.0, 2.0))
+        self.assertIsNone(cross((0, 0, 10, 5), (0, 1, 10, 6)))
+
+    def test_an_edge_over_a_narrow_notch_is_outside(self):
+        slit = (200, 200, 400, 200, 400, 400, 360, 400, 362, 240, 356, 400, 200, 400)
+        slit = placement_mode.PlanOutline([float(value) for value in slit])
+        for hole, inside in (
+            ((210, 300, 390, 310, 300, 390), False),
+            ((210, 400, 390, 400, 300, 230), False),
+            ((210, 210, 390, 210, 390, 235, 210, 235), True),
+            ((210, 300, 350, 310, 300, 390), True),
+        ):
+            with self.subTest(hole):
+                self.assertIs(placement_mode.PlanOutline(hole).is_inside(slit), inside)
+
+    def test_neighbours_share_an_edge_without_overlapping(self):
+        left = placement_mode.PlanOutline(_box(0, 0, 10, 10))
+        repeated = placement_mode.PlanOutline([0, 0, 0, 0, 10, 0, 10, 10, 0, 10])
+        for neighbour, overlaps in (
+            (_box(10, 0, 20, 10), False),
+            (_box(-10, 0, 0, 10), False),
+            (_box(8, 4, 20, 6), True),
+            (_box(-5, 4, 2, 6), True),
+        ):
+            other = placement_mode.PlanOutline(neighbour)
+            for outline in (left, repeated):
+                with self.subTest(other=neighbour, corners=len(outline._points)):
+                    self.assertIs(outline.overlaps(other), overlaps)
+                    self.assertIs(other.overlaps(outline), overlaps)
+            self.assertFalse(repeated.is_inside(other))
+
+    def test_an_outline_beyond_a_sloped_edge_is_not_closed(self):
+        for name, parent in self.UNEVEN_PARENTS.items():
+            corners = list(zip(parent[::2], parent[1::2], strict=True))
+            for shift in (1e-3, 1e-6):
+                with self.subTest(parent=name, shift=shift):
+                    view = self._snapping_view_of(parent)
+                    outline = [*corners[0], corners[1][0], corners[1][1] - shift]
+                    self.assertTrue(view._check_hole_overlap([*outline, 300, 295]))
+
+    def test_l_shaped_parents_accept_their_inner_edges_only(self):
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            view = self._view_of(self.L_SHAPE)
+            for start, end in (
+                ((250, 250), (300, 300)),
+                ((250, 250), (400, 300)),
+                ((250, 250), (300, 400)),
+                ((350, 300), (320, 250)),
+                ((300, 350), (250, 320)),
+            ):
+                with self.subTest(page=page, start=start, end=end):
+                    self.assertEqual(
+                        self._drag_backout(view, start, end),
+                        [_box(*start, *end)],
+                    )
+            with self.subTest(page=page, case="across the notch"):
+                view._snap_increments = 0.0
+                self._click(view, (250, 390), (300, 390), (390, 300), (390, 250))
+                self.assertEqual(len(view._place_points), 4)
+                self.created.clear()
+                self._click(view, (250, 390))
+                self.assertEqual(self.created, [])
+
+    def test_points_outside_are_still_refused(self):
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            view = self._view_of(self.SQUARE)
+            for point in (
+                *((401, 300), (300, 401), (199, 300), (300, 199)),
+                *((401, 401), (199, 199), (401, 200), (420, 400)),
+            ):
+                with self.subTest(page=page, point=point):
+                    self._press_at(view, *point)
+                    self.assertEqual(view._place_points, [])
+                    self._release_at(view, *point)
+            self.assertEqual(self.created, [])
+            self.assertEqual(
+                self._drag_backout(view, (350, 350), (420, 420)),
+                [_box(350, 350, 386, 386)],
+            )
+
+    def test_the_edge_tolerance_covers_rounding_only(self):
+        view = self._view_of(self.SQUARE)
+        for x, y, inside in (
+            (400.0, 300.0, True),
+            (400.0 + 1e-12, 300.0, True),
+            (400.0 + 1e-6, 300.0, False),
+            (300.0, 400.0 + 1e-6, False),
+            (400.0, 400.0 + 1e-6, False),
+        ):
+            with self.subTest(x=x, y=y):
+                self.assertIs(view.is_inside_parent(x, y), inside)
+
+    def test_an_existing_hole_still_blocks_a_backout_at_the_edge(self):
+        hole = self._takeoff("8", _box(340, 340, 380, 380), parent="7")
+        view = self._view_of(self.SQUARE, hole)
+        self.assertEqual(
+            self._drag_backout(view, (390, 300), (400, 400)),
+            [_box(390, 300, 400, 400)],
+        )
+        self.assertEqual(
+            self._drag_backout(view, (320, 320), (400, 400)),
+            [],
+        )
+
+
+class _DraftFixture(_DrawingFixture):
+    """Gestures of every tool and a check for what a draft leaves behind."""
+
+    EMPTY_DRAFT: ClassVar[dict] = {
+        "_place_points": [],
+        "_annotation_place_points": [],
+        "_place_preview_items": [],
+        "_place_area_rect_dragging": False,
+        "_place_linear_dragging": False,
+        "_annotation_place_dragging": False,
+        "_annotation_area_rect_dragging": False,
+        "_area_in_progress": False,
+        "_backout_last_valid_ost": None,
+    }
+    START = (220, 220)
+    END = (250, 260)
+    TRIANGLE = ((220, 220), (260, 220), (260, 240))
+
+    def _left_over(self, view):
+        state = {name: getattr(view, name) for name in self.EMPTY_DRAFT}
+        return {k: v for k, v in state.items() if v != self.EMPTY_DRAFT[k]}
+
+    def _assert_clean(self, view):
+        self.assertEqual(self._left_over(view), {})
+
+    def _watch_reports(self, view):
+        reports = []
+        for name in self.CREATED:
+            getattr(view, name).connect(
+                lambda *_args: reports.append(
+                    (self._left_over(view), view._takeoff_snap_index_dirty)
+                )
+            )
+        return reports
+
+    def _draw(self, view, gesture):
+        if gesture == "click":
+            self._click(view, self.START)
+        elif gesture == "outline":
+            for point in self.TRIANGLE:
+                self._click(view, point)
+                self.assertTrue(view._area_in_progress)
+                self._move_to(view, 240, 250)
+                self.assertTrue(view._place_preview_items)
+            self._click(view, self.START)
+        else:
+            self._press_at(view, *self.START)
+            self._move_to(view, *self.END)
+            self.assertTrue(view._place_preview_items)
+            self._release_at(view, *self.END)
+
+
+class PlacedItemReportTests(_DraftFixture):
+    """What each drawing tool reports, when, and what it refuses."""
+
+    def test_a_backout_keeps_its_parent_selected(self):
+        view = self._drawing_view([self._takeoff("7", self.SQUARE)])
+        view.set_selected_uids({"7"})
+        self._start_tool(view, "backout")
+        self._press_at(view, *self.START)
+        self.assertEqual(view._selected_uids, {"7"})
+        self._move_to(view, *self.END)
+        self._release_at(view, *self.END)
+        self.assertEqual(len(self.created), 1)
+        self.assertEqual(view._selected_uids, {"7"})
+
+    def test_a_curved_line_on_an_area_is_no_hole(self):
+        line = self._takeoff(
+            "8", (300, 300, 380, 300, 340, 260), condition="line", parent="7"
+        )
+        view = self._backout_view(line)
+        self._press_at(view, 340, 290)
+        self.assertEqual(view._place_points, [(340.0, 290.0)])
+        self._move_to(view, 345, 295)
+        shown = view._uid_to_items["7"][0].path()
+        self.assertTrue(shown.contains(QPointF(2 * 340, 2 * 270)))
+        self.assertFalse(shown.contains(QPointF(2 * 342, 2 * 292)))
+        self._release_at(view, 345, 295)
+        self.assertEqual(
+            [entry[2] for entry in self.created], [_box(340, 290, 345, 295)]
+        )
+
+    def test_every_tool_reports_one_item_and_is_already_clean(self):
+        box = _box(220, 220, 250, 260)
+        line = [220.0, 220.0, 250.0, 260.0]
+        outline = [220.0, 220.0, 260.0, 220.0, 260.0, 240.0]
+        point = [220.0, 220.0]
+        for tool, gesture, expected in (
+            ("area", "drag", ("takeoff_created", "area", box, "p1")),
+            ("area", "outline", ("takeoff_created", "area", outline, "p1")),
+            ("line", "drag", ("takeoff_created", "line", line, "p1")),
+            ("count", "click", ("takeoff_created", "count", point, "p1")),
+            ("attachment", "click", ("hole_created", "attachment", point, "p1", "7")),
+            ("backout", "drag", ("hole_created", "area", box, "p1", "7")),
+            ("backout", "outline", ("hole_created", "area", outline, "p1", "7")),
+            ("rect", "drag", ("annotation_created", "rect", line, "p1")),
+            ("line_note", "drag", ("annotation_created", "line", line, "p1")),
+            ("ink", "drag", ("annotation_created", "ink", line, "p1")),
+            ("polygon", "drag", ("annotation_created", "polygon", box, "p1")),
+            ("cloud", "outline", ("annotation_created", "cloud", outline, "p1")),
+        ):
+            with self.subTest(tool=tool, gesture=gesture):
+                view = self._tool_view(tool)
+                reports = self._watch_reports(view)
+                view._ensure_takeoff_snap_index()
+                items = set(view._scene.items())
+                self._draw(view, gesture)
+                self.assertEqual(set(view._scene.items()), items)
+                self.assertEqual(self.created, [expected])
+                self.assertEqual(reports, [({}, expected[0] != "annotation_created")])
+                self._assert_clean(view)
+
+    def test_a_curved_line_gets_its_midpoint(self):
+        view = self._drawing_view()
+        view._current_conditions["line"].is_curved_segment = True
+        self._start_tool(view, "line")
+        reports = self._watch_reports(view)
+        view._ensure_takeoff_snap_index()
+        self._draw(view, "drag")
+        position = [220.0, 220.0, 250.0, 260.0, 235.0, 240.0]
+        self.assertEqual(self.created, [("takeoff_created", "line", position, "p1")])
+        self.assertEqual(reports, [({}, True)])
+
+    def test_without_a_page_takeoffs_report_no_page_and_annotations_are_dropped(self):
+        for tool, gesture, curved in (
+            ("area", "drag", False),
+            ("area", "outline", False),
+            ("line", "drag", False),
+            ("line", "drag", True),
+            ("count", "click", False),
+            ("attachment", "click", False),
+            ("backout", "drag", False),
+            ("backout", "outline", False),
+        ):
+            with self.subTest(tool=tool, gesture=gesture, curved=curved):
+                view = self._tool_view(tool)
+                view._current_conditions["line"].is_curved_segment = curved
+                view._current_bid_page_uid = None
+                self._draw(view, gesture)
+                self.assertEqual([entry[3] for entry in self.created], [""])
+        view = self._tool_view("line_note")
+        self._press_at(view, *self.START)
+        view._current_bid_page_uid = None
+        self._release_at(view, *self.END)
+        self.assertEqual(self.created, [])
+        self._assert_clean(view)
+
+    SIZED_TOOLS = ("area", "backout", "line", "rect", "line_note", "ink", "polygon")
+    BOX_TOOLS = ("area", "backout", "rect", "polygon")
+
+    def _drag_pixels(self, tool, increment, dx, dy):
+        view = self._tool_view(tool, increment=increment)
+        view._snap_to_grid_enabled = False
+        start = self._viewport_pos(view, (300, 300))
+        end = start + QtCore.QPoint(dx, dy)
+        self._press(view, start)
+        self._move(view, end)
+        if tool == "backout":
+            view.update_place_preview(view.mapToScene(end))
+        previewed = view._backout_last_valid_ost is not None
+        self._release(view, end)
+        self.assertEqual(previewed, tool == "backout" and bool(self.created))
+        return len(self.created)
+
+    def test_a_drag_below_the_increment_creates_nothing(self):
+        for tool in self.SIZED_TOOLS:
+            for increment, pixels, created in (
+                (0.0, 0, 0),
+                (0.0, 1, 1),
+                (1.0, 1, 0),
+                (1.0, 2, 1),
+                (20.0, 28, 0),
+                (20.0, 40, 1),
+            ):
+                with self.subTest(tool=tool, increment=increment, pixels=pixels):
+                    self.assertEqual(
+                        self._drag_pixels(tool, increment, pixels, pixels), created
+                    )
+
+    def test_a_flat_drag_creates_no_shape(self):
+        for tool in self.BOX_TOOLS:
+            for dx, dy in ((60, 1), (1, 60), (-60, 1), (1, -60)):
+                with self.subTest(tool=tool, dx=dx, dy=dy):
+                    self.assertEqual(self._drag_pixels(tool, 1.0, dx, dy), 0)
+
+    def test_a_backout_is_created_at_the_release_point(self):
+        view = self._backout_view()
+        self._press_at(view, 220, 220)
+        self._move_to(view, 240, 240)
+        self._release_at(view, 260, 250)
+        self.assertEqual(self.created[0][2], _box(220, 220, 260, 250))
+
+    def test_an_outline_closes_within_twelve_pixels_of_its_first_point(self):
+        for tool in ("area", "polygon"):
+            for dx, dy, created in (
+                (12, 0, 1),
+                (0, 12, 1),
+                (0, 0, 1),
+                (13, 0, 0),
+                (0, 13, 0),
+                (-13, 0, 0),
+                (0, -13, 0),
+                (30, -30, 0),
+            ):
+                with self.subTest(tool=tool, dx=dx, dy=dy):
+                    view = self._drawing_view()
+                    view._snap_to_grid_enabled = False
+                    self._start_tool(view, tool)
+                    self._click(view, (350, 340), (280, 340), (280, 250))
+                    first = self._viewport_pos(view, (350, 340))
+                    self._press(view, first + QtCore.QPoint(dx, dy))
+                    self.assertEqual(len(self.created), created)
+
+    def test_two_points_never_close_an_outline(self):
+        for tool in ("area", "polygon"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                self._click(view, (220, 220), (223, 220))
+                self.assertEqual(self._draft(view), [(220.0, 220.0), (223.0, 220.0)])
+                self.assertEqual(self.created, [])
+
+    def test_a_corner_that_crosses_the_outline_is_not_added(self):
+        corners = [(220.0, 220.0), (260.0, 220.0), (260.0, 260.0)]
+        for tool in ("area", "polygon", "cloud"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                self._click(view, *corners, (240, 200))
+                self.assertEqual(self._draft(view), corners)
+                self._click(view, (220, 260))
+                self.assertEqual(self._draft(view), [*corners, (220.0, 260.0)])
+
+    def test_the_first_press_clears_the_selection(self):
+        for tool in (
+            *("area", "line", "count", "attachment"),
+            *("rect", "ink", "polygon", "hotlink"),
+        ):
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                view.set_selected_uids({"7"})
+                self._press_at(view, *self.START)
+                self.assertEqual(view.get_selected_uids(), [])
+
+    def test_a_condition_lost_while_drawing_creates_nothing(self):
+        def remove(view, uid):
+            view._current_conditions = {
+                key: condition
+                for key, condition in view._current_conditions.items()
+                if key != uid
+            }
+
+        def hide(view, uid):
+            view._current_conditions[uid].layer_visible = False
+
+        for lose in (remove, hide):
+            for tool in ("area", "line", "count"):
+                with self.subTest(lose=lose.__name__, tool=tool):
+                    view = self._drawing_view()
+                    self._start_tool(view, tool)
+                    if tool != "count":
+                        self._press_at(view, *self.START)
+                    lose(view, tool)
+                    if tool == "count":
+                        self._press_at(view, *self.START)
+                    self._release_at(view, *self.END)
+                    self.assertEqual(self.created, [])
+
+    def test_a_release_belongs_only_to_the_tool_that_is_dragging(self):
+        event = _ClickEvent(300, 300)
+        for tool, area, line in (
+            ("count", False, False),
+            ("area", True, False),
+            ("line", False, True),
+        ):
+            for pressed in (False, True):
+                with self.subTest(tool=tool, pressed=pressed):
+                    view = self._drawing_view()
+                    self._start_tool(view, tool)
+                    if pressed:
+                        self._press_at(view, *self.START)
+                    self.assertIs(
+                        view.handle_place_release_area(event), area and pressed
+                    )
+                    self.assertIs(
+                        view.handle_place_release_linear(event), line and pressed
+                    )
+
+    def test_a_release_without_a_first_point_is_left_to_others(self):
+        for tool in ("rect", "ink", "polygon", "cloud"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                event = _ClickEvent(300, 300)
+                self.assertFalse(view.handle_annotation_place_release(event))
+                self.assertFalse(event.accepted)
+
+    def test_an_outline_is_announced_once_at_its_start_and_end(self):
+        for tool in ("area", "backout", "polygon"):
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                states = []
+                view.area_placement_in_progress.connect(
+                    lambda running, view=view, states=states: states.append(
+                        (running, view._area_in_progress)
+                    )
+                )
+                self._draw(view, "outline")
+                self.assertEqual(states, [(True, True), (False, False)])
+
+    def test_a_click_shows_the_outline_without_a_mouse_move(self):
+        for tool in ("area", "polygon"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                shown = []
+                for point in ((220, 220), (260, 220)):
+                    self._click(view, point)
+                    shown.append([point[:2] for point in _handles(view)])
+                self.assertEqual(shown[0], [(440, 440)] * (3 if tool == "area" else 2))
+                self.assertIn((520, 440), shown[1])
+
+
+class PlaceSessionTests(_DraftFixture):
+    """Entering, changing and leaving a drawing tool."""
+
+    def test_leaving_the_tool_resets_it_and_reports_once(self):
+        view = self._drawing_view()
+        view.activate_place_for_condition("area", ["area", "labelled"])
+        self.assertEqual(view._place_all_condition_uids, ["labelled"])
+        self._click(view, self.START)
+        self._move_to(view, *self.END)
+        reports = []
+        view.place_exited.connect(
+            lambda: reports.append((view.cursor_mode, self._left_over(view)))
+        )
+        for _ in range(2):
+            view.cancel_place_mode()
+            self.assertEqual(reports, [("select", {})])
+        self._assert_clean(view)
+        self.assertIsNone(view.place_condition_uid)
+        self.assertEqual(view._place_all_condition_uids, [])
+
+    def test_only_visible_drawable_conditions_can_be_placed(self):
+        view = self._drawing_view()
+        view._current_conditions["labelled"].layer_visible = False
+        view._current_conditions["other"] = Condition("other", condition_type=99)
+        for uid in ("labelled", "other", "missing"):
+            with self.subTest(uid):
+                self.assertFalse(view.enter_place_mode_for_condition(uid))
+                self.assertIsNone(view.place_condition_uid)
+        for uid in ("area", "line", "count", "attachment"):
+            with self.subTest(uid):
+                self.assertTrue(view.enter_place_mode_for_condition(uid))
+                self.assertEqual(view.place_condition_uid, uid)
+
+    def test_the_tool_takes_the_condition_of_the_selected_takeoff(self):
+        view = self._drawing_view([self._takeoff("7", self.SQUARE)])
+        for selected, entered in ((set(), False), ({"gone"}, False), ({"7"}, True)):
+            with self.subTest(selected=selected):
+                view._selected_uids = selected
+                self.assertIs(view.enter_place_mode(), entered)
+                self.assertEqual(view.place_condition_uid, "area" if entered else None)
+
+    def test_changing_the_condition_ends_the_backout_and_its_draft(self):
+        view = self._backout_view()
+        self._press_at(view, *self.START)
+        self._move_to(view, *self.END)
+        self.assertEqual(view._backout_last_valid_ost, (250.0, 260.0))
+        self._start_tool(view, "labelled")
+        self._assert_clean(view)
+        self.assertFalse(view.backout_mode_active)
+
+    def test_a_refused_condition_keeps_the_running_outline(self):
+        view = self._drawing_view()
+        self._start_tool(view, "area")
+        self._click(view, self.START)
+        self.assertFalse(view.activate_place_for_condition("missing"))
+        self.assertTrue(view._area_in_progress)
+        self.assertEqual(view._place_points, [(220.0, 220.0)])
+
+    def test_starting_the_same_tool_again_drops_the_draft_only(self):
+        for tool in ("backout", "line"):
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                self._press_at(view, *self.START)
+                self._move_to(view, *self.END)
+                self.assertNotEqual(self._left_over(view), {})
+                condition = "area" if tool == "backout" else tool
+                self.assertTrue(view.enter_place_mode_for_condition(condition))
+                self._assert_clean(view)
+                self.assertIs(view.backout_mode_active, tool == "backout")
+                self._release_at(view, *self.END)
+                self.assertEqual(self.created, [])
+
+    def test_another_annotation_tool_or_escape_ends_the_draft(self):
+        for tool in ("rect", "ink", "polygon"):
+            for leave in ("other tool", "escape"):
+                with self.subTest(tool=tool, leave=leave):
+                    view = self._drawing_view()
+                    self._start_tool(view, tool)
+                    self._press_at(view, *self.START)
+                    self._move_to(view, *self.END)
+                    self.assertNotEqual(self._left_over(view), {})
+                    if leave == "escape":
+                        self._key(view, Qt.Key.Key_Escape)
+                    else:
+                        self._start_tool(view, "oval")
+                    self._assert_clean(view)
+                    self._release_at(view, *self.END)
+                    self.assertEqual(self.created, [])
+
+    def test_leaving_an_annotation_outline_unlocks_the_window(self):
+        for leave in ("other tool", "escape"):
+            with self.subTest(leave):
+                view = self._drawing_view()
+                self._start_tool(view, "polygon")
+                self._click(view, self.START)
+                states = []
+                view.area_placement_in_progress.connect(states.append)
+                if leave == "escape":
+                    self._key(view, Qt.Key.Key_Escape)
+                else:
+                    self._start_tool(view, "rect")
+                self.assertEqual(states, [False])
+
+    def test_a_refused_corner_flashes_and_ignores_clicks_until_it_ends(self):
+        view = self._drawing_view()
+        self._start_tool(view, "area")
+        corners = [(220.0, 220.0), (260.0, 220.0), (260.0, 260.0)]
+        self._click(view, *corners)
+        self._move_to(view, 240, 200)
+        restore = []
+        with patch.object(
+            QtCore.QTimer, "singleShot", lambda _delay, call: restore.append(call)
+        ):
+            self._click(view, (240, 200))
+        self.assertTrue(view._place_flashing)
+        self._click(view, (220, 260))
+        self.assertEqual(view._place_points, corners)
+        restore[0]()
+        self._click(view, (220, 260))
+        self.assertEqual(view._place_points, [*corners, (220.0, 260.0)])
+
+
+class BackoutHostTests(_DrawingFixture):
+    """Where a backout or an attachment may lie."""
+
+    HOLE: ClassVar[list[float]] = _box(300, 220, 340, 260)
+    TRIANGLE = (300, 320, 380, 320, 300, 380)
+
+    def _sized_attachment(self, view):
+        condition = view._current_conditions["attachment"]
+        condition.width = condition.depth = 4.0
+
+    def _crowded_view(self):
+        view = self._backout_view(
+            self._takeoff("1", (220, 380), condition="attachment", parent="7"),
+            self._takeoff("2", _box(210, 300, 230, 320), condition="gone", parent="7"),
+            self._takeoff("8", self.HOLE, parent="7"),
+            self._takeoff("9", self.TRIANGLE, parent="7"),
+            self._takeoff("10", _box(240, 220, 260, 240), parent="other"),
+        )
+        self._sized_attachment(view)
+        return view
+
+    def test_a_backout_starts_only_in_free_parent_area(self):
+        for point, started in (
+            ((320, 240), False),
+            ((240, 320), True),
+            ((310, 330), False),
+            ((370, 370), True),
+            ((250, 230), True),
+            ((190, 240), False),
+            ((240, 190), False),
+            ((410, 240), False),
+        ):
+            with self.subTest(point):
+                view = self._crowded_view()
+                self._press_at(view, *point)
+                self.assertEqual(self._draft(view), [point] if started else [])
+                self._release_at(view, *point)
+                self.assertEqual(self.created, [])
+
+    def test_a_backout_may_not_cover_its_siblings_or_leave_the_parent(self):
+        view = self._crowded_view()
+        for box, options, overlaps in (
+            ((240, 220, 260, 240), {}, False),
+            ((310, 230, 320, 240), {}, True),
+            ((280, 200, 310, 230), {}, True),
+            ((310, 330, 320, 340), {}, True),
+            ((370, 370, 390, 390), {}, False),
+            ((210, 370, 230, 390), {}, True),
+            ((230, 370, 250, 390), {}, False),
+            ((380, 220, 420, 240), {}, True),
+            ((310, 230, 320, 240), {"exclude_uid": "8"}, False),
+            ((310, 330, 320, 340), {"exclude_uid": "8"}, True),
+            ((310, 230, 320, 240), {"parent_uid": "8"}, False),
+            ((240, 220, 260, 240), {"parent_uid": "8"}, True),
+            ((240, 220, 260, 240), {"parent_uid": "missing"}, True),
+        ):
+            with self.subTest(box=box, **options):
+                self.assertIs(view._check_hole_overlap(_box(*box), **options), overlaps)
+
+    def test_a_line_inside_the_parent_is_not_a_hole(self):
+        view = self._backout_view(
+            self._takeoff(
+                "8", (300, 220, 340, 220, 320, 260), condition="line", parent="7"
+            )
+        )
+        self.assertIs(view._check_hole_overlap(_box(315, 225, 325, 235)), False)
+
+    def test_no_backout_means_no_hole_rules(self):
+        view = self._drawing_view([self._takeoff("7", self.SQUARE)])
+        self.assertIs(view._check_hole_overlap(_box(0, 0, 9, 9)), False)
+        self.assertIs(view._point_in_sibling_hole(300, 300), False)
+
+    def test_a_triangular_parent_holds_a_backout(self):
+        view = self._drawing_view([self._takeoff("7", (200, 200, 400, 200, 200, 400))])
+        self._start_tool(view, "backout")
+        self.assertIs(view._check_hole_overlap(_box(220, 220, 260, 260)), False)
+        self.assertIs(view._check_hole_overlap(_box(320, 320, 360, 360)), True)
+        self._press_at(view, 220, 220)
+        self._move_to(view, 260, 260)
+        path = view._uid_to_items["7"][0].path()
+        self.assertTrue(path.contains(QPointF(420, 420)))
+        self.assertFalse(path.contains(QPointF(480, 480)))
+        self.assertFalse(path.contains(QPointF(700, 700)))
+
+    def test_a_drag_over_a_sibling_keeps_the_last_valid_rectangle(self):
+        view = self._crowded_view()
+        self._press_at(view, 270, 230)
+        self._move_to(view, 290, 250)
+        self._move_to(view, 330, 250)
+        self.assertEqual(view._backout_last_valid_ost, (290.0, 250.0))
+        self.assertEqual(
+            [_bounds(item.path()) for item in _shown_paths(view)],
+            [[540.0, 460.0, 580.0, 500.0]],
+        )
+        self._release_at(view, 330, 250)
+        self.assertEqual(
+            self.created,
+            [("hole_created", "area", _box(270, 230, 290, 250), "p1", "7")],
+        )
+
+    def test_an_outline_around_a_sibling_is_refused(self):
+        view = self._crowded_view()
+        corners = [(280, 210), (380, 210), (380, 280), (280, 280)]
+        self._click(view, *corners, corners[0])
+        self.assertEqual(self.created, [])
+        self.assertEqual(view._place_points, corners)
+
+    def test_the_preview_cuts_the_new_and_existing_holes_from_the_parent(self):
+        for outline in (False, True):
+            with self.subTest(outline=outline):
+                view = self._crowded_view()
+                before = _path_points(view._uid_to_items["7"][0].path())
+                if outline:
+                    self._click(view, (220, 240), (260, 240))
+                else:
+                    self._press_at(view, 220, 240)
+                self._move_to(view, 260, 280)
+                path = view._uid_to_items["7"][0].path()
+                for point, filled in (
+                    ((250, 250), False),
+                    ((250, 230), True),
+                    ((320, 240), False),
+                    ((310, 330), False),
+                    ((370, 370), True),
+                ):
+                    self.assertIs(path.contains(QPointF(*point) * 2), filled, point)
+                view.cancel_place_mode()
+                after = _path_points(view._uid_to_items["7"][0].path())
+                self.assertEqual(after, before)
+
+    def test_an_attachment_needs_free_room_in_a_visible_area(self):
+        parent = self._takeoff("7", self.SQUARE)
+        view = self._drawing_view(
+            [
+                self._takeoff("1", (420, 200, 520, 200, 420, 400), condition="line"),
+                self._takeoff("2", self.SQUARE, condition="gone"),
+                self._takeoff("8", self.HOLE, parent="7"),
+                self._takeoff("3", (210, 210), condition="attachment", parent="7"),
+                self._takeoff("4", _box(230, 230, 250, 250), condition="x", parent="7"),
+                parent,
+                self._takeoff("9", (420, 200, 520, 200, 420, 400)),
+            ]
+        )
+        self._sized_attachment(view)
+        self._start_tool(view, "attachment")
+        for point, host in (
+            ((240, 320), "7"),
+            ((210, 210), "7"),
+            ((240, 240), "7"),
+            ((320, 240), None),
+            ((299, 240), None),
+            ((201, 240), None),
+            ((430, 220), "9"),
+            ((510, 380), None),
+        ):
+            with self.subTest(point):
+                self.created.clear()
+                self._click(view, point)
+                expected = [("hole_created", "attachment", [*point], "p1", host)]
+                self.assertEqual(self.created, expected if host else [])
+
+
+class PastedBackoutTests(_DrawingFixture):
+    """The children of a pasted area find their new parent."""
+
+    def setUp(self):
+        self.placed = []
+
+    def _square(self, uid, x, y, size=20.0, *, parent="old", **options):
+        box = _box(x, y, x + size, y + size)
+        return self._child(uid, box, parent=parent, **options)
+
+    def _child(self, uid, position, *, condition="area", parent="old", **options):
+        child = self._takeoff(uid, position, condition=condition, parent=parent)
+        return dataclasses.replace(child, **options)
+
+    def _host_view(self, *others):
+        view = self._drawing_view([*others, self._takeoff("7", self.SQUARE)])
+        condition = view._current_conditions["attachment"]
+        condition.width = condition.depth = 4.0
+        view.paste_backouts_placed.connect(lambda *args: self.placed.append(args))
+        return view
+
+    def _paste(self, view, *children, extras=None):
+        self.assertTrue(
+            view.begin_paste_backout(
+                list(children), extras or {}, "b9", conditions=view._current_conditions
+            )
+        )
+
+    def _parents(self, view, *children):
+        view._paste_backout_sources = []
+        self._paste(view, *children)
+        found, valid = view._paste_backout_validate_all(
+            [list(child.position) for child in children]
+        )
+        self.assertIs(valid, all(accepted for _, accepted in found))
+        self.assertEqual([bool(uid) for uid, _ in found], [ok for _, ok in found])
+        return [uid for uid, _ in found]
+
+    def _lines(self, view):
+        return [
+            (
+                _bounds(item.path()),
+                item.pen().color().name(),
+                item.pen().style(),
+                item.pen().widthF(),
+                item.zValue(),
+            )
+            for item in view._paste_backout_preview_items
+        ]
+
+    def test_the_preview_shows_which_children_fit_and_the_click_places_them(self):
+        view = self._host_view()
+        count = len(view._scene.items())
+        left = self._square("20", 0, 0)
+        right = self._square("21", 40, 0, is_negative=True, rotation=0.25, curve=2)
+        self._paste(view, left, right, extras={"20": {"k": [1]}})
+        style = (Qt.PenStyle.DashLine, 2.0, 15.0)
+        self._move_to(view, 300, 300)
+        self.assertEqual(
+            self._lines(view),
+            [
+                ([540.0, 580.0, 580.0, 620.0], "#1ea046", *style),
+                ([620.0, 580.0, 660.0, 620.0], "#1ea046", *style),
+            ],
+        )
+        self.assertEqual(len(view._scene.items()), count + 2)
+        self._move_to(view, 390, 300)
+        colors = [line[1] for line in self._lines(view)]
+        self.assertEqual(colors, ["#1ea046", "#c80000"])
+        self._press_at(view, 390, 300)
+        self.assertEqual(self.placed, [])
+        self.assertEqual(len(self._lines(view)), 2)
+        self._press_at(view, 300, 300)
+        placed = {
+            "condition_uid": "area",
+            "parent_is_internal": False,
+            "page_uid": "p1",
+            "parent_uid": "7",
+        }
+        self.assertEqual(
+            self.placed,
+            [
+                (
+                    [
+                        {
+                            **placed,
+                            "source_uid": "20",
+                            "curve": left.curve,
+                            "position": _box(270, 290, 290, 310),
+                            "rotation": 0.0,
+                            "is_negative": False,
+                            "extras": {"k": [1]},
+                        },
+                        {
+                            **placed,
+                            "source_uid": "21",
+                            "curve": 2,
+                            "position": _box(310, 290, 330, 310),
+                            "rotation": 0.25,
+                            "is_negative": True,
+                            "extras": {},
+                        },
+                    ],
+                    "b9",
+                )
+            ],
+        )
+        self.assertEqual(len(view._scene.items()), count)
+        self.assertFalse(view._paste_backout_active)
+
+    def test_without_a_page_the_children_report_no_page(self):
+        view = self._host_view()
+        self._paste(
+            view, self._square("20", 0, 0), self._square("21", 2, 2, 4, parent="20")
+        )
+        view._current_bid_page_uid = None
+        self._press_at(view, 300, 300)
+        self.assertEqual(
+            [
+                (child["page_uid"], child["parent_uid"], child["parent_is_internal"])
+                for child in self.placed[0][0]
+            ],
+            [("", "7", False), ("", "20", True)],
+        )
+
+    def test_each_child_finds_the_area_that_can_hold_it(self):
+        hole = self._takeoff("8", _box(300, 220, 340, 260), parent="7")
+        view = self._host_view(
+            self._takeoff("1", (200, 200, 400, 200, 400, 400), condition="line"),
+            self._takeoff("2", self.SQUARE, condition="gone"),
+            hole,
+            self._takeoff("3", (220, 380), condition="attachment", parent="7"),
+            self._takeoff("4", _box(210, 300, 230, 320), condition="gone", parent="7"),
+        )
+        nested = {"parent": "a"}
+        stamp = {"condition": "attachment"}
+        for label, children, parents in (
+            ("inside", [self._square("a", 240, 220)], ["7"]),
+            ("in a hole", [self._square("a", 310, 230)], [""]),
+            ("over the edge", [self._square("a", 390, 220)], [""]),
+            ("over an attachment", [self._square("a", 210, 370)], [""]),
+            ("stamp", [self._child("a", (240, 220), **stamp)], ["7"]),
+            ("stamp in a hole", [self._child("a", (320, 240), **stamp)], [""]),
+            ("stamp over the edge", [self._child("a", (201, 240), **stamp)], [""]),
+            ("stamp by a stamp", [self._child("a", (221, 380), **stamp)], ["7"]),
+            ("stamp by a lost child", [self._child("a", (220, 310), **stamp)], ["7"]),
+            (
+                "holes apart",
+                [self._square("a", 240, 220), self._square("b", 270, 220)],
+                ["7", "7"],
+            ),
+            (
+                "holes overlap",
+                [self._square("a", 240, 220), self._square("b", 250, 230)],
+                ["7", ""],
+            ),
+            (
+                "stamp in a new hole",
+                [self._square("a", 240, 220), self._child("b", (250, 230), **stamp)],
+                ["7", ""],
+            ),
+            (
+                "new hole over a stamp",
+                [self._child("a", (250, 230), **stamp), self._square("b", 240, 220)],
+                ["7", ""],
+            ),
+            (
+                "stamps overlap",
+                [
+                    self._child("a", (250, 230), **stamp),
+                    self._child("b", (251, 230), **stamp),
+                ],
+                ["7", "7"],
+            ),
+            (
+                "nested",
+                [
+                    self._square("a", 220, 280, 60),
+                    self._square("b", 230, 290, 10, **nested),
+                    self._square("c", 250, 290, 10, **nested),
+                ],
+                ["7", "a", "a"],
+            ),
+            (
+                "nested outside",
+                [
+                    self._square("a", 220, 280, 40),
+                    self._square("b", 250, 310, **nested),
+                ],
+                ["7", ""],
+            ),
+            (
+                "nested overlap",
+                [
+                    self._square("a", 220, 280, 60),
+                    self._square("b", 230, 290, **nested),
+                    self._square("c", 240, 300, **nested),
+                ],
+                ["7", "a", ""],
+            ),
+            (
+                "nested stamp",
+                [
+                    self._square("a", 220, 280, 60),
+                    self._child("b", (250, 310), **stamp, **nested),
+                ],
+                ["7", ""],
+            ),
+            (
+                "parent refused",
+                [self._square("a", 310, 230), self._square("b", 312, 232, 4, **nested)],
+                ["", ""],
+            ),
+            (
+                "crossing itself",
+                [self._child("a", (240, 220, 260, 240, 260, 220, 240, 240))],
+                [""],
+            ),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self._parents(view, *children), parents)
+
+    def test_chains_are_followed_in_any_order_and_circles_refused(self):
+        view = self._host_view()
+        chain = [
+            self._square("a", 220, 220, 100),
+            self._square("b", 230, 230, 50, parent="a"),
+            self._square("c", 240, 240, 10, parent="b"),
+            self._square("d", 290, 290, 10, parent="a"),
+        ]
+        self.assertEqual(self._parents(view, *chain), ["7", "a", "b", "a"])
+        self.assertEqual(self._parents(view, *reversed(chain)), ["a", "b", "a", "7"])
+        circle = [
+            self._square("a", 220, 220, parent="b"),
+            self._square("b", 260, 260, parent="a"),
+            self._square("c", 300, 300),
+        ]
+        self.assertEqual(self._parents(view, *circle), ["", "", ""])
+
+    def test_overlapping_areas_are_tried_in_turn(self):
+        view = self._host_view(
+            self._takeoff("5", _box(420, 200, 500, 400)),
+            self._takeoff("6", self.SQUARE),
+        )
+        for condition in ("area", "attachment"):
+            with self.subTest(condition):
+                children = [
+                    self._square("a", 240, 220),
+                    self._square("b", 245, 225),
+                    self._square("c", 250, 230),
+                ]
+                if condition == "attachment":
+                    children[1:] = [
+                        self._child(uid, (250, 230), condition=condition)
+                        for uid in ("b", "c")
+                    ]
+                    self.assertEqual(self._parents(view, *children), ["6", "7", "7"])
+                else:
+                    self.assertEqual(self._parents(view, *children), ["6", "7", ""])
+
+    def test_a_line_or_nothing_at_all_never_holds_children(self):
+        view = self._host_view()
+        line = self._takeoff("1", (200, 200, 400, 200, 200, 400), condition="line")
+        for takeoffs in ([line], []):
+            with self.subTest(len(takeoffs)):
+                view._current_takeoffs = {item.uid: item for item in takeoffs}
+                child = self._square("a", 220, 220)
+                conditions = view._current_conditions
+                self.assertEqual(
+                    view.resolve_pasted_child_parents(
+                        [child], [child.position], conditions
+                    ),
+                    ([("", False)], False),
+                )
+        self.assertEqual(view.resolve_pasted_child_parents([], [], {}), ([], False))
+
+    def test_symbols_and_lines_use_their_drawn_shape(self):
+        view = self._host_view()
+        conditions = view._current_conditions
+        conditions["count"].shape = shapes.RECTANGLE
+        for condition, size, position, rotation, refused_at in (
+            ("line", 10.0, (220, 206, 260, 206), 0.0, (220, 204, 260, 204)),
+            ("line", 0.5, (220, 200.3, 260, 200.3), 0.0, (220, 200.2, 260, 200.2)),
+            ("count", 60.0, (231, 210), 0.0, (229, 210)),
+            ("count", 60.0, (210, 231), math.pi / 2, (210, 229)),
+            ("count", 0.5, (200.3, 210), 0.0, (200.2, 210)),
+        ):
+            for place, parent in ((position, "7"), (refused_at, "")):
+                with self.subTest(condition=condition, size=size, place=place):
+                    conditions["line"].thickness = size
+                    conditions["count"].width = max(size, 1.0)
+                    conditions["count"].depth = 1.0
+                    conditions["count"].display_size = 100.0 if size > 1 else 50.0
+                    child = self._child(
+                        "a", place, condition=condition, rotation=rotation
+                    )
+                    expected = ([(parent, bool(parent))], bool(parent))
+                    self.assertEqual(
+                        view.resolve_pasted_child_parents(
+                            [child], [child.position], conditions
+                        ),
+                        expected,
+                    )
+                    self.assertEqual(self._parents(view, child), [parent])
+
+    def test_a_curved_line_bulges_over_the_edge(self):
+        view = self._host_view()
+        conditions = view._current_conditions
+        conditions["line"].is_curved_segment = True
+        position = (240, 205, 320, 205, 280, 185)
+        for curve, parent in ((-1, "7"), (1, "")):
+            with self.subTest(curve=curve):
+                child = self._child("a", position, condition="line", curve=curve)
+                self.assertEqual(
+                    view.resolve_pasted_child_parents(
+                        [child], [child.position], conditions
+                    )[0],
+                    [(parent, bool(parent))],
+                )
+                self.assertEqual(self._parents(view, child), [parent])
+
+    def test_moving_and_leaving_the_paste_leaves_no_items(self):
+        view = self._host_view()
+        count = len(view._scene.items())
+        self._paste(view, self._square("20", 0, 0))
+        for x in (240, 300, 360):
+            self._move_to(view, x, 300)
+            self.assertEqual(len(view._scene.items()), count + 1)
+        view.cancel_paste_backout()
+        self.assertEqual(len(view._scene.items()), count)
+        view.update_paste_backout_preview(QPointF(600, 600))
+        self.assertEqual(len(view._scene.items()), count)
+
+
+class SnapOnShownPageTests(_DrawingFixture):
+    """Snapping measured on a shown page."""
+
+    def _snap_view(self, takeoffs, **options):
+        view = self._drawing_view(takeoffs, **options)
+        view._snap_to_takeoffs_enabled = True
+        view._snap_to_grid_enabled = False
+        self._start_tool(view, "count")
+        return view
+
+    def _placed_near(self, view, x, y):
+        self.created.clear()
+        self._click(view, (x, y))
+        return self.created[0][2]
+
+    def test_a_click_takes_the_corner_of_a_shown_takeoff(self):
+        area = self._takeoff("7", self.SQUARE)
+        view = self._snap_view([area])
+        self.assertEqual(self._placed_near(view, 202, 202), [200.0, 200.0])
+        self._reload(view, [])
+        self._start_tool(view, "count")
+        self.assertEqual(self._placed_near(view, 202, 202), [202.0, 202.0])
+
+    def test_the_reach_is_measured_on_the_screen(self):
+        for scale, reach in ((1, 5.0), (2, 2.5)):
+            with self.subTest(scale=scale):
+                view = self._drawing_view(scale=scale)
+                self.assertAlmostEqual(view._screen_px_to_ost_radius(10.0), reach)
+
+    def test_a_turned_view_keeps_the_reach(self):
+        for angle in (90, 180, 45):
+            with self.subTest(angle=angle):
+                view = self._drawing_view()
+                view.rotate(angle)
+                self.assertAlmostEqual(view._screen_px_to_ost_radius(100.0), 50.0, 0)
+
+    def test_scene_values_follow_the_view_scale(self):
+        view = self._snap_view([self._takeoff("7", self.SQUARE)])
+        for grid in (True, False):
+            with self.subTest(grid=grid):
+                view._snap_to_grid_enabled = grid
+                x, y, scene_x, scene_y, _ = view._placement_snap_from_scene(
+                    QPointF(520.0, 640.0)
+                )
+                self.assertEqual((x, y), (260.0, 320.0))
+                self.assertEqual((scene_x, scene_y), (520.0, 640.0))
+
+
+class TakeoffPreviewTests(_DraftFixture):
+    """What the takeoff tools show while the pointer moves."""
+
+    BLACK_DASHES = ("#000000", 1.0, Qt.PenStyle.DashLine, TAKEOFF_PREVIEW_OUTLINE_Z)
+    HANDLES: ClassVar[list[tuple]] = [
+        *((440, 440, 8.0), (500, 440, 8.0), (500, 520, 8.0), (440, 520, 8.0)),
+        *((470, 440, 5.0), (500, 480, 5.0), (470, 520, 5.0), (440, 480, 5.0)),
+    ]
+
+    def _lines(self, view):
+        lines = []
+        for item in _shown_paths(view):
+            pen = item.pen()
+            self.assertTrue(pen.isCosmetic())
+            self.assertIs(item.scene(), view._scene)
+            style = (pen.color().name(), pen.widthF(), pen.style(), item.zValue())
+            lines.append((_path_points(item.path()), style))
+        return lines
+
+    @staticmethod
+    def _body(color="#ff0000"):
+        return (color, 2.0, Qt.PenStyle.SolidLine, TAKEOFF_PREVIEW_BODY_Z)
+
+    def _group_view(self, first, second):
+        view = self._drawing_view()
+        view._current_color_map[second] = "#00ff00"
+        view.activate_place_for_condition(first, [first, second])
+        view._place_all_condition_uids.insert(0, "gone")
+        view._current_color_map["gone"] = "#0000ff"
+        return view
+
+    def test_a_line_shows_the_width_of_every_condition(self):
+        view = self._group_view("line", "named_line")
+        view._current_conditions["line"].thickness = 10.0
+        view._current_conditions["named_line"].thickness = 20.0
+        self._press_at(view, *self.START)
+        self._move_to(view, *self.END)
+        bodies = [line for line in self._lines(view) if line[1] != self.BLACK_DASHES]
+        self.assertEqual(
+            bodies,
+            [
+                (
+                    [(432, 446), (448, 434), (508, 514), (492, 526), (432, 446)],
+                    self._body(),
+                ),
+                (
+                    [(424, 452), (456, 428), (516, 508), (484, 532), (424, 452)],
+                    self._body("#00ff00"),
+                ),
+            ],
+        )
+        self.assertEqual(_handles(view), [(440, 440, 8.0), (500, 520, 8.0)])
+        view._current_conditions["line"].is_curved_segment = True
+        self._move_to(view, *self.END)
+        self.assertEqual(_handles(view)[2:], [(470, 480, 8.0)])
+        self._move_to(view, *self.START)
+        self.assertEqual(view._place_preview_items, [])
+
+    def test_a_line_width_follows_the_page_scale(self):
+        view = self._drawing_view()
+        scale = SimpleNamespace(
+            page_info={"view_scale": 3.0}, ost_to_pdf_points=lambda value: value * 2.0
+        )
+        for thickness, x, y in ((10.0, 24.0, 18.0), (0.0, 2.4, 1.8), (0.1, 0.8, 0.6)):
+            with self.subTest(thickness=thickness):
+                condition = SimpleNamespace(thickness=thickness)
+                path = view._build_linear_path(scale, condition, 0, 0, 30, 40)
+                corners = [(-x, y), (x, -y), (30 + x, 40 - y), (30 - x, 40 + y)]
+                self.assertEqual(_path_points(path), [*corners, corners[0]])
+
+    def test_a_rectangle_shows_every_condition_an_outline_and_its_handles(self):
+        for start, end in ((self.START, self.END), (self.END, self.START)):
+            with self.subTest(start=start):
+                view = self._group_view("area", "labelled")
+                self._press_at(view, *start)
+                self._move_to(view, *end)
+                corners = [(440, 440), (500, 440), (500, 520), (440, 520), (440, 440)]
+                self.assertEqual(
+                    self._lines(view),
+                    [
+                        (corners, self._body()),
+                        (corners, self._body("#00ff00")),
+                        (corners, self.BLACK_DASHES),
+                    ],
+                )
+                self.assertEqual(_handles(view), self.HANDLES)
+
+    def test_a_backout_shows_the_outline_and_handles_only(self):
+        view = self._backout_view()
+        self._press_at(view, *self.START)
+        self._move_to(view, *self.END)
+        self.assertEqual([style for _, style in self._lines(view)], [self.BLACK_DASHES])
+        self.assertEqual(_handles(view), self.HANDLES)
+
+    def test_an_outline_shows_its_corners_and_turns_red_when_it_crosses(self):
+        view = self._drawing_view()
+        view._current_color_map["area"] = {"color": "#ff0000", "opacity": 0.25}
+        self._start_tool(view, "area")
+        self._click(view, (220, 216), (260, 216))
+        self._move_to(view, 260, 260)
+        corners = [(440, 432), (520, 432), (520, 520)]
+        self.assertEqual(
+            self._lines(view),
+            [(corners, self._body()), (corners, self.BLACK_DASHES)],
+        )
+        self.assertEqual(
+            _handles(view),
+            [
+                *((440, 432, 8.0), (520, 432, 8.0), (520, 520, 8.0)),
+                *((480, 432, 5.0), (520, 476, 5.0)),
+            ],
+        )
+        self._click(view, (260, 260))
+        self._move_to(view, 224, 212)
+        crossing = [*corners, (448, 424)]
+        body, outline = _shown_paths(view)
+        for item in (body, outline):
+            self.assertEqual(_path_points(item.path()), crossing)
+        self.assertEqual(body.pen().color().name(), "#c80000")
+        self.assertEqual(body.brush(), QtGui.QBrush(QtGui.QColor(200, 0, 0)))
+        self.assertEqual(body.opacity(), 0.25)
+        self.assertEqual(body.zValue(), TAKEOFF_PREVIEW_BODY_Z)
+
+    def _right_angle_view(self):
+        view = self._drawing_view()
+        view._snap_to_grid_enabled = False
+        view._snap_to_right_angle_enabled = True
+        view._snap_to_right_angle_threshold_px = 8
+        self._start_tool(view, "area")
+        self._click(view, (220, 220), (260, 220), (260, 260))
+        return view
+
+    @staticmethod
+    def _guides(view):
+        return [
+            item
+            for item in view._place_preview_items
+            if isinstance(item, QtWidgets.QGraphicsLineItem)
+        ]
+
+    def test_a_right_angle_to_the_first_corner_is_marked_and_taken(self):
+        view = self._right_angle_view()
+        self._move_to(view, 222, 260)
+        [guide] = self._guides(view)
+        self.assertEqual(
+            (guide.line(), guide.pen().color().name(), guide.pen().widthF()),
+            (QtCore.QLineF(520, 520, 440, 520), "#1f9d45", 2.0),
+        )
+        self.assertTrue(guide.pen().isCosmetic())
+        self.assertEqual(guide.zValue(), TAKEOFF_PREVIEW_INDICATOR_Z)
+        self._click(view, (222, 260))
+        self.assertEqual(view._place_points[-1], (220.0, 260.0))
+
+    def test_no_right_angle_mark_without_a_near_first_corner(self):
+        view = self._right_angle_view()
+        self._move_to(view, 240, 250)
+        self.assertEqual(self._guides(view), [])
+        view._snap_to_right_angle_enabled = False
+        self._move_to(view, 220, 260)
+        self.assertEqual(self._guides(view), [])
+
+    def test_the_snap_target_is_marked_before_the_first_point(self):
+        for tool in ("area", "line", "count", "attachment", "rect", "ink"):
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                view._snap_to_takeoffs_enabled = True
+                self._move_to(view, 202, 202)
+                [marker] = view._place_preview_items
+                self.assertEqual(_handles(view), [(400, 400, 8.0)])
+                self.assertEqual(marker.rect(), QtCore.QRectF(-4, -4, 8, 8))
+                self.assertEqual(marker.zValue(), 15.0)
+                self.assertNotEqual(marker.brush().style(), Qt.BrushStyle.NoBrush)
+                self.assertIs(marker.scene(), view._scene)
+                self.assertTrue(
+                    marker.flags() & marker.GraphicsItemFlag.ItemIgnoresTransformations
+                )
+                self._move_to(view, 300, 300)
+                self.assertEqual(view._place_preview_items, [])
+
+    def test_a_hotlink_click_removes_the_mark_before_it_asks_for_a_view(self):
+        view = self._tool_view("hotlink")
+        view._snap_to_takeoffs_enabled = True
+        self._move_to(view, 202, 202)
+        self.assertEqual(len(view._place_preview_items), 1)
+        asked = []
+        view.hotlink_placement_requested.connect(
+            lambda *args: asked.append(
+                (
+                    *args,
+                    list(view._place_preview_items),
+                    view._point_annotation_release_pending,
+                )
+            )
+        )
+        self._press_at(view, 202, 202)
+        self.assertEqual(asked, [([200.0, 200.0], "p1", [], True)])
+
+    def test_small_handles_are_centred_on_the_middle_of_a_side(self):
+        view = self._drawing_view()
+        self._start_tool(view, "area")
+        self._press_at(view, *self.START)
+        self._move_to(view, *self.END)
+        small = view._place_preview_items[-1]
+        self.assertEqual(small.rect(), QtCore.QRectF(-2.5, -2.5, 5.0, 5.0))
+
+    def test_a_running_preview_follows_the_pointer_when_the_view_changes(self):
+        for tool in ("area", "line", "rect"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                self._press_at(view, *self.START)
+                self._move_to(view, *self.END)
+                pointer = view._last_mouse_vp_pos
+                view.scale(2, 2)
+                view.refresh_place_preview_after_view_change()
+                corner = view._scene_pos_to_ost(view.mapToScene(pointer))
+                shown = _shown_paths(view)[0].path()
+                near = QtCore.QRectF(corner * 2 - QPointF(4, 4), QtCore.QSizeF(8, 8))
+                self.assertTrue(shown.intersects(near))
+                self.assertFalse(shown.contains(QPointF(499, 519)) and tool == "line")
+
+    def test_the_preview_lies_under_the_pointer_on_a_turned_page(self):
+        for options in (
+            {"rotation": 90},
+            {"rotation": 180},
+            {"rotation": 270},
+            {"flip_x": True},
+        ):
+            for tool in ("area", "line", "rect"):
+                with self.subTest(tool=tool, **options):
+                    self.page_options = options
+                    view = self._drawing_view()
+                    self._start_tool(view, tool)
+                    self._press_at(view, *self.START)
+                    self._move_to(view, *self.END)
+                    item = _shown_paths(view)[0]
+                    shown = item.mapToScene(item.path()).boundingRect().center()
+                    ends = [
+                        view._ost_to_scene_pos(*point)
+                        for point in (self.START, self.END)
+                    ]
+                    self.assertAlmostEqual(shown.x(), (ends[0].x() + ends[1].x()) / 2)
+                    self.assertAlmostEqual(shown.y(), (ends[0].y() + ends[1].y()) / 2)
+
+    def test_a_view_change_starts_no_preview(self):
+        view = self._tool_view("count")
+        view._snap_to_takeoffs_enabled = True
+        view._last_mouse_vp_pos = self._viewport_pos(view, (202, 202))
+        view.refresh_place_preview_after_view_change()
+        self.assertEqual(view._place_preview_items, [])
+        self._move_to(view, 202, 202)
+        view._last_mouse_vp_pos = None
+        view.refresh_place_preview_after_view_change()
+        self.assertEqual(len(view._place_preview_items), 1)
+
+    def test_only_a_line_waits_for_its_drag(self):
+        view = self._drawing_view()
+        unknown = 99
+        for kind in (
+            Condition.TYPE_AREA,
+            Condition.TYPE_COUNT,
+            Condition.TYPE_ATTACHMENT,
+            Condition.TYPE_LINEAR,
+            unknown,
+        ):
+            for dragging, points in ((False, []), (True, [(1, 1)]), (False, [(1, 1)])):
+                with self.subTest(kind=kind, dragging=dragging, points=points):
+                    view._place_linear_dragging = dragging
+                    view._place_points = points
+                    waits = kind == Condition.TYPE_LINEAR and points and not dragging
+                    self.assertIs(
+                        view._should_update_place_preview(kind),
+                        kind != unknown and not waits,
+                    )
+
+    def test_the_pattern_is_drawn_with_the_values_of_the_condition(self):
+        view = self._drawing_view()
+        condition = view._current_conditions["area"]
+        condition.display_grid_while_drawing = True
+        asked = []
+        fill = QtGui.QBrush(QtGui.QColor("#00ff00"))
+
+        def build(_path, pattern, _color, _opacity, spacing, width, angle):
+            asked.append((pattern, spacing, width, angle))
+            return fill, []
+
+        self._start_tool(view, "area")
+        with patch.object(view._scene_builder, "build_pattern_fill", build):
+            for pattern, spacing, expected in (
+                (None, None, (1, 4.0, 2.0, None)),
+                (3, 7.0, (3, 7.0, 2.0, None)),
+            ):
+                with self.subTest(pattern=pattern):
+                    condition.pattern, condition.spacing = pattern, spacing
+                    self._press_at(view, *self.START)
+                    self._move_to(view, *self.END)
+                    self.assertEqual(asked[-1], expected)
+                    self.assertEqual(_shown_paths(view)[0].brush(), fill)
+                    self._start_tool(view, "area")
+
+
+class AnnotationPreviewTests(_DraftFixture):
+    """The preview of an annotation is the drawing that is placed."""
+
+    @staticmethod
+    def _fill(item):
+        brush = item.brush()
+        if brush.style() == Qt.BrushStyle.NoBrush or not brush.color().alpha():
+            return None
+        return brush.color().getRgb()
+
+    def _drawings(self, items):
+        return [
+            (
+                _path_points(item.path()),
+                item.pen().color().name(),
+                item.pen().widthF(),
+                item.pen().style(),
+                self._fill(item),
+                item.zValue(),
+            )
+            for item in items
+            if isinstance(item, QGraphicsPathItem)
+        ]
+
+    def test_the_dimension_preview_has_the_chosen_colour(self):
+        old, _width = annotation_default_style("dimension")
+        self.addCleanup(set_annotation_style_for_tool, "dimension", color=old)
+        set_annotation_style_for_tool("dimension", color="#0000FF")
+        view = self._drawing_view()
+        self._start_tool(view, "dimension")
+        self._press_at(view, 220, 220)
+        self._move_to(view, 300, 220)
+        colours = [
+            item.defaultTextColor()
+            if isinstance(item, QGraphicsTextItem)
+            else item.pen().color()
+            for item in view._place_preview_items
+            if isinstance(item, (QGraphicsTextItem, QGraphicsPathItem))
+        ]
+        self.assertEqual([colour.name() for colour in colours], ["#0000ff"] * 2)
+
+    def test_every_annotation_is_placed_as_it_was_shown(self):
+        corners = ((220, 210), (260, 240), (230, 240))
+        for tool in ("line_note", "arrow", "rect", "oval", "highlight", "ink"):
+            for start, end in ((self.START, self.END), (self.END, self.START)):
+                with self.subTest(tool=tool, start=start):
+                    view = self._drawing_view()
+                    self._start_tool(view, tool)
+                    self._press_at(view, *start)
+                    if tool == "ink":
+                        self._move_to(view, 300, 230)
+                    self._move_to(view, *end)
+                    shown = self._drawings(view._place_preview_items)
+                    self._release_at(view, *end)
+                    self._assert_placed_as(shown)
+        for tool in ("polygon", "cloud"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                self._click(view, corners[0])
+                self._move_to(view, *corners[1])
+                [draft] = _shown_paths(view)
+                self.assertEqual(_path_points(draft.path()), [(440, 420), (520, 480)])
+                self._click(view, corners[1])
+                self._move_to(view, *corners[2])
+                shown = self._drawings(view._place_preview_items)
+                self.assertEqual(
+                    _handles(view), [(440, 420, 8.0), (520, 480, 8.0), (460, 480, 8.0)]
+                )
+                self._click(view, corners[2], corners[0])
+                self._assert_placed_as(shown)
+
+    def _assert_placed_as(self, shown):
+        [(_, kind, position, _page)] = self.created
+        color, width = annotation_default_style(kind)
+        view = self._loaded_view(
+            annotations=[
+                BidAnnotation(
+                    "5", kind, "p1", position=position, color=color, width=width
+                )
+            ],
+            center=(300.0, 300.0),
+        )
+        self.assertEqual(shown, self._drawings(view._uid_to_items["5"]))
+
+    def test_a_text_box_and_a_named_view_show_their_frame(self):
+        frame = [(440, 440), (500, 440), (500, 520), (440, 520), (440, 440)]
+        for tool, color, style in (
+            ("text", "#808080", Qt.PenStyle.DashLine),
+            ("namedview", "#008000", Qt.PenStyle.SolidLine),
+        ):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                self._press_at(view, *self.START)
+                self._move_to(view, *self.END)
+                self.assertEqual(
+                    self._drawings(view._place_preview_items),
+                    [(frame, color, 2.0, style, None, 2.0)],
+                )
+                pen = _shown_paths(view)[0].pen()
+                self.assertTrue(pen.isCosmetic())
+
+    def test_going_back_to_the_start_shows_nothing(self):
+        for tool in ("line_note", "rect", "dimension", "highlight"):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                self._start_tool(view, tool)
+                self._press_at(view, 220, 230)
+                for end in ((260, 230), (220, 270), (230, 220)):
+                    self._move_to(view, *end)
+                    self.assertTrue(view._place_preview_items)
+                self._move_to(view, 220, 230)
+                self.assertEqual(view._place_preview_items, [])
+
+    def test_the_line_of_an_annotation_keeps_its_width_when_zoomed(self):
+        view = self._drawing_view()
+        self._start_tool(view, "rect")
+        self._press_at(view, *self.START)
+        self._move_to(view, *self.END)
+        self.assertTrue(_shown_paths(view)[0].pen().isCosmetic())
+
+    def test_only_lines_follow_the_snap_angle(self):
+        for tool, end in (
+            ("line_note", (260.0, 220.0)),
+            ("arrow", (260.0, 220.0)),
+            ("dimension", (260.0, 220.0)),
+            ("rect", (260.0, 224.0)),
+        ):
+            with self.subTest(tool):
+                view = self._drawing_view()
+                view.set_mouse_snap_angles(45, 45)
+                self._start_tool(view, tool)
+                self._drag_between(view, self.START, (260, 224))
+                position = self.created[0][2]
+                self.assertAlmostEqual(position[2], end[0], 0)
+                self.assertAlmostEqual(position[3], end[1])
+
+    def test_a_closed_freehand_line_keeps_its_last_point(self):
+        view = self._drawing_view()
+        self._start_tool(view, "ink")
+        self._press_at(view, *self.START)
+        for point in ((260, 230), (250, 270), self.START):
+            self._move_to(view, *point)
+        self._release_at(view, *self.START)
+        self.assertEqual(
+            self.created[0][2],
+            [220.0, 220.0, 260.0, 230.0, 250.0, 270.0, 220.0, 220.0],
+        )

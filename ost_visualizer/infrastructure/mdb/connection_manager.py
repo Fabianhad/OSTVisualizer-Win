@@ -193,9 +193,21 @@ class MdbConnectionManager:
         if conn is None:
             conn = self._open_access_connection(abs_path, autocommit)
             pool[abs_path] = conn
+        elif not autocommit and active_lease is None:
+            conn = self._renewed_write_connection(abs_path)
         lease_depth = active_lease[1] + 1 if active_lease is not None else 1
         self._active_leases[abs_path] = (autocommit, lease_depth)
         return conn, pool, borrowed_write_connection
+
+    def _renewed_write_connection(self, abs_path: str):
+        fresh = self._open_access_connection(abs_path, autocommit=False)
+        try:
+            self._close_single(self._write_conns, abs_path)
+        except BaseException:
+            fresh.close()
+            raise
+        self._write_conns[abs_path] = fresh
+        return fresh
 
     def _pooled_connection(self, abs_path: str, autocommit: bool):
         if autocommit and abs_path in self._writer_read_paths:

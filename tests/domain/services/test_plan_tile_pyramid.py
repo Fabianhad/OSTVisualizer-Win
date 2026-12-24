@@ -94,6 +94,57 @@ class PlanTileGridTests(unittest.TestCase):
                     area += (c1 - c0) * (d1 - d0)
                 self.assertAlmostEqual(area, (s1 - s0) * (t1 - t0), places=12)
 
+    def test_the_finest_level_is_the_first_that_reaches_the_scale(self):
+        for page, scale, level in (
+            (512.0, 8.0, 3),
+            (512.0, 1.0, 0),
+            (512.0, 0.01, 0),
+            (512.0, 1.5, 1),
+            (1024.0, 8.0, 4),
+        ):
+            with self.subTest(page=page, scale=scale):
+                plane = PlanPlane(0.0, 0.0, 1.0, 1.0, 0.0)
+                self.assertEqual(
+                    PlanTileGrid(page, page, plane, scale).max_level, level
+                )
+
+    def test_children_past_the_page_edge_do_not_exist(self):
+        plane = PlanPlane(0.0, 0.0, 1.0, 1.0, 0.0)
+        wide = PlanTileGrid(1024.0, 600.0, plane, 8.0)
+        self.assertEqual(
+            wide.children(PlanTileKey(1, 1, 1)),
+            [PlanTileKey(2, 2, 2), PlanTileKey(2, 3, 2)],
+        )
+        tall = PlanTileGrid(600.0, 1024.0, plane, 8.0)
+        self.assertEqual(
+            tall.children(PlanTileKey(1, 1, 1)),
+            [PlanTileKey(2, 2, 2), PlanTileKey(2, 2, 3)],
+        )
+        finest = PlanTileKey(wide.max_level, 0, 0)
+        self.assertEqual(wide.children(finest), [])
+
+    def test_the_parent_is_the_tile_that_lists_the_child(self):
+        grid = sheet_grid()
+        self.assertIsNone(grid.parent(PlanTileKey(0, 0, 0)))
+        self.assertEqual(grid.parent(PlanTileKey(1, 1, 0)), PlanTileKey(0, 0, 0))
+        self.assertEqual(grid.parent(PlanTileKey(3, 5, 2)), PlanTileKey(2, 2, 1))
+
+    def test_the_distance_runs_to_the_closest_point_of_the_tile(self):
+        grid = PlanTileGrid(1000.0, 1000.0, PlanPlane(0.0, 0.0, 100.0, 100.0, 5.0), 8.0)
+        for eye, distance in (
+            ((50.0, 50.0, 15.0), 10.0),
+            ((-30.0, 50.0, 45.0), 50.0),
+            ((130.0, 50.0, 45.0), 50.0),
+            ((50.0, -30.0, 45.0), 50.0),
+            ((50.0, 130.0, 45.0), 50.0),
+            ((-3.0, 104.0, -7.0), 13.0),
+            ((50.0, 50.0, 5.0), 1e-6),
+        ):
+            with self.subTest(eye=eye):
+                self.assertAlmostEqual(
+                    grid.tile_distance(PlanTileKey(0, 0, 0), eye), distance, places=9
+                )
+
     def test_render_frame_has_the_overlap_on_every_side(self):
         grid = sheet_grid()
         key = PlanTileKey(3, 2, 1)
@@ -125,6 +176,16 @@ class PlanTileGridTests(unittest.TestCase):
         )
         self.assertAlmostEqual(
             (v1 - v0) * TILE_TEXTURE_PX, height_px - key.row * TILE_PX, places=9
+        )
+
+    def test_the_last_column_of_a_tall_page_ends_at_the_page_edge(self):
+        plane = PlanPlane(0.0, 0.0, 1.0, 1.0, 0.0)
+        grid = PlanTileGrid(600.0, 1024.0, plane, 8.0)
+        key = PlanTileKey(2, 2, 0)
+        self.assertEqual(grid.tile_page_rect(key), (1024.0 / 1200.0, 0.0, 1.0, 0.25))
+        self.assertEqual(
+            grid.tile_texture_rect(key),
+            (2.0 / 516.0, 2.0 / 516.0, 178.0 / 516.0, 514.0 / 516.0),
         )
 
     def test_world_corners_follow_the_plane_flips(self):
@@ -238,8 +299,16 @@ class PlanTileSelectionTests(unittest.TestCase):
 
     def test_a_camera_looking_away_selects_nothing(self):
         grid = sheet_grid()
-        away = view((0.0, 0.0, 500.0), (0.0, 0.0, 1000.0))
-        self.assertEqual(select_plan_tiles(grid, away), ())
+        for height in (500.0, 20000.0):
+            with self.subTest(height=height):
+                away = view((0.0, 0.0, height), (0.0, 0.0, height + 500.0))
+                self.assertEqual(select_plan_tiles(grid, away), ())
+
+    def test_a_very_distant_camera_selects_the_whole_page_tile(self):
+        self.assertEqual(
+            select_plan_tiles(sheet_grid(), overhead(0.0, 0.0, 60000.0)),
+            (PlanTileKey(0, 0, 0),),
+        )
 
     def test_the_tile_cap_is_respected_and_the_nearest_tiles_refine_first(self):
         grid = sheet_grid(max_scale=64.0)
@@ -248,6 +317,58 @@ class PlanTileSelectionTests(unittest.TestCase):
         self.assertLessEqual(len(selected), 24)
         nearest = min(selected, key=lambda key: grid.tile_distance(key, tile_view.eye))
         self.assertEqual(nearest.level, max(key.level for key in selected))
+        split = {grid.parent(key) for key in selected if key.level > 0}
+        unsplit = [
+            texels_per_pixel(grid, key, tile_view)
+            for key in selected
+            if key.level < grid.max_level
+        ]
+        self.assertLess(min(unsplit), LOW)
+        self.assertLessEqual(
+            max(texels_per_pixel(grid, key, tile_view) for key in split), min(unsplit)
+        )
+
+    def test_a_tile_is_split_only_when_all_visible_parts_fit_the_cap(self):
+        plane = PlanPlane(-500.0, -500.0, 1000.0, 1000.0, 0.0)
+        grid = PlanTileGrid(1024.0, 1024.0, plane, 8.0)
+        root = PlanTileKey(0, 0, 0)
+        quarters = (
+            PlanTileKey(1, 0, 0),
+            PlanTileKey(1, 0, 1),
+            PlanTileKey(1, 1, 0),
+            PlanTileKey(1, 1, 1),
+        )
+        for cap, selected in ((0, ()), (1, (root,)), (3, (root,)), (4, quarters)):
+            with self.subTest(cap=cap):
+                tile_view = overhead(0.0, 0.0, 1300.0, max_tiles=cap)
+                self.assertEqual(select_plan_tiles(grid, tile_view), selected)
+
+    def test_the_finest_tiles_stay_when_the_camera_wants_more(self):
+        grid = sheet_grid(max_scale=0.01)
+        self.assertEqual(
+            select_plan_tiles(grid, overhead(0.0, 0.0, CLOSE)), (PlanTileKey(0, 0, 0),)
+        )
+
+    def test_a_raised_plan_with_a_raised_camera_selects_the_same_tiles(self):
+        ground = sheet_grid()
+        plane = PlanPlane(-PLANE_W / 2, -PLANE_H / 2, PLANE_W, PLANE_H, 700.0)
+        raised = PlanTileGrid(SHEET_W, SHEET_H, plane, 8.0)
+        low = select_plan_tiles(
+            ground, view((500.0, -900.0, 600.0), (800.0, 300.0, 0.0))
+        )
+        high = select_plan_tiles(
+            raised, view((500.0, -900.0, 1300.0), (800.0, 300.0, 700.0))
+        )
+        self.assertGreater(len(low), 10)
+        self.assertEqual(high, low)
+
+    def test_a_camera_straight_above_sees_what_an_almost_straight_one_sees(self):
+        grid = sheet_grid()
+        straight = select_plan_tiles(
+            grid, view((200.0, 100.0, MID), (200.0, 100.0, 0.0))
+        )
+        self.assertGreater(len(straight), 4)
+        self.assertEqual(straight, select_plan_tiles(grid, overhead(200.0, 100.0, MID)))
 
     def test_selected_tiles_never_overlap_and_cover_every_visible_point(self):
         grid = sheet_grid()

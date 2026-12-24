@@ -53,6 +53,11 @@ def _sheets_keeps_asking_for_pages() -> AssertionError:
     return AssertionError("sheets keeps asking for pages")
 
 
+def _landscape_text(text, size, left, top):
+    """Text that reads left to right once a portrait page is turned by /Rotate 90."""
+    return f"BT /F1 {size} Tf 0 1 -1 0 {top} {left} Tm ({text}) Tj ET\n"
+
+
 def _pages_pdf(path, contents, boxes=None):
     boxes = boxes or {}
     count = len(contents)
@@ -661,7 +666,8 @@ class WorkerProcessTests(unittest.TestCase):
         GENERAL_NOTES,
         TITLE_ONLY,
         OPEN_LINE,
-    ) = range(7)
+        LANDSCAPE,
+    ) = range(8)
     VARIANTS: ClassVar[list] = [
         fx.s101_content() + PLAN_TITLE + SHEET_NUMBER,
         fx.s101_content()
@@ -673,10 +679,17 @@ class WorkerProcessTests(unittest.TestCase):
         "BT /F1 14 Tf 450 60 Td (GENERAL NOTES) Tj ET\n0 0 m 100 100 l S\n",
         TITLE,
         "2 w 100 100 m 400 100 l S\n" + TITLE,
+        _landscape_text("FRAMING PLAN", 14, left=100, top=500)
+        + _landscape_text("S-101", 10, left=300, top=540)
+        + _landscape_text("SECTION A", 9, left=100, top=100)
+        + _landscape_text("SECTION B", 9, left=100, top=200)
+        + _landscape_text("SEE S-501", 20, left=100, top=300)
+        + "2 w 100 100 m 100 400 l S\n",
     ]
     VARIANT_BOXES: ClassVar[dict] = {
         CROPPED: "/MediaBox [0 0 700 900] /CropBox [36 36 648 828]",
         FRACTIONAL_SIZE: "/MediaBox [0 0 612.34 791.66]",
+        LANDSCAPE: "/MediaBox [0 0 612 792] /Rotate 90",
     }
 
     @classmethod
@@ -979,12 +992,33 @@ class WorkerProcessTests(unittest.TestCase):
         )
         self.assertAlmostEqual(row["seed_area_sf"], fx.ROOM_AREA_SF / 4, delta=0.1)
         self.assertAlmostEqual(row["default_area_sf"], fx.ROOM_AREA_SF / 4, delta=0.1)
+        self.assertEqual(row["proposal_status"], "ok")
 
     def test_a_cropped_page_reports_that_its_visible_area_is_offset(self):
         row = self.measure_variant(self.CROPPED)
         self.assertEqual(
             (row["visible_offset"], row["width_pts"], row["height_pts"]),
             ("yes", 612.0, 792.0),
+        )
+
+    def test_a_rotated_landscape_page_is_read_in_its_displayed_orientation(self):
+        row = self.measure_variant(self.LANDSCAPE)
+        expected = {
+            "rotation": 90,
+            "width_pts": 792.0,
+            "height_pts": 612.0,
+            "page_size_class": "Letter",
+            "kind": "plan",
+            "title": "FRAMING PLAN",
+            "sheet_number_legacy": "S-101",
+        }
+        self.assertEqual({key: row[key] for key in expected}, expected)
+        out = self.work / "sheets.json"
+        worker.sheets(self.variants, out)
+        hints = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [hint["kind"] for hint in hints if hint["index"] == self.LANDSCAPE],
+            ["plan"],
         )
 
     def test_measuring_and_listing_remove_their_temporary_folders_and_clear_the_cache(
@@ -1184,6 +1218,32 @@ class WorkerSupportTests(unittest.TestCase):
         self.assertEqual(
             calls, [("snap", None, 500), ("snap", "c1", 500), ("snap", "c2", 500)]
         )
+
+    def test_the_peak_memory_is_read_after_the_page_was_measured(self):
+        events = []
+
+        def measure(prepared, uid, seeds):
+            events.append(("measure", prepared, uid, seeds))
+            return {"status": "ok"}
+
+        def peak():
+            events.append(("peak",))
+            return 12.5
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(worker, "measure_page", measure),
+            mock.patch.object(worker, "peak_mb", peak),
+        ):
+            prepared = Path(directory) / "prepared.json"
+            prepared.write_text('{"pages": []}', encoding="utf-8")
+            out = Path(directory) / "page.json"
+            self.assertEqual(
+                worker.main(["page", str(prepared), "u0", "[]", str(out)]), 0
+            )
+            row = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(events, [("measure", {"pages": []}, "u0", []), ("peak",)])
+        self.assertEqual(row, {"status": "ok", "peak_mb": 12.5})
 
     def test_the_page_kind_is_read_from_the_pages_title_block_text(self):
         class Read:

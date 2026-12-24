@@ -4,7 +4,7 @@ import unittest
 import uuid
 from dataclasses import replace
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ost_visualizer.application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ost_visualizer.application.services.ai_changeset_store import (
@@ -16,6 +16,7 @@ from ost_visualizer.domain.entities.ai_changeset import (
     ASSUMPTION_ACCEPTED,
     ASSUMPTION_OPEN,
     ASSUMPTION_OVERRIDDEN,
+    ASSUMPTION_SUBJECTS,
     IMPACT_HIGH,
     IMPACT_NORMAL,
     KIND_ELEMENTS,
@@ -43,9 +44,13 @@ from ost_visualizer.domain.entities.ai_changeset import (
 )
 from ost_visualizer.shared.texts import (
     AI_CHANGESET_STORE_MESSAGE_A_PAGE_OR_CONDITION_THIS_CHANGESET,
+    AI_CHANGESET_STORE_MESSAGE_CONFIRM_EVERY_OUTLINE_THAT_WAS_NOT_CHECKED,
     AI_CHANGESET_STORE_MESSAGE_THE_AI_CHANGED_THIS_CHANGESET_WHILE,
     AI_CHANGESET_STORE_MESSAGE_THE_AI_HAS_NOT_ASKED_TO,
     AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_EXPIRED_OR_THE_OBJECTS,
+    AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_IS_BEING_APPLIED,
+    AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+    AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_OF_THIS_PROPOSAL,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_ID,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_SUBJECT,
     AI_CHANGESET_STORE_MESSAGE_UNKNOWN_CHANGESET_ID,
@@ -117,7 +122,24 @@ class ProposalTests(StoreTestCase):
         self.assertEqual(added.uid, "cs-1")
         self.assertEqual(added.created_at, 1000.0)
         self.assertEqual(added.status, STATUS_PROPOSED)
-        self.assertEqual(added.base_tokens, (("page:page-1", "v7"),))
+        self.assertEqual(
+            added.base_tokens, (("page:page-1", "v7"), ("page_drawing:page-1", "v0"))
+        )
+        self.assertEqual(
+            self.tokens.calls,
+            [("C:/jobs/a.mdb", "7", ("page:page-1", "page_drawing:page-1"))],
+        )
+
+    def test_a_known_drawing_token_is_stored_and_not_read_again(self):
+        self.tokens.values["page_drawing:page-1"] = "now"
+        added = self.proposals.add(
+            _changeset(),
+            {"page_drawing:page-1": "at the search", "page_drawing:page-9": "other"},
+        )
+        self.assertEqual(
+            added.base_tokens,
+            (("page:page-1", "v0"), ("page_drawing:page-1", "at the search")),
+        )
         self.assertEqual(self.tokens.calls, [("C:/jobs/a.mdb", "7", ("page:page-1",))])
 
     def test_caps_are_checked_before_storing(self):
@@ -490,9 +512,9 @@ class AssumptionEditTests(StoreTestCase):
         cases = (
             (SUBJECT_CLOSING_SEGMENT, 20.0, IMPACT_HIGH),
             (SUBJECT_CLOSING_SEGMENT, 6.0, IMPACT_NORMAL),
-            (SUBJECT_CLOSING_SEGMENT, None, IMPACT_NORMAL),
-            (SUBJECT_OTHER, 20.0, IMPACT_NORMAL),
-            (SUBJECT_THICKNESS, 6.0, IMPACT_HIGH),
+            (SUBJECT_CLOSING_SEGMENT, None, IMPACT_HIGH),
+            (SUBJECT_OTHER, None, IMPACT_NORMAL),
+            (SUBJECT_THICKNESS, None, IMPACT_HIGH),
         )
         for index, (subject, length, impact) in enumerate(cases, start=1):
             with self.subTest(subject=subject, length=length):
@@ -501,6 +523,65 @@ class AssumptionEditTests(StoreTestCase):
                 )
                 self.assertEqual(changeset.assumptions[-1].uid, f"a{index}")
                 self.assertEqual(changeset.assumptions[-1].impact, impact)
+                shown = (
+                    f"{length:.2f} in"
+                    if subject == SUBJECT_CLOSING_SEGMENT and length is not None
+                    else "v"
+                )
+                self.assertEqual(changeset.assumptions[-1].value, shown)
+
+    def test_a_closing_length_shown_as_zero_counts_as_not_given(self):
+        added = self.add()
+        for length, impact, shown in (
+            (1e-9, IMPACT_HIGH, "v"),
+            (0.0049, IMPACT_HIGH, "v"),
+            (0.0051, IMPACT_NORMAL, "0.01 in"),
+        ):
+            with self.subTest(length=length):
+                assumption = self.proposals.add_assumption(
+                    added.uid, SUBJECT_CLOSING_SEGMENT, "c1", "v", "r", "S-1", length
+                ).assumptions[-1]
+                self.assertEqual((assumption.impact, assumption.value), (impact, shown))
+
+    def test_a_length_is_refused_for_every_other_subject(self):
+        added = self.add()
+        for subject in ASSUMPTION_SUBJECTS:
+            if subject == SUBJECT_CLOSING_SEGMENT:
+                continue
+            for length in (5.0, 0.0):
+                with (
+                    self.subTest(subject=subject, length=length),
+                    self.assertRaises(ChangesetError) as raised,
+                ):
+                    self.proposals.add_assumption(
+                        added.uid, subject, "c1", "v", "r", "S-1", length
+                    )
+                self.assertEqual(
+                    (raised.exception.code, raised.exception.message),
+                    (
+                        "invalid_argument",
+                        "Give length_in only for subject closing_segment.",
+                    ),
+                )
+        self.assertEqual(self.store.get(added.uid), added)
+
+    def test_revising_raises_the_impact_of_closing_segments_only(self):
+        for subject, impact, expected in (
+            (SUBJECT_CLOSING_SEGMENT, IMPACT_NORMAL, IMPACT_HIGH),
+            (SUBJECT_CLOSING_SEGMENT, IMPACT_HIGH, IMPACT_HIGH),
+            (SUBJECT_OTHER, IMPACT_NORMAL, IMPACT_NORMAL),
+            (SUBJECT_OTHER, IMPACT_HIGH, IMPACT_HIGH),
+        ):
+            with self.subTest(subject=subject, impact=impact):
+                items = tuple(
+                    replace(_assumption(uid), subject=subject, impact=impact)
+                    for uid in ("a1", "a2")
+                )
+                added = self.add(_changeset(assumptions=items))
+                revised = self.proposals.revise_assumption(added.uid, "a1", "v", "r")
+                self.assertEqual(
+                    [item.impact for item in revised.assumptions], [expected, impact]
+                )
 
 
 class ProposalFacadeTests(StoreTestCase):
@@ -904,13 +985,21 @@ class ProposalDetailTests(StoreTestCase):
         added = self.add(changeset)
         self.assertEqual(
             added.base_tokens,
-            (("condition:9", "v9"), ("page:page-1", "v1"), ("page:page-2", "v0")),
+            (
+                ("condition:9", "v9"),
+                ("page:page-1", "v1"),
+                ("page:page-2", "v0"),
+                ("page_drawing:page-1", "v0"),
+                ("page_drawing:page-2", "v0"),
+            ),
         )
 
     def test_the_default_token_reader_records_empty_tokens_and_never_goes_stale(self):
         store = AiChangesetStore(clock=self.clock)
         added = store.add(_changeset())
-        self.assertEqual(added.base_tokens, (("page:page-1", ""),))
+        self.assertEqual(
+            added.base_tokens, (("page:page-1", ""), ("page_drawing:page-1", ""))
+        )
         self.assertEqual(store.request_apply(added.uid).status, STATUS_PENDING_APPROVAL)
         self.assertEqual(store.approve(added.uid).status, STATUS_APPLYING)
 
@@ -926,7 +1015,10 @@ class ProposalDetailTests(StoreTestCase):
             takeoffs=(ProposedTakeoff("t1", "page-1", "existing:9", SQUARE),),
         )
         added = store.add(changeset)
-        self.assertEqual(added.base_tokens, (("condition:9", ""), ("page:page-1", "5")))
+        self.assertEqual(
+            added.base_tokens,
+            (("condition:9", ""), ("page:page-1", "5"), ("page_drawing:page-1", "")),
+        )
         self.assertEqual(store.request_apply("7").status, STATUS_PENDING_APPROVAL)
         values["page:page-1"] = 6
         with self.assertRaises(ChangesetError) as raised:
@@ -1036,7 +1128,7 @@ class AssumptionDetailTests(StoreTestCase):
             (
                 SUBJECT_CLOSING_SEGMENT,
                 "target-key",
-                "the value",
+                "20.00 in",
                 "the reason",
                 "the sheet",
             ),
@@ -1105,7 +1197,7 @@ class ClosedPruningKindTests(StoreTestCase):
 class RoundTwoTests(StoreTestCase):
     """Gaps found by the independent verifier of the first rework round."""
 
-    CALL = ("C:/jobs/a.mdb", "7", ("page:page-1",))
+    CALL = ("C:/jobs/a.mdb", "7", ("page:page-1", "page_drawing:page-1"))
 
     def test_listing_open_changesets_survives_an_expiry_that_prunes_the_closed_ones(
         self,
@@ -1371,6 +1463,362 @@ class LockDisciplineTests(StoreTestCase):
         store.mark_failed(failing.uid)
         self.assertEqual(lock.depth, 0)
         self.assertEqual(store.get(failing.uid).status, STATUS_FAILED)
+
+
+class OutlineConfirmationTests(StoreTestCase):
+    def pending(self, *checked):
+        takeoffs = tuple(
+            ProposedTakeoff(f"t{index}", "page-1", "c1", SQUARE, gaps_checked=item)
+            for index, item in enumerate(checked, start=1)
+        )
+        added = self.add(replace(_changeset(), takeoffs=takeoffs))
+        return self.proposals.request_apply(added.uid)
+
+    def assert_refused(self, uid, code, message, **options):
+        with self.assertRaises(ChangesetError) as raised:
+            self.store.approve(uid, **options)
+        self.assertEqual(
+            (raised.exception.code, raised.exception.message), (code, message)
+        )
+
+    def test_one_unconfirmed_outline_refuses_the_whole_approval(self):
+        pending = self.pending(True, False, False)
+        for confirmed in ((), ("t2",), ("t3",), ("t1",), ("t1", "t2")):
+            with self.subTest(confirmed=confirmed):
+                self.assert_refused(
+                    pending.uid,
+                    "outline_unconfirmed",
+                    AI_CHANGESET_STORE_MESSAGE_CONFIRM_EVERY_OUTLINE_THAT_WAS_NOT_CHECKED,
+                    confirmed_outlines=confirmed,
+                )
+                self.assertEqual(self.store.get(pending.uid), pending)
+        approved = self.store.approve(pending.uid, confirmed_outlines=("t2", "t3"))
+        self.assertEqual(approved.status, STATUS_APPLYING)
+
+    def test_a_confirmation_does_not_replace_the_other_conditions(self):
+        pending = self.pending(False)
+        self.proposals.add_assumption(
+            pending.uid, SUBJECT_CLOSING_SEGMENT, "c1", "", "r", ""
+        )
+        with self.assertRaises(ChangesetError) as raised:
+            self.store.approve(pending.uid, confirmed_outlines=("t1",))
+        self.assertEqual(raised.exception.code, "assumption_unresolved")
+
+    def drawing_store(self):
+        drawing = {"page:page-1": "page", "page_drawing:page-1": "first"}
+        self.store = AiChangesetStore(
+            token_reader=lambda _database_id, _bid_uid, resources: {
+                resource: drawing[resource] for resource in resources
+            }
+        )
+        self.proposals = AiChangesetProposals(self.store)
+        return drawing
+
+    def test_a_replaced_drawing_ends_the_proposal_with_or_without_a_gap_check(self):
+        refusal = (
+            "stale_changeset",
+            AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+        )
+        for checked, also_changed in (
+            (True, {}),
+            (False, {}),
+            (True, {"page:page-1": "other"}),
+        ):
+            with self.subTest(checked=checked, also_changed=also_changed):
+                drawing = self.drawing_store()
+                pending = self.pending(checked)
+                drawing.update({"page_drawing:page-1": "second"}, **also_changed)
+                self.assert_refused(pending.uid, *refusal, confirmed_outlines=("t1",))
+                self.assertEqual(self.store.get(pending.uid).status, STATUS_STALE)
+                drawing["page_drawing:page-1"] = "first"
+                self.assert_refused(pending.uid, *refusal, confirmed_outlines=("t1",))
+
+    def test_the_client_hears_that_the_drawing_was_replaced(self):
+        drawing = self.drawing_store()
+        pending = self.pending(True)
+        drawing["page_drawing:page-1"] = "second"
+        for _attempt in range(2):
+            with self.assertRaises(ChangesetError) as raised:
+                self.proposals.request_apply(pending.uid)
+            self.assertEqual(
+                raised.exception.message,
+                AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+            )
+
+    def test_a_closed_bid_is_not_reported_as_a_replaced_drawing(self):
+        drawing = self.drawing_store()
+        pending = self.pending(True)
+        drawing.update(dict.fromkeys(drawing, "closed"))
+        self.assert_refused(
+            pending.uid,
+            "stale_changeset",
+            AI_CHANGESET_STORE_MESSAGE_A_PAGE_OR_CONDITION_THIS_CHANGESET,
+        )
+
+    def test_a_proposal_added_while_the_bid_closed_is_refused_as_stale(self):
+        drawing = self.drawing_store()
+        opened = dict(drawing)
+        drawing.update(dict.fromkeys(drawing, "closed"))
+        refusal = (
+            "stale_changeset",
+            AI_CHANGESET_STORE_MESSAGE_A_PAGE_OR_CONDITION_THIS_CHANGESET,
+        )
+        takeoff = ProposedTakeoff("t1", "page-1", "c1", SQUARE)
+        first = self.add(replace(_changeset(), takeoffs=(takeoff,)))
+        with self.assertRaises(ChangesetError) as raised:
+            self.proposals.request_apply(first.uid)
+        self.assertEqual((raised.exception.code, raised.exception.message), refusal)
+        self.assertEqual(self.store.get(first.uid).status, STATUS_STALE)
+        drawing.update(opened)
+        pending = self.pending(True)
+        drawing.update(dict.fromkeys(drawing, "closed"))
+        self.assert_refused(pending.uid, *refusal)
+        self.assertEqual(self.store.get(pending.uid).status, STATUS_STALE)
+
+    def test_a_drawing_that_cannot_be_read_blocks_until_it_can(self):
+        refusal = (
+            "drawing_unreadable",
+            AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_OF_THIS_PROPOSAL,
+        )
+        for checked in (True, False):
+            with self.subTest(checked=checked):
+                drawing = self.drawing_store()
+                pending = self.pending(checked)
+                drawing["page_drawing:page-1"] = "missing"
+                self.assert_refused(pending.uid, *refusal, confirmed_outlines=("t1",))
+                with self.assertRaises(ChangesetError) as raised:
+                    self.proposals.request_apply(pending.uid)
+                self.assertEqual(raised.exception.code, "drawing_unreadable")
+                self.assertEqual(self.store.get(pending.uid), pending)
+                drawing["page_drawing:page-1"] = "first"
+                approved = self.store.approve(pending.uid, confirmed_outlines=("t1",))
+                self.assertEqual(approved.status, STATUS_APPLYING)
+
+    def test_a_drawing_that_could_not_be_read_at_first_counts_from_its_first_look(self):
+        drawing = self.drawing_store()
+        drawing["page_drawing:page-1"] = "missing"
+        takeoff = ProposedTakeoff("t1", "page-1", "c1", SQUARE)
+        added = self.add(replace(_changeset(), takeoffs=(takeoff,)))
+        with self.assertRaises(ChangesetError) as raised:
+            self.proposals.request_apply(added.uid)
+        self.assertEqual(raised.exception.code, "drawing_unreadable")
+        drawing["page_drawing:page-1"] = "first"
+        pending = self.proposals.request_apply(added.uid)
+        self.assertEqual(pending.status, "pending_approval")
+        self.assertEqual(
+            pending.base_tokens,
+            (("page:page-1", "page"), ("page_drawing:page-1", "first")),
+        )
+        drawing["page_drawing:page-1"] = "second"
+        self.assert_refused(
+            added.uid,
+            "stale_changeset",
+            AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+        )
+
+    def test_a_first_look_counts_while_another_drawing_is_still_away(self):
+        drawing = self.drawing_store()
+        drawing.update(
+            {
+                "page:page-2": "page",
+                "page_drawing:page-1": "missing",
+                "page_drawing:page-2": "missing",
+            }
+        )
+        takeoffs = tuple(
+            ProposedTakeoff(f"t{index}", f"page-{index}", "c1", SQUARE)
+            for index in (1, 2)
+        )
+        added = self.add(replace(_changeset(), takeoffs=takeoffs))
+        drawing["page_drawing:page-1"] = "first"
+        with self.assertRaises(ChangesetError) as raised:
+            self.proposals.request_apply(added.uid)
+        self.assertEqual(raised.exception.code, "drawing_unreadable")
+        drawing["page_drawing:page-1"] = "second"
+        with self.assertRaises(ChangesetError) as raised:
+            self.proposals.request_apply(added.uid)
+        self.assertEqual(
+            raised.exception.message,
+            AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+        )
+
+    def test_a_page_that_was_missing_at_first_is_still_refused_when_it_is_back(self):
+        drawing = self.drawing_store()
+        drawing.update({"page:page-1": "missing", "page_drawing:page-1": "missing"})
+        takeoff = ProposedTakeoff("t1", "page-1", "c1", SQUARE)
+        added = self.add(replace(_changeset(), takeoffs=(takeoff,)))
+        drawing.update({"page:page-1": "page", "page_drawing:page-1": "first"})
+        with self.assertRaises(ChangesetError) as raised:
+            self.proposals.request_apply(added.uid)
+        self.assertEqual(raised.exception.code, "stale_changeset")
+        self.assertEqual(self.store.get(added.uid).status, STATUS_STALE)
+
+    def test_one_replaced_drawing_ends_a_proposal_whose_other_drawing_is_away(self):
+        drawing = self.drawing_store()
+        drawing.update({"page:page-2": "page", "page_drawing:page-2": "first"})
+        takeoffs = tuple(
+            ProposedTakeoff(f"t{index}", f"page-{index}", "c1", SQUARE)
+            for index in (1, 2)
+        )
+        added = self.add(replace(_changeset(), takeoffs=takeoffs))
+        self.proposals.request_apply(added.uid)
+        drawing.update(
+            {"page_drawing:page-1": "missing", "page_drawing:page-2": "second"}
+        )
+        self.assert_refused(
+            added.uid,
+            "stale_changeset",
+            AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE,
+        )
+
+    def test_a_changed_page_ends_the_proposal_while_the_drawing_cannot_be_read(self):
+        drawing = self.drawing_store()
+        pending = self.pending(False)
+        drawing.update({"page:page-1": "other", "page_drawing:page-1": "missing"})
+        with self.assertRaises(ChangesetError) as raised:
+            self.store.approve(pending.uid, confirmed_outlines=("t1",))
+        self.assertEqual(raised.exception.code, "stale_changeset")
+
+    def test_a_deleted_page_ends_the_proposal(self):
+        drawing = self.drawing_store()
+        pending = self.pending(False)
+        drawing["page:page-1"] = "missing"
+        with self.assertRaises(ChangesetError) as raised:
+            self.store.approve(pending.uid, confirmed_outlines=("t1",))
+        self.assertEqual(raised.exception.code, "stale_changeset")
+
+
+class DrawingReadTests(StoreTestCase):
+    def setUp(self):
+        super().setUp()
+        self.values = {"page:page-1": "page", "page_drawing:page-1": "first"}
+        self.asked = []
+        self.on_read = lambda: None
+        self.store = AiChangesetStore(token_reader=self.read)
+        self.proposals = AiChangesetProposals(self.store)
+
+    def read(self, _database_id, _bid_uid, resources):
+        self.asked.append(tuple(resources))
+        self.on_read()
+        return {name: self.values.get(name, "other") for name in resources}
+
+    def pending(self):
+        return self.proposals.request_apply(self.add().uid)
+
+    def test_a_change_that_is_being_applied_says_so_when_nothing_can_be_read(self):
+        uid = self.pending().uid
+        self.store.approve(uid)
+        self.asked.clear()
+
+        self.on_read = Mock(
+            side_effect=ChangesetError("drawing_unreadable", "unreadable")
+        )
+        for name, action in (
+            ("approve", self.store.approve),
+            ("request", self.proposals.request_apply),
+        ):
+            for drawings in (None, {}):
+                with (
+                    self.subTest(name, drawings=drawings),
+                    self.assertRaises(ChangesetError) as raised,
+                ):
+                    action(uid, drawings=drawings)
+                self.assertEqual(
+                    (raised.exception.code, raised.exception.message),
+                    (
+                        "invalid_state",
+                        AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_IS_BEING_APPLIED,
+                    ),
+                )
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.store.get(uid).status, STATUS_APPLYING)
+
+    def test_no_operation_holds_the_store_while_files_are_read(self):
+        other = self.add()
+        proposed, pending = self.add(), self.pending()
+        waited = []
+
+        def look():
+            thread = threading.Thread(
+                target=self.store.get, args=(other.uid,), daemon=True
+            )
+            thread.start()
+            thread.join(2.0)
+            waited.append(thread.is_alive())
+
+        self.on_read = look
+        for name, action in (
+            ("add", self.add),
+            ("request", lambda: self.proposals.request_apply(proposed.uid)),
+            ("approve", lambda: self.store.approve(pending.uid)),
+        ):
+            with self.subTest(name):
+                waited.clear()
+                action()
+                self.assertEqual(waited, [False])
+
+    def test_drawings_that_were_read_before_are_compared_and_not_read_again(self):
+        for name, drawings, code in (
+            ("same", {"page_drawing:page-1": "first"}, None),
+            ("replaced", {"page_drawing:page-1": "second"}, "stale_changeset"),
+            ("away", {"page_drawing:page-1": "missing"}, "drawing_unreadable"),
+            ("not answered", {}, "drawing_unreadable"),
+        ):
+            for operation in ("request", "approve"):
+                with self.subTest(name, operation=operation):
+                    uid = self.pending().uid
+                    self.asked.clear()
+                    action = (
+                        self.store.approve
+                        if operation == "approve"
+                        else self.proposals.request_apply
+                    )
+                    if code is None:
+                        action(uid, drawings=drawings)
+                    else:
+                        with self.assertRaises(ChangesetError) as raised:
+                            action(uid, drawings=drawings)
+                        self.assertEqual(raised.exception.code, code)
+                    self.assertEqual(self.asked, [("page:page-1",)])
+                    if code == "drawing_unreadable":
+                        self.store.discard(uid)
+
+    def test_a_proposal_that_ends_while_files_are_read_is_refused(self):
+        for name in ("request", "approve"):
+            with self.subTest(name):
+                self.on_read = lambda: None
+                uid = self.pending().uid
+
+                def end(uid=uid):
+                    self.on_read = lambda: None
+                    self.store.discard(uid)
+
+                self.on_read = end
+                with self.assertRaises(ChangesetError) as raised:
+                    if name == "approve":
+                        self.store.approve(uid)
+                    else:
+                        self.proposals.request_apply(uid)
+                self.assertEqual(raised.exception.code, "invalid_state")
+                self.assertEqual(self.store.get(uid).status, STATUS_DISCARDED)
+
+    def test_proposals_added_at_the_same_time_keep_the_limit(self):
+        for _index in range(4):
+            self.add()
+
+        def add_another():
+            self.on_read = lambda: None
+            self.add()
+
+        self.on_read = add_another
+        with self.assertRaises(ChangesetError) as raised:
+            self.add()
+        self.assertEqual(raised.exception.code, "changeset_too_large")
+        self.assertEqual(len(self.store.open_for_bid("C:/jobs/a.mdb", "7")), 5)
+        self.asked.clear()
+        with self.assertRaises(ChangesetError):
+            self.add()
+        self.assertEqual(self.asked, [])
 
 
 if __name__ == "__main__":

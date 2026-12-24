@@ -24,6 +24,7 @@ class FakeModel:
     def __init__(self):
         self.license_key = "LIC-test-key"
         self.hwid = TEST_HWID
+        self.computer_hwid = TEST_HWID
         self.hwid_version = HWID_VERSION
         self.expiry_date = None
         self.offline_grace_hours = 72
@@ -43,7 +44,7 @@ class FakeModel:
     def ensure_hwid(self):
         if self.hwid_error is not None:
             raise self.hwid_error
-        return self.hwid
+        return self.computer_hwid
 
     def require_canonical_hwid(self):
         if self.hwid_error is not None:
@@ -133,6 +134,55 @@ class LicenseActivationContractTests(unittest.TestCase):
         result = use_case.execute()
         self.assertEqual(result.operation_status, LicenseOperationStatus.NETWORK_ERROR)
 
+    def test_a_refusal_inside_a_successful_reply_keeps_the_license(self):
+        model = FakeModel()
+        use_case, api_client = self._use_case(
+            model,
+            (
+                True,
+                {
+                    "success": False,
+                    "error": "License expired",
+                    "error_name": "LICENSE_EXPIRED",
+                    "error_code": 1002,
+                },
+            ),
+        )
+        result = use_case.execute()
+        self.assertIs(result.success, False)
+        self.assertEqual(result.operation_status, LicenseOperationStatus.EXPIRED)
+        self.assertEqual(result.license_status, LicenseStatus.INVALID)
+        self.assertEqual(
+            result.message,
+            "This license has expired and cannot be deactivated. "
+            "Please contact support for assistance.",
+        )
+        self.assertEqual(result.error_code, 1002)
+        self.assertEqual(model.clear_calls, 0)
+        self.assertEqual(model.license_key, "LIC-test-key")
+        self.assertEqual(api_client.deactivate_calls, [("LIC-test-key", TEST_HWID)])
+
+    def test_a_cached_license_without_a_hardware_id_sends_the_one_of_this_computer(
+        self,
+    ):
+        model = FakeModel()
+        model.hwid = None
+        model.computer_hwid = "v1:" + "B" * 64
+        use_case, api_client = self._use_case(
+            model, (True, {"success": True, "message": "Done."})
+        )
+        self.assertIs(use_case.execute().success, True)
+        self.assertEqual(
+            api_client.deactivate_calls, [("LIC-test-key", "v1:" + "B" * 64)]
+        )
+        model = FakeModel()
+        model.computer_hwid = "v1:" + "B" * 64
+        use_case, api_client = self._use_case(
+            model, (True, {"success": True, "message": "Done."})
+        )
+        self.assertIs(use_case.execute().success, True)
+        self.assertEqual(api_client.deactivate_calls, [("LIC-test-key", TEST_HWID)])
+
     def test_deactivate_without_license_or_with_unusable_cache_skips_server(self):
         model = FakeModel()
         model.license_key = None
@@ -140,6 +190,8 @@ class LicenseActivationContractTests(unittest.TestCase):
         result = use_case.execute()
         self.assertTrue(result.success)
         self.assertEqual(result.operation_status, LicenseOperationStatus.NO_LICENSE)
+        self.assertEqual(result.license_status, LicenseStatus.NO_LICENSE)
+        self.assertEqual(result.message, "No active license to deactivate.")
         self.assertEqual(api_client.deactivate_calls, [])
         self.assertEqual(model.clear_calls, 0)
         model = FakeModel()

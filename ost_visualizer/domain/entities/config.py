@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from ..errors import (
     must_be_a_boolean,
+    must_be_finite,
     pdf_annotation_caption_ids_2,
+    saved_setting_is_not_readable,
 )
 from .annotation_caption import DEFAULT_ANNOTATION_CAPTION_IDS
 from .elevation_callout import ElevationCalloutSettings
 from .font_definition import FontDefinition
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def _config_bool(data: dict, key: str) -> bool:
@@ -28,7 +33,10 @@ def _read_str(_owner: type, data: dict, key: str) -> str:
 
 
 def _read_int(_owner: type, data: dict, key: str) -> int:
-    return int(data[key])
+    try:
+        return int(data[key])
+    except OverflowError as exc:
+        raise must_be_finite(key) from exc
 
 
 def _read_value(_owner: type, data: dict, key: str) -> object:
@@ -46,6 +54,33 @@ def _read_caption_ids(_owner: type, data: dict, key: str) -> tuple[str, ...]:
     return tuple(str(value) for value in caption_ids)
 
 
+def _is_saved_font(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return all(
+        type(value.get(name)) is part_type
+        for name, part_type in _SAVED_FONT_TYPES.items()
+    )
+
+
+def _require_saved_type(data: dict, key: str, read: Callable) -> None:
+    value = data[key]
+    if read is _read_font:
+        if not _is_saved_font(value):
+            raise saved_setting_is_not_readable(key)
+    elif read in _TEXT_READERS and not isinstance(value, str):
+        raise saved_setting_is_not_readable(key)
+
+
+_TEXT_READERS = (_read_str, _read_value)
+_SAVED_FONT_TYPES = {
+    "family": str,
+    "style_name": str,
+    "point_size": int,
+    "weight": int,
+    "italic": bool,
+    "underline": bool,
+}
 _CONFIG_FIELD_READERS = (
     ("display_modes_synced", _read_bool),
     ("display_mode_3d", _read_str),
@@ -340,3 +375,17 @@ class Config:
             if key in data
         }
         return cls(**values)
+
+    @classmethod
+    def from_saved(cls, data: dict) -> tuple[Config, tuple[str, ...]]:
+        values = {}
+        unreadable = []
+        for key, read in _CONFIG_FIELD_READERS:
+            if key not in data:
+                continue
+            try:
+                _require_saved_type(data, key, read)
+                values[key] = read(cls, data, key)
+            except (TypeError, ValueError):
+                unreadable.append(key)
+        return cls(**values), tuple(unreadable)

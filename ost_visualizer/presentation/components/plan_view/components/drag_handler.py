@@ -38,15 +38,25 @@ from ....visualization.pdf.renderers.annotation_renderer import (
     highlight_position_coordinates,
 )
 from .geometry_utils import (
+    BoxTurn,
+    annotation_box_turn,
     attachment_fits_area,
     path_intersects_any,
     path_is_inside,
     polygon_is_valid,
     position_polygon_path,
     signed_area,
+    turn_annotation_box,
+    visible_area_anchor,
 )
-from .graphics_items import DIMENSION_LABEL_ITEM_KIND, ClippedTextGraphicsItem
+from .graphics_items import (
+    DIMENSION_LABEL_ITEM_KIND,
+    ClippedTextGraphicsItem,
+    place_text_on_page,
+    set_text_layout,
+)
 
+_NO_TURN = BoxTurn()
 _PARALLEL_DETERMINANT_EPSILON = 1e-12
 _MIN_POLYGON_POINTS = 3
 _CURVED_LINE_HANDLE_COUNT = 3
@@ -195,9 +205,6 @@ class DragHandlerMixin:
             text_item.setData(0, uid)
             text_item.setData(2, DIMENSION_LABEL_ITEM_KIND)
             text_item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
-            transform = self._current_page_transform()
-            if transform is not None:
-                text_item.setTransform(transform)
             self._scene.addItem(text_item)
             items.append(text_item)
             if text_item not in self._takeoff_items:
@@ -216,6 +223,8 @@ class DragHandlerMixin:
                 items.remove(text_item)
                 if text_item in self._takeoff_items:
                     self._takeoff_items.remove(text_item)
+                return
+        place_text_on_page(text_item, self._current_page_transform())
 
     def _drag_preview_color_for_takeoff(self, takeoff, condition):
         return self._color_service.get_2d_color_for_takeoff(
@@ -268,6 +277,15 @@ class DragHandlerMixin:
         if transform is None:
             transform = path_item.transform()
         new_items: list = [path_item]
+        if self._current_takeoffs[uid].is_negative:
+            marker = self._scene_builder.build_negative_marker(
+                path,
+                uid,
+                condition.uid,
+                visible_area_anchor(path) if self._has_area_backout(uid) else None,
+            )
+            if marker is not None:
+                pattern_items = [*pattern_items, marker]
         for pattern_item in pattern_items:
             pattern_item.setData(0, uid)
             pattern_item.setData(1, condition.uid)
@@ -856,7 +874,7 @@ class DragHandlerMixin:
             ANNOTATION_TYPE_NAMED_VIEW,
         ):
             if not is_body:
-                self._update_ann_box_drag(atype, new_pos, uid, cs, n_h)
+                self._update_ann_box_drag(ann, new_pos, uid, cs, n_h)
         elif (
             atype in (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD)
             and len(new_pos) >= _TWO_POINT_POSITION_LENGTH
@@ -868,21 +886,29 @@ class DragHandlerMixin:
             self._move_ann_body_items(ann, new_pos, uid, scene_dx, scene_dy)
         self._drag_last_valid_new_pos = list(new_pos)
 
-    def _update_ann_box_drag(self, atype, new_pos, uid, cs, n_h):
+    def _update_ann_box_drag(self, ann, new_pos, uid, cs, n_h):
+        atype = ann.annotation_type
+        turn = annotation_box_turn(ann, new_pos if ann.is_text else ann.position)
+        box_pos = new_pos
+        if turn.degrees:
+            box_pos = turn_annotation_box(ann, new_pos, turn, -turn.degrees)
+            turn = BoxTurn(
+                turn.degrees, *cs.transform_to_2d(turn.center_x, turn.center_y)
+            )
         if atype == ANNOTATION_TYPE_TEXT and len(new_pos) >= _TEXT_BOX_POSITION_LENGTH:
-            cx, cy, w, h = new_pos[0], new_pos[1], new_pos[2], new_pos[3]
+            cx, cy, w, h = box_pos[:4]
             bx1, by1, bx2, by2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
         elif len(new_pos) >= _TWO_POINT_POSITION_LENGTH:
-            n_pairs = len(new_pos) // 2
-            xs = [new_pos[i * 2] for i in range(n_pairs)]
-            ys = [new_pos[i * 2 + 1] for i in range(n_pairs)]
+            n_pairs = len(box_pos) // 2
+            xs = [box_pos[i * 2] for i in range(n_pairs)]
+            ys = [box_pos[i * 2 + 1] for i in range(n_pairs)]
             bx1, by1, bx2, by2 = min(xs), min(ys), max(xs), max(ys)
         else:
             bx1 = by1 = bx2 = by2 = 0
         if n_h >= _BOX_CORNER_COUNT:
-            self._update_bbox_handles(cs, bx1, by1, bx2, by2, n_h)
+            self._update_bbox_handles(cs, bx1, by1, bx2, by2, n_h, turn)
             self._update_annotation_selection_outline_from_box(
-                uid, cs, bx1, by1, bx2, by2
+                uid, cs, bx1, by1, bx2, by2, turn
             )
         tx = cs.transform_vertices_to_2d([bx1, by1, bx2, by2])
         highlight_points = None
@@ -902,6 +928,7 @@ class DragHandlerMixin:
             tx[2],
             tx[3],
             highlight_points,
+            turn,
         )
 
     def _update_ann_area_drag(self, atype, new_pos, uid, cs, n_h, *, is_body):
@@ -941,10 +968,17 @@ class DragHandlerMixin:
             if orig_p is not None:
                 item.setPos(orig_p + delta)
 
-    def _update_bbox_handles(self, cs, ox1, oy1, ox2, oy2, n_h):
+    def _box_corners_in_scene(self, cs, ox1, oy1, ox2, oy2, turn) -> list:
         corners_ost = [ox1, oy1, ox2, oy1, ox2, oy2, ox1, oy2]
         tx = cs.transform_vertices_to_2d(corners_ost)
-        pts = [self._pt_to_scene(tx[i], tx[i + 1]) for i in range(0, len(tx), 2)]
+        transform = turn.transform()
+        return [
+            self._pt_to_scene(*transform.map(tx[i], tx[i + 1]))
+            for i in range(0, len(tx), 2)
+        ]
+
+    def _update_bbox_handles(self, cs, ox1, oy1, ox2, oy2, n_h, turn=_NO_TURN):
+        pts = self._box_corners_in_scene(cs, ox1, oy1, ox2, oy2, turn)
         n = len(pts)
         for i in range(min(n, n_h)):
             self._handle_infos[i].item.setPos(pts[i])
@@ -957,11 +991,16 @@ class DragHandlerMixin:
                 )
 
     def _update_annotation_selection_outline_from_box(
-        self, uid: str, cs, ox1: float, oy1: float, ox2: float, oy2: float
+        self,
+        uid: str,
+        cs,
+        ox1: float,
+        oy1: float,
+        ox2: float,
+        oy2: float,
+        turn: BoxTurn = _NO_TURN,
     ) -> None:
-        corners_ost = [ox1, oy1, ox2, oy1, ox2, oy2, ox1, oy2]
-        tx = cs.transform_vertices_to_2d(corners_ost)
-        pts = [self._pt_to_scene(tx[i], tx[i + 1]) for i in range(0, len(tx), 2)]
+        pts = self._box_corners_in_scene(cs, ox1, oy1, ox2, oy2, turn)
         if len(pts) < _BOX_CORNER_COUNT:
             return
         polygon = QPolygonF(pts)
@@ -971,7 +1010,7 @@ class DragHandlerMixin:
                 return
 
     def _rebuild_ann_shape_path(
-        self, atype, uid, x1, y1, x2, y2, highlight_points=None
+        self, atype, uid, x1, y1, x2, y2, highlight_points=None, turn=_NO_TURN
     ):
         items = self._uid_to_items.get(uid, [])
         if not items:
@@ -986,29 +1025,31 @@ class DragHandlerMixin:
             else:
                 new_path = QPainterPath()
             if atype == ANNOTATION_TYPE_OVAL:
-                main.setRotation(0.0)
+                main.setRotation(turn.degrees)
                 new_path.addEllipse(rect)
             elif atype != ANNOTATION_TYPE_HIGHLIGHT:
                 new_path.addRect(rect)
+                new_path = turn.transform().map(new_path)
             main.setPos(0.0, 0.0)
             main.setPath(new_path)
             return
         if isinstance(main, QGraphicsRectItem):
             old_top_left = main.mapToScene(main.rect().topLeft())
-            dx = rect.left() - old_top_left.x()
-            dy = rect.top() - old_top_left.y()
             main.setPos(0.0, 0.0)
             main.setRect(rect)
+            moved = main.mapToScene(rect.topLeft()) - old_top_left
             for follow in items[1:]:
-                follow.setPos(follow.pos().x() + dx, follow.pos().y() + dy)
+                follow.setPos(follow.pos() + moved)
             return
         if isinstance(main, QGraphicsTextItem):
             main.setPos(rect.topLeft())
-            main.setRotation(0.0)
+            main.setRotation(turn.degrees)
             main.setTransformOriginPoint(rect.width() / 2.0, rect.height() / 2.0)
             main.setTextWidth(rect.width())
             if isinstance(main, ClippedTextGraphicsItem):
                 main.set_clip_rect(QRectF(0.0, 0.0, rect.width(), rect.height()))
+            set_text_layout(main)
+            place_text_on_page(main, self._current_page_transform())
 
     def _update_parent_hole_path(
         self, parent_uid: str, dragged_hole_uid: str, new_hole_path: QPainterPath

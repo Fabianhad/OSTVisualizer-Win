@@ -143,9 +143,13 @@ class ToolCatalogTests(unittest.TestCase):
         self.assertEqual(
             schemas["propose_element"]["name"], {"type": "string", "maxLength": 200}
         )
-        self.assertEqual(
-            schemas["update_assumption"]["length_in"], {"type": "number", "minimum": 0}
-        )
+        length = schemas["update_assumption"]["length_in"]
+        self.assertEqual((length["type"], length["exclusiveMinimum"]), ("number", 0))
+        for text in (
+            "Only with op add and subject closing_segment",
+            "when it is left out",
+        ):
+            self.assertIn(text, length["description"])
 
     def test_list_segments_offers_line_attributes_and_a_kind_filter(self):
         tool = next(tool for tool in TOOLS if tool.name == "list_segments")
@@ -246,11 +250,20 @@ class ToolCatalogTests(unittest.TestCase):
                 "with boundary_kinds the refusal names no min_width",
                 "closures is skipped_segment_cap",
                 "leak_guard is skipped_segment_cap",
-                "leak_risk is null",
+                "leak_risk is null unless a gap was closed, and",
                 "leak check skipped",
             ),
             "propose_scale": ("dimension_check", "2%"),
-            "propose_element": ("geometry", "0.25 in", "0.1%", "holes_dropped"),
+            "propose_element": (
+                "geometry",
+                "0.25 in",
+                "0.1%",
+                "holes_dropped",
+                "An outline given as polygon_ost, and a region whose openings",
+                "outlines_to_confirm",
+                "Only the user can confirm",
+                "If the drawing file changes after the proposal",
+            ),
         }
         for name, phrases in expected.items():
             for phrase in phrases:
@@ -285,6 +298,8 @@ class ToolCatalogTests(unittest.TestCase):
                 "at most 18 pt",
                 "dashed_outline",
                 "open_gaps",
+                "open_gap_count",
+                "leak_guard is otherwise complete, open_gaps_truncated",
                 "leak_risk true",
                 "72 in",
                 "holes_ost",

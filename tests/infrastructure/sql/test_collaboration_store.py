@@ -53,6 +53,11 @@ from ost_visualizer.infrastructure.sql.errors import (
 from tests.helpers.sql.collaboration import (
     _ReadRequestFactory,
 )
+from tests.helpers.sql.sqlite_server import (
+    DATABASE_GUID,
+    FEED_EPOCH,
+    SqliteCollaborationServer,
+)
 from tests.helpers.sql.strict_sql_fakes import (
     EXPECTED_DATABASE_METADATA_PREDICATE,
     MAX_PARAMETERS,
@@ -2804,3 +2809,439 @@ class StoreWriterLockOrderTests(unittest.TestCase):
             server.applocks.order_inversions(),
             [("OSTV:bid:8", "OSTV:area:3", first.number, second.number)],
         )
+
+
+_ANN = "00000000-0000-0000-0000-00000000000a"
+_BOB = "00000000-0000-0000-0000-00000000000b"
+_CARL = "00000000-0000-0000-0000-00000000000c"
+_TAKEOFF_1 = ResourceRef("takeoff", "1", 5)
+_TAKEOFF_2 = ResourceRef("takeoff", "2", 5)
+_PAGE_1 = ResourceRef("page", "1", 6)
+
+
+class _StoreOnRowsBase(unittest.TestCase):
+    """The real store on real rows: Ann and Bob are connected to one database."""
+
+    def setUp(self):
+        self.server = SqliteCollaborationServer()
+        patched = self.server.patched()
+        patched.__enter__()
+        self.addCleanup(patched.__exit__, None, None, None)
+        self.store = SqlCollaborationStore.__new__(SqlCollaborationStore)
+        self.store._requests = _StoreRequests(
+            SqlConnectionRequest(
+                SqlServerDatabaseLocation(
+                    server="localhost", database="TEST", database_guid=DATABASE_GUID
+                )
+            )
+        )
+        self.store._connections = self.server.manager()
+        self.store._remote_reader = SimpleNamespace(
+            hydrate_connection=lambda batch, _lease: HydratedDatabaseChangeBatch(batch)
+        )
+        self.connect(_ANN, "Ann")
+        self.connect(_BOB, "Bob")
+
+    def connect(self, session_id, name):
+        return self.store.start_session(
+            "db", session_id, f"client-{name}", name, f"{name}-PC", "1.0"
+        )
+
+    def beat(self, *session_ids, bid_uid=5, page_uid=9, version=0):
+        for session_id in session_ids:
+            session = self.store.heartbeat(
+                "db", session_id, version, bid_uid, page_uid, PresenceMode.VIEWING
+            )
+        return session.last_acknowledged_version
+
+    def acquire(self, session_id, *resources):
+        return self.store.acquire_locks("db", session_id, resources, "edit")
+
+    def assert_refused(self, code, call, *args):
+        with self.assertRaises(SqlInfrastructureError) as raised:
+            call(*args)
+        self.assertEqual(raised.exception.details.code, code)
+        return raised.exception
+
+    def lock_owners(self):
+        return self.server.rows(
+            "SELECT ResourceType, ResourceId, OwnerSessionId FROM ostv.Locks "
+            "ORDER BY ResourceType, ResourceId"
+        )
+
+    def closed_sessions(self):
+        return self.server.rows(
+            "SELECT SessionId, CloseReason FROM ostv.Sessions "
+            "WHERE DisconnectedAt IS NOT NULL ORDER BY SessionId"
+        )
+
+    def present(self):
+        return self.server.rows(
+            "SELECT SessionId FROM ostv.Presence ORDER BY SessionId"
+        )
+
+
+class StoreLocksOnRowsTests(_StoreOnRowsBase):
+    def test_another_users_lock_refuses_the_whole_request_and_names_the_holder(self):
+        held = self.acquire(_ANN, _TAKEOFF_1, _TAKEOFF_2)
+        before = self.server.rows("SELECT * FROM ostv.Locks")
+        refusal = self.assert_refused(
+            SqlErrorCode.LOCKED, self.acquire, _BOB, _TAKEOFF_1, _TAKEOFF_2, _PAGE_1
+        )
+        self.assertEqual(refusal.lock_holder, LockHolder("Ann", "Ann-PC", 2))
+        self.assertEqual(self.server.rows("SELECT * FROM ostv.Locks"), before)
+        self.assertEqual(
+            self.server.rows(
+                "SELECT ResourceType, ResourceId, BidUID, OwnerSessionId, LockToken, "
+                "OperationDescription, LastRenewedAt, ExpiresAt FROM ostv.Locks "
+                "ORDER BY ResourceId"
+            ),
+            [
+                (
+                    "takeoff",
+                    str(number),
+                    5,
+                    _ANN,
+                    lock.lock_token,
+                    "edit",
+                    "2026-01-01 12:00:00.000000",
+                    "2026-01-01 12:00:45.000000",
+                )
+                for number, lock in enumerate(held, 1)
+            ],
+        )
+        self.assertEqual([lock.resource for lock in held], [_TAKEOFF_1, _TAKEOFF_2])
+        self.assertEqual(self.acquire(_BOB, _PAGE_1)[0].resource, _PAGE_1)
+
+    def test_same_number_of_another_kind_or_item_is_not_locked(self):
+        self.acquire(_ANN, _TAKEOFF_1)
+        self.acquire(_BOB, _PAGE_1, _TAKEOFF_2)
+        self.assertEqual(
+            self.lock_owners(),
+            [("page", "1", _BOB), ("takeoff", "1", _ANN), ("takeoff", "2", _BOB)],
+        )
+
+    def test_own_lock_taken_again_keeps_its_token_and_renews_only_itself(self):
+        first = self.acquire(_ANN, _TAKEOFF_1)
+        self.acquire(_BOB, _PAGE_1)
+        self.server.tick(20)
+        self.beat(_ANN, _BOB)
+        self.assertEqual(self.acquire(_ANN, _TAKEOFF_1), first)
+        self.assertEqual(
+            self.server.rows(
+                "SELECT OwnerSessionId, ExpiresAt FROM ostv.Locks "
+                "ORDER BY OwnerSessionId"
+            ),
+            [
+                (_ANN, "2026-01-01 12:01:05.000000"),
+                (_BOB, "2026-01-01 12:00:45.000000"),
+            ],
+        )
+
+    def test_a_lock_is_free_for_others_exactly_when_it_expires(self):
+        self.acquire(_ANN, _TAKEOFF_1)
+        self.server.tick(30)
+        self.beat(_ANN, _BOB)
+        self.server.tick(14)
+        self.assert_refused(SqlErrorCode.LOCKED, self.acquire, _BOB, _TAKEOFF_1)
+        self.server.tick(1)
+        self.assertEqual(self.acquire(_BOB, _TAKEOFF_1)[0].resource, _TAKEOFF_1)
+        self.assertEqual(self.lock_owners(), [("takeoff", "1", _BOB)])
+        self.assertEqual(self.closed_sessions(), [])
+
+    def test_an_owner_without_heartbeat_loses_session_lock_and_presence(self):
+        self.beat(_ANN, _BOB)
+        self.acquire(_ANN, _TAKEOFF_1)
+        self.server.rows("UPDATE ostv.Locks SET ExpiresAt='2027-01-01'")
+        self.server.tick(45)
+        self.beat(_BOB)
+        self.assert_refused(SqlErrorCode.LOCKED, self.acquire, _BOB, _TAKEOFF_1)
+        self.server.tick(1)
+        self.acquire(_BOB, _TAKEOFF_1)
+        self.assertEqual(self.lock_owners(), [("takeoff", "1", _BOB)])
+        self.assertEqual(self.closed_sessions(), [(_ANN, "expired")])
+        self.assertEqual(self.present(), [(_BOB,)])
+        for call in (
+            lambda: self.acquire(_ANN, _TAKEOFF_2),
+            lambda: self.beat(_ANN),
+        ):
+            self.assert_refused(SqlErrorCode.SESSION_EXPIRED, call)
+
+    def test_a_lock_is_renewed_and_released_only_by_its_owner(self):
+        [lock] = self.acquire(_ANN, _TAKEOFF_1)
+        self.acquire(_BOB, _PAGE_1)
+        before = self.server.rows("SELECT * FROM ostv.Locks")
+        self.assert_refused(
+            SqlErrorCode.SESSION_EXPIRED,
+            self.store.renew_lock,
+            "db",
+            _BOB,
+            lock.lock_token,
+        )
+        self.assertFalse(self.store.release_lock("db", _BOB, lock.lock_token))
+        self.assertEqual(self.server.rows("SELECT * FROM ostv.Locks"), before)
+        self.server.tick(30)
+        self.beat(_ANN, _BOB)
+        self.assertEqual(
+            self.store.renew_lock("db", _ANN, lock.lock_token).resource, _TAKEOFF_1
+        )
+        self.assertEqual(
+            self.server.rows(
+                "SELECT OwnerSessionId, LastRenewedAt, ExpiresAt FROM ostv.Locks "
+                "ORDER BY OwnerSessionId"
+            ),
+            [
+                (_ANN, "2026-01-01 12:00:30.000000", "2026-01-01 12:01:15.000000"),
+                (_BOB, "2026-01-01 12:00:00.000000", "2026-01-01 12:00:45.000000"),
+            ],
+        )
+        self.assertTrue(self.store.release_lock("db", _ANN, lock.lock_token))
+        self.assertEqual(self.lock_owners(), [("page", "1", _BOB)])
+
+    def test_an_expired_lock_or_session_cannot_be_renewed(self):
+        [lock] = self.acquire(_ANN, _TAKEOFF_1)
+        renew = (self.store.renew_lock, "db", _ANN, lock.lock_token)
+        self.server.rows("UPDATE ostv.Locks SET ExpiresAt='2026-01-01 12:00:40.000000'")
+        self.server.tick(40)
+        self.assert_refused(SqlErrorCode.SESSION_EXPIRED, *renew)
+        self.server.rows("UPDATE ostv.Locks SET ExpiresAt='2027-01-01'")
+        self.store.renew_lock("db", _ANN, lock.lock_token)
+        self.server.tick(6)
+        self.assert_refused(SqlErrorCode.SESSION_EXPIRED, *renew)
+
+    def test_locks_are_listed_for_others_by_bid_until_they_expire(self):
+        self.acquire(_ANN, _TAKEOFF_1, _PAGE_1)
+        self.acquire(_BOB, _TAKEOFF_2)
+
+        def listed(session_id, *bid):
+            return [
+                (lock.resource, lock.holder)
+                for lock in self.store.list_locks("db", session_id, *bid)
+            ]
+
+        ann, bob = LockHolder("Ann", "Ann-PC", 1), LockHolder("Bob", "Bob-PC", 1)
+        self.assertEqual(listed(_BOB), [(_PAGE_1, ann), (_TAKEOFF_1, ann)])
+        self.assertEqual(listed(_BOB, 5), [(_TAKEOFF_1, ann)])
+        self.assertEqual(listed(_ANN), [(_TAKEOFF_2, bob)])
+        self.server.tick(44)
+        self.assertEqual(len(listed(_BOB)), 2)
+        self.server.tick(1)
+        self.assertEqual(listed(_BOB), [])
+
+    def test_a_save_in_progress_on_the_item_refuses_the_lock(self):
+        """Even a shared application lock on the item keeps the request out."""
+        saving = self.server.connect("another program")
+        self.server.applocks.acquire(saving, "OSTV:takeoff:1", "Shared")
+        refusal = self.assert_refused(
+            SqlErrorCode.LOCKED, self.acquire, _BOB, _TAKEOFF_1
+        )
+        self.assertIsNone(refusal.lock_holder)
+        self.assertEqual(self.lock_owners(), [])
+
+
+class StoreSessionsOnRowsTests(_StoreOnRowsBase):
+    def test_a_new_session_writes_every_value_into_its_own_column(self):
+        self.server.current_version = 7
+        self.connect(_CARL, "Carl")
+        self.assertEqual(
+            self.server.rows(
+                "SELECT SessionId, DatabaseGuid, ClientInstanceId, SqlPrincipal, "
+                "DisplayName, MachineName, ApplicationVersion, LastHeartbeatAt, "
+                "LastAcknowledgedVersion, DisconnectedAt, CloseReason "
+                "FROM ostv.Sessions WHERE SessionId=?",
+                _CARL,
+            ),
+            [
+                (
+                    _CARL,
+                    DATABASE_GUID,
+                    "client-Carl",
+                    "login",
+                    "Carl",
+                    "Carl-PC",
+                    "1.0",
+                    "2026-01-01 12:00:00.000000",
+                    7,
+                    None,
+                    None,
+                )
+            ],
+        )
+
+    def test_closing_removes_only_the_own_locks_presence_and_session(self):
+        self.beat(_ANN, _BOB)
+        self.acquire(_ANN, _TAKEOFF_1)
+        self.acquire(_BOB, _TAKEOFF_2)
+        self.store.close_session("db", _ANN, "bye")
+        self.assertEqual(self.lock_owners(), [("takeoff", "2", _BOB)])
+        self.assertEqual(self.present(), [(_BOB,)])
+        self.assertEqual(self.closed_sessions(), [(_ANN, "bye")])
+        self.store.close_session("db", _ANN, "again")
+        self.assertEqual(self.closed_sessions(), [(_ANN, "bye")])
+
+    def test_closed_sessions_are_kept_for_thirty_days(self):
+        self.store.close_session("db", _ANN, "bye")
+        self.server.tick(29 * 86400)
+        self.connect(_CARL, "Carl")
+        self.assertEqual(self.closed_sessions(), [(_ANN, "bye"), (_BOB, "expired")])
+        self.server.tick(2 * 86400)
+        self.connect(_CARL[:-1] + "d", "Dora")
+        self.assertEqual(
+            self.closed_sessions(), [(_BOB, "expired"), (_CARL, "expired")]
+        )
+
+    def test_every_way_into_the_database_clears_what_a_dead_session_left(self):
+        """An expired lock goes with the next edit, heartbeat or new session."""
+        ways = {
+            "edit": lambda: self.acquire(_BOB, _TAKEOFF_2),
+            "heartbeat": lambda: self.beat(_BOB),
+            "new session": lambda: self.connect(_CARL, "Carl"),
+        }
+        for name, way in ways.items():
+            with self.subTest(name):
+                self.doCleanups()
+                self.setUp()
+                self.beat(_ANN)
+                self.acquire(_ANN, _TAKEOFF_1)
+                self.server.rows("UPDATE ostv.Locks SET ExpiresAt='2027-01-01'")
+                self.server.tick(30)
+                self.beat(_BOB)
+                self.server.tick(15)
+                way()
+                self.assertEqual(self.closed_sessions(), [])
+                self.assertIn(("takeoff", "1", _ANN), self.lock_owners())
+                self.server.tick(1)
+                if name == "new session":
+                    self.store.close_session("db", _CARL, "bye")
+                    self.server.rows(
+                        "DELETE FROM ostv.Sessions WHERE SessionId=?", _CARL
+                    )
+                way()
+                self.assertEqual(self.closed_sessions(), [(_ANN, "expired")])
+                self.assertNotIn((_ANN,), self.present())
+                self.assertNotIn(("takeoff", "1", _ANN), self.lock_owners())
+
+    def test_the_acknowledged_version_never_goes_back(self):
+        self.assertEqual(self.beat(_ANN, version=12), 12)
+        self.assertEqual(self.beat(_ANN, version=3), 12)
+        self.assertEqual(self.beat(_BOB, version=3), 3)
+
+    def test_the_entry_time_changes_only_with_the_bid(self):
+        def presence():
+            return self.server.rows(
+                "SELECT SessionId, BidUID, CurrentPageUID, ActivityMode, EnteredAt "
+                "FROM ostv.Presence ORDER BY SessionId"
+            )
+
+        noon, later = "2026-01-01 12:00:00.000000", "2026-01-01 12:00:05.000000"
+        self.beat(_ANN)
+        self.beat(_BOB)
+        self.server.tick(5)
+        self.beat(_ANN, page_uid=10)
+        self.assertEqual(
+            presence(),
+            [(_ANN, 5, 10, "viewing", noon), (_BOB, 5, 9, "viewing", noon)],
+        )
+        self.beat(_ANN, bid_uid=6, page_uid=11)
+        self.assertEqual(
+            presence(),
+            [(_ANN, 6, 11, "viewing", later), (_BOB, 5, 9, "viewing", noon)],
+        )
+        self.server.tick(5)
+        for _turn in range(2):
+            self.beat(_BOB, bid_uid=None, page_uid=None)
+            self.server.tick(5)
+        self.assertEqual(
+            presence()[1],
+            (_BOB, None, None, "viewing", "2026-01-01 12:00:10.000000"),
+        )
+
+    def test_presence_lists_the_live_others_on_the_same_bid(self):
+        self.beat(_ANN)
+        self.beat(_BOB)
+        self.connect(_CARL, "Carl")
+        self.beat(_CARL, bid_uid=6)
+
+        def listed():
+            return [
+                (user.session_id, user.display_name, user.bid_uid, user.page_uid)
+                for user in self.store.list_presence("db", 5, _ANN)
+            ]
+
+        self.assertEqual(listed(), [(_BOB, "Bob", 5, 9)])
+        self.server.tick(45)
+        self.assertEqual(listed(), [(_BOB, "Bob", 5, 9)])
+        self.server.tick(1)
+        self.assertEqual(listed(), [])
+
+
+class StoreFeedOnRowsTests(_StoreOnRowsBase):
+    OPERATIONS = tuple(f"20000000-0000-0000-0000-00000000000{n}" for n in range(5))
+
+    def setUp(self):
+        super().setUp()
+        for version, operation, sequences in (
+            (5, 0, (1,)),
+            (10, 1, (9, 8)),
+            (12, 2, (2, 3)),
+            (12, 3, (4,)),
+            (20, 4, (5,)),
+        ):
+            self.server.commit_changes(
+                version,
+                self.OPERATIONS[operation],
+                *(
+                    {
+                        "Sequence": sequence,
+                        "ResourceId": str(sequence),
+                        "BidUID": 7,
+                        "SourceSessionId": _BOB,
+                    }
+                    for sequence in sequences
+                ),
+            )
+
+    def poll(self, after, limit):
+        batch = self.store.poll_changes("db", after, limit, _ANN).observed_batch
+        self.assertEqual(batch.feed_epoch, FEED_EPOCH)
+        self.assertEqual(batch.high_water_version, 20)
+        return batch.delivered_through_version, [
+            (change.sequence, change.commit_version, change.transaction_id[-1])
+            for change in batch.changes
+        ]
+
+    def test_a_page_holds_whole_versions_in_commit_order(self):
+        self.assertEqual(
+            self.poll(5, 2),
+            (
+                12,
+                [(8, 10, "1"), (9, 10, "1"), (2, 12, "2"), (3, 12, "2"), (4, 12, "3")],
+            ),
+        )
+        self.assertEqual(self.poll(12, 2), (20, [(5, 20, "4")]))
+        self.assertEqual(self.poll(20, 2), (20, []))
+
+    def test_changes_after_the_high_water_version_wait_for_the_next_poll(self):
+        self.server.database.execute(
+            "INSERT INTO TrackedMarkers VALUES (?, 21, 'I')", (_CARL,)
+        )
+        self.assertEqual(self.poll(12, 5), (20, [(5, 20, "4")]))
+
+    def test_a_marker_without_its_changes_stops_the_feed(self):
+        self.server.commit_changes(20, _CARL)
+        with self.assertRaises(ValueError):
+            self.store.poll_changes("db", 12, 5, _ANN)
+
+    def test_one_operation_is_read_back_with_its_own_changes_in_order(self):
+        batch = self.store.hydrate_operation("db", self.OPERATIONS[1]).batch
+        self.assertEqual(
+            [
+                (change.sequence, change.commit_version, change.resource)
+                for change in batch.changes
+            ],
+            [
+                (8, 20, ResourceRef("takeoff", "8", 7)),
+                (9, 20, ResourceRef("takeoff", "9", 7)),
+            ],
+        )
+        self.assertEqual(batch.feed_epoch, FEED_EPOCH)

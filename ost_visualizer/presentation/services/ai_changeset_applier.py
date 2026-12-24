@@ -507,12 +507,13 @@ class AiChangesetApplier:
                     AI_CHANGESET_APPLIER_MESSAGE_AI_CHANGESETS_CANNOT_BE_REDONE_ASK,
                 )
             )
+            self._undo_service.discard_entry(entry)
 
         bid_ref = self._project.get_current_bid_ref()
         if bid_ref is None:
             return
         entry = self._undo_service.push_for_bid(
-            bid_ref, undo_submit, redo_submit, label=label
+            bid_ref, undo_submit, redo_submit, label=label, tells_refusals=True
         )
         if entry is not None:
             self._undo_entries[uid] = entry

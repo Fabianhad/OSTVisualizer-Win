@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from ost_visualizer.domain.entities.annotation import BidAnnotation
+from ost_visualizer.domain.entities.named_view import named_view_position_from_bounds
 from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
@@ -32,6 +33,8 @@ from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer
     create_cloud_path_points,
     format_dimension_distance,
     highlight_position_coordinates,
+    text_angle_on_page,
+    upright_label_angle,
 )
 
 _SIDE_EPSILON = 1e-6
@@ -64,8 +67,8 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             [(0.0, 0.0), (400.0, 0.0), (400.0, 400.0), (0.0, 400.0)]
         )
         self.assertEqual(len(segments), 80)
-        # The scalloped outline starts on the first polygon vertex and only the
-        # first arc carries the start point.
+        # The scalloped outline starts on the first polygon vertex. Each scallop is
+        # two curves, and no curve after the first scallop carries a start point.
         self.assertEqual(segments[0][0], (0.0, 0.0))
         self.assertTrue(all(segment[0] is None for segment in segments[2:]))
         # Closed rings and open rings yield the same cloud.
@@ -174,6 +177,16 @@ def _distance_to_polygon(point, polygon):
         t = max(0.0, min(1.0, t))
         best = min(best, math.hypot(point[0] - ax - t * dx, point[1] - ay - t * dy))
     return best
+
+
+def _enclosed_area(points):
+    following = [*points[1:], points[0]]
+    return 0.5 * abs(
+        sum(
+            ax * by - bx * ay
+            for (ax, ay), (bx, by) in zip(points, following, strict=True)
+        )
+    )
 
 
 def _perimeter_position(point, side):
@@ -327,6 +340,51 @@ class DimensionSegmentTests(unittest.TestCase):
         self.assertEqual(
             len(calculate_dimension_segments(0.0, 0.0, 1e-8, 0.0, 10.0)), 3
         )
+
+
+class TextAngleTests(unittest.TestCase):
+    def test_a_label_reads_along_its_line_unless_that_is_upside_down(self):
+        for direction, angle in (
+            ((1.0, 0.0), 0.0),
+            ((-1.0, 0.0), 0.0),
+            ((0.0, 1.0), 90.0),
+            ((0.0, -1.0), 270.0),
+            ((1.0, 1.0), 45.0),
+            ((-1.0, -1.0), 45.0),
+            ((1.0, -1.0), 315.0),
+            ((-1.0, 1.0), 315.0),
+            ((1.0, 1000.0), 89.9427),
+            ((-1.0, 1000.0), 270.0573),
+            ((-1.0, -1000.0), 89.9427),
+        ):
+            with self.subTest(direction=direction):
+                self.assertAlmostEqual(
+                    upright_label_angle(*direction) % 360.0, angle, places=4
+                )
+
+    def test_a_note_turns_against_the_clock_with_its_page_and_is_never_mirrored(self):
+        for page_rotation, flip_x, flip_y, plain, turned in (
+            (0, False, False, 0.0, 30.0),
+            (90, False, False, 270.0, 300.0),
+            (180, False, False, 180.0, 210.0),
+            (270, False, False, 90.0, 120.0),
+            (0, True, False, 0.0, 330.0),
+            (90, True, False, 270.0, 240.0),
+            (180, True, False, 180.0, 150.0),
+            (270, True, False, 90.0, 60.0),
+            (0, False, True, 180.0, 150.0),
+            (90, False, True, 90.0, 60.0),
+            (0, True, True, 180.0, 210.0),
+            (90, True, True, 90.0, 120.0),
+        ):
+            with self.subTest(rotation=page_rotation, flip_x=flip_x, flip_y=flip_y):
+                for angle, expected in ((0.0, plain), (30.0, turned)):
+                    self.assertEqual(
+                        text_angle_on_page(
+                            angle, page_rotation, flip_x=flip_x, flip_y=flip_y
+                        ),
+                        expected,
+                    )
 
 
 class DimensionGeometryTests(unittest.TestCase):
@@ -683,7 +741,6 @@ class CloudPathGeometryTests(unittest.TestCase):
                     places=6,
                 )
         self.assertEqual(segments[0][0], (0.0, 0.0))
-        self.assertEqual(segments[1][0], (0.0, 0.0))
 
     def test_scallop_orientation_does_not_depend_on_vertex_winding(self):
         for polygon in (self.SQUARE_400, self.SQUARE_400[::-1]):
@@ -729,10 +786,28 @@ class CloudPathGeometryTests(unittest.TestCase):
                     0.0,
                 )
 
-    def test_scallops_trace_a_closed_loop(self):
-        segments = create_cloud_path_points(self.SQUARE_400)
-        self.assertAlmostEqual(segments[-1][3][0], 0.0, places=6)
-        self.assertAlmostEqual(segments[-1][3][1], 0.0, places=6)
+    def test_each_curve_leaves_and_arrives_along_its_own_control_points(self):
+        # On the large square the 40 unit chords are longer than the 12.5 radius
+        # allows, so the arcs are half circles of radius 20 in two quarter turns. On
+        # the small one the chords fit the 3.75 radius and give one shallow arc each.
+        small = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]
+        for polygon, radius in ((self.SQUARE_400, 20.0), (small, 3.75)):
+            segments = create_cloud_path_points(polygon)
+            start = polygon[0]
+            for index, (_start, cp1, cp2, end) in enumerate(segments):
+                with self.subTest(radius=radius, index=index):
+                    sweep = 2.0 * math.asin(math.dist(start, end) / (2.0 * radius))
+                    handle = 4.0 / 3.0 * math.tan(sweep / 4.0) * radius
+                    self.assertAlmostEqual(math.dist(start, cp1), handle, places=6)
+                    self.assertAlmostEqual(math.dist(cp2, end), handle, places=6)
+                start = end
+
+    def test_scallops_of_an_uneven_outline_add_area_in_either_winding(self):
+        ring = [(730.0, 278.0), (707.0, 222.0), (885.0, 152.0)]
+        for polygon in (ring, ring[::-1]):
+            with self.subTest(first=polygon[0]):
+                ends = [segment[3] for segment in create_cloud_path_points(polygon)]
+                self.assertGreater(_enclosed_area(ends), _enclosed_area(ring))
 
     def test_unequal_edges_use_the_average_edge_length_for_the_radius(self):
         triangle = [(0.0, 0.0), (60.0, 0.0), (0.0, 30.0)]
@@ -956,6 +1031,13 @@ class HighlightQuadOffCentreTests(unittest.TestCase):
             (quad,) = canonical_highlight_quads(ring)
             _assert_points_close(self, quad, (tall[1], tall[2], tall[0], tall[3]))
 
+    def test_a_rotated_quad_far_along_x_is_ordered_by_its_own_centre(self):
+        ring = [(2000, 100), (2060, 180), (2020, 210), (1960, 130)]
+        expected = [((2000, 100), (2060, 180), (1960, 130), (2020, 210))]
+        for corners in (ring, ring[::-1], ring[2:] + ring[:2]):
+            with self.subTest(first=corners[0]):
+                self.assertEqual(canonical_highlight_quads(corners), expected)
+
     def test_skewed_quads_pair_the_edges_that_are_longer_by_a_few_percent(self):
         # |(58, 22)| = 62.03 against |(48, 37)| = 60.6: the (58, 22) edges win.
         self.assertEqual(
@@ -1131,6 +1213,33 @@ class AnnotationGeometryExtrasTests(unittest.TestCase):
                 "height": 50.0,
             },
         )
+
+    def test_named_view_bounds_ignore_the_rotation_stored_after_the_corners(self):
+        position = named_view_position_from_bounds(10.0, 5.0, 30.0, 25.0)
+        self.assertEqual(len(position), 9)
+        view = self._geometry("namedview", position)["namedview"]
+        self.assertEqual(
+            (view["min_x"], view["min_y"], view["max_x"], view["max_y"]),
+            (10.0, 5.0, 30.0, 25.0),
+        )
+        self.assertEqual((view["width"], view["height"]), (20.0, 20.0))
+
+    def test_each_font_property_sets_only_its_own_flag(self):
+        flags = {
+            "FontBold": "font_bold",
+            "FontItalic": "font_italic",
+            "FontUnderline": "font_underline",
+        }
+        for kind in ("text", "dimension"):
+            for name, flag in flags.items():
+                with self.subTest(kind=kind, name=name):
+                    entry = self._geometry(
+                        kind, [0.0, 0.0, 6.0, 8.0], properties={name: True}
+                    )[kind]
+                    self.assertEqual(
+                        {key: entry[key] for key in flags.values()},
+                        {key: key == flag for key in flags.values()},
+                    )
 
 
 class RingHelperExtrasTests(unittest.TestCase):

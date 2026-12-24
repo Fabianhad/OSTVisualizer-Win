@@ -32,7 +32,13 @@ from ost_visualizer.domain.services.condition_quantity_service import (
 from ost_visualizer.domain.services.uom_service import (
     CALC_AREA,
     CALC_COUNT,
+    CALC_COUNT_PERIMETER,
+    CALC_TOP_BOTTOM,
+    CALC_VOLUME,
+    UOM_CUBIC_FEET,
     UOM_EACH,
+    UOM_LINEAR_FEET,
+    UOM_SQUARE_FEET,
     UOM_SQUARE_INCHES,
 )
 from ost_visualizer.shared.texts import (
@@ -584,6 +590,185 @@ class ConditionSummaryServiceTests(unittest.TestCase):
             self._build(takeoffs=[self.takeoffs[0]]), SUMMARY_NODE_CONDITION
         )
         self.assertEqual(row.values.type_name, "Unknown")
+
+    def _use_footings_with_three_quantities(self):
+        self.condition.width = 24.0
+        self.condition.depth = 36.0
+        self.condition.height = 24.0
+        self.condition.calc_type1 = CALC_TOP_BOTTOM
+        self.condition.uom1 = UOM_SQUARE_FEET
+        self.condition.calc_type2 = CALC_COUNT_PERIMETER
+        self.condition.uom2 = UOM_LINEAR_FEET
+        self.condition.calc_type3 = CALC_VOLUME
+        self.condition.uom3 = UOM_CUBIC_FEET
+        return [
+            *self.takeoffs,
+            Takeoff(uid="tk3", condition_uid="c1", page_uid="p1", area_uid="a2"),
+        ]
+
+    @staticmethod
+    def _quantities(node):
+        values = node.values
+        return (
+            (values.quantity1, values.uom1),
+            (values.quantity2, values.uom2),
+            (values.quantity3, values.uom3),
+        )
+
+    def test_every_row_shows_three_quantities_each_with_its_own_unit(self):
+        takeoffs = self._use_footings_with_three_quantities()
+        one = ((6.0, UOM_SQUARE_FEET), (10.0, UOM_LINEAR_FEET), (12.0, UOM_CUBIC_FEET))
+        two = ((12.0, UOM_SQUARE_FEET), (20.0, UOM_LINEAR_FEET), (24.0, UOM_CUBIC_FEET))
+        all_three = (
+            (18.0, UOM_SQUARE_FEET),
+            (30.0, UOM_LINEAR_FEET),
+            (36.0, UOM_CUBIC_FEET),
+        )
+        total = _first_descendant(
+            self._build(takeoffs=takeoffs), SUMMARY_NODE_MULTI_AREA_TOTAL
+        )
+        self.assertEqual(self._quantities(total), all_three)
+        self.assertEqual([self._quantities(row) for row in total.children], [one, two])
+        self.assertEqual([row.condition_uid for row in total.children], ["c1", "c1"])
+        self.assertEqual([row.copyable for row in total.children], [True, True])
+        single = _first_descendant(
+            self._build(takeoffs=takeoffs[:1]), SUMMARY_NODE_CONDITION
+        )
+        self.assertEqual(self._quantities(single), one)
+
+    def test_every_condition_has_a_row_with_and_without_area_grouping(self):
+        self.conditions["c2"] = Condition(
+            uid="c2",
+            name="Fdn2",
+            condition_type=Condition.TYPE_COUNT,
+            folder_uid="f1",
+            calc_type1=CALC_COUNT,
+            ref_no=2,
+            pattern=3,
+            layer_visible=False,
+        )
+        self.conditions["c3"] = Condition(
+            uid="c3", name="Fdn3", folder_uid="f1", calc_type1=CALC_COUNT, ref_no=3
+        )
+        takeoffs = [
+            Takeoff(
+                uid=f"{condition_uid}-{area_uid}",
+                condition_uid=condition_uid,
+                page_uid="p1",
+                area_uid=area_uid,
+            )
+            for condition_uid, area_uid in (
+                ("c1", "a1"),
+                ("c1", "a2"),
+                ("c2", "a1"),
+                ("c2", "a2"),
+                ("c3", "a1"),
+            )
+        ]
+        root = self._build(takeoffs=takeoffs)
+        self.assertEqual(_condition_row_uids(root), ["c1", "c2", "c3"])
+        rows = _children(_first_descendant(root, SUMMARY_NODE_FOLDER))
+        self.assertEqual([row.layer_visible for row in rows], [True, False, True])
+        self.assertEqual([row.pattern for row in rows], [0, 3, 0])
+        by_area = self._build(ConditionSummaryGrouping(by_area=True), takeoffs=takeoffs)
+        self.assertEqual(
+            [
+                (group.label, _condition_row_uids(group))
+                for group in _children(_first_descendant(by_area, SUMMARY_NODE_FOLDER))
+            ],
+            [("L-0 FDN", ["c1", "c2", "c3"]), ("L-2 FDN", ["c1", "c2"])],
+        )
+
+    def test_a_takeoff_of_a_deleted_condition_does_not_hide_the_takeoffs_after_it(self):
+        ghost = Takeoff(uid="tk0", condition_uid="ghost", page_uid="p1", area_uid="a1")
+        total = _first_descendant(
+            self._build(takeoffs=[ghost, *self.takeoffs]), SUMMARY_NODE_MULTI_AREA_TOTAL
+        )
+        self.assertEqual(total.condition_uid, "c1")
+        self.assertEqual(total.values.quantity1, 2.0)
+
+    def test_a_child_takeoff_of_a_deleted_condition_leaves_the_summary_as_it_was(self):
+        for parent_uid in (self.takeoffs[0].uid, "gone"):
+            with self.subTest(parent_uid=parent_uid):
+                ghost_child = Takeoff(
+                    uid="tk0",
+                    condition_uid="ghost",
+                    page_uid="p1",
+                    area_uid="a1",
+                    parent_uid=parent_uid,
+                )
+                total = _first_descendant(
+                    self._build(takeoffs=[ghost_child, *self.takeoffs]),
+                    SUMMARY_NODE_MULTI_AREA_TOTAL,
+                )
+                self.assertEqual(total.condition_uid, "c1")
+                self.assertEqual(total.values.quantity1, 2.0)
+                self.assertEqual(
+                    [row.values.quantity1 for row in total.children], [1.0, 1.0]
+                )
+
+    def test_an_area_takeoff_with_a_blank_parent_is_counted_as_its_own_takeoff(self):
+        self.condition.condition_type = Condition.TYPE_AREA
+        self.condition.calc_type1 = CALC_AREA
+        self.condition.uom1 = UOM_SQUARE_FEET
+        for parent_uid in ("", "0", "None", None):
+            with self.subTest(parent_uid=parent_uid):
+                takeoff = Takeoff(
+                    uid="tk1",
+                    condition_uid="c1",
+                    page_uid="p1",
+                    area_uid="a1",
+                    parent_uid=parent_uid,
+                    position=[0, 0, 120, 0, 120, 60, 0, 60],
+                )
+                row = _first_descendant(
+                    self._build(takeoffs=[takeoff]), SUMMARY_NODE_CONDITION
+                )
+                self.assertEqual(row.values.quantity1, 50.0)
+
+    def test_page_groups_name_unnamed_pages_and_end_with_the_items_without_page(self):
+        self.pages = [
+            Page(uid="p1", name="", sequence=500),
+            Page(uid="p2", name="S-200.pdf", sequence=2),
+        ]
+        takeoffs = [
+            Takeoff(uid=f"tk-{page_uid}", condition_uid="c1", page_uid=page_uid)
+            for page_uid in ("", "p1", "p2")
+        ]
+        root = self._build(ConditionSummaryGrouping(by_page=True), takeoffs=takeoffs)
+        self.assertEqual(
+            _group_labels(root, SUMMARY_GROUP_PAGE),
+            ["S-200.pdf", "Page p1", "Items Without Page"],
+        )
+
+    def test_a_condition_without_number_or_height_shows_both_cells_blank(self):
+        self.condition.ref_no = 0
+        self.condition.height = 0.0
+        row = _first_descendant(
+            self._build(takeoffs=[self.takeoffs[0]]), SUMMARY_NODE_CONDITION
+        )
+        self.assertEqual(row.values.number, "")
+        self.assertEqual(row.values.height, "")
+        self.assertEqual(row.values.height_inches, 0.0)
+
+    def test_folders_sort_by_name_without_regard_to_case_or_uid(self):
+        self.folders = {
+            uid: BidConditionFolder(uid=uid, name=name)
+            for uid, name in (("1", "walls"), ("2", "Slabs"), ("3", "beams"), ("4", ""))
+        }
+        self.conditions = {
+            f"c{uid}": Condition(uid=f"c{uid}", folder_uid=uid, calc_type1=CALC_COUNT)
+            for uid in self.folders
+        }
+        root = self._build(
+            takeoffs=[
+                Takeoff(uid=f"tk{uid}", condition_uid=f"c{uid}", page_uid="p1")
+                for uid in self.folders
+            ]
+        )
+        self.assertEqual(
+            [folder.label for folder in root.children], ["", "beams", "Slabs", "walls"]
+        )
 
 
 class TakeoffLifecycleQuantityTests(unittest.TestCase):

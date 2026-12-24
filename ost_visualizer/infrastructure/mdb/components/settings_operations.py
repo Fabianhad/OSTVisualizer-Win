@@ -1,19 +1,20 @@
 import uuid
 from typing import Any
 
-import pyodbc
-
+from ....application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ....domain.entities.area import BidAreaChangeset
 from ....domain.services.uom_service import normalize_uoms_for_calculations
 from ....shared.texts import (
     SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE,
-    SETTINGS_OPERATIONS_LABEL_NEW_FOLDER,
     SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS,
     SETTINGS_OPERATIONS_MESSAGE_BIDAREAS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
     SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_CONTAINS_DUPLICATE_PENDING_IDENTITY,
     SETTINGS_OPERATIONS_MESSAGE_BIDPAGEFOLDERS_PARENT_IS_NOT_AUTHORITATIVE,
+    SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME,
     SETTINGS_OPERATIONS_MESSAGE_NEW_BID_AREA_PARENT_GRAPH_CONTAINS,
     SETTINGS_OPERATIONS_MESSAGE_NEW_PAGE_FOLDER_PARENT_GRAPH_CONTAINS,
+    SETTINGS_OPERATIONS_MESSAGE_NOTHING_WAS_SAVED_BECAUSE_NAME_NO_LONGER_EXISTS,
+    SETTINGS_OPERATIONS_MESSAGE_NOTHING_WAS_SAVED_BECAUSE_ROWS_NO_LONGER_EXIST,
     SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_BID_AREA_HIERARCHY,
     SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_BID_AREAS,
     SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_CONDITION_TYPES,
@@ -37,6 +38,8 @@ from ...database.bid_owned_identity import (
     require_valid_unique_bid_owned_uids,
 )
 from ...database.master_data_identity import (
+    ItemInUseError,
+    MissingMasterDataRowsError,
     require_existing_unique_master_data_uid,
     require_unique_master_data_uids,
 )
@@ -48,6 +51,7 @@ from ...errors import (
     unsupported_access_integer_value,
 )
 from ...parsers.position_parser import convert_elevation_in_name
+from ...parsers.utils.parser import parse_float
 from ..bid_settings_contract import fetch_optional_bid_settings_row
 from .constants import (
     COVER_SHEET_PAGE_SELECTION_TYPE,
@@ -63,6 +67,30 @@ from .overlay_rect import (
 )
 from .serialization import encode_text_blob
 
+_BLANK_REFERENCES = (None, "", 0, "0")
+_COVER_SHEET_BID_COLUMNS = {
+    "job_name": "JobName",
+    "job_id": "JobID",
+    "takeoff_increments": "TakeoffIncrements",
+    "scale_style": "ScaleStyle",
+    "scale_factor1": "ScaleFactor1",
+    "scale_factor2": "ScaleFactor2",
+    "page_width": "PageWidth",
+    "page_height": "PageHeight",
+}
+_COVER_SHEET_PAGE_COLUMNS = {
+    "width": "Width",
+    "height": "Height",
+    "scale_factor1": "ScaleFactor1",
+    "scale_factor2": "ScaleFactor2",
+    "show_mode": "Show",
+}
+_COVER_SHEET_PAGE_COLUMN_DEFAULTS = {
+    "sheet_no": ("SheetNo", ""),
+    "name": ("Name", ""),
+    "index": ("Index1", 1),
+    "sequence": ("Sequence", 1),
+}
 _REQUIRE_UNIQUE_MASTER_DATA_ROW_SQL = "SELECT [UID] FROM {table} WHERE [UID]=?"
 _REQUIRE_UNIQUE_MASTER_DATA_TARGETS_SQL = "SELECT [UID] FROM {table} WHERE {where_sql}"
 _REQUIRE_VALID_COVER_SHEET_FOLDER_UPDATES_SQL = (
@@ -144,14 +172,46 @@ def _bidareas_uid_has_a_non_authoritative(
     )
 
 
-def _require_unique_master_data_row(cursor, table: str, uid: int) -> None:
+def _unique_master_data_row_exists(cursor, table: str, uid: int) -> bool:
     cursor.execute(
         _REQUIRE_UNIQUE_MASTER_DATA_ROW_SQL.format(table=bracketed(table)), uid
     )
-    require_unique_master_data_uids(
-        (row[0] for row in cursor.fetchall()),
-        table,
+    rows = cursor.fetchall()
+    require_unique_master_data_uids((row[0] for row in rows), table)
+    return bool(rows)
+
+
+def _require_updated_master_data_rows(cursor, table: str, updated: list) -> None:
+    missing_names = [
+        name
+        for uid, name in updated
+        if not _unique_master_data_row_exists(cursor, table, uid)
+    ]
+    if not missing_names:
+        return
+    if len(missing_names) == 1:
+        raise MissingMasterDataRowsError(
+            SETTINGS_OPERATIONS_MESSAGE_NOTHING_WAS_SAVED_BECAUSE_NAME_NO_LONGER_EXISTS.format(
+                name=missing_names[0]
+            )
+        )
+    raise MissingMasterDataRowsError(
+        SETTINGS_OPERATIONS_MESSAGE_NOTHING_WAS_SAVED_BECAUSE_ROWS_NO_LONGER_EXIST.format(
+            names=", ".join(missing_names)
+        )
     )
+
+
+def _named_updates(updated: list) -> list[tuple[int, str]]:
+    return [
+        (int(item["uid"]), str(item.get("name") or "").strip() or str(item["uid"]))
+        for item in updated
+    ]
+
+
+def _require_page_folder_name(name) -> None:
+    if not str(name or "").strip():
+        raise ValueError(SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME)
 
 
 def _require_supported_table(schema, table: str, message: str) -> None:
@@ -250,7 +310,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         *,
         invalid_as_none: bool,
     ) -> int | None:
-        if not raw_uid:
+        if raw_uid in _BLANK_REFERENCES:
             return None
         local_key = str(raw_uid)
         if local_key in local_uid_map:
@@ -279,51 +339,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     bid_uid_int,
                     updates,
                 )
-                new_mb = int(updates.get("measure_base", 0))
-                old_mb = new_mb
-                if schema.column_exists("Bids", "MeasureBase"):
-                    cursor.execute(
-                        "SELECT [MeasureBase] FROM [Bids] WHERE [UID]=?", bid_uid_int
-                    )
-                    row = cursor.fetchone()
-                    old_mb = int(row[0] or 0) if row else new_mb
-                notes = updates.get("notes", "") or ""
-                notes = encode_text_blob(notes)
-                master_reference_values = self._cover_sheet_master_reference_values(
-                    cursor, schema, updates
-                )
-                bid_no = self._optional_integer(updates.get("bid_no"))
-                bid_date = updates.get("bid_date")
-                if bid_date in (None, ""):
-                    bid_date = None
-                self._execute_update_values(
-                    cursor,
-                    schema,
-                    "Bids",
-                    {
-                        "JobName": updates.get("job_name", ""),
-                        "Notes": notes,
-                        "BidDate": bid_date,
-                        "BidNo": bid_no,
-                        "JobID": updates.get("job_id", ""),
-                        "MeasureBase": new_mb,
-                        "TakeoffIncrements": updates.get("takeoff_increments", 1.0),
-                        "ScaleStyle": updates.get("scale_style", 1),
-                        "ScaleFactor1": updates.get("scale_factor1", 0.25),
-                        "ScaleFactor2": updates.get("scale_factor2", 12.0),
-                        "PageWidth": updates.get("page_width", 42.0),
-                        "PageHeight": updates.get("page_height", 30.0),
-                        **master_reference_values,
-                    },
-                    ("UID", "JobName"),
-                    "[UID]=?",
-                    [bid_uid_int],
-                    "save_cover_sheet_bid",
-                )
-                if old_mb != new_mb:
-                    self._normalize_conditions_for_system(
-                        cursor, bid_uid_int, metric=(new_mb == 1)
-                    )
+                self._save_cover_sheet_bid(cursor, schema, bid_uid_int, updates)
                 self._delete_cover_sheet_pages_and_folders(
                     cursor, schema, bid_uid_int, updates
                 )
@@ -342,13 +358,89 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             )
             return False
 
+    def _save_cover_sheet_bid(
+        self, cursor, schema, bid_uid_int: int, updates: dict
+    ) -> None:
+        values = {
+            column: updates[key]
+            for key, column in _COVER_SHEET_BID_COLUMNS.items()
+            if key in updates
+        }
+        if "measure_base" in updates:
+            values["MeasureBase"] = int(updates["measure_base"])
+        if "notes" in updates:
+            values["Notes"] = encode_text_blob(updates["notes"] or "")
+        if "bid_date" in updates:
+            values["BidDate"] = updates["bid_date"] or None
+        if "bid_no" in updates:
+            values["BidNo"] = self._optional_integer(updates["bid_no"])
+        if "job_status_uid" in updates:
+            self._require_status_opens_locked_bid(
+                cursor, schema, bid_uid_int, updates["job_status_uid"]
+            )
+        values.update(
+            self._cover_sheet_master_reference_values(cursor, schema, updates)
+        )
+        if not values:
+            return
+        new_mb = old_mb = None
+        if "MeasureBase" in values and schema.column_exists("Bids", "MeasureBase"):
+            new_mb = values["MeasureBase"]
+            cursor.execute(
+                "SELECT [MeasureBase] FROM [Bids] WHERE [UID]=?", bid_uid_int
+            )
+            row = cursor.fetchone()
+            old_mb = int(row[0] or 0) if row else new_mb
+        self._execute_update_values(
+            cursor,
+            schema,
+            "Bids",
+            values,
+            ("UID", "JobName"),
+            "[UID]=?",
+            [bid_uid_int],
+            "save_cover_sheet_bid",
+        )
+        if old_mb != new_mb:
+            self._normalize_conditions_for_system(
+                cursor, bid_uid_int, metric=(new_mb == 1)
+            )
+
+    def _require_status_opens_locked_bid(
+        self, cursor, schema, bid_uid_int: int, new_status
+    ) -> None:
+        new_status_uid = self._optional_integer(new_status)
+        if (
+            new_status_uid is None
+            or not schema.column_exists("Bids", "JobStatusUID")
+            or not schema.column_exists("JobStatuses", "Locked")
+        ):
+            return
+        cursor.execute("SELECT [JobStatusUID] FROM [Bids] WHERE [UID]=?", bid_uid_int)
+        (stored_status_uid,) = cursor.fetchone()
+        cursor.execute(
+            "SELECT [UID],[Locked] FROM [JobStatuses] WHERE [UID] IN (?, ?)",
+            stored_status_uid,
+            new_status_uid,
+        )
+        rows = [
+            (int(uid), locked is None or bool(locked))
+            for uid, locked in cursor.fetchall()
+        ]
+        locked_uids = {uid for uid, locked in rows if locked}
+        missing_uids = {stored_status_uid} - {None, *(uid for uid, _locked in rows)}
+        if new_status_uid in locked_uids and stored_status_uid in (
+            locked_uids | missing_uids
+        ):
+            raise ActiveBidLockedError
+
     def _cover_sheet_master_reference_values(
         self, cursor, schema, updates: dict
     ) -> dict[str, object]:
         job_status_uid = self._optional_integer(updates.get("job_status_uid"))
         estimator_uid = self._optional_integer(updates.get("estimator_uid"))
         master_reference_values: dict[str, object] = {}
-        if schema.column_exists("Bids", "JobStatusUID"):
+        if "job_status_uid" in updates and schema.column_exists("Bids", "JobStatusUID"):
             if schema.optional_table_missing("JobStatuses"):
                 _require_no_reference(
                     job_status_uid,
@@ -357,10 +449,13 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             else:
                 if job_status_uid is not None:
                     require_existing_unique_master_data_uid(
-                        cursor, "JobStatuses", job_status_uid
+                        cursor,
+                        "JobStatuses",
+                        job_status_uid,
+                        table_sql=self._held_rows_table_sql("JobStatuses"),
                     )
                 master_reference_values["JobStatusUID"] = job_status_uid
-        if schema.column_exists("Bids", "EstimatorUID"):
+        if "estimator_uid" in updates and schema.column_exists("Bids", "EstimatorUID"):
             if schema.optional_table_missing("Employees"):
                 _require_no_reference(
                     estimator_uid,
@@ -369,7 +464,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             else:
                 if estimator_uid is not None:
                     require_existing_unique_master_data_uid(
-                        cursor, "Employees", estimator_uid
+                        cursor,
+                        "Employees",
+                        estimator_uid,
+                        table_sql=self._held_rows_table_sql("Employees"),
                     )
                 master_reference_values["EstimatorUID"] = estimator_uid
         return master_reference_values
@@ -436,7 +534,6 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             pending_new_folders
         ):
             assigned_uid = local_uid_map[local_uid]
-            name = new_folder.get("name") or SETTINGS_OPERATIONS_LABEL_NEW_FOLDER
             parent_uid_val = self._resolve_folder_uid(
                 new_folder.get("parent_uid"),
                 local_uid_map,
@@ -449,7 +546,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 {
                     "UID": assigned_uid,
                     "BidUID": int(bid_uid),
-                    "Name": name,
+                    "Name": new_folder["name"],
                     "ParentUID": parent_uid_val,
                 },
                 ("UID", "BidUID", "Name"),
@@ -458,18 +555,18 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         for folder in updates.get("folders", []):
             if not folder.get("uid"):
                 continue
-            values = {
-                "ParentUID": self._resolve_folder_uid(
-                    folder.get("parent_uid"),
+            values = {}
+            required_columns = ("UID",)
+            if "parent_uid" in folder:
+                values["ParentUID"] = self._resolve_folder_uid(
+                    folder["parent_uid"],
                     local_uid_map,
                     invalid_as_none=False,
                 )
-            }
-            required_columns = ("UID",)
-            if folder.get("name"):
+            if folder.get("name") is not None:
                 values["Name"] = folder["name"]
                 required_columns = ("UID", "Name")
-            elif not schema.column_exists("BidPageFolders", "ParentUID"):
+            elif not values or not schema.column_exists("BidPageFolders", "ParentUID"):
                 continue
             self._execute_update_values(
                 cursor,
@@ -498,13 +595,12 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             )
         )
         for page in pages:
-            if page.get("width") is None:
-                continue
             if page.get("uid") is None:
-                self._insert_cover_sheet_page(
-                    cursor, schema, bid_uid, page, local_uid_map, new_page_uids
-                )
-            else:
+                if page.get("width") is not None:
+                    self._insert_cover_sheet_page(
+                        cursor, schema, bid_uid, page, local_uid_map, new_page_uids
+                    )
+            elif "width" not in page or page["width"] is not None:
                 self._update_cover_sheet_page(cursor, schema, page, local_uid_map)
 
     def _insert_cover_sheet_page(
@@ -525,6 +621,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             page["scale_factor2"],
             original_image_path=page.get("image_path") or "",
         )
+        sequence = page.get("sequence") or self._next_page_sequence(
+            cursor, schema, int(bid_uid)
+        )
         self._execute_insert_values(
             cursor,
             schema,
@@ -543,7 +642,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 "ScaleStyle": 1,
                 "GUID": new_guid,
                 "Index1": page.get("index") or 1,
-                "Sequence": page.get("sequence") or 1,
+                "Sequence": sequence,
                 "MultiPageCount": page.get("multi_page_count") or 0,
                 "ImagePath": self._windows_path_separators(page.get("image_path")),
                 **overlay_values,
@@ -553,65 +652,92 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             "save_cover_sheet_new_page",
         )
 
+    @staticmethod
+    def _next_page_sequence(cursor, schema, bid_uid_int: int) -> int:
+        if not schema.column_exists("BidPages", "Sequence"):
+            return 1
+        cursor.execute(
+            "SELECT MAX([Sequence]) FROM [BidPages] WHERE [BidUID]=?", bid_uid_int
+        )
+        return int(cursor.fetchone()[0] or 0) + 1
+
     def _update_cover_sheet_page(
         self, cursor, schema, page: dict, local_uid_map
     ) -> None:
         page_uid = int(page["uid"])
-        folder_uid_val = self._resolve_folder_uid(
-            page.get("folder_uid"),
-            local_uid_map,
-            invalid_as_none=False,
+        values = {
+            column: page[key]
+            for key, column in _COVER_SHEET_PAGE_COLUMNS.items()
+            if key in page
+        }
+        values.update(
+            {
+                column: page[key] or default
+                for key, (column, default) in _COVER_SHEET_PAGE_COLUMN_DEFAULTS.items()
+                if key in page
+            }
         )
-        overlay_path = self._windows_path_separators(page.get("overlay_path"))
-        cursor.execute(
-            "SELECT [OverlayImagePath] FROM [BidPages] WHERE [UID]=?",
-            page_uid,
-        )
-        overlay_row = cursor.fetchone()
-        _require_page_row(overlay_row, page_uid)
-        overlay_replaced = overlay_path_storage_identity(
-            overlay_row[0]
-        ) != overlay_path_storage_identity(overlay_path)
-        overlay_values = {"OverlayImagePath": overlay_path}
-        if overlay_replaced:
-            overlay_values = replacement_overlay_storage_values(
-                overlay_path,
-                page["width"],
-                page["height"],
+        if "image_path" in page:
+            values["ImagePath"] = self._windows_path_separators(page["image_path"])
+        if "folder_uid" in page:
+            values["BidPageFolderUID"] = self._resolve_folder_uid(
+                page["folder_uid"],
+                local_uid_map,
+                invalid_as_none=False,
+            )
+        overlay_values = self._cover_sheet_overlay_values(cursor, page_uid, page)
+        values.update(overlay_values)
+        if "scale_factor1" in page:
+            self._rescale_page_content_for_scale_change(
+                cursor,
+                schema,
+                page_uid,
                 page["scale_factor1"],
                 page["scale_factor2"],
-                original_image_path=page.get("image_path") or "",
+                rescale_overlay="OverlayRect" not in overlay_values,
             )
-        self._rescale_page_content_for_scale_change(
-            cursor,
-            schema,
-            page_uid,
-            page["scale_factor1"],
-            page["scale_factor2"],
-            rescale_overlay=not overlay_replaced,
-        )
+        if not values:
+            return
         self._execute_update_values(
             cursor,
             schema,
             "BidPages",
-            {
-                "Width": page["width"],
-                "Height": page["height"],
-                "ScaleFactor1": page["scale_factor1"],
-                "ScaleFactor2": page["scale_factor2"],
-                "Show": page["show_mode"],
-                "SheetNo": page.get("sheet_no") or "",
-                "Index1": page.get("index") or 1,
-                "Name": page.get("name") or "",
-                "ImagePath": self._windows_path_separators(page.get("image_path")),
-                **overlay_values,
-                "BidPageFolderUID": folder_uid_val,
-                "Sequence": page.get("sequence") or 1,
-            },
+            values,
             ("UID",),
             "[UID]=?",
             [page_uid],
             "save_cover_sheet_page",
+        )
+
+    def _cover_sheet_overlay_values(
+        self, cursor, page_uid: int, page: dict
+    ) -> dict[str, object]:
+        if "overlay_path" not in page:
+            return {}
+        cursor.execute(
+            "SELECT [OverlayImagePath] FROM [BidPages] WHERE [UID]=?",
+            page_uid,
+        )
+        row = cursor.fetchone()
+        _require_page_row(row, page_uid)
+        overlay_path = self._windows_path_separators(page["overlay_path"])
+        if overlay_path_storage_identity(row[0]) == overlay_path_storage_identity(
+            overlay_path
+        ):
+            return {"OverlayImagePath": overlay_path}
+        cursor.execute(
+            "SELECT [Width], [Height], [ScaleFactor1], [ScaleFactor2], [ImagePath] "
+            "FROM [BidPages] WHERE [UID]=?",
+            page_uid,
+        )
+        width, height, scale_factor1, scale_factor2, image_path = cursor.fetchone()
+        return replacement_overlay_storage_values(
+            overlay_path,
+            page.get("width", parse_float(width)),
+            page.get("height", parse_float(height)),
+            page.get("scale_factor1", parse_float(scale_factor1, 1.0)),
+            page.get("scale_factor2", parse_float(scale_factor2, 1.0)),
+            original_image_path=page.get("image_path", image_path) or "",
         )
 
     @staticmethod
@@ -636,6 +762,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             and not page_folder_uids
         ):
             return
+        for folder in folder_updates:
+            if folder.get("name") is not None:
+                _require_page_folder_name(folder["name"])
+        for folder in new_folders:
+            _require_page_folder_name(folder.get("name"))
         _require_supported_table(
             schema,
             "BidPageFolders",
@@ -703,7 +834,8 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
             uid = str(int(folder["uid"]))
             if uid not in parent_by_uid:
                 raise _bidpagefolders_uid_does_not_belong(uid, bid_uid)
-            parent_by_uid[uid] = resolve_parent(folder.get("parent_uid"))
+            if "parent_uid" in folder:
+                parent_by_uid[uid] = resolve_parent(folder["parent_uid"])
         for index, folder in enumerate(new_folders):
             local_uid = str(folder.get("local_uid") or f"__new_folder_{index}")
             parent_by_uid[local_uid] = resolve_parent(folder.get("parent_uid"))
@@ -761,7 +893,10 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "Bids", "JobStatusUID"
                 ):
                     require_existing_unique_master_data_uid(
-                        cursor, "JobStatuses", status_uid
+                        cursor,
+                        "JobStatuses",
+                        status_uid,
+                        table_sql=self._held_rows_table_sql("JobStatuses"),
                     )
                 self._execute_update_values(
                     cursor,
@@ -1009,23 +1144,11 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     *where_params,
                 )
         for table in PAGE_DELETE_CHILD_TABLES:
-            try:
-                if schema.optional_table_missing(table) or not schema.column_exists(
-                    table, "BidPageUID"
-                ):
-                    continue
-                self._execute_uid_in_delete_chunks(
-                    cursor, table, "BidPageUID", page_ints
-                )
-            except pyodbc.Error as exc:
-                if self._record_caught_mutation_error(exc):
-                    raise
-                self.logger.warning(
-                    "Failed to delete from %s for pages %s: %s",
-                    table,
-                    page_ints,
-                    exc,
-                )
+            if schema.optional_table_missing(table) or not schema.column_exists(
+                table, "BidPageUID"
+            ):
+                continue
+            self._execute_uid_in_delete_chunks(cursor, table, "BidPageUID", page_ints)
         if not schema.optional_table_missing("BidTakeoffs") and schema.column_exists(
             "BidTakeoffs", "BidPageUID"
         ):
@@ -1111,71 +1234,63 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 self._require_unique_master_data_targets(
                     cursor, "JobStatuses", deleted_uid_ints
                 )
-                if deleted_uid_ints:
-                    if not schema.optional_table_missing(
-                        "Bids"
-                    ) and schema.column_exists("Bids", "JobStatusUID"):
-                        self._execute_uid_in_update_chunks(
-                            cursor,
-                            "Bids",
-                            "JobStatusUID",
-                            {"JobStatusUID": None},
-                            deleted_uid_ints,
-                        )
-                    self._execute_uid_in_delete_chunks(
-                        cursor, "JobStatuses", "UID", deleted_uid_ints
+                self._require_items_not_in_use(
+                    cursor,
+                    schema,
+                    "JobStatuses",
+                    deleted_uid_ints,
+                    ("Bids",),
+                    "JobStatusUID",
+                )
+                self._execute_uid_in_delete_chunks(
+                    cursor, "JobStatuses", "UID", deleted_uid_ints
+                )
+                updated_rows = [
+                    s for s in changes.get("updated", []) if s.get("uid") is not None
+                ]
+                _require_updated_master_data_rows(
+                    cursor, "JobStatuses", _named_updates(updated_rows)
+                )
+                for s in updated_rows:
+                    locked_val = -1 if s.get("locked") else 0
+                    self._execute_update_values(
+                        cursor,
+                        schema,
+                        "JobStatuses",
+                        {
+                            "Name": s.get("name", ""),
+                            "Locked": locked_val,
+                            "Sequence": s.get("sequence", 0),
+                        },
+                        ("UID", "Name"),
+                        "[UID]=?",
+                        [int(s["uid"])],
+                        "save_job_status",
                     )
-                for s in changes.get("updated", []):
-                    uid = s.get("uid")
-                    if uid is None:
-                        continue
-                    try:
-                        uid_int = int(uid)
-                        _require_unique_master_data_row(cursor, "JobStatuses", uid_int)
-                        locked_val = -1 if s.get("locked") else 0
-                        self._execute_update_values(
-                            cursor,
-                            schema,
-                            "JobStatuses",
-                            {
-                                "Name": s.get("name", ""),
-                                "Locked": locked_val,
-                                "Sequence": s.get("sequence", 0),
-                            },
-                            ("UID", "Name"),
-                            "[UID]=?",
-                            [uid_int],
-                            "save_job_status",
-                        )
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
                 new_status_uids = tuple(
                     self._next_uids_preserving_references(
                         cursor, schema, "JobStatuses", len(new_statuses)
                     )
                 )
                 for s, assigned_uid in zip(new_statuses, new_status_uids, strict=False):
-                    try:
-                        locked_val = -1 if s.get("locked") else 0
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "JobStatuses",
-                            {
-                                "UID": assigned_uid,
-                                "Name": s.get("name", "New Status"),
-                                "Locked": locked_val,
-                                "Sequence": s.get("sequence", 0),
-                            },
-                            ("UID", "Name"),
-                            "save_job_status_new",
-                        )
-                        uid_map[str(s.get("uid", ""))] = str(assigned_uid)
-                    except pyodbc.Error as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                    locked_val = -1 if s.get("locked") else 0
+                    self._execute_insert_values(
+                        cursor,
+                        schema,
+                        "JobStatuses",
+                        {
+                            "UID": assigned_uid,
+                            "Name": s.get("name", "New Status"),
+                            "Locked": locked_val,
+                            "Sequence": s.get("sequence", 0),
+                        },
+                        ("UID", "Name"),
+                        "save_job_status_new",
+                    )
+                    uid_map[str(s.get("uid", ""))] = str(assigned_uid)
                 return uid_map
+        except (ItemInUseError, MissingMasterDataRowsError):
+            raise
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -1219,46 +1334,63 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     cursor, "Employees", deleted_uid_ints
                 )
                 if deleted_uid_ints:
+                    self._require_items_not_in_use(
+                        cursor,
+                        schema,
+                        "Employees",
+                        deleted_uid_ints,
+                        ("Bids",),
+                        "EstimatorUID",
+                        "PrManagerUID",
+                        "JobSiteManagerUID",
+                        name_columns=("FirstName", "LastName"),
+                    )
                     self._delete_employees_cascade(cursor, schema, deleted_uid_ints)
-                for e in changes.get("updated", []):
-                    uid = e.uid
-                    if uid is None:
-                        continue
-                    try:
-                        uid_int = int(uid)
-                        _require_unique_master_data_row(cursor, "Employees", uid_int)
-                        raw_pc_uid = e.pay_class_uid
-                        pc_uid_val = (
-                            int(raw_pc_uid)
-                            if raw_pc_uid and not str(raw_pc_uid).startswith("new_")
-                            else None
+                updated_employees = [
+                    e for e in changes.get("updated", []) if e.uid is not None
+                ]
+                _require_updated_master_data_rows(
+                    cursor,
+                    "Employees",
+                    [
+                        (
+                            int(e.uid),
+                            f"{e.first_name or ''} {e.last_name or ''}".strip()
+                            or str(e.uid),
                         )
-                        self._execute_update_values(
-                            cursor,
-                            schema,
-                            "Employees",
-                            {
-                                "EmployeeNo": e.employee_no,
-                                "FirstName": e.first_name,
-                                "LastName": e.last_name,
-                                "Address1": e.address1,
-                                "Address2": e.address2,
-                                "City": e.city,
-                                "State": e.state,
-                                "Zip": e.zip,
-                                "HomePhone": e.home_phone,
-                                "MobilePhone": e.mobile_phone,
-                                "EMail": e.email,
-                                "PayClassUID": pc_uid_val,
-                            },
-                            ("UID",),
-                            "[UID]=?",
-                            [uid_int],
-                            "save_employee",
-                        )
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                        for e in updated_employees
+                    ],
+                )
+                for e in updated_employees:
+                    raw_pc_uid = e.pay_class_uid
+                    pc_uid_val = (
+                        int(raw_pc_uid)
+                        if raw_pc_uid and not str(raw_pc_uid).startswith("new_")
+                        else None
+                    )
+                    self._execute_update_values(
+                        cursor,
+                        schema,
+                        "Employees",
+                        {
+                            "EmployeeNo": e.employee_no,
+                            "FirstName": e.first_name,
+                            "LastName": e.last_name,
+                            "Address1": e.address1,
+                            "Address2": e.address2,
+                            "City": e.city,
+                            "State": e.state,
+                            "Zip": e.zip,
+                            "HomePhone": e.home_phone,
+                            "MobilePhone": e.mobile_phone,
+                            "EMail": e.email,
+                            "PayClassUID": pc_uid_val,
+                        },
+                        ("UID",),
+                        "[UID]=?",
+                        [int(e.uid)],
+                        "save_employee",
+                    )
                 new_employee_uids = tuple(
                     self._next_uids_preserving_references(
                         cursor, schema, "Employees", len(new_employees)
@@ -1267,40 +1399,38 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 for e, assigned_uid in zip(
                     new_employees, new_employee_uids, strict=False
                 ):
-                    try:
-                        raw_pc_uid = e.pay_class_uid
-                        pc_uid_val = (
-                            int(raw_pc_uid)
-                            if raw_pc_uid and not str(raw_pc_uid).startswith("new_")
-                            else None
-                        )
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "Employees",
-                            {
-                                "UID": assigned_uid,
-                                "EmployeeNo": e.employee_no,
-                                "FirstName": e.first_name,
-                                "LastName": e.last_name,
-                                "Address1": e.address1,
-                                "Address2": e.address2,
-                                "City": e.city,
-                                "State": e.state,
-                                "Zip": e.zip,
-                                "HomePhone": e.home_phone,
-                                "MobilePhone": e.mobile_phone,
-                                "EMail": e.email,
-                                "PayClassUID": pc_uid_val,
-                            },
-                            ("UID",),
-                            "save_employee_new",
-                        )
-                        uid_map[str(e.uid)] = str(assigned_uid)
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                    raw_pc_uid = e.pay_class_uid
+                    pc_uid_val = (
+                        int(raw_pc_uid)
+                        if raw_pc_uid and not str(raw_pc_uid).startswith("new_")
+                        else None
+                    )
+                    self._execute_insert_values(
+                        cursor,
+                        schema,
+                        "Employees",
+                        {
+                            "UID": assigned_uid,
+                            "EmployeeNo": e.employee_no,
+                            "FirstName": e.first_name,
+                            "LastName": e.last_name,
+                            "Address1": e.address1,
+                            "Address2": e.address2,
+                            "City": e.city,
+                            "State": e.state,
+                            "Zip": e.zip,
+                            "HomePhone": e.home_phone,
+                            "MobilePhone": e.mobile_phone,
+                            "EMail": e.email,
+                            "PayClassUID": pc_uid_val,
+                        },
+                        ("UID",),
+                        "save_employee_new",
+                    )
+                    uid_map[str(e.uid)] = str(assigned_uid)
                 return uid_map
+        except (ItemInUseError, MissingMasterDataRowsError):
+            raise
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -1310,20 +1440,6 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
     def _delete_employees_cascade(
         self, cursor, schema, deleted_uid_ints: list[int]
     ) -> None:
-        if not schema.optional_table_missing("Bids"):
-            for role_column in (
-                "EstimatorUID",
-                "PrManagerUID",
-                "JobSiteManagerUID",
-            ):
-                if schema.column_exists("Bids", role_column):
-                    self._execute_uid_in_update_chunks(
-                        cursor,
-                        "Bids",
-                        role_column,
-                        {role_column: None},
-                        deleted_uid_ints,
-                    )
         if not schema.optional_table_missing(
             "BidDPCSubscribers"
         ) and schema.column_exists("BidDPCSubscribers", "BidEmployeeUID"):
@@ -1357,24 +1473,15 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 "EmployeeUID",
                 deleted_uid_ints,
             )
-        try:
-            if not schema.optional_table_missing(
-                "ConditionSets"
-            ) and schema.column_exists("ConditionSets", "EmployeeUID"):
-                self._execute_uid_in_update_chunks(
-                    cursor,
-                    "ConditionSets",
-                    "EmployeeUID",
-                    {"EmployeeUID": None},
-                    deleted_uid_ints,
-                )
-        except pyodbc.Error as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
-            self.logger.warning(
-                "Failed to clear ConditionSets.EmployeeUID for %s: %s",
+        if not schema.optional_table_missing("ConditionSets") and schema.column_exists(
+            "ConditionSets", "EmployeeUID"
+        ):
+            self._execute_uid_in_update_chunks(
+                cursor,
+                "ConditionSets",
+                "EmployeeUID",
+                {"EmployeeUID": None},
                 deleted_uid_ints,
-                exc,
             )
         self._execute_uid_in_delete_chunks(cursor, "Employees", "UID", deleted_uid_ints)
 
@@ -1427,26 +1534,23 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     self._execute_uid_in_delete_chunks(
                         cursor, "PayClasses", "UID", deleted_uid_ints
                     )
-                for pc in changes.get("updated", []):
-                    uid = pc.get("uid")
-                    if uid is None:
-                        continue
-                    try:
-                        uid_int = int(uid)
-                        _require_unique_master_data_row(cursor, "PayClasses", uid_int)
-                        self._execute_update_values(
-                            cursor,
-                            schema,
-                            "PayClasses",
-                            {"Name": pc.get("name", "")},
-                            ("UID", "Name"),
-                            "[UID]=?",
-                            [uid_int],
-                            "save_pay_class",
-                        )
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                updated_rows = [
+                    pc for pc in changes.get("updated", []) if pc.get("uid") is not None
+                ]
+                _require_updated_master_data_rows(
+                    cursor, "PayClasses", _named_updates(updated_rows)
+                )
+                for pc in updated_rows:
+                    self._execute_update_values(
+                        cursor,
+                        schema,
+                        "PayClasses",
+                        {"Name": pc.get("name", "")},
+                        ("UID", "Name"),
+                        "[UID]=?",
+                        [int(pc["uid"])],
+                        "save_pay_class",
+                    )
                 new_pay_class_uids = tuple(
                     self._next_uids_preserving_references(
                         cursor, schema, "PayClasses", len(new_pay_classes)
@@ -1455,25 +1559,23 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 for pc, assigned_uid in zip(
                     new_pay_classes, new_pay_class_uids, strict=False
                 ):
-                    try:
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "PayClasses",
-                            {
-                                "UID": assigned_uid,
-                                "Name": pc.get(
-                                    "name", SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS
-                                ),
-                            },
-                            ("UID", "Name"),
-                            "save_pay_class_new",
-                        )
-                        uid_map[str(pc.get("uid", ""))] = str(assigned_uid)
-                    except pyodbc.Error as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                    self._execute_insert_values(
+                        cursor,
+                        schema,
+                        "PayClasses",
+                        {
+                            "UID": assigned_uid,
+                            "Name": pc.get(
+                                "name", SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS
+                            ),
+                        },
+                        ("UID", "Name"),
+                        "save_pay_class_new",
+                    )
+                    uid_map[str(pc.get("uid", ""))] = str(assigned_uid)
                 return uid_map
+        except MissingMasterDataRowsError:
+            raise
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -1506,53 +1608,42 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     "BidConditions"
                 ) and schema.column_exists("BidConditions", "CdnTypeUID"):
                     for uid_chunk in self._iter_access_chunks(deletion_uid_ints):
-                        try:
-                            where_sql, where_params = self._uid_where_clause(
-                                "CdnTypeUID", uid_chunk
-                            )
-                            cursor.execute(
-                                _SAVE_CONDITION_TYPES_SQL.format(where_sql=where_sql),
-                                *where_params,
-                            )
-                            row = cursor.fetchone()
-                            if row:
-                                self.logger.warning(
-                                    "Refusing to delete condition types in use: %s",
-                                    deletion_uid_ints,
-                                )
-                                return None
-                        except pyodbc.Error as exc:
-                            if self._record_caught_mutation_error(exc):
-                                raise
+                        where_sql, where_params = self._uid_where_clause(
+                            "CdnTypeUID", uid_chunk
+                        )
+                        cursor.execute(
+                            _SAVE_CONDITION_TYPES_SQL.format(where_sql=where_sql),
+                            *where_params,
+                        )
+                        row = cursor.fetchone()
+                        if row:
                             self.logger.warning(
-                                "Failed to validate condition type usage for %s: %s",
+                                "Refusing to delete condition types in use: %s",
                                 deletion_uid_ints,
-                                exc,
                             )
                             return None
                 self._execute_uid_in_delete_chunks(
                     cursor, "CdnTypes", "UID", deletion_uid_ints
                 )
-                for item in changes.get("updated", []):
-                    uid = item.get("uid")
-                    if uid is None:
-                        continue
-                    try:
-                        uid_int = int(uid)
-                        _require_unique_master_data_row(cursor, "CdnTypes", uid_int)
-                        self._execute_update_values(
-                            cursor,
-                            schema,
-                            "CdnTypes",
-                            {"Name": item.get("name", "")},
-                            ("UID", "Name"),
-                            "[UID]=?",
-                            [uid_int],
-                            "save_condition_type",
-                        )
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                updated_rows = [
+                    item
+                    for item in changes.get("updated", [])
+                    if item.get("uid") is not None
+                ]
+                _require_updated_master_data_rows(
+                    cursor, "CdnTypes", _named_updates(updated_rows)
+                )
+                for item in updated_rows:
+                    self._execute_update_values(
+                        cursor,
+                        schema,
+                        "CdnTypes",
+                        {"Name": item.get("name", "")},
+                        ("UID", "Name"),
+                        "[UID]=?",
+                        [int(item["uid"])],
+                        "save_condition_type",
+                    )
                 new_condition_type_uids = tuple(
                     self._next_uids_preserving_references(
                         cursor, schema, "CdnTypes", len(new_condition_types)
@@ -1562,25 +1653,23 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                     new_condition_types, new_condition_type_uids, strict=False
                 ):
                     temp_uid = str(item.get("uid", ""))
-                    try:
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "CdnTypes",
-                            {
-                                "UID": assigned_uid,
-                                "Name": item.get(
-                                    "name", SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE
-                                ),
-                            },
-                            ("UID", "Name"),
-                            "save_condition_type_new",
-                        )
-                        uid_map[temp_uid] = str(assigned_uid)
-                    except pyodbc.Error as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                    self._execute_insert_values(
+                        cursor,
+                        schema,
+                        "CdnTypes",
+                        {
+                            "UID": assigned_uid,
+                            "Name": item.get(
+                                "name", SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE
+                            ),
+                        },
+                        ("UID", "Name"),
+                        "save_condition_type_new",
+                    )
+                    uid_map[temp_uid] = str(assigned_uid)
                 return uid_map
+        except MissingMasterDataRowsError:
+            raise
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
@@ -1708,8 +1797,8 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
 
     def save_bid_areas(
         self, db_path: str, bid_uid: str, changes: BidAreaChangeset
-    ) -> dict:
-        uid_map: dict = {}
+    ) -> dict | None:
+        assigned_uids: dict = {}
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)
@@ -1737,80 +1826,83 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 require_unique_bid_owned_uid_matches(
                     cursor, "BidAreas", existing_area_uids
                 )
-                for uid in changes.deleted_uids:
-                    try:
-                        self._delete_bid_area(cursor, schema, int(uid))
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                deleted_uid_ints = self._normalize_int_uids(
+                    changes.deleted_uids, "BidAreas"
+                )
+                self._require_items_not_in_use(
+                    cursor,
+                    schema,
+                    "BidAreas",
+                    deleted_uid_ints,
+                    ("BidTakeoffs",),
+                    "BidAreaUID",
+                )
+                for uid_int in deleted_uid_ints:
+                    self._delete_bid_area(cursor, schema, uid_int)
                 ordered_new_areas = self._order_new_bid_areas_for_insert(new_areas)
                 new_area_uids = tuple(
                     self._next_uids_preserving_references(
                         cursor, schema, "BidAreas", len(new_areas)
                     )
                 )
-                uid_map.update(
-                    {
-                        area.uid: str(assigned_uid)
-                        for area, assigned_uid in zip(
-                            new_areas, new_area_uids, strict=False
-                        )
-                    }
+                assigned_uids.update(
+                    zip((area.uid for area in new_areas), new_area_uids, strict=True)
                 )
                 for area in ordered_new_areas:
-                    try:
-                        assigned_uid = int(uid_map[area.uid])
-                        raw_parent_uid = uid_map.get(area.parent_uid, area.parent_uid)
-                        parent_val = int(raw_parent_uid) if raw_parent_uid else None
-                        new_guid = "{" + str(uuid.uuid4()).upper() + "}"
-                        self._execute_insert_values(
-                            cursor,
-                            schema,
-                            "BidAreas",
-                            {
-                                "UID": assigned_uid,
-                                "BidUID": int(bid_uid),
-                                "ParentUID": parent_val,
-                                "Name": area.name,
-                                "Sequence": area.sequence,
-                                "WasSent": 0,
-                                "GUID": new_guid,
-                            },
-                            ("UID", "BidUID", "Name"),
-                            "save_bid_area_new",
-                        )
-                    except pyodbc.Error as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                    raw_parent_uid = assigned_uids.get(area.parent_uid, area.parent_uid)
+                    parent_val = (
+                        None
+                        if raw_parent_uid in _BLANK_REFERENCES
+                        else int(raw_parent_uid)
+                    )
+                    new_guid = "{" + str(uuid.uuid4()).upper() + "}"
+                    self._execute_insert_values(
+                        cursor,
+                        schema,
+                        "BidAreas",
+                        {
+                            "UID": assigned_uids[area.uid],
+                            "BidUID": int(bid_uid),
+                            "ParentUID": parent_val,
+                            "Name": area.name,
+                            "Sequence": area.sequence,
+                            "WasSent": 0,
+                            "GUID": new_guid,
+                        },
+                        ("UID", "BidUID", "Name"),
+                        "save_bid_area_new",
+                    )
                 for area in changes.updated:
-                    try:
-                        raw_parent_uid = uid_map.get(area.parent_uid, area.parent_uid)
-                        parent_val = int(raw_parent_uid) if raw_parent_uid else None
-                        self._execute_update_values(
-                            cursor,
-                            schema,
-                            "BidAreas",
-                            {
-                                "Name": area.name,
-                                "ParentUID": parent_val,
-                                "Sequence": area.sequence,
-                            },
-                            ("UID", "Name"),
-                            "[UID]=?",
-                            [int(area.uid)],
-                            "save_bid_area",
-                        )
-                    except (pyodbc.Error, ValueError) as exc:
-                        if self._record_caught_mutation_error(exc):
-                            raise
+                    raw_parent_uid = assigned_uids.get(area.parent_uid, area.parent_uid)
+                    parent_val = (
+                        None
+                        if raw_parent_uid in _BLANK_REFERENCES
+                        else int(raw_parent_uid)
+                    )
+                    self._execute_update_values(
+                        cursor,
+                        schema,
+                        "BidAreas",
+                        {
+                            "Name": area.name,
+                            "ParentUID": parent_val,
+                            "Sequence": area.sequence,
+                        },
+                        ("UID", "Name"),
+                        "[UID]=?",
+                        [int(area.uid)],
+                        "save_bid_area",
+                    )
+        except ItemInUseError:
+            raise
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
                 raise
             self.logger.exception(
                 "Failed to save bid areas for bid %s in %s", bid_uid, db_path
             )
-            return {}
-        return uid_map
+            return None
+        return {uid: str(assigned_uid) for uid, assigned_uid in assigned_uids.items()}
 
     def _delete_bid_area(self, cursor, schema, uid_int: int) -> None:
         if not schema.optional_table_missing(
@@ -1818,13 +1910,6 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         ) and schema.column_exists("BidPageSettings", "BidAreaUID"):
             cursor.execute(
                 "UPDATE [BidPageSettings] SET [BidAreaUID]=NULL WHERE [BidAreaUID]=?",
-                uid_int,
-            )
-        if not schema.optional_table_missing("BidTakeoffs") and schema.column_exists(
-            "BidTakeoffs", "BidAreaUID"
-        ):
-            cursor.execute(
-                "UPDATE [BidTakeoffs] SET [BidAreaUID]=NULL WHERE [BidAreaUID]=?",
                 uid_int,
             )
         if not schema.optional_table_missing("BidAreaTranslations"):
@@ -1857,28 +1942,20 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 _SAVE_BID_AREAS_DELETE_2_SQL.format(table=bracketed(table)),
                 uid_int,
             )
-        try:
-            if not schema.optional_table_missing(
-                "BidTimeCards"
-            ) and schema.column_exists("BidTimeCards", "BidAreaUID"):
-                cursor.execute(
-                    "DELETE FROM [BidTimeCards] WHERE [BidAreaUID]=?",
-                    uid_int,
-                )
-        except pyodbc.Error as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
-        try:
-            if not schema.optional_table_missing(
-                "BidTypAreaCounts"
-            ) and schema.column_exists("BidTypAreaCounts", "BidAreaUID"):
-                cursor.execute(
-                    "DELETE FROM [BidTypAreaCounts] WHERE [BidAreaUID]=?",
-                    uid_int,
-                )
-        except pyodbc.Error as exc:
-            if self._record_caught_mutation_error(exc):
-                raise
+        if not schema.optional_table_missing("BidTimeCards") and schema.column_exists(
+            "BidTimeCards", "BidAreaUID"
+        ):
+            cursor.execute(
+                "DELETE FROM [BidTimeCards] WHERE [BidAreaUID]=?",
+                uid_int,
+            )
+        if not schema.optional_table_missing(
+            "BidTypAreaCounts"
+        ) and schema.column_exists("BidTypAreaCounts", "BidAreaUID"):
+            cursor.execute(
+                "DELETE FROM [BidTypAreaCounts] WHERE [BidAreaUID]=?",
+                uid_int,
+            )
         self._require_write_columns(schema, "BidAreas", ("UID",))
         cursor.execute("DELETE FROM [BidAreas] WHERE [UID]=?", uid_int)
 
@@ -1886,7 +1963,13 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         try:
             page_val = int(page_uid) if page_uid else None
         except ValueError:
-            page_val = None
+            self.logger.warning(
+                "Refusing to select a page of bid %s with a page uid that is not a "
+                "number: %r",
+                bid_uid,
+                page_uid,
+            )
+            return False
         try:
             with self._connection(db_path) as conn:
                 schema = self._schema(conn)

@@ -5,6 +5,7 @@ import zlib
 from PySide6.QtGui import QImage
 
 from ...application.dtos.ai_takeoff_dtos import CropPlan
+from ...application.dtos.pdf_metadata_dtos import PDF_STATUS_PAGE_NOT_FOUND
 from ..errors import cannot_encode_an_empty_image
 from ..visualization.utils.image_bands import convert_to_format
 
@@ -27,7 +28,16 @@ def render_crop_png(pdf_source, plan: CropPlan) -> dict:
         ),
     }
     if image is None or image.isNull():
-        return {**result, "image": None, "render_status": "unavailable"}
+        page_status = pdf_source.get_page_info(plan.file_path, plan.page_index).status
+        return {
+            **result,
+            "image": None,
+            "render_status": (
+                PDF_STATUS_PAGE_NOT_FOUND
+                if page_status == PDF_STATUS_PAGE_NOT_FOUND
+                else "unavailable"
+            ),
+        }
     png = encode_png(image)
     return {
         **result,

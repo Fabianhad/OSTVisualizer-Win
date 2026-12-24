@@ -24,13 +24,19 @@ from ost_visualizer.domain.services.ai_dashed_outline import (
     dashed_boundary,
     dashed_components,
     dashed_pieces,
+    style_key,
 )
 from ost_visualizer.domain.services.ai_linework import (
     DASH_GAP_MAX_PTS,
+    DASH_GAP_MIN_PTS,
+    DASH_MIN_PIECES,
     KIND_DASHED,
+    KIND_SYMBOL,
     KIND_THIN,
     LineSegment,
     classify_linework,
+    collinear_gap,
+    point_segment_distance,
 )
 from ost_visualizer.domain.services.ai_planar_regions import (
     find_planar_regions,
@@ -64,6 +70,10 @@ def _outline(**options):
 
 def _boundary(lines):
     return dashed_boundary(lines, classify_linework(lines))
+
+
+def _bridges(lines, pieces):
+    return [bridge for bridge, _style in dash_bridges(lines, pieces)]
 
 
 def _hatch(left, top, right, bottom, step=3.0, dash=1.5, gap=1.5):
@@ -101,6 +111,8 @@ class DashPatternTests(unittest.TestCase):
         self.assertEqual(_pattern_gap(overlapping), 0.0)
         spaced = [LineSegment(0, 0, 4, 0), LineSegment(6, 0, 9, 0)]
         self.assertEqual(_pattern_gap(spaced), 2.0)
+        far = [LineSegment(0, 0, 4, 0), LineSegment(22.5, 0, 26, 0)]
+        self.assertEqual(_pattern_gap(far), 0.0)
 
 
 class DashedPieceTests(unittest.TestCase):
@@ -219,6 +231,32 @@ class DashedPieceTests(unittest.TestCase):
         self.assertEqual(set(pieces), {0, 1, 2, 3, 4})
         self.assertEqual(pieces[3], 3.0)
 
+    def test_a_corner_chain_may_be_as_long_as_two_dashes(self):
+        dashes = [_line((x, 0, x + 6, 0)) for x in (0, 9, 18)]
+        for last, found in ((12.0, {0, 1, 2, 3, 4, 5}), (12.5, {0, 1, 2})):
+            with self.subTest(last=last):
+                chain = [
+                    _line((24, 0, 24, 12)),
+                    _line((24, 12, 36, 12)),
+                    _line((36, 12, 36, 12 + last)),
+                ]
+                self.assertEqual(
+                    set(dashed_pieces(dashes + chain, [KIND_THIN] * 6)), found
+                )
+
+    def test_loose_pieces_a_little_too_far_apart_are_no_chain(self):
+        dashes = [_line((x, 0, x + 6, 0)) for x in (0, 9, 18)]
+        for left in range(12):
+            start = 30.0 + left * 0.06
+            with self.subTest(start=start):
+                chain = [
+                    _line((24, 0, start, 5)),
+                    _line((start + 0.55, 5, start + 0.55, 12)),
+                ]
+                self.assertEqual(
+                    set(dashed_pieces(dashes + chain, [KIND_THIN] * 5)), {0, 1, 2, 3}
+                )
+
     def test_pieces_within_half_a_point_touch(self):
         dashes = [_line((x, 0, x + 6, 0)) for x in (0, 9, 18)]
         near = [*dashes, _line((24.3, 0, 26, 1))]
@@ -261,8 +299,28 @@ class DashedPieceTests(unittest.TestCase):
         ]
         self.assertEqual(set(dashed_pieces(lines, [KIND_THIN] * 4)), {1, 2, 3})
 
+    def test_a_crowd_counts_in_the_cell_of_a_dash_and_the_eight_around_it(self):
+        row = [_line((x, 100, x + 2, 100)) for x in (95, 100, 105)]
+        around = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+        cases = [(offset, 125, {0, 1, 2}) for offset in around]
+        cases += [(offset, 126, set()) for offset in around]
+        cases += [
+            (offset, 190, {0, 1, 2}) for offset in ((2, 0), (-2, 0), (0, 2), (0, -2))
+        ]
+        for (dx, dy), count, found in cases:
+            with self.subTest(dx=dx, dy=dy, count=count):
+                ticks = [_line(tick) for tick in mat.tick_crowd(5 + dx, 5 + dy, count)]
+                pieces = dashed_pieces(row + ticks, [KIND_THIN] * (3 + count))
+                self.assertEqual({0, 1, 2} & set(pieces), found)
+
+    def test_a_crowd_drawn_first_does_not_stop_the_search(self):
+        ticks = [_line(tick) for tick in mat.tick_crowd(0, 0, 190)]
+        row = [_line((x, 100, x + 6, 100)) for x in (95, 104, 113)]
+        pieces = dashed_pieces(ticks + row, [KIND_THIN] * 193)
+        self.assertEqual(set(pieces), {190, 191, 192})
+
     def test_a_crowded_dash_is_not_pulled_into_a_pattern(self):
-        row = [_line((x, 5, x + 6, 5)) for x in (0, 9, 18, 27, 36)]
+        starts = (0, 9, 18, 27, 36)
         ticks = [
             _line(
                 (
@@ -275,10 +333,42 @@ class DashedPieceTests(unittest.TestCase):
             for column in range(14)
             for line in range(10)
         ]
-        lines = row + ticks
-        pieces = dashed_pieces(lines, classify_linework(lines))
-        self.assertTrue({0, 1, 2, 3} <= set(pieces))
-        self.assertNotIn(4, pieces)
+        for order in (starts, starts[::-1]):
+            with self.subTest(order=order):
+                lines = [_line((x, 5, x + 6, 5)) for x in order] + ticks
+                pieces = dashed_pieces(lines, classify_linework(lines))
+                found = {x for index, x in enumerate(order) if index in pieces}
+                self.assertEqual(found, {0, 9, 18, 27})
+
+
+class DashStyleTests(unittest.TestCase):
+    def test_dashes_of_another_width_or_an_unknown_one_are_told_apart(self):
+        for widths, found in (
+            ((0.5, 0.5, 0.501), {0, 1, 2}),
+            ((0.5, 0.5, 0.52), set()),
+            ((None, None, 0.0), {0, 1, 2}),
+            ((None, None, 1.0), set()),
+        ):
+            with self.subTest(widths=widths):
+                lines = [
+                    _line((x, 0, x + 6, 0), width=width)
+                    for x, width in zip((0, 9, 18), widths, strict=True)
+                ]
+                self.assertEqual(set(dashed_pieces(lines, [KIND_THIN] * 3)), found)
+
+    def test_symbols_and_points_are_never_pieces(self):
+        row = [_line((x, 0, x + 6, 0)) for x in (0, 9, 18)]
+        self.assertEqual(dashed_pieces(row, [KIND_THIN, KIND_THIN, KIND_SYMBOL]), {})
+        point = _line((12, 0, 12, 0))
+        self.assertEqual(set(dashed_pieces([*row, point], [KIND_THIN] * 4)), {0, 1, 2})
+        self.assertEqual(
+            dashed_pieces([point, _line((5, 5, 9, 9))], [KIND_DASHED] * 2), {1: 0.0}
+        )
+
+    def test_a_line_with_its_own_dash_array_is_no_exploded_dash(self):
+        row = [_line((x, 0, x + 6, 0)) for x in (0, 9)]
+        own = _line((18, 0, 24, 0), dash=(2.0, 1.0))
+        self.assertEqual(dashed_pieces([*row, own], [KIND_THIN] * 3), {2: 1.0})
 
 
 class DashBridgeTests(unittest.TestCase):
@@ -320,7 +410,7 @@ class DashBridgeTests(unittest.TestCase):
             _line((18, 0, 24, 0), color="#ff0000"),
             _line((-3, 2, -9, 2)),
         ]
-        self.assertEqual(dash_bridges(lines, pieces), [(6.0, 0.0, 9.0, 0.0)])
+        self.assertEqual(_bridges(lines, pieces), [(6.0, 0.0, 9.0, 0.0)])
 
     def test_each_end_is_bridged_once_to_its_nearest_partner(self):
         lines = [
@@ -328,29 +418,27 @@ class DashBridgeTests(unittest.TestCase):
             _line((8, 0, 14, 0)),
             _line((8.6, 1.0, 14.6, 1.0)),
         ]
-        bridges = dash_bridges(lines, {0: 3.0, 1: 3.0, 2: 3.0})
+        bridges = _bridges(lines, {0: 3.0, 1: 3.0, 2: 3.0})
         self.assertEqual(bridges, [(6.0, 0.0, 8.0, 0.0)])
 
     def test_bridges_need_ends_within_thirty_degrees(self):
         steep = [_line((0, 0, 6, 0)), _line((8, 2, 12, 6))]
-        self.assertEqual(dash_bridges(steep, {0: 3.0, 1: 3.0}), [])
+        self.assertEqual(_bridges(steep, {0: 3.0, 1: 3.0}), [])
         shallow = [_line((0, 0, 6, 0)), _line((8, 1, 14, 1))]
-        self.assertEqual(
-            dash_bridges(shallow, {0: 3.0, 1: 3.0}), [(6.0, 0.0, 8.0, 1.0)]
-        )
+        self.assertEqual(_bridges(shallow, {0: 3.0, 1: 3.0}), [(6.0, 0.0, 8.0, 1.0)])
 
     def test_a_partner_that_points_away_is_not_bridged(self):
         lines = [_line((0, 0, 6, 0)), _line((8, 0, 8, 5))]
-        self.assertEqual(dash_bridges(lines, {0: 3.0, 1: 3.0}), [])
+        self.assertEqual(_bridges(lines, {0: 3.0, 1: 3.0}), [])
 
     def test_the_larger_pattern_gap_of_two_ends_sets_the_reach(self):
         lines = [_line((0, 0, 6, 0)), _line((10, 0, 16, 0))]
-        self.assertEqual(dash_bridges(lines, {0: 1.0, 1: 4.0}), [(6.0, 0.0, 10.0, 0.0)])
-        self.assertEqual(dash_bridges(lines, {0: 1.0, 1: 1.0}), [])
+        self.assertEqual(_bridges(lines, {0: 1.0, 1: 4.0}), [(6.0, 0.0, 10.0, 0.0)])
+        self.assertEqual(_bridges(lines, {0: 1.0, 1: 1.0}), [])
 
     def test_an_end_continued_by_a_corner_is_not_bridged_past_it(self):
         lines = [_line((0, 0, 6, 0)), _line((6, 0, 8, 1)), _line((8, 0, 14, 0))]
-        self.assertEqual(dash_bridges(lines, {0: 3.0, 1: 3.0, 2: 3.0}), [])
+        self.assertEqual(_bridges(lines, {0: 3.0, 1: 3.0, 2: 3.0}), [])
 
     def test_an_end_continued_by_another_piece_is_not_bridged(self):
         lines = [
@@ -358,7 +446,7 @@ class DashBridgeTests(unittest.TestCase):
             _line((6, 0, 8, 1)),
             _line((10, 1, 16, 1)),
         ]
-        bridges = dash_bridges(lines, {0: 3.0, 1: 3.0, 2: 3.0})
+        bridges = _bridges(lines, {0: 3.0, 1: 3.0, 2: 3.0})
         self.assertEqual(bridges, [(8.0, 1.0, 10.0, 1.0)])
 
     def test_an_end_touched_from_the_side_is_still_bridged(self):
@@ -367,16 +455,16 @@ class DashBridgeTests(unittest.TestCase):
             _line((6, -4, 6, 4)),
             _line((9, 0, 15, 0)),
         ]
-        bridges = dash_bridges(lines, {0: 3.0, 1: 0.0, 2: 3.0})
+        bridges = _bridges(lines, {0: 3.0, 1: 0.0, 2: 3.0})
         self.assertIn((6.0, 0.0, 9.0, 0.0), bridges)
 
     def test_ends_meeting_at_a_sharp_corner_are_never_bridged(self):
         lines = [_line((0, 0, 6, 0)), _line((6, 0, 6, 6))]
-        self.assertEqual(dash_bridges(lines, {0: 3.0, 1: 3.0}), [])
+        self.assertEqual(_bridges(lines, {0: 3.0, 1: 3.0}), [])
 
     def test_nothing_to_bridge(self):
-        self.assertEqual(dash_bridges([], {}), [])
-        self.assertEqual(dash_bridges([_line((0, 0, 0, 0))], {0: 3.0}), [])
+        self.assertEqual(_bridges([], {}), [])
+        self.assertEqual(_bridges([_line((0, 0, 0, 0))], {0: 3.0}), [])
 
 
 class DashedComponentTests(unittest.TestCase):
@@ -390,7 +478,9 @@ class DashedComponentTests(unittest.TestCase):
             _line((60, 60, 60, 60)),
         ]
         boundary = DashedBoundary(
-            {0: 3.0, 1: 3.0, 2: 3.0, 3: 3.0, 4: 3.0, 5: 3.0}, ((6.0, 0.0, 9.0, 0.0),)
+            {0: 3.0, 1: 3.0, 2: 3.0, 3: 3.0, 4: 3.0, 5: 3.0},
+            ((6.0, 0.0, 9.0, 0.0),),
+            (style_key(lines[0]),),
         )
         components = sorted(dashed_components(lines, boundary), key=len)
         self.assertEqual(
@@ -406,6 +496,88 @@ class DashedComponentTests(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_a_bridge_stays_with_its_own_style_where_two_styles_share_an_end(self):
+        red = [
+            LineSegment(x, 0.0, x + 6.0, 0.0, 1.0, (6.0, 3.0), "#ff0000")
+            for x in (0.0, 9.0)
+        ]
+        blue = [LineSegment(6.0, 0.0, 6.0, 6.0, 1.0, (6.0, 3.0), "#0000ff")]
+        for name, lines in (("red first", red + blue), ("blue first", blue + red)):
+            with self.subTest(name):
+                boundary = _boundary(lines)
+                self.assertEqual(boundary.bridges, ((6.0, 0.0, 9.0, 0.0),))
+                self.assertEqual(
+                    sorted(sorted(part) for part in dashed_components(lines, boundary)),
+                    [
+                        [
+                            (0.0, 0.0, 6.0, 0.0),
+                            (6.0, 0.0, 9.0, 0.0),
+                            (9.0, 0.0, 15.0, 0.0),
+                        ],
+                        [(6.0, 0.0, 6.0, 6.0)],
+                    ],
+                )
+
+    def test_a_bridge_whose_own_dashes_are_left_out_joins_nothing(self):
+        lines = [
+            _line((6.0, 0.0, 6.0, 6.0), color="#ff0000"),
+            _line((9.0, 0.0, 9.0, 6.0), color="#0000ff"),
+        ]
+        boundary = DashedBoundary(
+            {0: 3.0, 1: 3.0}, ((6.0, 0.0, 9.0, 0.0),), (style_key(lines[0]),)
+        )
+        self.assertEqual(
+            dashed_components(lines, boundary),
+            [[(6.0, 0.0, 6.0, 6.0)], [(9.0, 0.0, 9.0, 6.0)]],
+        )
+
+
+class SharedSideTests(unittest.TestCase):
+    LEFT = (0, 0, 150, 150)
+    RIGHT = (150, 0, 300, 150)
+
+    def square(self, rect, **style):
+        return [
+            _line(dash, **style)
+            for x1, y1, x2, y2 in mat.rect_segments(rect)
+            for dash in mat.dash_line((x1, y1), (x2, y2), (6.0, 3.0))
+        ]
+
+    def outline_areas(self, lines):
+        areas = []
+        for segments in dashed_components(lines, _boundary(lines)):
+            regions = find_planar_regions(segments, 0.5, 0.0)
+            areas.append([round(abs(ring_area(region.outer))) for region in regions])
+        return areas
+
+    def test_two_outlines_with_one_shared_side_are_both_found_in_any_order(self):
+        styles = {
+            "color": ({"color": "#ff0000"}, {"color": "#0000ff"}),
+            "width": ({"width": 0.6}, {"width": 0.9}),
+        }
+        for name, (first, second) in styles.items():
+            left = self.square(self.LEFT, **first)
+            right = self.square(self.RIGHT, **second)
+            mixed = [line for pair in zip(left, right, strict=True) for line in pair]
+            for order, lines in (
+                ("left first", left + right),
+                ("right first", right + left),
+                ("mixed", mixed),
+                ("mixed backwards", mixed[::-1]),
+            ):
+                with self.subTest(difference=name, order=order):
+                    self.assertEqual(self.outline_areas(lines), [[22500], [22500]])
+
+    def test_an_opening_at_a_dash_gap_of_the_other_style_stays_open(self):
+        red = self.square(self.LEFT, color="#ff0000")
+        blue = [
+            _line(segment, color="#0000ff", dash=(5.0, 1.0))
+            for segment in ((150, 6, 300, 6), (300, 6, 300, 9), (300, 9, 150, 9))
+        ]
+        for order, lines in (("red first", red + blue), ("blue first", blue + red)):
+            with self.subTest(order=order):
+                self.assertEqual(sorted(self.outline_areas(lines)), [[], [22500]])
 
 
 def _reference_corner_chains(lines, members, pieces):
@@ -455,6 +627,181 @@ def _reference_corner_chains(lines, members, pieces):
             for index in indices:
                 found[index] = gap
     return found
+
+
+def _reference_groups(count, linked):
+    groups = [{index} for index in range(count)]
+    for first in range(count):
+        for second in range(first + 1, count):
+            if groups[first] is not groups[second] and linked(first, second):
+                groups[first] |= groups[second]
+                for member in groups[second]:
+                    groups[member] = groups[first]
+    return [sorted(group) for index, group in enumerate(groups) if min(group) == index]
+
+
+def _reference_exploded_runs(lines):
+    short = [line for line in lines if line.length <= dashed.DASH_PIECE_MAX_PTS]
+
+    def abut(first, second):
+        gap = collinear_gap(short[first], short[second])
+        return gap is not None and gap < DASH_GAP_MIN_PTS
+
+    runs = []
+    for group in _reference_groups(len(short), abut):
+        origin = short[group[0]]
+        ux = (origin.x2 - origin.x1) / origin.length
+        uy = (origin.y2 - origin.y1) / origin.length
+        along = [
+            (x - origin.x1) * ux + (y - origin.y1) * uy
+            for index in group
+            for x, y in (short[index].points[:2], short[index].points[2:])
+        ]
+        run = LineSegment(
+            origin.x1 + ux * min(along),
+            origin.y1 + uy * min(along),
+            origin.x1 + ux * max(along),
+            origin.y1 + uy * max(along),
+        )
+        if run.length <= dashed.DASH_PIECE_MAX_PTS:
+            runs.append((run, [short[index] for index in group]))
+
+    def apart(first, second):
+        gap = collinear_gap(runs[first][0], runs[second][0])
+        return gap is not None and DASH_GAP_MIN_PTS <= gap <= DASH_GAP_MAX_PTS
+
+    return {
+        piece.points
+        for group in _reference_groups(len(runs), apart)
+        if len(group) >= DASH_MIN_PIECES
+        for index in group
+        for piece in runs[index][1]
+    }
+
+
+def _reference_nearest_gaps(lines, pieces):
+    found = {}
+    for index, line in enumerate(lines):
+        if index in pieces:
+            continue
+        gaps = [collinear_gap(line, other) for other in lines]
+        real = [gap for gap in gaps if gap is not None and gap >= DASH_GAP_MIN_PTS]
+        nearest = min(real, default=math.inf)
+        found[index] = nearest if nearest <= DASH_GAP_MAX_PTS else 0.0
+    return found
+
+
+def _reference_bridges(lines, pieces):
+    cosine = math.cos(math.radians(30.0))
+
+    def reaches(direction, start, end):
+        away = math.dist(start, end)
+        ahead = direction[0] * (end[0] - start[0]) + direction[1] * (end[1] - start[1])
+        return ahead >= cosine * away
+
+    loose = []
+    for index in sorted(pieces):
+        line = lines[index]
+        for end, back in (
+            (line.points[:2], line.points[2:]),
+            (line.points[2:], line.points[:2]),
+        ):
+            outward = (
+                (end[0] - back[0]) / line.length,
+                (end[1] - back[1]) / line.length,
+            )
+            if not any(
+                point_segment_distance(*end, *lines[other].points) <= DASH_JOIN_PTS
+                and any(
+                    math.dist(end, far) > DASH_JOIN_PTS and reaches(outward, end, far)
+                    for far in (lines[other].points[:2], lines[other].points[2:])
+                )
+                for other in pieces
+            ):
+                loose.append((end, outward, pieces[index], line.color))
+    pairs = []
+    for first, (start, out, gap, color) in enumerate(loose):
+        for second in range(first + 1, len(loose)):
+            end, back, other_gap, other_color = loose[second]
+            longest = max(gap, other_gap)
+            if (
+                color == other_color
+                and 0.0 < math.dist(start, end) <= longest + max(0.5, 0.1 * longest)
+                and reaches(out, start, end)
+                and reaches(back, end, start)
+            ):
+                pairs.append((math.dist(start, end), first, second))
+    used = set()
+    bridges = []
+    for _distance, first, second in sorted(pairs):
+        if used.isdisjoint((first, second)):
+            used.update((first, second))
+            bridges.append(loose[first][0] + loose[second][0])
+    return bridges
+
+
+class RandomDashPageTests(unittest.TestCase):
+    def pages(self, seed, count):
+        rng = NonCryptographicRandom(seed)
+        for _ in range(count):
+            yield (
+                rng,
+                [
+                    LineSegment(*points, width=0.5, color=color)
+                    for points, color in mat.random_dash_rows(rng)
+                ],
+            )
+
+    def test_exploded_runs_equal_a_check_of_every_pair(self):
+        found = 0
+        for _rng, lines in self.pages(3, 300):
+            runs = dashed._exploded_runs(lines, list(range(len(lines))))
+            expected = _reference_exploded_runs(lines)
+            self.assertEqual({lines[index].points for index in runs}, expected, lines)
+            found += 0 < len(expected) < len(lines)
+        self.assertGreater(found, 60)
+
+    def test_the_gap_of_classified_dashes_is_the_nearest_one(self):
+        for _rng, lines in self.pages(4, 150):
+            pieces = dict.fromkeys(range(0, len(lines), 7), 1.0)
+            gaps = dashed._classified_gaps(lines, [KIND_DASHED] * len(lines), pieces)
+            expected = _reference_nearest_gaps(lines, pieces)
+            self.assertEqual(set(gaps), set(expected))
+            for index, gap in expected.items():
+                self.assertAlmostEqual(gaps[index], gap, places=9)
+
+    def test_bridges_equal_a_check_of_every_pair_of_ends(self):
+        found = 0
+        for rng, lines in self.pages(6, 150):
+            pieces = {
+                index: rng.choice((0.0, 3.0, 9.0, 17.0))
+                for index in range(len(lines))
+                if index % 10
+            }
+            expected = _reference_bridges(lines, pieces)
+            self.assertEqual(_bridges(lines, pieces), expected, lines)
+            found += bool(expected)
+        self.assertGreater(found, 60)
+
+    def test_components_equal_a_check_of_every_pair(self):
+        for _rng, lines in self.pages(7, 100):
+
+            def touch(first, second, lines=lines):
+                one, two = lines[first], lines[second]
+                return one.color == two.color and any(
+                    point_segment_distance(*end, *line.points) <= DASH_JOIN_PTS
+                    for line, other in ((one, two), (two, one))
+                    for end in (other.points[:2], other.points[2:])
+                )
+
+            boundary = DashedBoundary(dict.fromkeys(range(len(lines)), 3.0), ())
+            self.assertEqual(
+                sorted(sorted(part) for part in dashed_components(lines, boundary)),
+                sorted(
+                    sorted(lines[index].points for index in group)
+                    for group in _reference_groups(len(lines), touch)
+                ),
+            )
 
 
 class CornerChainScalingTests(unittest.TestCase):
@@ -545,6 +892,9 @@ class CornerChainScalingTests(unittest.TestCase):
         expired = time.monotonic() - 1.0
         stages = (
             lambda: dashed._exploded_runs(lines, list(range(len(lines))), expired),
+            lambda: dashed._classified_gaps(
+                lines, [KIND_DASHED] * len(lines), {}, expired
+            ),
             lambda: dashed._touching_chains(lines, expired),
             lambda: dashed._corner_chains(
                 lines, list(range(len(lines))), {0: 3.0}, expired

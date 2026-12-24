@@ -8,6 +8,7 @@ from ....domain.entities.cover_sheet import (
     JobStatus,
 )
 from ....domain.entities.employee import Employee, PayClass
+from ....domain.entities.identity_refs import UsedItems
 from ...database.bid_owned_identity import (
     require_acyclic_bid_owned_parent_graph,
     require_valid_unique_bid_owned_uids,
@@ -20,9 +21,10 @@ from ...database.settings_cardinality import (
 from ...database.sql_text import bracketed
 from ...errors import unsupported_master_data_usage_kind
 from ...parsers.utils.parser import decode_value, parse_float
+from .bulk_write_helpers import USER_KINDS
 from .constants import LAYER_REFERENCE_TABLES
 
-_PARSE_USED_EMPLOYEE_UIDS_SQL = "SELECT {selected_columns} FROM [Bids]"
+_USED_BY_BIDS_SQL = "SELECT {selected_columns} FROM [Bids]"
 _QUERY_COVER_SHEET_PAGES_SELECT_SQL = (
     "SELECT [UID], [Name], {parent_uid_col} FROM [BidPageFolders] WHERE "
     "[BidUID] = ? ORDER BY [Name]"
@@ -45,6 +47,27 @@ def _clean_optional_text(value):
     return "" if value in (None, "NULL") else value
 
 
+def _used_by_bids(cursor, schema, columns: tuple[str, ...]) -> UsedItems:
+    cursor.execute(
+        _USED_BY_BIDS_SQL.format(
+            selected_columns=", ".join(
+                (
+                    "[UID]",
+                    schema.optional_column("Bids", "JobName", "NULL"),
+                    *(bracketed(column) for column in columns),
+                )
+            )
+        )
+    )
+    bid_names: dict[str, list[str]] = {}
+    for bid_uid, bid_name, *uids in cursor.fetchall():
+        for uid in dict.fromkeys(str(uid) for uid in uids if uid is not None):
+            bid_names.setdefault(uid, []).append(
+                str(bid_name or "").strip() or str(bid_uid)
+            )
+    return UsedItems.by_bids(bid_names)
+
+
 class SettingsReaderMixin:
     def _parse_used_job_status_uids(self, connection) -> set[str]:
         schema = self._schema(connection)
@@ -53,11 +76,7 @@ class SettingsReaderMixin:
         ):
             return set()
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT DISTINCT [JobStatusUID] FROM [Bids] "
-                "WHERE [JobStatusUID] IS NOT NULL"
-            )
-            return {str(row[0]) for row in cursor.fetchall() if row[0] is not None}
+            return _used_by_bids(cursor, schema, ("JobStatusUID",))
 
     def _parse_used_employee_uids(self, connection) -> set[str]:
         schema = self._schema(connection)
@@ -70,17 +89,8 @@ class SettingsReaderMixin:
         )
         if not role_columns:
             return set()
-        selected_columns = ", ".join(f"[{column}]" for column in role_columns)
         with connection.cursor() as cursor:
-            cursor.execute(
-                _PARSE_USED_EMPLOYEE_UIDS_SQL.format(selected_columns=selected_columns)
-            )
-            return {
-                str(row[index])
-                for row in cursor.fetchall()
-                for index in range(len(role_columns))
-                if row[index] is not None
-            }
+            return _used_by_bids(cursor, schema, role_columns)
 
     def _parse_job_statuses(self, connection) -> list[JobStatus]:
         rows = self._select_all_unfiltered(connection, "JobStatuses")
@@ -220,7 +230,7 @@ class SettingsReaderMixin:
                             else None
                         )
                         all_folders[folder_uid] = CoverSheetFolder(
-                            uid=folder_uid, name=decode_value(row.Name) or folder_uid
+                            uid=folder_uid, name=decode_value(row.Name) or ""
                         )
                         folder_parent_map[folder_uid] = parent_uid
                     require_acyclic_bid_owned_parent_graph(
@@ -463,16 +473,14 @@ class SettingsReaderMixin:
                     )
                     return {str(row.CdnTypeUID) for row in cursor.fetchall()}
         except (pyodbc.Error, TypeError, ValueError) as e:
-            if self._record_caught_read_error(e, file_path):
-                raise
-            self.logger.warning("Could not query condition type UIDs in use: %s", e)
-            return set()
+            self._record_caught_read_error(e, file_path)
+            raise
 
     def get_layer_uids_in_use(self, file_path: str, bid_uid: str) -> set:
         try:
             with self._connection(file_path) as connection:
                 schema = self._schema(connection)
-                used_uids = set()
+                used_kinds: dict[str, list[str]] = {}
                 with connection.cursor() as cursor:
                     for table in LAYER_REFERENCE_TABLES:
                         if schema.optional_table_missing(
@@ -492,12 +500,12 @@ class SettingsReaderMixin:
                                     table=bracketed(table)
                                 )
                             )
-                        used_uids.update(
-                            str(row.BidLayerUID)
-                            for row in cursor.fetchall()
-                            if row.BidLayerUID is not None
-                        )
-                return used_uids
+                        for row in cursor.fetchall():
+                            if row.BidLayerUID is not None:
+                                used_kinds.setdefault(str(row.BidLayerUID), []).append(
+                                    USER_KINDS[table]
+                                )
+                return UsedItems.by_kinds(used_kinds)
         except (pyodbc.Error, TypeError, ValueError) as e:
             self._record_caught_read_error(e, file_path)
             raise

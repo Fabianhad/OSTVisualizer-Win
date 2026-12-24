@@ -12,6 +12,7 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
+from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.presentation.texts import (
     MESSAGEBOX_BUTTON_YES_TO_ALL,
     MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN,
@@ -264,6 +265,30 @@ class ConfirmDeleteConditionsChoiceTests(unittest.TestCase):
 class ConfirmMultiDeleteTests(unittest.TestCase):
     ITEMS: ClassVar[list] = [("Used", "1"), ("Free", "2")]
 
+    def test_the_user_of_every_used_item_is_named(self):
+        used = 'Cannot delete "Used" because it is used by bids.'
+        free = 'Cannot delete "Free" because it is used by bids.'
+        no = QtWidgets.QMessageBox.StandardButton.No
+        module = "ost_visualizer.presentation.utils.messagebox"
+        with (
+            patch.object(QtWidgets.QMessageBox, "question", return_value=no) as ask,
+            patch(f"{module}.show_warning") as warn,
+        ):
+            for blocked in ({"1"}, {"1", "2"}):
+                self.assertIsNone(
+                    confirm_multi_delete(
+                        None, "Delete", self.ITEMS, blocked, used_by="bids"
+                    )
+                )
+        ask.assert_called_once()
+        self.assertEqual(
+            ask.call_args.args[2],
+            MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEM.format(
+                in_use_lines=used, item_count=1
+            ),
+        )
+        warn.assert_called_once_with(None, "Delete", f"{used}\n{free}")
+
     def test_only_unused_items_are_confirmed_and_returned(self):
         yes = QtWidgets.QMessageBox.StandardButton.Yes
         with patch.object(QtWidgets.QMessageBox, "question", return_value=yes) as ask:
@@ -282,6 +307,28 @@ class ConfirmMultiDeleteTests(unittest.TestCase):
         no = QtWidgets.QMessageBox.StandardButton.No
         with patch.object(QtWidgets.QMessageBox, "question", return_value=no):
             self.assertIsNone(confirm_multi_delete(None, "Delete", self.ITEMS, {"1"}))
+
+    def test_the_use_of_each_item_comes_before_the_general_use(self):
+        used = UsedItems({"1": 'bid "Pier"', "2": ""})
+        items = [("n" * 61, "1"), ("two\nlines", "2")]
+        for used_by, general in (("bids", "used by bids"), ("", "in use")):
+            for confirm in (confirm_multi_delete, confirm_all_or_nothing_delete):
+                with (
+                    self.subTest(used_by=used_by, confirm=confirm.__name__),
+                    patch(
+                        "ost_visualizer.presentation.utils.messagebox.show_warning"
+                    ) as warn,
+                ):
+                    self.assertFalse(
+                        confirm(None, "Delete", items, used, used_by=used_by)
+                    )
+                    warn.assert_called_once_with(
+                        None,
+                        "Delete",
+                        f'Cannot delete "{"n" * 57}..." because it is used by '
+                        'bid "Pier".\n'
+                        f'Cannot delete "two lines" because it is {general}.',
+                    )
 
     def test_all_items_in_use_warns_without_asking(self):
         with (
@@ -834,6 +881,24 @@ class ConfirmAllOrNothingDeleteTests(unittest.TestCase):
         question.assert_not_called()
         warning.assert_called_once_with(
             "parent", "Delete Layer", 'Cannot delete "Doors" because it is in use.'
+        )
+
+    def test_a_known_user_is_named_for_its_own_item_only(self):
+        with patch(f"{self.MODULE}.show_warning") as warning:
+            self.assertFalse(
+                confirm_all_or_nothing_delete(
+                    "parent",
+                    "Delete Layer",
+                    [("Walls", "1"), ("Doors", "2"), ("Roof", 3)],
+                    {"1", "2", "3"},
+                    used_by={"1": "takeoffs", "3": "sub-areas"},
+                )
+            )
+        self.assertEqual(
+            warning.call_args.args[2],
+            'Cannot delete "Walls" because it is used by takeoffs.\n'
+            'Cannot delete "Doors" because it is in use.\n'
+            'Cannot delete "Roof" because it is used by sub-areas.',
         )
 
     def test_every_blocked_item_is_named_with_its_own_sentence(self):

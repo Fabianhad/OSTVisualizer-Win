@@ -1,18 +1,22 @@
 import logging
 from dataclasses import dataclass
-
-from PySide6 import QtWidgets
+from types import SimpleNamespace
 
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ...application.dtos.collaboration_dtos import (
     EditLeaseHandle,
+    ExpectedResourceVersion,
     MutationOutcomeStatus,
     MutationRejectionReason,
     QueuedMutationResult,
     ResourceRef,
 )
 from ...application.dtos.collaboration_resource_catalog import CollaborationResourceType
+from ...application.utils.user_text import user_error_message
 from ...domain.entities.config import Config
+from ...domain.entities.cover_sheet import resolve_bid_status_lock
+from ...domain.entities.file_state import normalize_path
+from ...shared.texts import PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
 from ..dialogs.cover_sheet.context import CoverSheetContext
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog, CoverSheetDialogSources
 from ..errors import (
@@ -20,14 +24,31 @@ from ..errors import (
     sql_new_project_requires_the_collaboration,
 )
 from ..managers.ui_access_manager import Feature
-from ..services.modal_edit_lease_session import ModalEditLeaseSession
+from ..services.modal_edit_lease_session import (
+    LeaseLossRecovery,
+    ModalEditLeaseSession,
+)
 from ..texts import (
+    COVER_SHEET_DIALOG_LABEL_BASE_MEASUREMENT,
+    COVER_SHEET_DIALOG_LABEL_BID_DATE,
+    COVER_SHEET_DIALOG_LABEL_ESTIMATOR,
+    COVER_SHEET_DIALOG_LABEL_JOB_NO,
+    COVER_SHEET_DIALOG_LABEL_JOB_STATUS,
+    COVER_SHEET_DIALOG_LABEL_NO,
+    COVER_SHEET_DIALOG_LABEL_NOTES,
+    COVER_SHEET_DIALOG_LABEL_PAGE_SIZE,
+    COVER_SHEET_DIALOG_LABEL_PROJECT_NAME,
+    COVER_SHEET_DIALOG_LABEL_SCALE,
+    COVER_SHEET_DIALOG_LABEL_SCALE_STYLE,
+    COVER_SHEET_DIALOG_LABEL_TAKEOFF_IN_INCREMENTS_OF,
+    COVER_SHEET_DIALOG_TAB_PLAN_ORGANIZER,
     COVER_SHEET_HANDLER_MESSAGE_DO_YOU_WANT_TO_ADD_A,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_ADD_PAGE,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_LOAD_COVER_SHEET_DATA,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_JOB_STATUS,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS,
+    COVER_SHEET_HANDLER_MESSAGE_THE_BID_IS_LOCKED_BY_ITS_JOB_STATUS,
     COVER_SHEET_HANDLER_MESSAGE_THE_UPDATE_FAILED,
     COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
     COVER_SHEET_HANDLER_TITLE_BID_AREAS,
@@ -36,6 +57,9 @@ from ..texts import (
     COVER_SHEET_HANDLER_TITLE_JOB_STATUSES,
     COVER_SHEET_HANDLER_TITLE_NEW_PROJECT,
     COVER_SHEET_HANDLER_TITLE_PAYROLL_CLASSES,
+    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED,
+    PROJECT_WRITE_HANDLER_MESSAGE_THE_CHANGE_WAS_SAVED_BUT_THE,
+    PROJECT_WRITE_HANDLER_TITLE_REFRESH_ERROR,
 )
 from ..utils.lock_refusal import notify_values_may_be_stale
 from ..utils.messagebox import (
@@ -43,10 +67,44 @@ from ..utils.messagebox import (
     confirm,
     queued_change_failure_message,
     show_error,
+    show_warning,
 )
 from ..utils.ost_blocking import exec_with_ost_blocking
 
 logger = logging.getLogger(__name__)
+
+_PAGE_CONTENT_COLLECTIONS = (
+    "conditions_collection",
+    "takeoffs_collection",
+    "annotations_collection",
+)
+_FIELD_LABELS = {
+    "job_status_uid": COVER_SHEET_DIALOG_LABEL_JOB_STATUS,
+    "job_name": COVER_SHEET_DIALOG_LABEL_PROJECT_NAME,
+    "estimator_uid": COVER_SHEET_DIALOG_LABEL_ESTIMATOR,
+    "bid_date": COVER_SHEET_DIALOG_LABEL_BID_DATE,
+    "bid_no": COVER_SHEET_DIALOG_LABEL_NO,
+    "job_id": COVER_SHEET_DIALOG_LABEL_JOB_NO,
+    "notes": COVER_SHEET_DIALOG_LABEL_NOTES,
+    "measure_base": COVER_SHEET_DIALOG_LABEL_BASE_MEASUREMENT,
+    "takeoff_increments": COVER_SHEET_DIALOG_LABEL_TAKEOFF_IN_INCREMENTS_OF,
+    "page_width": COVER_SHEET_DIALOG_LABEL_PAGE_SIZE,
+    "page_height": COVER_SHEET_DIALOG_LABEL_PAGE_SIZE,
+    "scale_style": COVER_SHEET_DIALOG_LABEL_SCALE_STYLE,
+    "scale_factor1": COVER_SHEET_DIALOG_LABEL_SCALE,
+    "scale_factor2": COVER_SHEET_DIALOG_LABEL_SCALE,
+}
+
+
+def _changes_only_the_job_status(updates: dict) -> bool:
+    return set(updates) == {"job_status_uid"}
+
+
+def _changed_field_names(updates: dict) -> str:
+    labels = [label for key, label in _FIELD_LABELS.items() if key in updates]
+    if not updates.keys() <= _FIELD_LABELS.keys():
+        labels.append(COVER_SHEET_DIALOG_TAB_PLAN_ORGANIZER)
+    return ", ".join(dict.fromkeys(label.removesuffix(":") for label in labels))
 
 
 @dataclass(frozen=True)
@@ -64,6 +122,8 @@ class CoverSheetHandlerServices:
 
 
 class CoverSheetHandler:
+    _sheet_lease_session: ModalEditLeaseSession | None = None
+
     def __init__(
         self,
         window,
@@ -117,21 +177,49 @@ class CoverSheetHandler:
     ) -> ModalEditLeaseSession:
         if self._ui_event_coordinator is None:
             raise sql_new_project_requires_the_collaboration()
-        resources = (
-            ResourceRef("project_bids", project_uid or "orphan"),
-            *self._master_data_edit_resources(data),
-        )
+        target = ResourceRef("project_bids", project_uid or "orphan")
         dependencies = (
             ResourceRef("default_layers_collection", "database"),
             *((ResourceRef("project", str(project_uid)),) if project_uid else ()),
         )
-        return ModalEditLeaseSession(
+        self._sheet_lease_session = ModalEditLeaseSession(
             self._ui_event_coordinator,
             file_path,
-            resources,
+            (target, *self._master_data_edit_resources(data)),
             "NewProjectCoverSheetDialog",
             event_bus=self._event_bus,
             dependency_resources=dependencies,
+            loss_recovery=LeaseLossRecovery(
+                notify_lost_fn=lambda dialog: dialog.report_edit_lock_lost(),
+                resources_fn=lambda: (
+                    target,
+                    *self._current_master_data_edit_resources(file_path),
+                ),
+                target_is_current_fn=lambda: self._new_bid_target_is_loaded(
+                    file_path, project_uid
+                ),
+            ),
+        )
+        return self._sheet_lease_session
+
+    def _current_master_data_edit_resources(
+        self, file_path: str
+    ) -> tuple[ResourceRef, ...]:
+        return self._master_data_edit_resources(
+            SimpleNamespace(
+                job_statuses=self._project_data.get_job_status_snapshot(file_path),
+                employees=self._project_data.get_employee_snapshot(file_path),
+                pay_classes=self._project_data.get_pay_class_snapshot(file_path),
+            )
+        )
+
+    def _new_bid_target_is_loaded(
+        self, file_path: str, project_uid: str | None
+    ) -> bool:
+        return any(
+            normalize_path(entry.file_path) == normalize_path(file_path)
+            and (project_uid is None or project_uid in entry.bid_projects)
+            for entry in self._project_data.get_hierarchy().loaded_files
         )
 
     @staticmethod
@@ -142,10 +230,8 @@ class CoverSheetHandler:
         }
 
     def open_cover_sheet(self) -> None:
-        if not self._ui_access_manager.is_allowed(Feature.COVER_SHEET):
-            return
         bid_ref = self.ui_state_manager.get_selected_bid_ref()
-        if not bid_ref:
+        if not bid_ref or not self._ui_access_manager.is_allowed(Feature.COVER_SHEET):
             return
         bid_uid = bid_ref.bid_uid
         file_path = bid_ref.file_path
@@ -164,39 +250,112 @@ class CoverSheetHandler:
         )
         locked_at_open = self._project_data.is_current_bid_locked()
         lease_session = None
+        opened_versions = ()
         if uses_sql_queue:
             if self._ui_event_coordinator is None:
                 raise sql_cover_sheet_requires_the_collaboration()
             bid_value = int(bid_uid)
-            resources = (
+            sheet_resources = (
                 ResourceRef("cover_sheet", bid_uid, bid_value),
                 ResourceRef("bid", bid_uid, bid_value),
-                *self._master_data_edit_resources(data),
-                ResourceRef(
-                    CollaborationResourceType.AREAS_COLLECTION.value,
-                    bid_uid,
-                    bid_value,
-                ),
-                *(ResourceRef("area", str(item.uid), bid_value) for item in bid_areas),
             )
+
+            def edit_resources(master_data, areas) -> tuple[ResourceRef, ...]:
+                return (
+                    *sheet_resources,
+                    *master_data,
+                    ResourceRef(
+                        CollaborationResourceType.AREAS_COLLECTION.value,
+                        bid_uid,
+                        bid_value,
+                    ),
+                    *(ResourceRef("area", str(item.uid), bid_value) for item in areas),
+                )
+
             dependencies = tuple(
                 ResourceRef(resource_type, bid_uid, bid_value)
-                for resource_type in (
-                    "pages_collection",
-                    "conditions_collection",
-                    "takeoffs_collection",
-                    "annotations_collection",
-                )
+                for resource_type in ("pages_collection", *_PAGE_CONTENT_COLLECTIONS)
             )
             lease_session = ModalEditLeaseSession(
                 self._ui_event_coordinator,
                 file_path,
-                resources,
+                edit_resources(self._master_data_edit_resources(data), bid_areas),
                 "CoverSheetDialog",
                 event_bus=self._event_bus,
                 dependency_resources=dependencies,
+                loss_recovery=LeaseLossRecovery(
+                    notify_lost_fn=lambda dialog: dialog.report_edit_lock_lost(),
+                    resources_fn=lambda: edit_resources(
+                        self._current_master_data_edit_resources(file_path),
+                        self._reload_bid_area_snapshot(),
+                    ),
+                    target_is_current_fn=lambda: (
+                        self.ui_state_manager.get_selected_bid_ref() == bid_ref
+                    ),
+                ),
             )
+            self._sheet_lease_session = lease_session
         dialog = None
+
+        def versions_to_compare(updates: dict) -> tuple[ExpectedResourceVersion, ...]:
+            return tuple(
+                version
+                for version in opened_versions
+                if lease_session.was_lost
+                and (
+                    updates.get("deleted_page_uids")
+                    or version.resource.resource_type not in _PAGE_CONTENT_COLLECTIONS
+                )
+            )
+
+        def save_async(updates: dict, completed) -> bool:
+            if locked_at_open and self._refuses_locked_bid_changes(
+                data, updates, dialog
+            ):
+                return False
+            return lease_session.submit_closing_mutation(
+                lambda handle, lease_completed: (
+                    self._save_locked_bid_status_async(
+                        bid_ref,
+                        data.job_status_uid,
+                        updates,
+                        lambda success: lease_completed(success, None),
+                        edit_lease_handle=handle,
+                        opened_versions=versions_to_compare(updates),
+                    )
+                    if locked_at_open and _changes_only_the_job_status(updates)
+                    else self._save_cover_sheet_async(
+                        bid_ref,
+                        updates,
+                        lambda success: lease_completed(success, None),
+                        edit_lease_handle=handle,
+                        opened_versions=versions_to_compare(updates),
+                        opens_locked_bid=locked_at_open
+                        and self._opens_locked_bid(data, updates),
+                    )
+                ),
+                lambda success, _value: completed(success),
+            )
+
+        def save_before_close(updates: dict) -> bool:
+            if locked_at_open and self._refuses_locked_bid_changes(
+                data, updates, dialog
+            ):
+                return False
+            if locked_at_open and _changes_only_the_job_status(updates):
+                return self._save_locked_bid_status_change(
+                    context, data.job_status_uid, updates, dialog
+                )
+            opening = locked_at_open and self._opens_locked_bid(data, updates)
+            if self._project_data.is_current_bid_locked() and not opening:
+                self._show_bid_locked(dialog)
+                return False
+            return self._save_or_report(
+                lambda: context.save_cover_sheet(updates, opens_locked_bid=opening),
+                COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
+                COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA,
+                dialog,
+            )
 
         def build_dialog():
             nonlocal dialog
@@ -299,29 +458,8 @@ class CoverSheetHandler:
                     reload_bid_areas_fn=self._reload_bid_area_snapshot
                     if uses_sql_queue
                     else None,
-                    save_cover_sheet_async_fn=(
-                        lambda updates, completed: lease_session.submit_mutation(
-                            lambda handle, lease_completed: (
-                                self._save_locked_bid_status_async(
-                                    bid_ref,
-                                    data.job_status_uid,
-                                    updates,
-                                    lambda success: lease_completed(success, None),
-                                    edit_lease_handle=handle,
-                                )
-                                if locked_at_open
-                                else self._save_cover_sheet_async(
-                                    bid_ref,
-                                    updates,
-                                    lambda success: lease_completed(success, None),
-                                    edit_lease_handle=handle,
-                                )
-                            ),
-                            lambda success, _value: completed(success),
-                        )
-                    )
-                    if uses_sql_queue
-                    else None,
+                    save_cover_sheet_fn=None if uses_sql_queue else save_before_close,
+                    save_cover_sheet_async_fn=save_async if uses_sql_queue else None,
                     get_used_area_uids_fn=self._project_data.get_assigned_area_uids_with_stored_takeoff,
                     pdf_page_sizes_fn=self._infrastructure_provider.get_pdf_page_sizes,
                     pdf_page_naming_fn=self._pdf_page_naming,
@@ -336,24 +474,7 @@ class CoverSheetHandler:
 
         def execute_dialog() -> None:
             try:
-                result = exec_with_ost_blocking(dialog, self._event_bus)
-                if result == QtWidgets.QDialog.DialogCode.Accepted:
-                    if uses_sql_queue:
-                        return
-                    updates = dialog.get_updates()
-                    if locked_at_open:
-                        self._save_locked_bid_status_change(
-                            context, data.job_status_uid, updates
-                        )
-                        return
-                    if not context.save_cover_sheet(updates):
-                        show_error(
-                            self.window,
-                            COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
-                            COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA.format(
-                                db_locked_hint=DB_LOCKED_HINT
-                            ),
-                        )
+                exec_with_ost_blocking(dialog, self._event_bus)
             finally:
                 if lease_session is not None:
                     lease_session.close()
@@ -367,6 +488,7 @@ class CoverSheetHandler:
         def granted(result) -> None:
             nonlocal data, bid_areas, pages_with_takeoffs
             nonlocal pages_requiring_delete_confirmation, locked_at_open
+            nonlocal opened_versions
             if not result.granted:
                 lease_session.close()
                 return
@@ -381,6 +503,9 @@ class CoverSheetHandler:
                 pages_requiring_delete_confirmation,
             ) = fresh
             locked_at_open = self._project_data.is_current_bid_locked()
+            opened_versions = self._write_service.edit_versions(
+                file_path, (*sheet_resources, *dependencies)
+            )
             notify_values_may_be_stale(self._event_bus, result)
             lease_session.bind_dialog(build_dialog())
             execute_dialog()
@@ -561,6 +686,8 @@ class CoverSheetHandler:
                 maps = dict(authoritative.created_uid_maps) if authoritative else {}
                 completed(True, dict(maps.get("areas", ())))
                 return
+            if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
+                self._show_bid_locked(self.window, COVER_SHEET_HANDLER_TITLE_BID_AREAS)
             self._present_mutation_error(
                 bid_ref.file_path, COVER_SHEET_HANDLER_TITLE_BID_AREAS, result
             )
@@ -581,6 +708,7 @@ class CoverSheetHandler:
                 )
         except ActiveBidLockedError:
             logger.warning("Bid Areas blocked: the active bid is locked")
+            self._show_bid_locked(self.window, COVER_SHEET_HANDLER_TITLE_BID_AREAS)
             return False
         except (RuntimeError, ValueError) as exc:
             show_error(
@@ -592,6 +720,30 @@ class CoverSheetHandler:
             return False
         return True
 
+    def _opens_locked_bid(self, data, updates: dict) -> bool:
+        return (
+            self._project_data.is_current_bid_locked()
+            and "job_status_uid" in updates
+            and resolve_bid_status_lock(data.job_statuses, updates["job_status_uid"])
+            is False
+        )
+
+    def _refuses_locked_bid_changes(self, data, updates: dict, parent) -> bool:
+        if (
+            _changes_only_the_job_status(updates)
+            or not self._project_data.is_current_bid_locked()
+            or self._opens_locked_bid(data, updates)
+        ):
+            return False
+        show_warning(
+            parent,
+            COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
+            COVER_SHEET_HANDLER_MESSAGE_THE_BID_IS_LOCKED_BY_ITS_JOB_STATUS.format(
+                fields=_changed_field_names(updates)
+            ),
+        )
+        return True
+
     def _save_cover_sheet_async(
         self,
         bid_ref,
@@ -599,6 +751,8 @@ class CoverSheetHandler:
         completed,
         *,
         edit_lease_handle: EditLeaseHandle | None = None,
+        opened_versions: tuple[ExpectedResourceVersion, ...] = (),
+        opens_locked_bid: bool = False,
     ) -> bool:
         def finish(result: QueuedMutationResult) -> None:
             if self._mutation_result_remains_pending(result):
@@ -606,11 +760,19 @@ class CoverSheetHandler:
             if result.outcome_status == MutationOutcomeStatus.COMMITTED:
                 completed(True)
                 return
+            if (
+                edit_lease_handle is not None
+                and result.rejection_reason == MutationRejectionReason.BID_LOCKED
+            ):
+                self._show_bid_locked(self.window)
             self._present_mutation_error(
                 bid_ref.file_path, COVER_SHEET_HANDLER_TITLE_COVER_SHEET, result
             )
             completed(False)
 
+        captured = {"opened_versions": opened_versions} if opened_versions else {}
+        if opens_locked_bid:
+            captured["opens_locked_bid"] = True
         try:
             if edit_lease_handle is None:
                 self._write_service.queue_cover_sheet_save(
@@ -623,9 +785,12 @@ class CoverSheetHandler:
                     updates,
                     finish,
                     edit_lease_handle=edit_lease_handle,
+                    **captured,
                 )
         except ActiveBidLockedError:
             logger.warning("Cover Sheet blocked: the active bid is locked")
+            if edit_lease_handle is not None:
+                self._show_bid_locked(self.window)
             return False
         except (RuntimeError, ValueError) as exc:
             show_error(
@@ -648,8 +813,9 @@ class CoverSheetHandler:
         completed,
         *,
         edit_lease_handle: EditLeaseHandle | None = None,
+        opened_versions: tuple[ExpectedResourceVersion, ...] = (),
     ) -> bool:
-        new_status_uid = str(updates.get("job_status_uid") or "")
+        new_status_uid = str(updates["job_status_uid"] or "")
         if str(current_status_uid or "") == new_status_uid:
             completed(True)
             return True
@@ -665,6 +831,7 @@ class CoverSheetHandler:
             )
             completed(False)
 
+        captured = {"opened_versions": opened_versions} if opened_versions else {}
         try:
             if edit_lease_handle is None:
                 self._write_service.queue_bid_job_status_update(
@@ -677,6 +844,7 @@ class CoverSheetHandler:
                     new_status_uid,
                     finish,
                     edit_lease_handle=edit_lease_handle,
+                    **captured,
                 )
         except (RuntimeError, ValueError) as exc:
             show_error(
@@ -688,7 +856,28 @@ class CoverSheetHandler:
             return False
         return True
 
+    def _lock_was_lost_in_flight(self) -> bool:
+        return (
+            self._sheet_lease_session is not None
+            and self._sheet_lease_session.lost_in_flight
+        )
+
+    def _show_bid_locked(
+        self, parent, title: str = COVER_SHEET_HANDLER_TITLE_COVER_SHEET
+    ) -> None:
+        if self._lock_was_lost_in_flight():
+            return
+        show_warning(
+            parent,
+            title,
+            LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                reason=PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
+            ),
+        )
+
     def _present_mutation_error(self, file_path, title, result) -> None:
+        if self._lock_was_lost_in_flight():
+            return
         if self._ui_event_coordinator is not None:
             self._ui_event_coordinator.present_queued_mutation_error(
                 file_path, title, result
@@ -737,25 +926,10 @@ class CoverSheetHandler:
             return False
         pages = list(self._iter_cover_sheet_pages(data))
         updates = {
-            "job_status_uid": data.job_status_uid,
-            "job_name": data.job_name,
-            "estimator_uid": data.estimator_uid,
-            "notes": data.notes,
-            "bid_date": data.bid_date,
-            "bid_no": data.bid_no,
-            "job_id": data.job_id,
-            "measure_base": data.measure_base,
-            "takeoff_increments": data.takeoff_increments,
-            "scale_style": data.scale_style,
-            "scale_factor1": data.scale_factor1,
-            "scale_factor2": data.scale_factor2,
-            "page_width": data.page_width,
-            "page_height": data.page_height,
             "pages": [
                 {
                     "uid": None,
                     "folder_uid": None,
-                    "sequence": len(pages) + 1,
                     "sheet_no": self._next_sheet_no(pages),
                     "name": "",
                     "width": data.page_width,
@@ -778,16 +952,29 @@ class CoverSheetHandler:
         )
         if uses_sql_queue:
             return self._save_cover_sheet_async(bid_ref, updates, lambda _success: None)
-        if context.save_cover_sheet(updates):
-            return True
-        show_error(
-            self.window,
+        return self._save_or_report(
+            lambda: context.save_cover_sheet(updates),
             COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
-            COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_ADD_PAGE.format(
-                db_locked_hint=DB_LOCKED_HINT
-            ),
+            COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_ADD_PAGE,
+            self.window,
         )
-        return False
+
+    def _save_or_report(self, save, title: str, failure_message: str, parent) -> bool:
+        message = failure_message.format(db_locked_hint=DB_LOCKED_HINT)
+        try:
+            result = save()
+        except Exception as exc:
+            show_error(parent, title, user_error_message(exc, message), exc)
+            return False
+        if result.refresh_failed:
+            show_warning(
+                parent,
+                PROJECT_WRITE_HANDLER_TITLE_REFRESH_ERROR,
+                PROJECT_WRITE_HANDLER_MESSAGE_THE_CHANGE_WAS_SAVED_BUT_THE,
+            )
+        elif not result:
+            show_error(parent, title, message)
+        return result.write_success
 
     def _iter_cover_sheet_pages(self, data):
         yield from data.pages_without_folder
@@ -808,20 +995,16 @@ class CoverSheetHandler:
         return f"{max(numbers) + 1:05d}" if numbers else "00001"
 
     def _save_locked_bid_status_change(
-        self, context: CoverSheetContext, current_status_uid, updates: dict
+        self, context: CoverSheetContext, current_status_uid, updates: dict, parent
     ) -> bool:
-        new_status_uid = updates.get("job_status_uid")
+        new_status_uid = updates["job_status_uid"]
         current = str(current_status_uid or "")
         new = str(new_status_uid or "")
         if current == new:
-            return False
-        if context.update_bid_job_status(new_status_uid):
             return True
-        show_error(
-            self.window,
+        return self._save_or_report(
+            lambda: context.update_bid_job_status(new_status_uid),
             COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
-            COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_JOB_STATUS.format(
-                db_locked_hint=DB_LOCKED_HINT
-            ),
+            COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_JOB_STATUS,
+            parent,
         )
-        return False

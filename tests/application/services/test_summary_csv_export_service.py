@@ -28,12 +28,18 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import (
+    CALC_AREA,
+    CALC_AREA_PERIMETER,
+    CALC_AREA_VOLUME,
     CALC_COUNT,
+    UOM_CUBIC_FEET,
     UOM_CUBIC_YARDS,
     UOM_EACH,
+    UOM_LINEAR_FEET,
     UOM_SQUARE_FEET,
 )
 from ost_visualizer.shared.texts import (
+    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT,
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
     SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV,
     SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
@@ -748,6 +754,114 @@ class SummaryCsvExportServiceTests(unittest.TestCase):
                 EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
             )
             self.assertEqual(output.read_bytes(), b"previous export")
+
+    def test_names_and_notes_are_written_as_utf_8(self):
+        self.conditions["c1"].name = "caf\u00e9 \u00bd \u6f22"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "summary.csv"
+            self.csv_service.export_current_summary(
+                ConditionSummaryGrouping(), str(output)
+            )
+            self.assertIn(b'"caf\xc3\xa9 \xc2\xbd \xe6\xbc\xa2"', output.read_bytes())
+
+    def test_the_exported_file_follows_the_page_and_area_grouping(self):
+        for grouping in (
+            ConditionSummaryGrouping(by_page=True),
+            ConditionSummaryGrouping(by_area=True),
+            ConditionSummaryGrouping(by_page=True, by_area=True),
+        ):
+            with (
+                self.subTest(grouping=grouping),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                output = Path(temp_dir) / "summary.csv"
+                self.csv_service.export_current_summary(grouping, str(output))
+                with output.open(encoding="utf-8", newline="") as handle:
+                    rows = list(csv.reader(handle))
+                self.assertEqual(rows, self._rows(grouping))
+                pages = {"Z-First.pdf", "A-Second.pdf"} if grouping.by_page else {""}
+                self.assertEqual({row[1] for row in rows}, pages)
+
+    def test_the_current_summary_uses_the_name_and_units_of_the_bid(self):
+        self.project_data.bid.name = "Tower"
+        for measure_base, height in ((0, "1' 0\""), (1, "304.8")):
+            self.project_data.bid.measure_base = measure_base
+            root = self.csv_service.build_current_summary(ConditionSummaryGrouping())
+            heights = {}
+            pending = [root]
+            while pending:
+                node = pending.pop()
+                pending.extend(node.children)
+                heights[node.condition_uid] = node.values.height
+            with self.subTest(measure_base=measure_base):
+                self.assertEqual(heights["c2"], height)
+                self.assertEqual(
+                    root.label,
+                    CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS_PROJECT.format(
+                        project_name="Tower"
+                    ),
+                )
+
+    def test_two_areas_on_a_page_keep_every_quantity_and_unit(self):
+        self.conditions.clear()
+        self.conditions["slab"] = Condition(
+            uid="slab",
+            name="Slab",
+            condition_type=Condition.TYPE_AREA,
+            thickness=6.0,
+            cdn_type_uid="type",
+            cdn_type_name="Type A",
+            folder_uid="level",
+            calc_type1=CALC_AREA,
+            calc_type2=CALC_AREA_PERIMETER,
+            calc_type3=CALC_AREA_VOLUME,
+            uom1=UOM_SQUARE_FEET,
+            uom2=UOM_LINEAR_FEET,
+            uom3=UOM_CUBIC_FEET,
+            ref_no=7,
+            notes="pour",
+        )
+        self.takeoffs[:] = [
+            Takeoff(uid, "slab", "p1", area, position=[0, 0, w, 0, w, 120, 0, 120])
+            for uid, area, w in (("t1", "a1", 120), ("t2", "a2", 240))
+        ]
+        rows = self._rows(ConditionSummaryGrouping(by_page=True))
+        start = ["BLDG", "Z-First.pdf"]
+        condition = ["Type A", "7", "Slab", "0", "(unassigned)"]
+        self.assertCountEqual(
+            rows[:-1],
+            [
+                [*start, area, *condition, *quantities, "pour"]
+                for area, quantities in (
+                    ("Area One", ["100", "SF", "40", "LF", "50", "CF"]),
+                    ("Area Two", ["200", "SF", "60", "LF", "100", "CF"]),
+                )
+            ],
+        )
+        self.assertEqual(
+            rows[-1],
+            [*[""] * 7, "Total", "300", "SF", "100", "LF", "150", "CF", "pour"],
+        )
+
+    def test_small_heights_and_special_unit_codes(self):
+        for height, unit, height_cell, unit_cell in (
+            (0.75, -1, "0.75000", "IN"),
+            (0.0, 0, "0", "EA"),
+            (0.0, 1, "0", "IN"),
+            (0.0, None, "0", ""),
+        ):
+            root = ConditionSummaryNode(
+                kind=SUMMARY_NODE_ROOT,
+                children=[
+                    ConditionSummaryNode(
+                        kind=SUMMARY_NODE_CONDITION,
+                        values=ConditionSummaryValues(height_inches=height, uom1=unit),
+                    )
+                ],
+            )
+            with self.subTest(height=height, unit=unit):
+                (row,) = self.csv_service.to_csv_rows(root, ConditionSummaryGrouping())
+                self.assertEqual((row[6], row[9]), (height_cell, unit_cell))
 
 
 class SummaryCsvDropElevationTests(unittest.TestCase):

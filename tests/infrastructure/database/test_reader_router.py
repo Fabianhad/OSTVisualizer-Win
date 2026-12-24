@@ -536,6 +536,27 @@ class ReaderRouterBackendDispatchTests(unittest.TestCase):
             raise _read_failed()
         self.assertIsNone(reader._active_backend.get())
 
+    def test_a_nested_read_stays_in_the_operation_when_its_database_is_removed(self):
+        registry, descriptor = _sql_descriptor_and_registry()
+        opened = []
+
+        @contextlib.contextmanager
+        def sql_connection(_active_reader, locator):
+            opened.append(locator)
+            yield "sql-lease"
+
+        reader = DatabaseProjectReader(
+            object(), registry, _cleanup_support__CredentialStore()
+        )
+        with patch.object(SqlProjectReader, "_connection", new=sql_connection):
+            with reader._connection(descriptor.database_id):
+                registry.unregister(descriptor.database_id)
+                with reader._connection(descriptor.database_id) as nested:
+                    self.assertEqual(nested, "sql-lease")
+                self.assertEqual(reader._current_backend(), DatabaseBackend.SQL_SERVER)
+            self.assertIsNone(reader._active_backend.get())
+        self.assertEqual(opened, [descriptor.database_id] * 2)
+
 
 class _ForbiddenAccessConnections:
     def connection(self, *_args, **_kwargs):

@@ -28,7 +28,7 @@ from ...errors import (
     pending_sql_operation_resource_bid_uid,
     pending_sql_operation_resources,
 )
-from .json_repository_base import JsonRepositoryBase
+from .json_repository_base import JsonSqlJournalBase
 
 if TYPE_CHECKING:
     import logging
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 
 class JsonPendingSqlOperationRepository(
-    JsonRepositoryBase, IPendingSqlOperationRepository
+    JsonSqlJournalBase, IPendingSqlOperationRepository
 ):
     def __init__(
         self,

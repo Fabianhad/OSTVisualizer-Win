@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+PDF_STATUS_MISSING = "missing"
+PDF_STATUS_PAGE_NOT_FOUND = "page_not_found"
+
 
 @dataclass(frozen=True)
 class PdfPageInfoDto:

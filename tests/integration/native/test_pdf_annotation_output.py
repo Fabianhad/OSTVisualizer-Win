@@ -4,6 +4,7 @@ import re
 import tempfile
 import unittest
 import zlib
+from datetime import UTC, datetime
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -31,7 +32,9 @@ from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDF
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     calculate_highlight_quad_path,
+    upright_label_angle,
 )
+from tests.helpers import native_build
 from tests.integration.rendering.pdf_geometry_support import (
     _annotation_blocks as _pdf_geometry_support__annotation_blocks,
     _appearance_block as _pdf_geometry_support__appearance_block,
@@ -243,6 +246,8 @@ _PAGE_MEASURE_FIELDS = {
 class BidDimensionAnnotationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+        native_build.require_current_build(ost_pdf)
         cls.app = QApplication.instance() or QApplication([])
 
     def test_native_pdf_export_writes_horizontal_line_dimension_annotation(self):
@@ -669,12 +674,169 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                             self._decoded_string(fields["/Label"]), content
                         )
 
+    def test_native_pdf_export_writes_text_outside_ascii(self):
+        for content, drawn in (
+            ("Techo 20 \u20ac", b"Techo 20 \xa0"),
+            (
+                "Caf\u00e9 \u00d1and\u00fa \u00d812 \u00bd",
+                b"Caf\xe9 \xd1and\xfa \xd812 \xbd",
+            ),
+            ("\u201cA\u201d \u2013 \u2022", b"\x8dA\x8e \x85 \x80"),
+            ("10\u2032 6\u2033 (\u00a0x)", b"10' 6\" ( x)"),
+            ("\u03a9 \U0001f600 \u4e2d", b"? ? ?"),
+        ):
+            text = self._native_text(content, "left")
+            dimension = self._native_dimension(10.0, 20.0, 265.0, 20.0, content)
+            takeoff = self._native_takeoff(
+                10.0,
+                caption_lines=[content, "second"],
+                measurement_types=1,
+                caption_label=content,
+            )
+            for family, annotations, extra in (
+                ("text", {"texts": [text]}, []),
+                ("dimension", {"dimensions": [dimension]}, []),
+                ("takeoff", {"takeoffs": [takeoff]}, ["second"]),
+            ):
+                with self.subTest(family=family, content=ascii(content)):
+                    fields, _appearance, stream = self._export_single(**annotations)
+                    lines = [content, *extra]
+                    self.assertEqual(
+                        self._decoded_string(fields["/Contents"]), "\r".join(lines)
+                    )
+                    body = parse_xml_text(self._decoded_string(fields["/RC"]))
+                    self.assertEqual([line.text for line in body], lines)
+                    self.assertEqual(
+                        [
+                            line.encode("latin-1")
+                            for _x, _y, line in self._drawn_lines(stream)
+                        ],
+                        [drawn, *(line.encode("ascii") for line in extra)],
+                    )
+                    if family == "takeoff":
+                        self.assertEqual(
+                            self._decoded_string(fields["/Label"]), content
+                        )
+        highlight = self._native_highlight()
+        highlight.content = "Revisi\u00f3n \u4e2d"
+        fields, _appearance, _stream = self._export_single(highlights=[highlight])
+        self.assertEqual(
+            self._decoded_string(fields["/Contents"]), "Revisi\u00f3n \u4e2d"
+        )
+
+    def test_native_pdf_export_lays_out_accented_text_like_plain_text(self):
+        for plain, accented in (
+            (
+                "aaa bbbb ccccccccccccc dddd",
+                "\u00e1\u00e1\u00e1 bbbb \u00f1\u00f1\u00f1cccccccccc dddd",
+            ),
+            ("abcd 20 X", "\u00e1\u00e9\u00ed\u00f3 20 \u20ac"),
+        ):
+            with self.subTest(accented=ascii(accented)):
+                layouts = []
+                for content in (plain, accented):
+                    takeoff = self._native_takeoff(10.0, [content], 1)
+                    dimension = self._native_dimension(10.0, 20.0, 265.0, 20.0, content)
+                    streams = [
+                        self._export_single(**annotations)[2]
+                        for annotations in (
+                            {"texts": [self._boxed_text(content, "center")]},
+                            {"takeoffs": [takeoff]},
+                            {"dimensions": [dimension]},
+                        )
+                    ]
+                    layouts.append(
+                        [
+                            (x, y, len(line))
+                            for stream in streams
+                            for x, y, line in self._drawn_lines(stream)
+                        ]
+                    )
+                self.assertEqual(*layouts)
+
+    def test_native_pdf_export_draws_the_accented_letters(self):
+        ink = {}
+        for content in ("", "e", "\u00e9", "\u20ac", "?"):
+            dimension = self._native_dimension(40.0, 150.0, 260.0, 150.0, content)
+            dimension.font_size = 60.0
+            ink[content] = self._rendered_ink(dimension)
+        for content in ("\u00e9", "\u20ac"):
+            self.assertGreater(ink[content], ink["e"], ascii(content))
+            self.assertNotEqual(ink[content], ink["?"], ascii(content))
+
+    def test_native_pdf_export_keeps_the_real_width_of_thick_rectangle_borders(self):
+        for width, inset in ((3.0, 2.0), (4.0, 2.0), (6.0, 3.0), (20.0, 10.0)):
+            with self.subTest(width=width):
+                rect = self._native_rect()
+                rect.width = width
+                fields, appearance, stream = self._export_single(rects=[rect])
+                self.assertEqual(self._numbers(fields["/Rect"]), [25, 30, 125, 90])
+                self.assertEqual(self._numbers(appearance["/BBox"]), [25, 30, 125, 90])
+                self.assertEqual(self._numbers(fields["/RD"]), [inset] * 4)
+                drawn = self._numbers(
+                    re.search(rf" w ((?:{_NUMBER} ){{4}})re S$", stream).group(1)
+                )
+                self.assertEqual(
+                    drawn,
+                    [25 + inset, 30 + inset, 100 - 2 * inset, 60 - 2 * inset],
+                )
+                self.assertIn(f" {width:g} w ", stream)
+
+    def test_native_pdf_export_fills_a_rectangle_smaller_than_its_border(self):
+        rect = self._native_rect()
+        rect.max_x, rect.max_y, rect.width = 125.0, 38.0, 20.0
+        fields, _appearance, stream = self._export_single(rects=[rect])
+        self.assertEqual(self._numbers(fields["/RD"]), [10.0, 4.0, 10.0, 4.0])
+        self.assertTrue(stream.endswith(" 20 w 35 34 80 0 re S"), stream)
+
+    def test_native_pdf_export_ignores_empty_ink_strokes(self):
+        stroke = [[20.0, 20.0], [40.0, 45.0]]
+        for strokes in ([[], stroke], [stroke, []], [[], stroke, []]):
+            with self.subTest(strokes=strokes):
+                ink = self._native_ink()
+                ink.strokes = strokes
+                fields, appearance, stream = self._export_single(inks=[ink])
+                self.assertEqual(fields["/InkList"], "[ [ 20 20 40 45 ] ]")
+                self.assertTrue(stream.endswith(" 1 w 20 20 m 40 45 l S"), stream)
+                for bounds in (fields["/Rect"], appearance["/BBox"]):
+                    self.assertEqual(self._numbers(bounds), [13, 13, 47, 52])
+
+    def test_native_pdf_export_draws_highlights_under_every_other_mark(self):
+        pdf_text = self._write_native_pdf(
+            takeoffs=[self._native_takeoff(10.0)],
+            rects=[self._native_rect()],
+            texts=[self._native_text("Note", "left")],
+            highlights=[self._native_highlight(), self._native_highlight()],
+        )
+        ((_page, annotations),) = self._page_annotation_refs(pdf_text).items()
+        self.assertEqual(
+            [
+                self._fields(self._object_block(pdf_text, number))["/Subj"]
+                for number in annotations
+            ],
+            [
+                "(Highlight)",
+                "(Highlight)",
+                "(Area Measurement)",
+                "(Rectangle)",
+                "(Text Box)",
+            ],
+        )
+
+    def test_native_pdf_export_leaves_a_takeoff_without_area_invisible(self):
+        pdf_text = self._write_native_pdf(takeoffs=[self._native_takeoff(0.0)])
+        (block,) = self._annotation_blocks(pdf_text)
+        fields = self._fields(block)
+        self.assertEqual(fields["/Subj"], "(Area Measurement)")
+        self.assertNotIn("/AP", fields)
+        self.assertNotIn("/Measure", fields)
+
     def test_native_pdf_export_draws_dimension_labels_in_every_direction(self):
         for name, points, matrix in (
             ("left to right", (40.0, 150.0, 160.0, 150.0), [1, 0, 0, 1, 56, 150]),
-            ("right to left", (160.0, 150.0, 40.0, 150.0), [1, 0, 0, 1, 56, 150]),
+            ("right to left", (160.0, 150.0, 40.0, 150.0), [1, 0, 0, 1, 56, 136]),
             ("upwards", (150.0, 100.0, 150.0, 220.0), [0, 1, -1, 0, 150, 116]),
-            ("downwards", (150.0, 220.0, 150.0, 100.0), None),
+            ("downwards", (150.0, 220.0, 150.0, 100.0), [0, -1, 1, 0, 150, 204]),
         ):
             with self.subTest(direction=name):
                 labelled = self._native_dimension(*points, "10' - 0\"")
@@ -690,9 +852,121 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 written = re.search(r" Tf (.*?) Tm", stream).group(1).split()
                 for value in written:
                     self.assertRegex(value, rf"^{_NUMBER}$")
-                if matrix is not None:
-                    for actual, expected in zip(written, matrix, strict=True):
-                        self.assertAlmostEqual(float(actual), expected, places=9)
+                for actual, expected in zip(written, matrix, strict=True):
+                    self.assertAlmostEqual(float(actual), expected, places=9)
+
+    def test_native_pdf_export_keeps_sloped_dimension_labels_upright(self):
+        lower, upper = (40.0, 100.0), (160.0, 150.0)
+        left_top, right_bottom = (40.0, 150.0), (160.0, 100.0)
+        for name, start, end, rise, side in (
+            ("towards the upper right", lower, upper, 5.0, 1.0),
+            ("towards the lower left", upper, lower, 5.0, -1.0),
+            ("towards the lower right", left_top, right_bottom, -5.0, 1.0),
+            ("towards the upper left", right_bottom, left_top, -5.0, -1.0),
+        ):
+            with self.subTest(direction=name):
+                dimension = self._native_dimension(*start, *end, "10' - 0\"")
+                dimension.font_size = 20.0
+                _fields, _appearance, stream = self._export_single(
+                    dimensions=[dimension]
+                )
+                written = re.search(r"/Helv 20 Tf (.*?) Tm", stream).group(1)
+                cos, sin = 12.0 / 13.0, rise / 13.0
+                half_width = 8 * 20.0 * 0.55 / 2.0
+                lift = (side - 1.0) * 7.0
+                expected = (
+                    *(cos, sin, -sin, cos),
+                    100.0 - cos * half_width - sin * lift,
+                    125.0 - sin * half_width + cos * lift,
+                )
+                for actual, value in zip(self._numbers(written), expected, strict=True):
+                    self.assertAlmostEqual(actual, value, delta=0.001)
+
+    def test_native_pdf_export_turns_a_text_box_about_its_centre(self):
+        for angle, turn, bounds, matrix in (
+            (0.0, None, [10, 20, 90, 110], [1, 0, 0, 1, 0, 0]),
+            (90.0, "90", [5, 25, 95, 105], [0, 1, -1, 0, 115, 15]),
+            (-180.0, "180", [10, 20, 90, 110], [-1, 0, 0, -1, 100, 130]),
+            (270.0, "270", [5, 25, 95, 105], [0, -1, 1, 0, -15, 115]),
+            (359.9995, None, [10, 20, 90, 110], [1, 0, 0, 1, 0, 0]),
+            (89.9995, "90", [5, 25, 95, 105], [0, 1, -1, 0, 115, 15]),
+            (
+                math.degrees(math.atan2(3.0, 4.0)),
+                None,
+                [-9, 5, 109, 125],
+                [0.8, 0.6, -0.6, 0.8, 49, -17],
+            ),
+        ):
+            with self.subTest(angle=angle):
+                text = self._boxed_text("Note", "left")
+                text.angle = angle
+                fields, appearance, stream = self._export_single(texts=[text])
+                self.assertEqual(fields.get("/Rotate"), turn)
+                for values, expected in (
+                    (fields["/Rect"], bounds),
+                    (appearance["/BBox"], bounds),
+                    (re.match(r"q (.*?) cm 10 20 80 90 re W n ", stream)[1], matrix),
+                ):
+                    for actual, value in zip(
+                        self._numbers(values), expected, strict=True
+                    ):
+                        self.assertAlmostEqual(actual, value, places=4)
+                self.assertEqual(self._drawn_lines(stream), [(13.0, 95.0, "Note")])
+
+    def test_native_pdf_export_centers_the_caption_on_a_given_point(self):
+        takeoff = self._native_takeoff(10.0, caption_lines=["AB"], measurement_types=1)
+        self.assertIsNone(takeoff.caption.center)
+        takeoff.caption.center = [50.0, 45.0]
+        _fields, _appearance, stream = self._export_single(takeoffs=[takeoff])
+        self.assertEqual(self._drawn_lines(stream), [(44.0, 39.0, "AB")])
+
+    def test_native_pdf_export_puts_a_mirrored_label_on_the_other_side(self):
+        for angle, is_mirrored, x, y in (
+            (0.0, False, 88.0, 20.5),
+            (0.0, True, 88.0, 12.5),
+            (180.0, False, 132.0, 27.5),
+            (180.0, True, 132.0, 19.5),
+        ):
+            with self.subTest(angle=angle, is_mirrored=is_mirrored):
+                dimension = self._native_dimension(10.0, 20.0, 210.0, 20.0, "16' - 8\"")
+                dimension.label_angle = angle
+                dimension.is_mirrored = is_mirrored
+                _fields, _appearance, stream = self._export_single(
+                    dimensions=[dimension]
+                )
+                written = self._numbers(
+                    re.search(r"/Helv 10 Tf (.*?) Tm", stream).group(1)
+                )
+                direction = -1.0 if angle else 1.0
+                self.assertEqual(written, [direction, 0.0, 0.0, direction, x, y])
+
+    def test_native_pdf_export_draws_a_text_box_with_its_color_and_font_size(self):
+        text = self._native_text("Note", "left")
+        text.color = _COLOR
+        text.font_size = 20.0
+        fields, _appearance, stream = self._export_single(texts=[text])
+        self.assertIn("BT 1 0 0.2 rg /Helv 20 Tf ", stream)
+        self.assertEqual(fields["/DA"], "(1 0 0.2 rg /Helv 20 Tf)")
+        for style in (fields["/DS"], fields["/RC"]):
+            self.assertRegex(style, r"Helvetica 20pt;.*color:#FF0033\b")
+
+    def test_native_pdf_export_dates_are_the_local_time_of_the_export(self):
+        before = datetime.now(UTC).replace(microsecond=0)
+        pdf_text = self._write_native_pdf(rects=[self._native_rect()])
+        after = datetime.now(UTC)
+        dates = re.findall(rf"/(CreationDate|M|ModDate) ({_PDF_DATE})", pdf_text)
+        self.assertEqual(
+            {key for key, _date in dates}, {"CreationDate", "M", "ModDate"}
+        )
+        for key, date in dates:
+            with self.subTest(key=key):
+                written = datetime.strptime(
+                    date.strip("()").replace("'", ""), "D:%Y%m%d%H%M%S%z"
+                )
+                self.assertLessEqual(before, written)
+                self.assertLessEqual(written, after)
+                local = datetime.fromtimestamp(written.timestamp(), UTC).astimezone()
+                self.assertEqual(written.utcoffset(), local.utcoffset())
 
     def test_native_pdf_export_writes_tiny_and_huge_values_as_plain_decimals(self):
         for value in (-2.5e-07, 3.0e-05, 1234567.5, -2500000.0, 1.0e20):
@@ -865,6 +1139,16 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 ),
             ),
             (
+                "sloped arrow",
+                {"arrows": [self._native_arrow()]},
+                {"x1": 10.0, "y1": 20.0, "x2": 70.0, "y2": 100.0, "width": 1.5},
+                [8, 18, 72, 102],
+                (
+                    "1 0 0.2 RG 1 0 0.2 rg 1.5 w 10 20 m 70 100 l S "
+                    "55.6 95.8 m 70 100 l 70 85 l b"
+                ),
+            ),
+            (
                 "rectangle",
                 {"rects": [self._native_rect()]},
                 {"width": 3.0},
@@ -923,6 +1207,16 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 [24.5, 24.5, 135.5, 105.5],
                 f"1 0 0.2 RG 1 w {ring} S",
             ),
+            (
+                "takeoff with a hole and without fill",
+                {"takeoffs": [self._native_takeoff(10.0)]},
+                {
+                    "fill_opacity": 0.0,
+                    "holes": [[[50.0, 50.0], [60.0, 50.0], [60.0, 60.0]]],
+                },
+                [24.5, 24.5, 135.5, 105.5],
+                f"1 0 0.2 RG 1 w {ring} 50 50 m 60 50 l 60 60 l h S",
+            ),
         )
         for name, annotations, changes, rect, stream in cases:
             with self.subTest(shape=name):
@@ -968,6 +1262,12 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         )
         self.assertIn(" b Q q 1 0 0 1 0 0 cm BT 1 0 0 rg /Helv 12 Tf ", stream)
 
+    def test_native_pdf_export_keeps_the_takeoff_caption_centered_beside_a_hole(self):
+        takeoff = self._native_takeoff(10.0, caption_lines=["AB"], measurement_types=1)
+        takeoff.holes = [[[50.0, 50.0], [60.0, 50.0], [60.0, 60.0]]]
+        _fields, _appearance, stream = self._export_single(takeoffs=[takeoff])
+        self.assertEqual(self._drawn_lines(stream), [(74.0, 59.0, "AB")])
+
     def test_native_pdf_export_draws_the_dimension_line_ticks_and_label(self):
         dimension = self._native_dimension(10.0, 20.0, 210.0, 20.0, "16' - 8\"")
         dimension.color = _COLOR
@@ -980,6 +1280,47 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         )
         self.assertTrue(label.startswith("1 0 0.2 rg /Helv 10 Tf "), label)
         self.assertEqual(self._drawn_lines(label), [(88.0, 20.5, "16' - 8\"")])
+
+    def test_native_pdf_export_dimension_ticks_follow_the_slope_and_font_size(self):
+        for name, points, font_size, drawn in (
+            (
+                "sloped",
+                (25.0, 50.0, 85.0, 130.0),
+                10.0,
+                "25 50 m 85 130 l S 21 53 m 29 47 l S 81 133 m 89 127 l S",
+            ),
+            (
+                "large font",
+                (10.0, 20.0, 210.0, 20.0),
+                20.0,
+                "10 20 m 210 20 l S 10 28 m 10 12 l S 210 28 m 210 12 l S",
+            ),
+        ):
+            with self.subTest(dimension=name):
+                dimension = self._native_dimension(*points, "8' - 4\"")
+                dimension.font_size = font_size
+                _fields, _appearance, stream = self._export_single(
+                    dimensions=[dimension]
+                )
+                self.assertEqual(
+                    stream.split(" q BT ")[0], f"1 0 0 RG 1 0 0 rg 1 w {drawn}"
+                )
+
+    def test_native_pdf_export_dimension_bounds_include_a_label_wider_than_the_line(
+        self,
+    ):
+        for name, end, expected in (
+            ("horizontal", (110.0, 100.0), [66.0, 89.0, 144.0, 116.5]),
+            ("sloped", (106.0, 108.0), [68.8, 70.1, 130.8, 142.7]),
+        ):
+            with self.subTest(dimension=name):
+                fields, appearance, _stream = self._export_single(
+                    dimensions=[
+                        self._native_dimension(100.0, 100.0, *end, "0' - 10 1/2\"")
+                    ]
+                )
+                for bounds in (fields["/Rect"], appearance["/BBox"]):
+                    self.assertEqual(self._numbers(bounds), expected)
 
     def test_native_pdf_export_gives_a_dimension_without_length_an_empty_drawing(self):
         fields, _appearance, stream = self._export_single(
@@ -1003,6 +1344,42 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         for owner, scale in ((second, "0,25"), (third, "0,5"), (viewport, "0,25")):
             measure = self._fields(self._referenced_block(pdf_text, owner, "Measure"))
             self.assertEqual(measure["/R"], f"({scale} in = 1 ft' in\")")
+
+    def test_native_pdf_export_measures_use_the_scale_of_each_annotation(self):
+        takeoff = self._native_takeoff(10.0)
+        takeoff.scale_factor1 = 0.25
+        takeoff.scale_factor2 = 12.0
+        dimension = self._native_dimension(10.0, 20.0, 210.0, 20.0, "16' - 8\"")
+        dimension.scale_factor1 = 0.5
+        dimension.scale_factor2 = 12.0
+        pdf_text = self._write_native_pdf(takeoffs=[takeoff], dimensions=[dimension])
+        for name, owner, scale, factor in (
+            (
+                "area",
+                self._annot_block_by_subject(pdf_text, "Area Measurement"),
+                "0,25",
+                1.0 / (0.25 * 72.0),
+            ),
+            (
+                "length",
+                self._annot_block_by_subject(pdf_text, "Length Measurement"),
+                "0,5",
+                1.0 / (0.5 * 72.0),
+            ),
+            (
+                "viewport",
+                self._block_of_type(pdf_text, "Viewport"),
+                "0,25",
+                1.0 / (0.25 * 72.0),
+            ),
+        ):
+            with self.subTest(owner=name):
+                measure = self._fields(
+                    self._referenced_block(pdf_text, owner, "Measure")
+                )
+                self.assertEqual(measure["/R"], f"({scale} in = 1 ft' in\")")
+                written = re.search(rf"/C ({_NUMBER})", measure["/X"]).group(1)
+                self.assertAlmostEqual(float(written), factor, places=6)
 
     def test_native_pdf_export_cloud_arcs_bulge_outwards_from_the_outline(self):
         ring = [[30.0, 30.0], [130.0, 30.0], [130.0, 130.0], [30.0, 130.0]]
@@ -1074,6 +1451,74 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                 ):
                     self.assertAlmostEqual(actual, bound, places=2)
 
+    def test_native_pdf_export_cloud_scallops_and_bounds_follow_shape_and_width(self):
+        ring = [[30.0, 30.0], [130.0, 30.0], [130.0, 130.0], [30.0, 130.0]]
+        for name, vertices, width, scallop_count, bounds in (
+            (
+                "medium square",
+                [[50.0, 50.0], [90.0, 50.0], [90.0, 90.0], [50.0, 90.0]],
+                2.0,
+                8,
+                [35.0, 35.0, 105.0, 105.0],
+            ),
+            (
+                "small square",
+                [[50.0, 50.0], [60.0, 50.0], [60.0, 60.0], [50.0, 60.0]],
+                2.0,
+                6,
+                [42.96796, 42.96796, 67.03204, 67.03204],
+            ),
+            (
+                "triangle",
+                [[30.0, 30.0], [190.0, 60.0], [90.0, 200.0]],
+                2.0,
+                13,
+                [9.26963, 7.16199, 201.89943, 205.0],
+            ),
+            ("wide border", ring, 12.0, 10, [2.0, 2.0, 158.0, 158.0]),
+        ):
+            with self.subTest(shape=name):
+                cloud = self._native_cloud()
+                cloud.vertices = vertices
+                cloud.width = width
+                fields, appearance, stream = self._export_single(polygons=[cloud])
+                curve_ends = [
+                    self._numbers(match)[4:]
+                    for match in re.findall(rf"((?:{_NUMBER} ){{6}})c", stream)
+                ]
+                for point in self._evenly_spaced_points(vertices, scallop_count):
+                    self.assertLess(
+                        min(math.dist(point, end) for end in curve_ends), 0.001
+                    )
+                for written in (fields["/Rect"], appearance["/BBox"]):
+                    for actual, expected in zip(
+                        self._numbers(written), bounds, strict=True
+                    ):
+                        self.assertAlmostEqual(actual, expected, delta=0.001)
+
+    def test_native_pdf_export_cloud_scallop_shorter_than_a_half_circle_stays_round(
+        self,
+    ):
+        cloud = self._native_cloud()
+        cloud.vertices = [[50.0, 50.0], [60.0, 50.0], [60.0, 60.0], [50.0, 60.0]]
+        _fields, _appearance, stream = self._export_single(polygons=[cloud])
+        radius, half_chord = 3.75, 10.0 / 3.0
+        center = (50.0 + half_chord, 50.0 + math.sqrt(radius**2 - half_chord**2))
+        origin = (50.0, 50.0)
+        curves = [
+            self._numbers(match)
+            for match in re.findall(rf"((?:{_NUMBER} ){{6}})c", stream)
+        ]
+        for x1, y1, x2, y2, x3, y3 in curves[:2]:
+            middle = (
+                (origin[0] + 3.0 * (x1 + x2) + x3) / 8.0,
+                (origin[1] + 3.0 * (y1 + y2) + y3) / 8.0,
+            )
+            for point in (middle, (x3, y3)):
+                self.assertAlmostEqual(math.dist(point, center), radius, delta=0.001)
+            origin = (x3, y3)
+        self.assertAlmostEqual(math.dist(origin, (50.0 + 2 * half_chord, 50.0)), 0, 3)
+
     def test_native_pdf_export_aligns_text_inside_the_box(self):
         for align, quadding, x in (
             ("left", "0", 13.0),
@@ -1109,6 +1554,21 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                         for index, line in enumerate(expected)
                     ],
                 )
+
+    def test_native_pdf_export_highlight_bounds_cover_every_line(self):
+        highlight = self._native_highlight()
+        (first,) = highlight.paths
+        second = [(x, y + 100.0) for x, y in first]
+        highlight.paths = [first, second]
+        fields, appearance, stream = self._export_single(highlights=[highlight])
+        bulge = 0.75 * (first[2][0] - first[1][0])
+        expected = (10.0 - bulge, 40.0, 120.0 + bulge, 190.0)
+        for bounds in (fields["/Rect"], appearance["/BBox"]):
+            for actual, value in zip(self._numbers(bounds), expected, strict=True):
+                self.assertAlmostEqual(actual, value, places=4)
+        self.assertEqual(
+            re.findall(rf"({_NUMBER} {_NUMBER}) m ", stream), ["10 90", "10 190"]
+        )
 
     def test_native_pdf_export_highlight_follows_its_path_and_clamps_opacity(self):
         for opacity, written in ((0.4, "0.4"), (1.7, "1"), (-1.0, "0")):
@@ -1151,6 +1611,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         dimension.font_size = 10.0
         dimension.scale_factor1 = 1.0
         dimension.scale_factor2 = 72.0
+        dimension.label_angle = -upright_label_angle(x2 - x1, y1 - y2)
         return dimension
 
     def _native_arrow(self):
@@ -1421,12 +1882,33 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             fields[key] = masked
         return fields
 
+    @staticmethod
+    def _evenly_spaced_points(vertices, count):
+        edges = list(zip(vertices, [*vertices[1:], vertices[0]], strict=True))
+        step = sum(math.dist(start, end) for start, end in edges) / count
+        points = []
+        for index in range(count):
+            distance = index * step
+            for start, end in edges:
+                length = math.dist(start, end)
+                if distance <= length:
+                    part = distance / length
+                    points.append(
+                        [a + (b - a) * part for a, b in zip(start, end, strict=True)]
+                    )
+                    break
+                distance -= length
+        return points
+
     def _numbers(self, value):
         return [float(number) for number in value.strip("[] ").split()]
 
     def _decoded_string(self, value):
         if value.startswith("<"):
-            return bytes.fromhex(value[1:-1]).decode("latin-1")
+            data = bytes.fromhex(value[1:-1])
+            if data.startswith(b"\xfe\xff"):
+                return data[2:].decode("utf-16-be")
+            return data.decode("latin-1")
         controls = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f"}
         return re.sub(
             r"\\(\d{3}|.)",
@@ -1511,6 +1993,10 @@ class BidDimensionAnnotationTests(unittest.TestCase):
 
 
 class MarksOnThePageEdgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+
     # At this scale and height the bottom edge converts to -2.5e-07 pt, not to 0.
     PAGE_WIDTH = 3575.91
     PAGE_HEIGHT = 2383.94

@@ -9,6 +9,7 @@ from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorCode,
     SqlInfrastructureError,
 )
+from tests.helpers.sql.sqlite_server import DATABASE_GUID, SqliteServer
 from tests.helpers.sql.strict_sql_fakes import (
     EXPECTED_DATABASE_METADATA_PREDICATE,
     Reply,
@@ -638,4 +639,243 @@ class SchemaInspectorRowMappingTests(unittest.TestCase):
         by_name = {i.index_name: (i.unique, i.primary_key) for i in inventory.indexes}
         self.assertEqual(
             by_name, {"UQ": (True, False), "PK": (False, True), "PK_UQ": (True, True)}
+        )
+
+
+class SchemaInspectorOnCatalogRowsTests(unittest.TestCase):
+    """The catalog queries run on rows of the system tables. Object 12 belongs to
+    SQL Server itself, database 4 is another one on the same server."""
+
+    LOCATION = SqlServerDatabaseLocation(server="localhost", database="New")
+
+    def setUp(self):
+        self.server = server = SqliteServer()
+        table = server.table
+        table("sys.schemas (schema_id, name)", (1, "dbo"), (2, "ostv"))
+        table(
+            "sys.tables (object_id, schema_id, name, is_ms_shipped)",
+            (10, 1, "Bids", 0),
+            (11, 1, "Pages", 0),
+            (12, 1, "sysdiagrams", 1),
+            (20, 2, "DatabaseMetadata", 0),
+            (21, 2, "SchemaMigrations", 0),
+        )
+        table(
+            "sys.objects (object_id, schema_id, name, type, is_ms_shipped)",
+            (10, 1, "Bids", "U", 0),
+            (12, 1, "sysdiagrams", "U", 1),
+            (30, 2, "ViewZ", "V", 0),
+            (31, 1, "ViewA", "V", 0),
+            (32, 1, "sysview", "V", 1),
+            (33, 2, "Proc", "P", 0),
+            *(
+                (40 + index, 1, f"Func{kind}", kind, 0)
+                for index, kind in enumerate(("FN", "IF", "TF", "FS", "FT"))
+            ),
+            (50, 1, "DF_Name", "D", 0),
+        )
+        table(
+            "sys.types (user_type_id, name)",
+            (56, "int"),
+            (231, "nvarchar"),
+            (106, "decimal"),
+        )
+        table(
+            "sys.columns (object_id, name, column_id, user_type_id, max_length, "
+            "scale, is_nullable, is_identity, is_computed)",
+            (10, "Name", 2, 231, 510, 0, 1, 0, 0),
+            (10, "UID", 1, 56, 4, 0, 0, 1, 0),
+            (11, "BidUID", 1, 56, 4, 0, 0, 0, 0),
+            (11, "Scale", 2, 106, 9, 3, 1, 0, 1),
+            (12, "UID", 1, 56, 4, 0, 0, 1, 0),
+        )
+        table(
+            "sys.default_constraints (parent_object_id, parent_column_id, definition)",
+            (10, 2, "(N'x')"),
+            (11, 1, "((0))"),
+        )
+        table(
+            "sys.foreign_keys (object_id, name, delete_referential_action_desc)",
+            (60, "FK_Pages_Bids", "CASCADE"),
+            (61, "FK_sys", "NO_ACTION"),
+        )
+        table(
+            "sys.foreign_key_columns (constraint_object_id, parent_object_id, "
+            "parent_column_id, referenced_object_id, referenced_column_id, "
+            "constraint_column_id)",
+            (60, 11, 1, 10, 1, 2),
+            (60, 11, 2, 10, 2, 1),
+            (61, 12, 1, 10, 1, 1),
+        )
+        table(
+            "sys.indexes (object_id, index_id, name, is_unique, is_primary_key, "
+            "filter_definition)",
+            (10, 0, None, 0, 0, None),
+            (10, 1, "PK_Bids", 1, 1, None),
+            (11, 1, "IX_Pages", 0, 0, "([Scale]>(0))"),
+            (12, 1, "PK_sys", 1, 1, None),
+        )
+        table(
+            "sys.index_columns (object_id, index_id, key_ordinal, column_id)",
+            (10, 0, 1, 1),
+            (10, 1, 1, 1),
+            (10, 1, 0, 2),
+            (11, 1, 2, 1),
+            (11, 1, 1, 2),
+            (12, 1, 1, 1),
+        )
+        table(
+            "sys.triggers (name, parent_id, parent_class, is_ms_shipped)",
+            ("TR_Bids", 10, 1, 0),
+            ("TR_database", 10, 0, 0),
+            ("TR_shipped", 10, 1, 1),
+            ("TR_sys", 12, 1, 0),
+        )
+        table(
+            "sys.check_constraints (parent_object_id, name, definition)",
+            (10, "CK_Bids", "([UID]>(0))"),
+            (12, "CK_sys", "(1=1)"),
+        )
+        table("sys.databases (database_id, snapshot_isolation_state)", (4, 1), (5, 0))
+        table(
+            "sys.change_tracking_databases (database_id, retention_period, "
+            "retention_period_units_desc, is_auto_cleanup_on)",
+            (4, 14, "DAYS", 0),
+        )
+        table("sys.change_tracking_tables (object_id)", (11,), (12,))
+        table(
+            "ostv.DatabaseMetadata (Product, DatabaseGuid, SchemaVersion)",
+            ("OST Visualizer", DATABASE_GUID, 2),
+        )
+        table(
+            "ostv.SchemaMigrations (Version, Checksum)",
+            (1, "first"),
+            (2, "second"),
+        )
+
+    def inspect(self):
+        with self.server.patched():
+            return SqlSchemaInspector(self.server.manager()).inspect(self.LOCATION)
+
+    def test_the_inventory_holds_the_objects_of_this_database_as_they_belong(self):
+        expected = SqlSchemaInventory(
+            database_guid=DATABASE_GUID,
+            schema_version=2,
+            schema_checksum="second",
+            tables=frozenset(
+                {
+                    ("dbo", "Bids"),
+                    ("dbo", "Pages"),
+                    ("ostv", "DatabaseMetadata"),
+                    ("ostv", "SchemaMigrations"),
+                }
+            ),
+            columns=(
+                SqlColumnInventory(
+                    "dbo", "Bids", "UID", "int", 4, 0, False, True, False
+                ),
+                SqlColumnInventory(
+                    "dbo",
+                    "Bids",
+                    "Name",
+                    "nvarchar",
+                    510,
+                    0,
+                    True,
+                    False,
+                    False,
+                    "(N'x')",
+                ),
+                SqlColumnInventory(
+                    "dbo",
+                    "Pages",
+                    "BidUID",
+                    "int",
+                    4,
+                    0,
+                    False,
+                    False,
+                    False,
+                    "((0))",
+                ),
+                SqlColumnInventory(
+                    "dbo", "Pages", "Scale", "decimal", 9, 3, True, False, True
+                ),
+            ),
+            foreign_keys=(
+                SqlForeignKeyInventory(
+                    "FK_Pages_Bids",
+                    "dbo",
+                    "Pages",
+                    "Scale",
+                    "dbo",
+                    "Bids",
+                    "Name",
+                    "CASCADE",
+                ),
+                SqlForeignKeyInventory(
+                    "FK_Pages_Bids",
+                    "dbo",
+                    "Pages",
+                    "BidUID",
+                    "dbo",
+                    "Bids",
+                    "UID",
+                    "CASCADE",
+                ),
+            ),
+            indexes=(
+                SqlIndexInventory("dbo", "Bids", "PK_Bids", True, True, ("UID",), ""),
+                SqlIndexInventory(
+                    "dbo",
+                    "Pages",
+                    "IX_Pages",
+                    False,
+                    False,
+                    ("Scale", "BidUID"),
+                    "([Scale]>(0))",
+                ),
+            ),
+            views=(
+                SqlModuleInventory("dbo", "ViewA"),
+                SqlModuleInventory("ostv", "ViewZ"),
+            ),
+            triggers=(SqlModuleInventory("dbo", "TR_Bids"),),
+            procedures=(SqlModuleInventory("ostv", "Proc"),),
+            functions=tuple(
+                SqlModuleInventory("dbo", f"Func{kind}")
+                for kind in ("FN", "FS", "FT", "IF", "TF")
+            ),
+            check_constraints=(
+                SqlCheckConstraintInventory("dbo", "Bids", "CK_Bids", "([UID]>(0))"),
+            ),
+            change_tracking_enabled=False,
+            change_tracking_tables=frozenset({("dbo", "Pages")}),
+            snapshot_isolation_enabled=False,
+            change_tracking_retention_days=0,
+            change_tracking_auto_cleanup=False,
+        )
+        inventory = self.inspect()
+        for field in dataclasses.fields(SqlSchemaInventory):
+            with self.subTest(field=field.name):
+                self.assertEqual(
+                    getattr(inventory, field.name), getattr(expected, field.name)
+                )
+
+    def test_the_options_of_this_database_are_told_and_not_those_of_a_neighbour(self):
+        self.server.rows(
+            "UPDATE sys.databases SET snapshot_isolation_state=(database_id=5)"
+        )
+        self.server.rows(
+            "INSERT INTO sys.change_tracking_databases VALUES (5, 7, 'DAYS', 1)"
+        )
+        inventory = self.inspect()
+        self.assertEqual(
+            (
+                inventory.snapshot_isolation_enabled,
+                inventory.change_tracking_enabled,
+                inventory.change_tracking_retention_days,
+                inventory.change_tracking_auto_cleanup,
+            ),
+            (True, True, 7, True),
         )

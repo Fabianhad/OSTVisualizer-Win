@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, TypeAlias
 
+from ...domain.entities.identity_refs import ItemUse, shortened_name
 from ...shared.texts import (
+    MASTER_DATA_IDENTITY_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_USED_BY,
     MASTER_DATA_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_MASTER_DATA,
     MASTER_DATA_IDENTITY_MESSAGE_HAS_NO_ROW_FOR_UID_THE,
     MASTER_DATA_IDENTITY_MESSAGE_IMPORTED_MASTER_DATA_IDENTITY_IS_AMBIGUOUS,
@@ -34,6 +36,23 @@ class MissingMasterDataIdentityError(RuntimeError):
     """A referenced authoritative master-data record does not exist."""
 
 
+class MissingMasterDataRowsError(RuntimeError):
+    """Edited master-data rows no longer exist, so the save was refused."""
+
+
+class ItemInUseError(RuntimeError):
+    @classmethod
+    def for_uses(cls, uses: Iterable[ItemUse]) -> ItemInUseError:
+        return cls(
+            "\n".join(
+                MASTER_DATA_IDENTITY_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_USED_BY.format(
+                    name=shortened_name(use.name), users=use.users_text()
+                )
+                for use in uses
+            )
+        )
+
+
 def require_unique_master_data_uids(uid_values: Iterable[object], table: str) -> None:
     seen: set[str] = set()
     for raw_uid in uid_values:
@@ -47,9 +66,14 @@ def require_unique_master_data_uids(uid_values: Iterable[object], table: str) ->
         seen.add(uid)
 
 
-def require_existing_unique_master_data_uid(cursor, table: str, uid: int) -> None:
+def require_existing_unique_master_data_uid(
+    cursor, table: str, uid: int, *, table_sql: str | None = None
+) -> None:
     cursor.execute(
-        _REQUIRE_EXISTING_UNIQUE_MASTER_DATA_UID_SQL.format(table=bracketed(table)), uid
+        _REQUIRE_EXISTING_UNIQUE_MASTER_DATA_UID_SQL.format(
+            table=table_sql or bracketed(table)
+        ),
+        uid,
     )
     rows = cursor.fetchall()
     require_unique_master_data_uids((row[0] for row in rows), table)
@@ -65,6 +89,8 @@ def require_optional_existing_unique_master_data_uid(
     cursor,
     table: str,
     value: object,
+    *,
+    table_sql: str | None = None,
 ) -> int | None:
     if value is None:
         return None
@@ -79,7 +105,7 @@ def require_optional_existing_unique_master_data_uid(
         uid = int(stripped)
     else:
         raise unsupported_master_data_identifier(type(value).__name__)
-    require_existing_unique_master_data_uid(cursor, table, uid)
+    require_existing_unique_master_data_uid(cursor, table, uid, table_sql=table_sql)
     return uid
 
 

@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from ..interfaces.i_entity_version_reader import IEntityVersionReader
     from .local_draft_registry import LocalDraftRegistry
 
+_OWN_SAVES_REMEMBERED = 10_000
+
 
 class DatabaseConcurrencyTokenService:
     def __init__(
@@ -25,6 +27,9 @@ class DatabaseConcurrencyTokenService:
         self._drafts = drafts
         self._tokens: dict[tuple[str, ResourceRef], ConcurrencyToken] = {}
         self._loaded_bids: set[tuple[str, int]] = set()
+        self._own_saves: dict[
+            tuple[str, ResourceRef, ConcurrencyToken], ConcurrencyToken
+        ] = {}
         self._lock = threading.Lock()
         self._mutation_locks: WeakValueDictionary[str, threading.RLock] = (
             WeakValueDictionary()
@@ -53,6 +58,14 @@ class DatabaseConcurrencyTokenService:
                 }
                 for resource, token in loaded.items():
                     self._tokens[(database_id, resource)] = token
+
+    def versions(self, database_id: str) -> dict[ResourceRef, ConcurrencyToken]:
+        with self._lock:
+            return {
+                resource: token
+                for (owner, resource), token in self._tokens.items()
+                if owner == database_id
+            }
 
     def loaded_bid_uids(self, database_id: str) -> tuple[int, ...]:
         with self._lock:
@@ -141,6 +154,43 @@ class DatabaseConcurrencyTokenService:
                 self._tokens[(database_id, resource)] = token
         self._drafts.apply_local_versions(database_id, resulting_versions)
 
+    def record_own_save(
+        self,
+        database_id: str,
+        checked: tuple[ExpectedResourceVersion, ...],
+        resulting_versions: dict[ResourceRef, ConcurrencyToken],
+    ) -> None:
+        with self._lock:
+            for item in checked:
+                saved = resulting_versions.get(item.resource)
+                if saved is not None:
+                    self._own_saves[(database_id, item.resource, item.expected)] = saved
+            while len(self._own_saves) > _OWN_SAVES_REMEMBERED:
+                del self._own_saves[next(iter(self._own_saves))]
+
+    def after_own_saves(
+        self, database_id: str, versions: tuple[ExpectedResourceVersion, ...]
+    ) -> tuple[ExpectedResourceVersion, ...]:
+        followed = []
+        with self._lock:
+            for item in versions:
+                token = item.expected
+                passed = set()
+                while token is not None and token not in passed:
+                    passed.add(token)
+                    latest = token
+                    token = self._own_saves.get((database_id, item.resource, token))
+                followed.append(ExpectedResourceVersion(item.resource, latest))
+        return tuple(followed)
+
+    def forget_own_saves(self, database_id: str) -> None:
+        with self._lock:
+            self._own_saves = {
+                key: saved
+                for key, saved in self._own_saves.items()
+                if key[0] != database_id
+            }
+
     def apply_remote_changes(
         self, database_id: str, changes: tuple[DatabaseChange, ...]
     ) -> None:
@@ -197,6 +247,7 @@ class DatabaseConcurrencyTokenService:
             )
 
     def clear_database(self, database_id: str) -> None:
+        self.forget_own_saves(database_id)
         with self.mutation_scope(database_id), self._lock:
             stale = [key for key in self._tokens if key[0] == database_id]
             for key in stale:

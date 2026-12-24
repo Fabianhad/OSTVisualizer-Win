@@ -5,6 +5,7 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
 
 from ...application.dtos.write_reload_result import WriteReloadResult
+from ...domain.entities.identity_refs import UsedItems
 from ..config import COMPACT_SPACING, RELAXED_MARGINS, RELAXED_SPACING
 from ..texts import (
     UTILS_DIALOG_BUTTON_CANCEL,
@@ -18,7 +19,7 @@ from ..texts import (
 )
 from .condition_tree_style import apply_tree_indentation
 from .keyword_options import reject_unknown_options
-from .messagebox import confirm_multi_delete, show_warning
+from .messagebox import confirm_multi_delete, save_failure_message, show_warning
 
 
 def authoritative_save_is_current(
@@ -133,6 +134,7 @@ class BasePickerDialog(BaseListDialog):
     _name_col: int = 0
     _edit_col: int = 0
     _delete_confirm_title: str = UTILS_DIALOG_TITLE_DELETE_ITEM
+    _used_by: str = ""
 
     def __init__(
         self,
@@ -153,7 +155,7 @@ class BasePickerDialog(BaseListDialog):
         self._items: list[ItemRecord] = list(items or [])
         self._selected_uid: str | None = selected_uid or None
         self._interactive: bool = True
-        self._used_uids: set[str] = {str(u) for u in (used_uids or set())}
+        self._used_uids: set[str] = UsedItems.of(used_uids or ())
         self._used_uids_fn = options.get("used_uids_fn")
         self._persisted_deleted_uids: set[str] = set()
         self._accept_button_text = options.get(
@@ -305,7 +307,7 @@ class BasePickerDialog(BaseListDialog):
         ]
         if self._used_uids_fn is not None:
             try:
-                self._used_uids = {str(uid) for uid in self._used_uids_fn()}
+                self._used_uids = UsedItems.of(self._used_uids_fn())
             except Exception as exc:
                 show_warning(
                     self,
@@ -315,7 +317,11 @@ class BasePickerDialog(BaseListDialog):
                 )
                 return
         to_delete = confirm_multi_delete(
-            self, self._delete_confirm_title, pairs, self._used_uids
+            self,
+            self._delete_confirm_title,
+            pairs,
+            self._used_uids,
+            used_by=self._used_by,
         )
         if to_delete is None:
             return
@@ -338,7 +344,7 @@ class BasePickerDialog(BaseListDialog):
             )
             return
         if real_deleted and self._save_fn:
-            result = self._save_fn(
+            result = self._save_now(
                 {"new": [], "updated": [], "deleted_uids": real_deleted}
             )
             if not save_result_succeeded(result):
@@ -414,7 +420,7 @@ class BasePickerDialog(BaseListDialog):
         new_items = [r for r in save_items if r["is_new"]]
         updated = [r for r in save_items if not r["is_new"]]
         if new_items or updated:
-            result = self._save_fn(
+            result = self._save_now(
                 {"new": new_items, "updated": updated, "deleted_uids": []}
             )
             if not save_result_succeeded(result):
@@ -425,6 +431,13 @@ class BasePickerDialog(BaseListDialog):
             self._items = save_items
         self._save_done = True
         return True
+
+    def _save_now(self, changes: dict):
+        try:
+            return self._save_fn(changes)
+        except Exception as exc:
+            show_warning(self, self._window_title, save_failure_message(exc), exc)
+            return None
 
     def _pre_save(self) -> None:
         pass

@@ -6,6 +6,7 @@ import unittest
 from collections import namedtuple
 from contextlib import contextmanager
 from pathlib import Path
+from types import MappingProxyType
 from typing import ClassVar
 
 import pyodbc
@@ -18,6 +19,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE,
     IncoherentBidOwnedScopeError,
 )
+from ost_visualizer.infrastructure.database.master_data_identity import ItemInUseError
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.components.constants import (
     LAYER_REFERENCE_TABLES,
@@ -48,6 +50,11 @@ _HIDDEN_LAYER_UID = 202
 
 _LAYER_DB_SQL = "INSERT INTO BidLayers VALUES ({joined_sql})"
 _LAYER_ROWS_SQL = "SELECT {columns} FROM BidLayers ORDER BY UID"
+_CLEAR_REFERENCES_SQL = (
+    "UPDATE [{table}] SET [BidLayerUID] = NULL WHERE [BidLayerUID] = ?"
+)
+_CREATE_USER_SQL = "CREATE TABLE {table} (BidUID INTEGER, BidLayerUID INTEGER)"
+_INSERT_USER_SQL = "INSERT INTO {table} VALUES (?, 1)"
 _INSERT_SQL = "INSERT INTO {table} VALUES (?, ?)"
 _SELECT_SQL = "SELECT UID, BidLayerUID FROM {table} ORDER BY UID"
 _INSERT_2_SQL = "INSERT INTO BidLayers VALUES ({marks})"
@@ -88,10 +95,6 @@ def _inserted_layer_uid(new_uid) -> AssertionError:
 
 def _failed_delete_changed_the_layers() -> AssertionError:
     return AssertionError("a failed delete changed the layers")
-
-
-def _failed_delete_left_cleared_references() -> AssertionError:
-    return AssertionError("a failed delete left cleared references")
 
 
 def _failed_insert_left_shifted_sequences() -> AssertionError:
@@ -202,55 +205,6 @@ class _LayerOperations(LayerOperationsMixin):
 
 
 class LayerOperationsPersistenceTests(_StrictTestCase):
-    def test_delete_layer_clears_indexed_annotation_shape_layer_refs(self):
-        conn = sqlite3.connect(":memory:")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("CREATE TABLE Bids (UID INTEGER PRIMARY KEY)")
-        conn.execute("INSERT INTO Bids VALUES (1)")
-        conn.execute(
-            """
-            CREATE TABLE BidLayers (
-                UID INTEGER PRIMARY KEY,
-                BidUID INTEGER,
-                Sequence INTEGER,
-                IsTemplate INTEGER,
-                IsLocked INTEGER
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE BidAnnotationRects (
-                UID INTEGER PRIMARY KEY,
-                BidLayerUID INTEGER
-            )
-            """
-        )
-        conn.execute(
-            "INSERT INTO BidLayers "
-            "(UID, BidUID, Sequence, IsTemplate, IsLocked) VALUES (30, 1, 1, 0, 0)"
-        )
-        conn.execute(
-            "INSERT INTO BidLayers "
-            "(UID, BidUID, Sequence, IsTemplate, IsLocked) VALUES (31, 1, 2, 0, 0)"
-        )
-        conn.execute(
-            "INSERT INTO BidAnnotationRects (UID, BidLayerUID) VALUES (20, 30)"
-        )
-        self.assertIsTrue(_SqliteMdbOps(conn).delete_layer("bid.mdb", "30"))
-        self.assertIsNone(
-            conn.execute(
-                "SELECT BidLayerUID FROM BidAnnotationRects WHERE UID = 20"
-            ).fetchone()[0]
-        )
-        self.assertEqual(
-            conn.execute("SELECT UID, Sequence FROM BidLayers").fetchall(),
-            [(31, 1)],
-        )
-        self.assertEqual(
-            conn.execute("SELECT UID FROM BidAnnotationRects").fetchall(), [(20,)]
-        )
-
     def test_delete_layer_refuses_template_and_locked_layers_without_mutation(self):
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE Bids (UID INTEGER PRIMARY KEY)")
@@ -1125,9 +1079,64 @@ class LayerInsertAndDeleteSemanticsTests(_StrictTestCase):
             conn.execute("SELECT * FROM BidLayers ORDER BY UID").fetchall(), before
         )
 
-    def test_bid_layer_delete_clears_every_layer_reference_table_and_scopes_renumbering(
-        self,
-    ):
+    USERS = MappingProxyType(
+        {
+            "BidConditions": "conditions",
+            "BidZones": "zones",
+            "BidComments": "comments",
+            "BidAnnotationClouds": "clouds",
+            "BidAnnotationOvals": "ovals",
+            "BidAnnotationPolygons": "polygons",
+            "BidAnnotationRects": "rectangles",
+            "BidTexts": "texts",
+            "BidHighlights": "highlights",
+            "BidHotLinks": "hotlinks",
+            "BidCallOuts": "callouts",
+        }
+    )
+
+    def test_a_layer_used_by_several_kinds_and_bids_names_them_once(self):
+        conn = _layer_db([(1, 7, "A", -1, 1, 0, 0)])
+        conn.execute("DROP TABLE Bids")
+        conn.execute("CREATE TABLE Bids (UID INTEGER, JobName TEXT)")
+        conn.executemany("INSERT INTO Bids VALUES (?, ?)", [(7, "Pier"), (8, "Dock")])
+        for table, bids in (
+            ("BidConditions", (8, 7, 7)),
+            ("BidZones", (7,)),
+            ("BidTexts", (7,)),
+        ):
+            conn.execute(_CREATE_USER_SQL.format(table=table))
+            conn.executemany(
+                _INSERT_USER_SQL.format(table=table), [(bid,) for bid in bids]
+            )
+        with self.assertRaises(ItemInUseError) as refused:
+            _SqliteMdbOps(conn).delete_layer("bid.mdb", "1")
+        self.assertEqual(
+            str(refused.exception),
+            'Cannot delete "A" because it is used by conditions, zones and texts '
+            'in bids "Pier" and "Dock".',
+        )
+
+    def test_a_layer_in_use_is_refused_and_stays_as_it_is(self):
+        self.assertEqual(set(self.USERS), set(LAYER_REFERENCE_TABLES))
+        for table, users in self.USERS.items():
+            with self.subTest(table):
+                conn = _layer_db([(1, 7, "A", -1, 1, 0, 0), (2, 7, "B", -1, 2, 0, 0)])
+                conn.execute(f"CREATE TABLE {table} (UID INTEGER, BidLayerUID INTEGER)")
+                conn.execute(_INSERT_SQL.format(table=table), (100, 1))
+                with self.assertRaises(ItemInUseError) as refused:
+                    _SqliteMdbOps(conn).delete_layer("bid.mdb", "1")
+                self.assertEqual(
+                    str(refused.exception),
+                    f'Cannot delete "A" because it is used by {users}.',
+                )
+                self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(1, 1), (2, 2)])
+                self.assertEqual(
+                    conn.execute(_SELECT_SQL.format(table=table)).fetchall(),
+                    [(100, 1)],
+                )
+
+    def test_a_layer_that_only_others_use_is_deleted_and_its_bid_renumbered(self):
         conn = _layer_db(
             [
                 (1, 7, "A", -1, 1, 0, 0),
@@ -1139,29 +1148,39 @@ class LayerInsertAndDeleteSemanticsTests(_StrictTestCase):
         for table in LAYER_REFERENCE_TABLES:
             conn.execute(f"CREATE TABLE {table} (UID INTEGER, BidLayerUID INTEGER)")
             conn.executemany(
-                _INSERT_SQL.format(table=table), [(100, 2), (101, 3), (102, 4)]
+                _INSERT_SQL.format(table=table), [(100, None), (101, 3), (102, 4)]
             )
         self.assertIsTrue(_SqliteMdbOps(conn).delete_layer("bid.mdb", "2"))
         self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(1, 1), (3, 2), (4, 3)])
-        for table in LAYER_REFERENCE_TABLES:
-            self.assertEqual(
-                conn.execute(_SELECT_SQL.format(table=table)).fetchall(),
-                [(100, None), (101, 3), (102, 4)],
-                table,
-            )
+
+    def test_a_layer_whose_use_cannot_be_read_is_not_deleted(self):
+        for operations in (_SqliteMdbOps, _RaisingMutationErrorOps):
+            with self.subTest(operations.__name__):
+                conn = _layer_db([(1, 7, "A", -1, 1, 0, 0)])
+                conn.execute("CREATE TABLE BidTexts (UID INTEGER, BidLayerUID INTEGER)")
+                conn.set_authorizer(
+                    lambda action, table, *_rest: (
+                        sqlite3.SQLITE_DENY
+                        if (action, table) == (sqlite3.SQLITE_READ, "BidTexts")
+                        else sqlite3.SQLITE_OK
+                    )
+                )
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "BidTexts"):
+                    operations(conn).delete_layer("bid.mdb", "1")
+                self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(1, 1)])
 
     def test_bid_layer_delete_skips_missing_and_columnless_reference_tables(self):
         conn = _layer_db([(1, 7, "A", -1, 1, 0, 0), (2, 7, "B", -1, 2, 0, 0)])
         conn.execute("CREATE TABLE BidTexts (UID INTEGER)")
         conn.execute("INSERT INTO BidTexts VALUES (5)")
         conn.execute("CREATE TABLE BidComments (UID INTEGER, BidLayerUID INTEGER)")
-        conn.execute("INSERT INTO BidComments VALUES (6, 1)")
+        conn.execute("INSERT INTO BidComments VALUES (6, 2)")
         with self.assertNoLogs("test", "WARNING"):
             self.assertIsTrue(_SqliteMdbOps(conn).delete_layer("bid.mdb", "1"))
         self.assertEqual(conn.execute("SELECT UID FROM BidTexts").fetchall(), [(5,)])
         self.assertEqual(
             conn.execute("SELECT UID, BidLayerUID FROM BidComments").fetchall(),
-            [(6, None)],
+            [(6, 2)],
         )
         self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(2, 1)])
 
@@ -1180,43 +1199,6 @@ class LayerInsertAndDeleteSemanticsTests(_StrictTestCase):
         with self.assertRaisesRegex(RuntimeError, "BidLayers has no row for UID 5"):
             _SqliteMdbOps(conn).delete_layer("bid.mdb", "5")
         self.assertEqual(_layer_rows(conn, "UID"), [(1,)])
-
-    def test_bid_layer_delete_survives_a_failed_reference_clear_with_a_warning(self):
-        conn = _layer_db([(1, 7, "A", -1, 1, 0, 0), (2, 7, "B", -1, 2, 0, 0)])
-        conn.execute("CREATE TABLE BidTexts (UID INTEGER, BidLayerUID INTEGER)")
-        conn.execute(
-            "CREATE TRIGGER block_clear BEFORE UPDATE ON BidTexts "
-            "BEGIN SELECT RAISE(ABORT, 'clear blocked'); END"
-        )
-        conn.execute("CREATE TABLE BidComments (UID INTEGER, BidLayerUID INTEGER)")
-        conn.execute("INSERT INTO BidTexts VALUES (5, 1)")
-        conn.execute("INSERT INTO BidComments VALUES (6, 1)")
-        with self.assertLogs("test", "WARNING") as logs:
-            self.assertIsTrue(_SqliteMdbOps(conn).delete_layer("bid.mdb", "1"))
-        self.assertEqual(len(logs.records), 1)
-        message = logs.records[0].getMessage()
-        self.assertIn("BidTexts", message)
-        self.assertIn("layer 1", message)
-        self.assertIn("clear blocked", message)
-        self.assertEqual(
-            conn.execute("SELECT BidLayerUID FROM BidTexts").fetchall(), [(1,)]
-        )
-        self.assertEqual(
-            conn.execute("SELECT BidLayerUID FROM BidComments").fetchall(), [(None,)]
-        )
-        self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(2, 1)])
-
-    def test_bid_layer_delete_reraises_a_failed_clear_when_the_error_is_fatal(self):
-        conn = _layer_db([(1, 7, "A", -1, 1, 0, 0), (2, 7, "B", -1, 2, 0, 0)])
-        conn.execute("CREATE TABLE BidTexts (UID INTEGER, BidLayerUID INTEGER)")
-        conn.execute(
-            "CREATE TRIGGER block_clear BEFORE UPDATE ON BidTexts "
-            "BEGIN SELECT RAISE(ABORT, 'clear blocked'); END"
-        )
-        conn.execute("INSERT INTO BidTexts VALUES (5, 1)")
-        with self.assertRaisesRegex(sqlite3.IntegrityError, "clear blocked"):
-            _RaisingMutationErrorOps(conn).delete_layer("bid.mdb", "1")
-        self.assertEqual(_layer_rows(conn, "UID, Sequence"), [(1, 1), (2, 2)])
 
     def test_bid_layer_delete_without_template_columns_deletes_the_layer(self):
         conn = _layer_db(
@@ -1853,7 +1835,7 @@ class LayerSqlContractTests(_StrictTestCase):
         ops = _SqlLoggingOps(conn)
         self.assertIs(ops.delete_layer("db", "1"), True)
         self.assertEqual(
-            ops.statements("SELECT [UID]")[-1][0],
+            ops.statements("SELECT [UID], NULL AS [Sequence]")[-1][0],
             "SELECT [UID], NULL AS [Sequence], [BidUID] FROM [BidLayers] WHERE "
             "[UID] = ? AND [IsTemplate] = 0 AND [IsLocked] = 0",
         )
@@ -1997,7 +1979,7 @@ class LayerParameterTypingTests(_StrictTestCase):
             ]
         )
         conn.execute("CREATE TABLE BidComments (UID INTEGER, BidLayerUID INTEGER)")
-        conn.execute("INSERT INTO BidComments VALUES (1, 2)")
+        conn.execute("INSERT INTO BidComments VALUES (1, 3)")
         return conn
 
     def test_every_operation_binds_text_identifiers_as_integers(self):
@@ -2246,6 +2228,18 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
         finally:
             manager.close()
 
+    @staticmethod
+    def _clear_references(db_path, layer_uid):
+        connection = access._connect_mdb(db_path)
+        cursor = connection.cursor()
+        try:
+            for table in ("BidConditions", "BidComments", "BidAnnotationRects"):
+                cursor.execute(_CLEAR_REFERENCES_SQL.format(table=table), layer_uid)
+            connection.commit()
+        finally:
+            cursor.close()
+            connection.close()
+
     @classmethod
     def _fail_then_commit_elsewhere(cls, db_path, writer_class, failing_call, label):
         """Run a failing write, then an unrelated committing write on the same cache.
@@ -2476,7 +2470,17 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
                 "sequences after swap",
             )
 
-            # a failing renumber statement rolls back the cascade and the delete
+            # a layer in use is refused; without its references it can be deleted
+            before_layers = cls._query(db_path, bid_layers)
+            cls._expect_raises(
+                ItemInUseError,
+                lambda: run(lambda w, p: w.delete_layer(p, "102")),
+                "delete of a layer in use",
+            )
+            cls._expect_rows(db_path, bid_layers, before_layers, "layer in use")
+            cls._clear_references(db_path, 102)
+
+            # a failing renumber statement rolls back the delete
             class _FailingRenumberCursor:
                 def __init__(self, cursor):
                     self._cursor = cursor
@@ -2511,14 +2515,7 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
                     with super()._connection(db_path) as connection:
                         yield _FailingRenumberConnection(connection)
 
-            references = (
-                "SELECT 'condition', [UID], [BidLayerUID] FROM [BidConditions] "
-                "UNION ALL SELECT 'comment', [UID], [BidLayerUID] FROM [BidComments] "
-                "UNION ALL SELECT 'rect', [UID], [BidLayerUID] "
-                "FROM [BidAnnotationRects]"
-            )
             before_layers = cls._query(db_path, bid_layers)
-            before_references = sorted(cls._query(db_path, references), key=repr)
             cls._fail_then_commit_elsewhere(
                 db_path,
                 _FailingRenumberWriter,
@@ -2532,13 +2529,11 @@ class LayerOperationsRealAccessTests(unittest.TestCase):
             ]
             if cls._query(db_path, bid_layers) != hidden_202:
                 raise _failed_delete_changed_the_layers()
-            if sorted(cls._query(db_path, references), key=repr) != before_references:
-                raise _failed_delete_left_cleared_references()
             cls._expect_result(
                 run(lambda w, p: w.update_layer_show(p, "202", True)), True, "restore"
             )
-            # the delete: references of that layer only are cleared, only later
-            # layers of that bid are renumbered, guarded layers are refused
+            # the delete: only later layers of that bid are renumbered, guarded
+            # layers are refused
             cls._expect_result(
                 run(lambda w, p: w.delete_layer(p, "102")), True, "delete"
             )
@@ -3023,3 +3018,25 @@ class LayerWriteGuardOldSchemaTests(_StrictTestCase):
                     _layer_rows(conn, "UID, Show, Sequence"),
                     [(10, -1, 2), (11, 0, 1)],
                 )
+
+
+class StoredLayerSettingsTests(_StrictTestCase):
+    def test_the_stored_visibility_of_the_named_layers_is_read_in_bounded_steps(self):
+        conn = _layer_db(
+            [(uid, 7, "Walls", show, 1, 0, 0) for uid, show in ((10, -1), (11, 0))]
+            + [(uid, 7, "More", 1, 1, 0, 0) for uid in range(100, 700)]
+        )
+        ops = _SqliteMdbOps(conn)
+        self.assertEqual(
+            ops.read_layer_settings("bid.mdb", ("10", "11", "99")),
+            {"10": {"show": True}, "11": {"show": False}},
+        )
+        many = tuple(str(uid) for uid in range(100, 700))
+        statements = []
+        conn.set_trace_callback(statements.append)
+        self.assertEqual(
+            ops.read_layer_settings("bid.mdb", many),
+            {uid: {"show": True} for uid in many},
+        )
+        reads = [sql for sql in statements if "BidLayers" in sql]
+        self.assertGreater(len(reads), 1)

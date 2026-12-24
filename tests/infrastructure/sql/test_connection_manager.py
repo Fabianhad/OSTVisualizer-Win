@@ -213,6 +213,34 @@ class ConnectionManagerDatabaseDescriptorTests(unittest.TestCase):
         self.assertNotIn(request.password, repr(request))
         self.assertNotIn(request.password, repr(manager))
 
+    def test_encryption_and_certificate_check_are_sent_as_chosen(self):
+        for encrypt, trust, sent in (
+            (True, False, "Encrypt=yes;TrustServerCertificate=no;"),
+            (False, True, "Encrypt=no;TrustServerCertificate=yes;"),
+            (True, True, "Encrypt=yes;TrustServerCertificate=yes;"),
+            (False, False, "Encrypt=no;TrustServerCertificate=no;"),
+        ):
+            request = SqlConnectionRequest(
+                SqlServerDatabaseLocation(
+                    server="h,1433",
+                    database="d;]}",
+                    username="u;}",
+                    encrypt=encrypt,
+                    trust_server_certificate=trust,
+                    authentication_mode=SqlAuthenticationMode.SQL_SERVER,
+                ),
+                "p;}x",
+            )
+            manager = SqlConnectionManager(drivers=["ODBC Driver 18 for SQL Server"])
+            with self.subTest(encrypt=encrypt, trust=trust):
+                self.assertEqual(
+                    manager.build_connection_string(request),
+                    "DRIVER={ODBC Driver 18 for SQL Server};SERVER={tcp:h,1433};"
+                    "DATABASE={d;]}}};" + sent + "Connection Timeout=10;"
+                    "MARS_Connection=no;APP=OST Visualizer;"
+                    "UID={u;}}};PWD={p;}}x};",
+                )
+
     def test_windows_authentication_and_read_only_intent_in_connection_string(self):
         manager = SqlConnectionManager(drivers=["ODBC Driver 18 for SQL Server"])
         request = SqlConnectionRequest(

@@ -286,7 +286,10 @@ def _number(values: Mapping, key: str) -> float:
 def _finite(value: Any, key: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ai_takeoff_value_not_number(key)
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise must_be_finite(key) from exc
     if not math.isfinite(number):
         raise must_be_finite(key)
     return number

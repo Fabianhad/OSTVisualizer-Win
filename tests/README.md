@@ -31,7 +31,7 @@ Every skip goes through `helpers/skips.py`: a named decorator such as
 before the test body runs. Each reason starts with "Requires", names the
 variable or capability and says how to enable it. `skips.skip_now` is only for
 the few runtime reasons the helper lists (Access DAO or ODBC busy, the admin
-share, a stale native build). `architecture/test_skip_rules.py` rejects any
+share). `architecture/test_skip_rules.py` rejects any
 other skip and any `expectedFailure`. A setup failure (Access could not create
 a database, an opted-in SQL run that is misconfigured) fails; it never skips.
 

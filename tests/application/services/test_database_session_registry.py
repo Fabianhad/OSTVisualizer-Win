@@ -5,7 +5,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import ResourceRef
 from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
 )
-from tests.helpers.lock_guard import guard_mapping
+from tests.helpers.lock_guard import guard_mapping, guard_set
 
 
 class DatabaseSessionRegistryCollaborationTests(unittest.TestCase):
@@ -103,6 +103,28 @@ class DatabaseSessionRegistryCollaborationTests(unittest.TestCase):
         registry.remove("database", "session")
         self.assertEqual(registry.retained_lock_tokens("database", (lease,)), ())
 
+    def test_retained_tokens_deduplicate_in_request_order(self):
+        registry = DatabaseSessionRegistry()
+        first = ResourceRef("takeoff", "7", 8)
+        second = ResourceRef("takeoff", "9", 8)
+        third = ResourceRef("takeoff", "11", 8)
+        registry.register("database", "session")
+        registry.register_lock("database", first, "shared-token", retained=True)
+        registry.register_lock("database", second, "shared-token", retained=True)
+        registry.register_lock("database", third, "own-token", retained=True)
+        self.assertEqual(
+            registry.retained_lock_tokens("database", (third, first, second, first)),
+            ("own-token", "shared-token"),
+        )
+
+    def test_a_new_session_replaces_the_registered_one(self):
+        registry = DatabaseSessionRegistry()
+        registry.register("database", "old-session")
+        registry.register("database", "new-session")
+        self.assertEqual(registry.require("database"), "new-session")
+        registry.remove("database", "old-session")
+        self.assertEqual(registry.require("database"), "new-session")
+
     def test_invalid_registration_does_not_replace_existing_session(self):
         registry = DatabaseSessionRegistry()
         registry.register("database", "session")
@@ -121,9 +143,13 @@ class DatabaseSessionRegistryConcurrencyTests(unittest.TestCase):
         registry = DatabaseSessionRegistry()
         registry._sessions = guard_mapping(registry._lock, registry._sessions)
         registry._lock_tokens = guard_mapping(registry._lock, registry._lock_tokens)
+        registry._retained = guard_set(registry._lock, registry._retained)
         resource = ResourceRef("condition", "42", 8)
         registry.register("database", "session")
-        registry.register_lock("database", resource, "token")
+        registry.register_lock("database", resource, "token", retained=True)
+        self.assertEqual(
+            registry.retained_lock_tokens("database", (resource,)), ("token",)
+        )
         self.assertEqual(registry.get("database"), "session")
         self.assertEqual(registry.require("database"), "session")
         self.assertEqual(registry.lock_tokens("database", (resource,)), ("token",))
@@ -138,6 +164,8 @@ class DatabaseSessionRegistryConcurrencyTests(unittest.TestCase):
             registry._sessions.get("database")
         with self.assertRaisesRegex(AssertionError, "without the lock"):
             registry._lock_tokens.get(("database", resource.lease_identity))
+        with self.assertRaisesRegex(AssertionError, "without the lock"):
+            _ = ("database", resource.lease_identity) in registry._retained
 
     def test_racing_registrations_leave_one_session_and_every_lock_token(self):
         registry = DatabaseSessionRegistry()

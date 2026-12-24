@@ -8,7 +8,6 @@ from ...database.bid_owned_identity import (
     require_single_bid_scope_for_uids,
     require_unique_bid_owned_uid_matches,
 )
-from ...database.sql_text import bracketed
 from ..schema_contract import DEFAULT_LAYER_ROWS
 from .constants import LAYER_REFERENCE_TABLES
 from .identity_allocation import AccessIdentityAllocationMixin
@@ -26,9 +25,11 @@ _DEFAULT_LAYER_UPDATE_MATCHED_SQL = (
 _DELETE_LAYER_SELECT_SQL = (
     "SELECT {select_cols_sql} FROM [BidLayers] WHERE {where_parts_sql}"
 )
-_DELETE_LAYER_UPDATE_SQL = "UPDATE {table} SET [BidLayerUID]=NULL WHERE [BidLayerUID]=?"
 _DELETE_DEFAULT_LAYER_SQL = (
     "SELECT {select_cols_sql} FROM [BidLayers] WHERE [UID] = ? AND [IsTemplate] <> 0"
+)
+_READ_LAYER_SETTINGS_SQL = (
+    "SELECT [UID], [Show] FROM [BidLayers] WHERE [UID] IN ({placeholders})"
 )
 _UPDATE_ALL_LAYERS_SHOW_SELECT_SQL = (
     "SELECT [UID] FROM [BidLayers] WHERE [UID] IN ({placeholders}) AND "
@@ -119,6 +120,33 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
                 int(layer_uid),
             )
             return True
+
+    def read_layer_settings(
+        self, db_path: str, layer_uids: tuple[str, ...]
+    ) -> dict[str, dict[str, object]]:
+        settings: dict[str, dict[str, object]] = {}
+        with self._connection(db_path) as conn:
+            cursor = conn.cursor()
+            for start in range(0, len(layer_uids), BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE):
+                chunk = [
+                    int(uid)
+                    for uid in layer_uids[
+                        start : start + BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
+                    ]
+                ]
+                cursor.execute(
+                    _READ_LAYER_SETTINGS_SQL.format(
+                        placeholders=", ".join("?" for _uid in chunk)
+                    ),
+                    *chunk,
+                )
+                settings.update(
+                    {
+                        str(row.UID): {"show": row.Show in (1, -1)}
+                        for row in cursor.fetchall()
+                    }
+                )
+        return settings
 
     def update_default_layer_show(
         self, db_path: str, layer_uid: str, show: bool
@@ -249,25 +277,14 @@ class LayerOperationsMixin(AccessIdentityAllocationMixin):
             deleted_seq = row.Sequence
             bid_uid = row.BidUID
             layer_int = int(layer_uid)
-            for table in LAYER_REFERENCE_TABLES:
-                if schema.optional_table_missing(table) or not schema.column_exists(
-                    table, "BidLayerUID"
-                ):
-                    continue
-                try:
-                    cursor.execute(
-                        _DELETE_LAYER_UPDATE_SQL.format(table=bracketed(table)),
-                        layer_int,
-                    )
-                except Exception as exc:
-                    if self._record_caught_mutation_error(exc):
-                        raise
-                    self.logger.warning(
-                        "Failed to clear BidLayerUID in %s for layer %s: %s",
-                        table,
-                        layer_int,
-                        exc,
-                    )
+            self._require_items_not_in_use(
+                cursor,
+                schema,
+                "BidLayers",
+                (layer_int,),
+                LAYER_REFERENCE_TABLES,
+                "BidLayerUID",
+            )
             cursor.execute("DELETE FROM [BidLayers] WHERE [UID] = ?", layer_int)
             if (
                 deleted_seq is not None

@@ -132,15 +132,10 @@ class _MoveToDeletedWriteService:
     def uses_sql_collaboration_mutations(_database_id):
         return False
 
-    def move_bids(
-        self,
-        file_path,
-        uids,
-        target_project_uid,
-        orig_project_uid=None,
-        publish_database_refreshed_after_write=True,
+    def move_bid_groups(
+        self, file_path, groups, publish_database_refreshed_after_write=True
     ):
-        self.move_calls.append(
+        self.move_calls.extend(
             (
                 file_path,
                 list(uids),
@@ -148,8 +143,9 @@ class _MoveToDeletedWriteService:
                 orig_project_uid,
                 publish_database_refreshed_after_write,
             )
+            for uids, target_project_uid, orig_project_uid in groups
         )
-        return True
+        return WriteReloadResult(write_success=True, reload_success=True)
 
     def delete_bids(self, file_path, uids, publish_database_refreshed_after_write=True):
         self.delete_calls.append(

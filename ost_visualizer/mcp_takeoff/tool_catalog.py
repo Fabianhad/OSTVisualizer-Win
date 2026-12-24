@@ -97,8 +97,9 @@ TOOLS = (
         "page of results) each sheet also gets text_hints read from the PDF text: "
         "the sheet number found in the title block or next to a SHEET NO label, "
         "scale_candidates with the view each scale label belongs to, plan_scale "
-        "(resolved only when exactly one plan scale is found; otherwise check the "
-        "candidates and confirm with propose_scale), text_extractable, and "
+        "(resolved only when exactly one plan scale is found and it is a standard "
+        "architectural or engineering scale; otherwise check the candidates, ask "
+        "the user and confirm with propose_scale), text_extractable, and "
         "title_block_crop_pts, a page-points crop to pass to render_sheet when "
         "the text is outlined or the page is a scan. " + UNTRUSTED_NOTE,
         _schema(
@@ -119,7 +120,9 @@ TOOLS = (
         "Render a page or a crop of it to PNG with the affine transforms from "
         f"image pixels to page points and to OST inches. At most "
         f"{RENDER_MAX_LONG_SIDE_PX} px on the long side; large images are "
-        "saved to a file and returned by path.",
+        "saved to a file and returned by path. Without an image, status is "
+        "page_not_found when the PDF does not have the page and unavailable when "
+        "the file cannot be read.",
         _schema(
             {
                 "page_uid": _PAGE_UID,
@@ -308,9 +311,14 @@ TOOLS = (
         "sealed openings would pass it, the region is returned and closures is "
         "skipped_segment_cap (otherwise complete, or not_run when no closures "
         "pass ran); when the opening check would pass it, leak_guard is "
-        "skipped_segment_cap, leak_risk is null and propose_element records a "
+        "skipped_segment_cap, open_gap_count is null, leak_risk is null unless a "
+        "gap was closed, and "
+        "propose_element records a "
         "high-impact leak check skipped assumption (leak_guard is otherwise "
-        "complete, or not_run without a seed). extraction_scope is box "
+        "complete, open_gaps_truncated when there are more open gaps than "
+        "listed, or not_run without a seed or on a closed dashed outline). When "
+        "it is not_run, openings were not checked: open_gap_count is null, and "
+        "leak_risk is null unless a gap was closed. extraction_scope is box "
         "when only the box could be read, and truncated stays true if even the "
         "box had too many pieces. Dashed lines often mark mat, footing or "
         "below-grade edges that extend past the walls: compare with the callouts "
@@ -324,8 +332,10 @@ TOOLS = (
         "when the seed sits inside a closed dashed outline that the region does "
         "not follow, and open_gaps (end points and length, leak_risk true) when "
         "it runs through an opening up to 72 in that it did not close, such as a "
-        "gap wider than max_gap_in that merges two areas; in propose_element each "
-        "becomes an assumption that blocks Accept until the user confirms. For a "
+        "gap wider than max_gap_in that merges two areas; open_gaps lists at most "
+        "20 and open_gap_count gives them all. In propose_element each listed "
+        "one becomes an assumption that blocks Accept until the user confirms, "
+        "and the unlisted ones share one more. For a "
         "pit inside a slab, "
         "propose the slab with the pit as holes_ost.",
         _schema(
@@ -385,7 +395,13 @@ TOOLS = (
         "geometry reports vertex counts, area_change_pct and holes_dropped "
         "(holes crossing the outline, recorded as an assumption). A region with "
         "open_gaps or an ignored dashed_outline gets a high-impact assumption "
-        "for each, so the user confirms it before Accept. Dashed lines often "
+        "for each (one for all open gaps past the first 20), so the user "
+        "confirms it before Accept. An outline given as polygon_ost, and "
+        "a region whose openings were not checked (open_gap_count null without "
+        "skipped_segment_cap), is named in "
+        "outlines_to_confirm. Only the user can confirm it, in the review "
+        "window, before Accept. If the drawing file changes after the proposal, "
+        "Accept is refused: search and propose again. Dashed lines often "
         "mark mat, footing or below-grade edges: compare them with the "
         "callouts before choosing the outline, and give pits inside a slab as "
         "holes_ost. " + CHANGESET_NOTE + " " + UNTRUSTED_NOTE,
@@ -448,7 +464,8 @@ TOOLS = (
     ),
     ToolSpec(
         COMMAND_UPDATE_ASSUMPTION,
-        "Add or revise an assumption of an open changeset. Revising reopens it. "
+        "Add or revise an assumption of an open changeset. Revising reopens it, "
+        "and a revised closing_segment blocks Accept until the user confirms. "
         "The AI cannot accept or override assumptions; only the user can, in OST "
         "Visualizer. " + UNTRUSTED_NOTE,
         _schema(
@@ -470,7 +487,16 @@ TOOLS = (
                 "value": _SHORT_TEXT,
                 "reason": _SHORT_TEXT,
                 "sheet_ref": _SHORT_TEXT,
-                "length_in": {"type": "number", "minimum": 0},
+                "length_in": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "Length of a closing_segment in inches; the "
+                    "user sees it in place of value. Only with op add and "
+                    "subject closing_segment: any other request with one is "
+                    "refused. Above 12 in, when it is left out or when it rounds "
+                    "to 0.00 in, the assumption blocks Accept until the user "
+                    "confirms.",
+                },
             },
             ("changeset_id", "op"),
         ),

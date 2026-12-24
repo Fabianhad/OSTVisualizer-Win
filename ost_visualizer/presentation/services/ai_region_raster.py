@@ -2,8 +2,11 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PySide6.QtCore import QLineF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtCore import QLineF, QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
+
+from ...domain.entities.ai_changeset import ChangesetError, ProposedTakeoff
+from ...domain.services.ai_planar_regions import ring_area
 
 _MIN_POLYGON_POINTS = 3
 _NORMAL_LENGTH_EPSILON = 1e-9
@@ -13,6 +16,7 @@ RASTER_MAX_SIDE_PX = 1200
 RASTER_MAX_PX_PER_PT = 4.0
 LINE_BATCH = 256
 SIMPLIFY_TOLERANCE_PX = 0.75
+OUTLINE_AREA_TOLERANCE = 0.01
 _FREE = 255
 Point = tuple[float, float]
 
@@ -52,9 +56,36 @@ def raster_fill_region(
     if len(boundary) < _MIN_POLYGON_POINTS:
         return None
     simplified = _simplify_ring(boundary, SIMPLIFY_TOLERANCE_PX)
-    grown = _offset_ring(simplified, pen_px / 2.0)
+    grown = _untouched_outline(_offset_ring(simplified, pen_px / 2.0))
     ring = tuple((x / scale + left, y / scale + top) for x, y in grown)
     return RasterRegion(ring, leak, width, height, scale)
+
+
+def _can_be_proposed(ring: list[Point]) -> bool:
+    polygon = tuple(value for point in ring for value in point)
+    try:
+        ProposedTakeoff("", "", "", polygon).validate()
+    except ChangesetError:
+        return False
+    return True
+
+
+def _untouched_outline(ring: list[Point]) -> list[Point]:
+    if _can_be_proposed(ring):
+        return ring
+    path = QPainterPath()
+    path.addPolygon(QPolygonF([QPointF(x, y) for x, y in ring]))
+    path.closeSubpath()
+    path.setFillRule(Qt.FillRule.WindingFill)
+    outlines = [
+        [(point.x(), point.y()) for point in polygon][:-1]
+        for polygon in path.simplified().toSubpathPolygons()
+    ]
+    outline = max(outlines, key=lambda item: abs(ring_area(item)), default=ring)
+    area = abs(ring_area(ring))
+    if abs(abs(ring_area(outline)) - area) > OUTLINE_AREA_TOLERANCE * area:
+        return ring
+    return outline
 
 
 def _draw_walls(segments, left, top, scale, width, height, stride, pen_px) -> bytes:

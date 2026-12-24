@@ -1,3 +1,18 @@
+# Domain, module domain.entities.annotation
+ANNOTATION_LABEL_CALLOUTS = "callouts"
+ANNOTATION_LABEL_CLOUDS = "clouds"
+ANNOTATION_LABEL_HIGHLIGHTS = "highlights"
+ANNOTATION_LABEL_HOTLINKS = "hotlinks"
+ANNOTATION_LABEL_OVALS = "ovals"
+ANNOTATION_LABEL_POLYGONS = "polygons"
+ANNOTATION_LABEL_RECTANGLES = "rectangles"
+ANNOTATION_LABEL_TEXTS = "texts"
+# Domain, module domain.entities.identity_refs
+IDENTITY_REFS_LABEL_AND = "{names} and {last}"
+IDENTITY_REFS_LABEL_MORE = "{count} more"
+IDENTITY_REFS_LABEL_BID = "bid {names}"
+IDENTITY_REFS_LABEL_BIDS = "bids {names}"
+IDENTITY_REFS_LABEL_KINDS_IN_BIDS = "{kinds} in {bids}"
 # Domain, module domain.aggregates.license_aggregate
 LICENSE_AGGREGATE_MESSAGE_THE_HARDWARE_IDENTITY_PROVIDER_RETURNED_AN = (
     "The hardware identity provider returned an invalid HWID."
@@ -23,6 +38,9 @@ AI_CHANGESET_MESSAGE_POLYGON_COORDINATES_MUST_BE_FINITE = (
 )
 AI_CHANGESET_MESSAGE_THE_POLYGON_AREA_IS_TOO_LARGE = "The polygon area is too large."
 AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA = "A polygon must enclose an area."
+AI_CHANGESET_MESSAGE_A_POLYGON_CANNOT_TOUCH_ITSELF = (
+    "A polygon cannot touch or cross itself."
+)
 AI_CHANGESET_MESSAGE_A_POLYGON_MAY_HAVE_AT_MOST = (
     "A polygon may have at most {max_polygon_vertices} vertices."
 )
@@ -197,6 +215,19 @@ AI_CHANGESET_STORE_MESSAGE_THE_CHANGESET_CANNOT_DO_THAT_IN_ITS_CURRENT_STATE = (
     "The changeset cannot do that in its current state."
 )
 AI_CHANGESET_STORE_MESSAGE_UNKNOWN_ASSUMPTION_SUBJECT = "Unknown assumption subject."
+AI_CHANGESET_STORE_MESSAGE_GIVE_LENGTH_IN_ONLY_FOR_SUBJECT_CLOSING = (
+    "Give length_in only for subject closing_segment."
+)
+AI_CHANGESET_STORE_MESSAGE_CONFIRM_EVERY_OUTLINE_THAT_WAS_NOT_CHECKED = (
+    "Confirm every outline that was not checked for gaps before you accept."
+)
+AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_OF_THIS_PROPOSAL = (
+    "The drawing file of this proposal cannot be read. Try again when the file is "
+    "available."
+)
+AI_CHANGESET_STORE_MESSAGE_THE_DRAWING_FILE_CHANGED_AFTER_THE = (
+    "The drawing file changed after the AI read it. Run the AI takeoff again."
+)
 AI_CHANGESET_STORE_MESSAGE_THE_AI_CHANGED_THIS_CHANGESET_WHILE = (
     "The AI changed this changeset while you were reviewing it. Check it again."
 )
@@ -329,6 +360,19 @@ PROJECT_WRITE_SERVICE_LOG_COULD_NOT_READ_THE_STORED_CONDITION = (
 )
 PROJECT_WRITE_SERVICE_LOG_PAGE_WAS_RENAMED_IN_BUT_THE = (
     "Page {page_uid} was renamed in {db_path}, but the reload after the rename failed"
+)
+PROJECT_WRITE_SERVICE_LOG_LAYERS_WERE_LEFT_OUT_OF_A_VISIBILITY_CHANGE = (
+    "Layers were left out of a visibility change because another session holds "
+    "their edit lock: {layer_uids}"
+)
+PROJECT_WRITE_SERVICE_MESSAGE_THE_LAYER_WAS_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
+    'The layer "{name}" was not changed because another user is editing it.'
+)
+PROJECT_WRITE_SERVICE_MESSAGE_THESE_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
+    "These layers were not changed because another user is editing them: {names}."
+)
+PROJECT_WRITE_SERVICE_MESSAGE_SOME_LAYERS_WERE_NOT_CHANGED_BECAUSE_ANOTHER_USER = (
+    "Some layers were not changed because another user is editing them."
 )
 PROJECT_WRITE_SERVICE_MESSAGE_DATABASE_RELOAD_FAILED_AFTER_SAVING_CONDITION = (
     "Database reload failed after saving condition."
@@ -474,6 +518,9 @@ PROJECT_WRITE_SERVICE_MESSAGE_THE_COVER_SHEET_UPDATE_WAS_INCOMPLETE = (
 PROJECT_WRITE_SERVICE_MESSAGE_A_CONDITION_TYPE_IS_STILL_REFERENCED = (
     "A condition type is still referenced by a condition."
 )
+PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION = (
+    "Failed to validate condition type deletion."
+)
 PROJECT_WRITE_SERVICE_MESSAGE_THE_CONDITION_TYPE_UPDATE_WAS_INCOMPLETE = (
     "The condition-type update was incomplete."
 )
@@ -612,8 +659,9 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEAS
 SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED = (
     "SQL collaboration stopped before the queued mutation was executed."
 )
-SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_TRUST_WAS_LOST_BEFORE = (
-    "SQL collaboration trust was lost before the edit lease was acquired."
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_EDIT_LOCK_COULD_NOT_BE_OBTAINED = (
+    "The edit lock could not be obtained because the connection was interrupted. "
+    "Try again."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_COULD_NOT_BE = (
     "The SQL operation could not be recorded safely before queueing."
@@ -652,6 +700,10 @@ SQL_COLLABORATION_COORDINATOR_LOG_THE_CHANGE_FEED_DID_NOT_CATCH_UP = (
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG = (
     "The connection to the database was lost for too long, so the changes "
     "waiting to be saved were not saved."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN = (
+    "The database could not be reloaded within 10 minutes. Reload it and make the "
+    "change again."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CHANGES_FROM_ANOTHER_SESSION_DID_NOT = (
     "The changes from another session did not arrive in time, so the bid is reloading."
@@ -991,6 +1043,9 @@ MASTER_DATA_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_MASTER_DATA = 
     "{table} contains duplicate UID {uid}; authoritative master-data UIDs must be "
     "unique."
 )
+MASTER_DATA_IDENTITY_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_USED_BY = (
+    'Cannot delete "{name}" because it is used by {users}.'
+)
 # Infrastructure, module infrastructure.database.reader_router
 READER_ROUTER_MESSAGE_DATABASE_READER_OPERATION_HAS_NO_ACTIVE = (
     "Database reader operation has no active backend scope."
@@ -1059,6 +1114,11 @@ BID_OPERATIONS_MESSAGE_THIS_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_HIERARCHY 
 BULK_WRITE_HELPERS_MESSAGE_NO_VALUES_SUPPLIED_FOR_CHUNKED_UID = (
     "No values supplied for chunked UID update."
 )
+BULK_WRITE_HELPERS_LABEL_CONDITIONS = "conditions"
+BULK_WRITE_HELPERS_LABEL_ZONES = "zones"
+BULK_WRITE_HELPERS_LABEL_COMMENTS = "comments"
+BULK_WRITE_HELPERS_LABEL_TAKEOFFS = "takeoffs"
+BULK_WRITE_HELPERS_LABEL_TAKEOFFS_WITHOUT_A_CONDITION = "takeoffs without a condition"
 BULK_WRITE_HELPERS_MESSAGE_NEW_CORRELATION_UID_MUST_BE_PRESENT = (
     "New {label} correlation UID {correlation_uid} must be present and unique within "
     "one save."
@@ -1104,8 +1164,18 @@ PAGE_OPERATIONS_MESSAGE_THE_SCALE_WAS_NOT_CHANGED_BECAUSE = (
 )
 # Infrastructure, module infrastructure.mdb.components.settings_operations
 SETTINGS_OPERATIONS_LABEL_NEW_CONDITION_TYPE = "New Condition Type"
-SETTINGS_OPERATIONS_LABEL_NEW_FOLDER = "New Folder"
 SETTINGS_OPERATIONS_LABEL_NEW_PAY_CLASS = "New Pay Class"
+SETTINGS_OPERATIONS_MESSAGE_EVERY_PAGE_FOLDER_NEEDS_A_NAME = (
+    "Every page folder needs a name. Enter a name and save again."
+)
+SETTINGS_OPERATIONS_MESSAGE_NOTHING_WAS_SAVED_BECAUSE_NAME_NO_LONGER_EXISTS = (
+    'Nothing was saved because "{name}" no longer exists. Delete it from the list '
+    "and save again."
+)
+SETTINGS_OPERATIONS_MESSAGE_NOTHING_WAS_SAVED_BECAUSE_ROWS_NO_LONGER_EXIST = (
+    "Nothing was saved because these rows no longer exist: {names}. Delete them from "
+    "the list and save again."
+)
 SETTINGS_OPERATIONS_MESSAGE_OST_DATABASE_DOES_NOT_SUPPORT_PAGE_FOLDER_PERSISTENCE = (
     "This OST database does not support page-folder persistence."
 )
@@ -1769,6 +1839,10 @@ AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS = (
     "The fill may have closed openings up to {length_in:.2f} in that could not "
     "be located; check the outline."
 )
+AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THESE_OUTLINES_WERE_NOT_CHECKED = (
+    "These outlines were not checked for gaps. Only the user can confirm them, in "
+    "the review window of OST Visualizer, before the changeset can be applied."
+)
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN = "{length_in:.2f} in"
 AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A = (
     "The outline was closed across a {length_in:.2f} in gap in the drawing from "
@@ -1781,6 +1855,20 @@ AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A = (
     "The region runs through a {length_in:.2f} in opening from ({x1:.1f}, "
     "{y1:.1f}) to ({x2:.1f}, {y2:.1f}) page points without closing it, so it may "
     "merge two areas; check the outline."
+)
+AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED = (
+    "1 more opening not closed"
+)
+AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_MORE_OPENINGS_NOT_CLOSED = (
+    "{gap_count} more openings not closed"
+)
+AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_ONE_MORE = (
+    "The region runs through 1 more opening that is not listed here, so it may merge "
+    "two areas; check the outline."
+)
+AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_MORE = (
+    "The region runs through {gap_count} more openings that are not listed here, so "
+    "it may merge areas; check the outline."
 )
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_DASHED_OUTLINE_IGNORED = "dashed outline ignored"
 AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SEED_IS_INSIDE_A_CLOSED = (
@@ -1975,6 +2063,31 @@ OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID = (
     "contact support."
 )
 OST_EXPORTER_LABEL_WRITING_OST = "Writing OST"
+OST_EXPORTER_MESSAGE_ITEM_WAS_LEFT_OUT_OF_THE_FILE = (
+    "1 item was left out of the file because it refers to data that is missing from "
+    "this bid: {kinds}."
+)
+OST_EXPORTER_MESSAGE_ITEMS_WERE_LEFT_OUT_OF_THE_FILE = (
+    "{item_count} items were left out of the file because they refer to data that is "
+    "missing from this bid: {kinds}."
+)
+OST_EXPORTER_MESSAGE_SOME_TEXTS_CONTAINED_CHARACTERS_THAT = (
+    "Some texts contained characters that the exported file cannot store. These "
+    "characters were removed from the file."
+)
+OST_EXPORTER_LABEL_TAKEOFFS = "takeoffs"
+OST_EXPORTER_LABEL_ANNOTATIONS = "annotations"
+OST_EXPORTER_LABEL_CONDITIONS = "conditions"
+OST_EXPORTER_LABEL_CONDITION_FOLDERS = "condition folders"
+OST_EXPORTER_LABEL_PAGES = "pages"
+OST_EXPORTER_LABEL_PAGE_FOLDERS = "page folders"
+OST_EXPORTER_LABEL_LAYERS = "layers"
+OST_EXPORTER_LABEL_AREAS = "areas"
+OST_EXPORTER_LABEL_TYPICAL_AREAS = "typical areas"
+OST_EXPORTER_LABEL_ZONES = "zones"
+OST_EXPORTER_LABEL_NAMED_VIEWS = "Named Views"
+OST_EXPORTER_LABEL_HOTLINKS = "hotlinks"
+OST_EXPORTER_LABEL_OTHER_RECORDS = "other records"
 # Domain, module domain.entities.employee
 EMPLOYEE_LABEL_EMPLOYEE = "Employee {uid}"
 # Domain, module domain.entities.project_factory
@@ -2008,7 +2121,7 @@ TOWER_CRANE_SPEC_MESSAGE_HOOK_ROPE_IS_LONGER_THAN_THE_CRANE = (
     "[crane]: a hook rope of {length_ft:.1f} ft is longer than the crane is tall "
     "({longest_ft:.1f} ft); the hook rests at the footing."
 )
-# Application, module application.utils.path_probe
+# Domain, module domain.utils.path_probe
 PATH_PROBE_MESSAGE_ACCESS_IS_DENIED = "Cannot access the file: access is denied."
 PATH_PROBE_MESSAGE_THE_NETWORK_PATH_WAS_NOT_FOUND = (
     "Cannot access the file: the network path {location} was not found."
@@ -2063,13 +2176,10 @@ BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE = (
     "no saved page: {exc}"
 )
 CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_CANONICAL_DEFAULT = (
-    "Invalid {field_name} '{configured_value}' in config; using canonical default"
+    "Invalid {field_name} in config; using canonical default"
 )
 CONFIG_AGGREGATE_LOG_INVALID_IN_CONFIG_USING_DEFAULT = (
-    "Invalid {field_name} '{configured_value}' in config; using default '{default}'"
-)
-CONFIG_AGGREGATE_LOG_INVALID_MOUSE_SNAP_ANGLE_IN_CONFIG = (
-    "Invalid mouse snap angle '{configured_value}' in config; using default '{default}'"
+    "Invalid {field_name} in config; using default '{default}'"
 )
 CONFIG_AGGREGATE_LOG_INVALID_OR_DUPLICATE_PDF_ANNOTATION_CAPTION = (
     "Invalid or duplicate PDF annotation caption identifiers in config; using the "
@@ -2199,6 +2309,10 @@ WRITER_LOG_THE_SQL_TRANSACTION_COULD_NOT_BE = (
 WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_WAS = (
     "The waiting SQL changes file was kept aside ({reason}): {name}"
 )
+WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_COULD_NOT = (
+    "The waiting SQL changes file could not be moved aside ({reason}) and is not "
+    "overwritten; {count} changes are kept in memory only."
+)
 WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_COULD_NOT = (
     "The waiting SQL changes could not be saved ({count} changes, {error}); "
     "they are kept in memory only."
@@ -2224,6 +2338,26 @@ SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PAGE_SETTING = "page setting"
 SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_PROJECT_CHANGE = "project change"
 SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_IMPORT = "import"
 
+# Saved settings
+JSON_CONFIG_REPOSITORY_LOG_UNREADABLE_SETTINGS_ARE_REPLACED = (
+    "Unreadable settings are replaced by their defaults (%s); %s"
+)
+JSON_CONFIG_REPOSITORY_LOG_DAMAGED_FILE_IS_LEFT = (
+    "The damaged settings file {path} is left as it is, because no copy of it can be "
+    "made ({reason}): {error}"
+)
+CONFIG_AGGREGATE_LOG_SETTINGS_ARE_KEPT_IN_MEMORY_ONLY = (
+    "Settings are kept in memory only, because the settings file cannot be read or "
+    "written (%s): %s"
+)
+CONFIG_SERVICE_MESSAGE_THE_SETTINGS_FILE_IS_DAMAGED = (
+    "The settings file is damaged and no copy of it can be made. Your changes may be "
+    "lost when you close the program."
+)
+CONFIG_SERVICE_MESSAGE_THE_SETTINGS_COULD_NOT_BE_SAVED = (
+    "The settings could not be saved. Your changes may be lost when you close the "
+    "program."
+)
 # Workspace state
 WORKSPACE_STATE_LOG_REPLACED = (
     "Unreadable workspace state is replaced by its default (%s); %s"
@@ -2232,3 +2366,5 @@ WORKSPACE_STATE_LOG_KEPT = "the saved file is kept as {name}"
 WORKSPACE_STATE_LOG_NO_COPY_COULD_BE_KEPT = (
     "no copy of the saved file could be kept: {error}"
 )
+# MCP server, module mcp_server.server
+SERVER_MESSAGE_THE_READ_FAILED = "The read failed."

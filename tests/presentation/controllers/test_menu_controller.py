@@ -1,3 +1,4 @@
+import contextlib
 import datetime as dt
 import inspect
 import os
@@ -417,6 +418,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         class AcceptedDialog(QtWidgets.QDialog):
             def __init__(self, *args, **_kwargs):
                 super().__init__(args[1])
+                self.save = _kwargs["sources"].save_cover_sheet_fn
 
             def get_updates(self):
                 return {"job_name": "Accepted"}
@@ -454,9 +456,14 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         controller._workspace_state_model = make_workspace_state_model()
         controller._event_bus = object()
 
-        def execute(_dialog, _event_bus):
+        run = SimpleNamespace(created=created, dialog=None, may_close=[])
+
+        def execute(dialog, _event_bus):
+            run.dialog = dialog
             if during_exec is not None:
                 during_exec(state)
+            if result == QtWidgets.QDialog.DialogCode.Accepted:
+                run.may_close.append(dialog.save(dialog.get_updates()))
             return result
 
         with (
@@ -478,88 +485,91 @@ class MenuControllerPreferenceTests(unittest.TestCase):
             ) as critical,
         ):
             controller._new_project()
-        return created, warning, critical, window
+        run.warning = warning
+        run.critical = critical
+        return run
 
-    def test_access_new_project_accepted_creates_bid_from_dialog_updates(self):
-        created, warning, critical, _window = self._run_access_new_project(
+    def test_access_new_project_creates_the_bid_before_the_dialog_closes(self):
+        run = self._run_access_new_project(
             result=QtWidgets.QDialog.DialogCode.Accepted,
             create_result=WriteReloadResult(
                 "bid-new", write_success=True, reload_success=True
             ),
         )
         self.assertEqual(
-            created, [("projects.mdb", "project-1", {"job_name": "Accepted"})]
+            run.created, [("projects.mdb", "project-1", {"job_name": "Accepted"})]
         )
-        warning.assert_not_called()
-        critical.assert_not_called()
+        self.assertEqual(run.may_close, [True])
+        run.warning.assert_not_called()
+        run.critical.assert_not_called()
 
     def test_access_new_project_reports_refresh_and_create_failures(self):
-        created, warning, critical, window = self._run_access_new_project(
+        run = self._run_access_new_project(
             result=QtWidgets.QDialog.DialogCode.Accepted,
             create_result=WriteReloadResult(write_success=True, reload_success=False),
         )
-        self.assertEqual(len(created), 1)
-        warning.assert_called_once_with(
-            window,
+        self.assertEqual(len(run.created), 1)
+        self.assertEqual(run.may_close, [True])
+        run.warning.assert_called_once_with(
+            run.dialog,
             "Refresh Error",
             "The bid was created, but the project tree could not be refreshed. "
             "Reopen the database to see the created bid.",
         )
-        critical.assert_not_called()
-        created, warning, critical, window = self._run_access_new_project(
-            result=QtWidgets.QDialog.DialogCode.Accepted,
-            create_result=WriteReloadResult(),
-        )
-        self.assertEqual(len(created), 1)
-        warning.assert_not_called()
-        critical.assert_called_once_with(
-            window, "New Project", MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID
-        )
+        run.critical.assert_not_called()
+        refusal = "Every page folder needs a name. Enter a name and save again."
+        for reason, message in (
+            (None, MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID),
+            ("driver text", MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID),
+            (refusal, refusal),
+        ):
+            with self.subTest(reason=reason):
+                run = self._run_access_new_project(
+                    result=QtWidgets.QDialog.DialogCode.Accepted,
+                    create_result=WriteReloadResult(failure_reason=reason),
+                )
+                self.assertEqual(len(run.created), 1)
+                self.assertEqual(run.may_close, [False])
+                run.warning.assert_not_called()
+                run.critical.assert_called_once_with(run.dialog, "New Project", message)
 
-    def test_access_new_project_does_not_create_when_context_changes_or_is_declined(
-        self,
-    ):
-        def change_file(state):
-            state["file_path"] = "other.mdb"
-
-        def change_project(state):
-            state["project_uid"] = "project-2"
-
-        def replace_identity(state):
-            state["identity"] = (object(), object())
-
-        def lose_permission(state):
-            state["can_create"] = False
-
-        def fail_flush(state):
-            state["flush_ok"] = False
-
+    def test_access_new_project_keeps_the_dialog_when_the_bid_cannot_be_created(self):
         ok = WriteReloadResult("bid-new", write_success=True, reload_success=True)
         cases = {
-            "rejected": (QtWidgets.QDialog.DialogCode.Rejected, None),
-            "file_changed": (QtWidgets.QDialog.DialogCode.Accepted, change_file),
-            "project_changed": (QtWidgets.QDialog.DialogCode.Accepted, change_project),
-            "target_replaced": (
-                QtWidgets.QDialog.DialogCode.Accepted,
-                replace_identity,
-            ),
-            "permission_lost": (
-                QtWidgets.QDialog.DialogCode.Accepted,
-                lose_permission,
-            ),
-            "deferred_flush_failed": (
-                QtWidgets.QDialog.DialogCode.Accepted,
-                fail_flush,
-            ),
+            "file_changed": ("file_path", "other.mdb"),
+            "project_changed": ("project_uid", "project-2"),
+            "target_replaced": ("identity", (object(), object())),
+            "permission_lost": ("can_create", False),
+            "deferred_flush_failed": ("flush_ok", False),
         }
-        for name, (result, during_exec) in cases.items():
+        for name, (key, value) in cases.items():
             with self.subTest(case=name):
-                created, warning, critical, _window = self._run_access_new_project(
-                    result=result, create_result=ok, during_exec=during_exec
+                run = self._run_access_new_project(
+                    result=QtWidgets.QDialog.DialogCode.Accepted,
+                    create_result=ok,
+                    during_exec=lambda state, key=key, value=value: state.update(
+                        {key: value}
+                    ),
                 )
-                self.assertEqual(created, [])
-                warning.assert_not_called()
-                critical.assert_not_called()
+                self.assertEqual(run.created, [])
+                self.assertEqual(run.may_close, [False])
+                run.warning.assert_not_called()
+                run.critical.assert_called_once_with(
+                    run.dialog,
+                    "New Project",
+                    MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_BID,
+                )
+
+    def test_access_new_project_cancelled_creates_nothing(self):
+        run = self._run_access_new_project(
+            result=QtWidgets.QDialog.DialogCode.Rejected,
+            create_result=WriteReloadResult(
+                "bid-new", write_success=True, reload_success=True
+            ),
+        )
+        self.assertEqual((run.created, run.may_close), ([], []))
+        run.warning.assert_not_called()
+        run.critical.assert_not_called()
 
     def test_sql_new_project_denied_initial_lease_closes_session_without_dialog(
         self,
@@ -660,6 +670,8 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 handle = f"handle-{self.next_handle}"
                 self.next_handle += 1
                 return submit(handle, completed)
+
+            submit_closing_mutation = submit_mutation
 
             def close(self):
                 self.closed = True
@@ -1697,17 +1709,27 @@ class MenuControllerSqlDialogTests(unittest.TestCase):
             "continues, contact support.",
         )
 
-    def test_new_access_database_does_not_announce_file_when_load_fails(self):
-        created_names, loaded_paths, published, critical = (
-            self._run_access_new_database(
-                created_path="new.mdb",
-                load_result=SimpleNamespace(success=False, file_path="new.mdb"),
+    def test_new_access_database_that_cannot_be_opened_says_why(self):
+        with patch(
+            "ost_visualizer.presentation.controllers.menu_controller.show_warning"
+        ) as warning:
+            created_names, loaded_paths, published, critical = (
+                self._run_access_new_database(
+                    created_path="C:/jobs/New Jobs.mdb",
+                    load_result=SimpleNamespace(
+                        success=False, error_message="The file is in use."
+                    ),
+                )
             )
-        )
         self.assertEqual(created_names, [None])
-        self.assertEqual(loaded_paths, ["new.mdb"])
+        self.assertEqual(loaded_paths, ["C:/jobs/New Jobs.mdb"])
         self.assertEqual(published, [])
         critical.assert_not_called()
+        warning.assert_called_once_with(
+            "main-window",
+            "Error Loading File",
+            "Failed to load New Jobs:\nThe file is in use.",
+        )
 
     def test_new_database_stops_when_type_dialog_destroys_main_window(self):
         window = QtWidgets.QWidget()
@@ -4315,6 +4337,14 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
             executed.append((dialog, event_bus))
             if during_exec is not None:
                 during_exec(controller, dialog)
+            if (
+                result == QtWidgets.QDialog.DialogCode.Accepted
+                and isinstance(dialog, _NewProjectDialogRecorder)
+                and isValid(window)
+            ):
+                save = dialog.kwargs["sources"].save_cover_sheet_fn
+                if save is not None:
+                    save(dialog.get_updates())
             return result
 
         fixed_now = dt.datetime(2026, 3, 4, 15, 6, 59)
@@ -4940,22 +4970,58 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
             controller._show_about_dialog()
         self.assertEqual(events, ["cleanup", "delete"])
 
-    def test_options_dialog_gets_the_config_window_and_both_callbacks(self):
+    def test_the_shortcuts_dialog_lists_the_menu_actions_and_is_always_deleted(self):
+        for failure in (None, _exec_failed()):
+            with self.subTest(failure=failure):
+                events = []
+
+                class FakeShortcuts:
+                    def __init__(self, parent, actions, events=events):
+                        self.events = events
+                        events.append(("init", parent, actions))
+
+                    def exec(self, failure=failure):
+                        self.events.append("exec")
+                        if failure is not None:
+                            raise failure
+
+                controller = MenuController.__new__(MenuController)
+                controller.window = "window"
+                controller._actions = {"open": "open action"}
+                module = "ost_visualizer.presentation.controllers.menu_controller."
+                with (
+                    mock.patch(module + "KeyboardShortcutsDialog", FakeShortcuts),
+                    mock.patch(
+                        module + "delete_later_if_valid",
+                        side_effect=lambda _dialog, events=events: events.append(
+                            "delete"
+                        ),
+                    ),
+                    contextlib.nullcontext()
+                    if failure is None
+                    else self.assertRaisesRegex(RuntimeError, "exec failed"),
+                ):
+                    controller._show_keyboard_shortcuts_dialog()
+                self.assertEqual(
+                    events,
+                    [("init", "window", {"open": "open action"}), "exec", "delete"],
+                )
+                self.assertIsNot(events[0][2], controller._actions)
+
+    def test_options_dialog_gets_the_config_window_and_the_callbacks(self):
         events = []
         config = Config()
 
         class FakeOptions:
-            def __init__(self, snapshot, parent, apply_callback, reset_callback):
-                events.append(
-                    ("init", snapshot, parent, apply_callback, reset_callback)
-                )
+            def __init__(self, snapshot, parent, **callbacks):
+                events.append(("init", snapshot, parent, callbacks))
 
             def exec(self):
                 events.append("exec")
 
         controller = MenuController.__new__(MenuController)
         controller.window = "window"
-        controller.config_service = SimpleNamespace(
+        controller.config_service = config_service = SimpleNamespace(
             get_config_snapshot=lambda: config, update_app_options="apply"
         )
         with (
@@ -4972,7 +5038,16 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
         self.assertEqual(
             events,
             [
-                ("init", config, "window", "apply", controller._reset_all_settings),
+                (
+                    "init",
+                    config,
+                    "window",
+                    {
+                        "apply_callback": "apply",
+                        "reset_callback": controller._reset_all_settings,
+                        "current_config": config_service.get_config_snapshot,
+                    },
+                ),
                 "exec",
                 "delete",
             ],
@@ -4997,8 +5072,7 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
         self.assertEqual(events[1], "window-reset")
         update_event, applied = events[0]
         self.assertEqual(update_event, "update")
-        self.assertIsInstance(applied, Config)
-        self.assertEqual(applied, Config())
+        self.assertEqual(applied, Config().to_dict())
 
     def _new_database_controller(self, backend, *, window=None, type_dialog_cls=None):
         events = []

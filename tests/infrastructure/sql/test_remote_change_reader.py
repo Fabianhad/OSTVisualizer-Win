@@ -1,7 +1,7 @@
 import logging
 import re
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -1142,7 +1142,7 @@ class _PlanSqlSpy(_PlanSpy, SqlProjectReader):
         _PlanSpy.__init__(self, cover_sheet)
 
 
-def _hydrate_plan(spy, changes, *, bids=(8, 9)):
+def _hydrate_plan(spy, changes, *, bids=(8, 9), changed_fields=()):
     class _Cursor:
         def __enter__(self):
             return self
@@ -1170,17 +1170,192 @@ def _hydrate_plan(spy, changes, *, bids=(8, 9)):
         "epoch",
         1,
         2,
-        tuple(_change("database", resource) for resource in changes),
+        tuple(
+            _change("database", resource, changed_fields=changed_fields)
+            for resource in changes
+        ),
     )
     return reader.hydrate_connection(batch, _Connection()), batch
+
+
+class _FilledReader(_PlanSqlSpy):
+    """Every read answers with a value that no other read gives."""
+
+    def parse_file_connection(self, database_id, connection):
+        return HierarchyFileEntry(file_path=database_id), {"1": "cdn type"}
+
+    def _parse_settings_defaults(self, connection):
+        return {"units": "feet"}
+
+    def _parse_default_layers(self, connection):
+        return ["default layer"]
+
+    def _parse_job_statuses(self, connection):
+        return ["job status"]
+
+    def _parse_used_job_status_uids(self, connection):
+        return ["3"]
+
+    def _parse_employees_and_pay_classes(self, connection):
+        return ["employee"], ["pay class"]
+
+    def _parse_used_employee_uids(self, connection):
+        return ["4"]
+
+    def _parse_cover_sheet_data(self, connection, bid_uid):
+        return f"cover sheet {bid_uid}"
+
+    def _parse_pages_with_delete_content(self, connection, bid_uid):
+        return ["11"]
+
+    def _parse_bid_conditions_for_bid(
+        self, connection, bid_uid, layers, cdn_types, schema
+    ):
+        return {"10": f"condition {bid_uid}"}
+
+    def _parse_bid_condition_folders_for_bid(self, connection, bid_uid, schema):
+        return {"12": f"folder {bid_uid}"}
+
+    def _parse_bid_areas_for_bid(self, connection, bid_uid, schema):
+        return {"13": f"area {bid_uid}"}
+
+    def _parse_bid_takeoffs_for_bid(self, connection, bid_uid, schema):
+        return [Takeoff("30", "10", page_uid="20")], {"30": f"extra {bid_uid}"}
+
+    def _parse_bid_pages_for_bid(self, connection, bid_uid, layers, schema):
+        return {"20": BidPageInfo(name=f"Sheet {bid_uid}")}
+
+    def _parse_bid_annotations_for_bid(self, connection, bid_uid, layers, schema):
+        return [f"annotation {bid_uid}"]
+
+    def _parse_page_area_selections_for_bid(self, connection, bid_uid, pages, schema):
+        return {"20": f"selection {bid_uid} {pages['20'].name}"}
+
+    def _parse_bid_layers_for_sidebar(self, connection, bid_uid):
+        return [f"layer {bid_uid}"]
+
+
+class RemoteChangeReaderDeliveryTests(unittest.TestCase):
+    """What was read arrives in the field the program looks into."""
+
+    def _assert_takeoffs_and_pages_of_bid_8(self, hydrated):
+        takeoff = Takeoff("30", "10", page_uid="20")
+        data = hydrated.bid_data_by_bid[8]
+        self.assertEqual(data.bid_takeoffs, [takeoff])
+        self.assertEqual(data.takeoff_extras, {"30": "extra 8"})
+        self.assertEqual(data.bid_pages, {"20": BidPageInfo(name="Sheet 8")})
+        self.assertEqual(
+            [(page.uid, page.name, page.takeoffs) for page in data.pages.values()],
+            [("20", "Sheet 8", [takeoff])],
+        )
+        self.assertEqual(hydrated.conditions_by_bid, {8: {"10": "condition 8"}})
+        self.assertEqual(hydrated.condition_folders_by_bid, {8: {"12": "folder 8"}})
+
+    def test_a_changed_takeoff_arrives_with_its_page_condition_and_folder(self):
+        for resource in (
+            ResourceRef("takeoff", "30", 8),
+            ResourceRef("takeoffs_collection", "8", 8),
+        ):
+            with self.subTest(resource=resource.resource_type):
+                hydrated, batch = _hydrate_plan(_FilledReader(), (resource,))
+                self.assertIs(hydrated.batch, batch)
+                self.assertEqual(set(hydrated.bid_data_by_bid), {8})
+                self._assert_takeoffs_and_pages_of_bid_8(hydrated)
+
+    def test_a_full_refresh_puts_every_read_into_its_own_field(self):
+        hydrated, batch = _hydrate_plan(
+            _FilledReader(),
+            (
+                ResourceRef("database", "database"),
+                ResourceRef("default_layers_collection", "database"),
+                ResourceRef("job_statuses_collection", "database"),
+                ResourceRef("employees_collection", "database"),
+                ResourceRef("pay_classes_collection", "database"),
+                ResourceRef("conditions_collection", "8", 8),
+                ResourceRef("areas_collection", "8", 8),
+                ResourceRef("takeoffs_collection", "8", 8),
+                ResourceRef("annotations_collection", "8", 8),
+                ResourceRef("pages_collection", "8", 8),
+                ResourceRef("layers_collection", "8", 8),
+                ResourceRef("cover_sheet", "8", 8),
+            ),
+        )
+        self.assertIs(hydrated.batch, batch)
+        self._assert_takeoffs_and_pages_of_bid_8(hydrated)
+        data = hydrated.bid_data_by_bid[8]
+        self.assertEqual(data.page_area_selections, {"20": "selection 8 Sheet 8"})
+        self.assertEqual(data.bid_annotations, ["annotation 8"])
+        self.assertEqual(data.bid_layers, ["layer 8"])
+        for field, expected in (
+            ("areas_by_bid", {8: ("area 8",)}),
+            ("hierarchy_file", HierarchyFileEntry(file_path="database")),
+            ("cdn_types", {"1": "cdn type"}),
+            ("settings_defaults", {"units": "feet"}),
+            ("default_layers", ("default layer",)),
+            ("job_statuses", ("job status",)),
+            ("used_job_status_uids", frozenset({"3"})),
+            ("employees", ("employee",)),
+            ("used_employee_uids", frozenset({"4"})),
+            ("pay_classes", ("pay class",)),
+            ("cover_sheet_by_bid", {8: "cover sheet 8"}),
+            ("page_delete_content_uids_by_bid", {8: frozenset({"11"})}),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(getattr(hydrated, field), expected)
+
+    def test_a_change_without_bid_content_brings_an_empty_set_of_bids(self):
+        hydrated, _batch_value = _hydrate_plan(
+            _FilledReader(), (ResourceRef("area", "13", 8),)
+        )
+        self.assertEqual(hydrated.areas_by_bid, {8: ("area 8",)})
+        self.assertEqual(hydrated.bid_data_by_bid, {})
+
+    def test_a_change_of_all_bids_is_spread_in_its_place_between_the_others(self):
+        class _Connection:
+            @staticmethod
+            def cursor():
+                cursor = SimpleNamespace(
+                    execute=lambda _sql: None, fetchall=lambda: [(5,), (6,)]
+                )
+                return nullcontext(cursor)
+
+        expanded = SqlRemoteChangeReader._expand_global_bid_changes(
+            _batch(
+                "database",
+                "epoch",
+                1,
+                9,
+                (
+                    _change("database", ResourceRef("page", "20", 5), sequence=2),
+                    _change(
+                        "database",
+                        ResourceRef("takeoffs_collection", "database"),
+                        sequence=3,
+                    ),
+                    _change("database", ResourceRef("page", "21", 6), sequence=4),
+                ),
+            ),
+            _Connection(),
+        )
+        self.assertEqual(
+            [(change.sequence, change.resource) for change in expanded],
+            [
+                (2, ResourceRef("page", "20", 5)),
+                (3, ResourceRef("takeoffs_collection", "5", 5)),
+                (3, ResourceRef("takeoffs_collection", "6", 6)),
+                (4, ResourceRef("page", "21", 6)),
+            ],
+        )
 
 
 class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
     """Survivors of the second-pass mutation sweep: which changes hydrate what."""
 
-    def _plan(self, *changes, spy=None, bids=(8, 9)):
+    def _plan(self, *changes, spy=None, bids=(8, 9), changed_fields=()):
         spy = spy or _PlanSpy()
-        hydrated, _batch_value = _hydrate_plan(spy, changes, bids=bids)
+        hydrated, _batch_value = _hydrate_plan(
+            spy, changes, bids=bids, changed_fields=changed_fields
+        )
         return spy.names(), hydrated
 
     def test_each_resource_family_hydrates_exactly_its_own_reads(self):
@@ -1217,6 +1392,7 @@ class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
                 "page",
                 bid("page"),
                 [
+                    ("annotations", ("8",)),
                     ("bid_layers", ("8",)),
                     ("delete_content", ("8",)),
                     ("page_area_selections", ("8",)),
@@ -1228,6 +1404,7 @@ class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
                 "pages collection",
                 bid("pages_collection", "8"),
                 [
+                    ("annotations", ("8",)),
                     ("bid_layers", ("8",)),
                     ("delete_content", ("8",)),
                     ("page_area_selections", ("8",)),
@@ -1362,10 +1539,26 @@ class RemoteChangeReaderHydrationPlanTests(unittest.TestCase):
         )
         self.assertIn(("page_area_selections", ("8",)), names)
         self.assertNotIn(("page_area_selections", ("9",)), names)
-        self.assertIn(("annotations", ("9",)), names)
-        self.assertNotIn(("annotations", ("8",)), names)
+        self.assertEqual(names.count(("annotations", ("8",))), 1)
+        self.assertEqual(names.count(("annotations", ("9",))), 1)
         self.assertNotIn(("pages", ("9",)), names)
         self.assertEqual(set(hydrated.bid_data_by_bid), {8, 9})
+
+    def test_a_page_change_reads_the_annotations_only_when_the_scale_may_differ(self):
+        for changed_fields, expected in (
+            ((), True),
+            (("scale",), True),
+            (("name", "scale"), True),
+            (("name",), False),
+            (("invert", "show_mode"), False),
+            (("overlay_rect",), False),
+        ):
+            with self.subTest(changed_fields=changed_fields):
+                names, _hydrated = self._plan(
+                    ResourceRef("page", "1", 8), changed_fields=changed_fields
+                )
+                self.assertIn(("pages", ("8",)), names)
+                self.assertEqual(("annotations", ("8",)) in names, expected)
 
     def test_cover_sheets_are_kept_only_when_the_reader_returns_one(self):
         present = _PlanSpy(cover_sheet={"bid": "8"})

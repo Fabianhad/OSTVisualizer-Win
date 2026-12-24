@@ -45,6 +45,43 @@ def dash_line(start, end, pattern, skip=()):
     return [piece for index, piece in enumerate(pieces) if index not in skip]
 
 
+def tick_crowd(column, row, count, cell=18.5):
+    """Return separate short upright ticks that all lie in one square cell."""
+    return [
+        (x, y - 0.1, x, y + 0.1)
+        for x, y in (
+            (
+                column * cell + 1.0 + 1.2 * (index % 14),
+                row * cell + 1.0 + 1.2 * (index // 14),
+            )
+            for index in range(count)
+        )
+    ]
+
+
+def random_dash_rows(rng):
+    """Return pieces in rows whose lengths and gaps lie on both sides of the limits."""
+    pieces = []
+    for _ in range(rng.randint(2, 6)):
+        x, y = rng.uniform(0, 160), rng.uniform(0, 160)
+        angle = math.radians(rng.choice((0.0, 90.0, 13.0, 200.0)))
+        ux, uy = math.cos(angle), math.sin(angle)
+        usual_gap = rng.choice((0.0, 3.0, 9.0, 17.5))
+        color = rng.choice(("#000000", "#ff0000"))
+        for _ in range(rng.randint(2, 9)):
+            length = rng.choice((0.5, 3.0, 6.0, 6.0, 17.9, 18.1))
+            shift = rng.choice((0.0, 0.0, 0.0, 0.0, 0.3, 0.45, 0.55))
+            start = (x - uy * shift, y + ux * shift)
+            end = (start[0] + ux * length, start[1] + uy * length)
+            if rng.choice((True, False)):
+                start, end = end, start
+            pieces.append((start + end, color))
+            gap = rng.choice((usual_gap,) * 6 + (-1.0, 0.1, 0.19, 0.21, 17.9, 18.1))
+            x += ux * (length + gap)
+            y += uy * (length + gap)
+    return pieces
+
+
 def _arc(cx, cy, radius, first_deg, pieces):
     points = [
         (

@@ -30,6 +30,7 @@ class FileErrorReasonTests(unittest.TestCase):
         cases = (
             ("missing file", FileNotFoundError(errno.ENOENT, "gone"), NOT_FOUND),
             ("missing by errno", OSError(errno.ENOENT, "gone"), NOT_FOUND),
+            ("missing file by code", _windows_error(2), NOT_FOUND),
             ("missing folder", _windows_error(3), NOT_FOUND),
             ("denied", PermissionError(errno.EACCES, "denied"), DENIED),
             ("not permitted", PermissionError(errno.EPERM, "not permitted"), DENIED),
@@ -37,6 +38,7 @@ class FileErrorReasonTests(unittest.TestCase):
             ("sharing violation", _windows_error(32, PermissionError), IN_USE),
             ("lock violation", _windows_error(33), IN_USE),
             ("disk full", OSError(errno.ENOSPC, "full"), DISK_FULL),
+            ("handle disk full", _windows_error(39), DISK_FULL),
             ("disk full by code", _windows_error(112), DISK_FULL),
             ("network path", _windows_error(53), NETWORK),
             ("network lost", _windows_error(64), NETWORK),
@@ -55,6 +57,13 @@ class FileErrorReasonTests(unittest.TestCase):
             KeyError("Bids"),
         ):
             with self.subTest(error=error):
+                self.assertIsNone(file_error_reason(error))
+
+    def test_an_unknown_windows_code_wins_over_a_known_errno(self):
+        for number in (errno.ENOENT, errno.EACCES, errno.ENOSPC):
+            error = _windows_error(10054)
+            error.errno = number
+            with self.subTest(errno=errno.errorcode[number]):
                 self.assertIsNone(file_error_reason(error))
 
     def test_describe_failure_puts_a_known_cause_into_the_template(self):

@@ -5,8 +5,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
 
 from .....application.render_quality import RASTER_NATIVE_RENDER_SCALE
-from .....application.utils.path_probe import PathProbeState, probe_path
 from .....domain.entities.file_extensions import TIFF_EXTENSIONS, is_pdf_suffix
+from .....domain.utils.path_probe import PathProbeState, probe_path
 from ...utils.image_bands import convert_to_format
 from ...utils.source_signature import SourceFileSignature, source_file_signature
 from .. import ost_pdf
@@ -128,10 +128,11 @@ class PageRenderer:
                     rotation,
                     native_cancel_token,
                 )
+            render_error = "" if result else renderer.get_last_error()
         if not result:
             if native_cancel_token is not None and native_cancel_token.is_cancelled():
                 return None
-            logger.error("Failed to render PDF page %s", page_index)
+            logger.error("Failed to render PDF page %s: %s", page_index, render_error)
             return None
         data = result.to_bytes()
         qimage = QImage(
@@ -221,14 +222,15 @@ class PageRenderer:
         )
         return convert_to_format(qimage, QImage.Format.Format_ARGB32_Premultiplied)
 
-    def get_page_count(self, file_path: str) -> int:
-        path = Path(file_path)
-        if not self._source_exists(file_path) or not is_pdf_suffix(path.suffix):
+    def get_page_count(self, file_path: str) -> int | None:
+        if not self._source_exists(file_path):
+            return None
+        if not is_pdf_suffix(Path(file_path).suffix):
             return 1
         with self._pdfium_lock:
             renderer = self._ensure_pdf_open_locked(file_path)
             if not renderer:
-                return 1
+                return None
             return renderer.page_count()
 
     def get_page_size(self, file_path: str, page_index: int = 0) -> tuple:

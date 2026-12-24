@@ -6,7 +6,6 @@ once per model round. A detached window can join it: the real
 DetachedPageViewManager over the same kind of fake plan, counting its
 unfinished annotation saves with the window's PlanEditSaves."""
 
-from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
@@ -71,6 +70,7 @@ class ModelPlan:
     def __init__(self) -> None:
         self.current_page_uid = None
         self.shown: dict[tuple[str, str], PlanItem] = {}
+        self.stored: dict[tuple[str, str], PlanItem] = {}
         self.editing = False
         self.pending: set[tuple[str, str]] = set()
         self.applies = 0
@@ -78,29 +78,36 @@ class ModelPlan:
         self.keep_newer_local_edits = True
         self.regressions: list[str] = []
 
-    def _show(self, page, takeoffs, annotations) -> None:
+    def _show(self, page, shown: dict, stored: dict) -> None:
         self.current_page_uid = page.uid
-        self.shown = _keyed([*takeoffs, *(annotations or ())])
+        self.shown = shown
+        self.stored = stored
         self.applies += 1
 
-    def _kept(self, items) -> list:
+    def _with_local_edits(self, options: dict) -> tuple[dict, dict]:
+        """What the plan shows for the incoming rows, and the incoming rows of
+        the items whose unanswered local edit stays shown."""
+        incoming = _keyed([*options["takeoffs"], *(options.get("annotations") or ())])
         newest = self.newest_local_moves() if self.keep_newer_local_edits else {}
-        return [
-            self.shown[(item.kind, item.uid)]
-            if (item.kind, item.uid) in newest and (item.kind, item.uid) in self.shown
-            else item
-            for item in items
-        ]
+        stored = {
+            key: item
+            for key, item in incoming.items()
+            if key in newest and key in self.shown
+        }
+        return {**incoming, **{key: self.shown[key] for key in stored}}, stored
+
+    def show_answered(self, key: tuple[str, str], refused: PlanItem | None) -> None:
+        """The last save of the item was answered: the plan shows what it read
+        meanwhile, else what the refused edit started from."""
+        stored = self.stored.pop(key, None)
+        if key in self.shown and (stored or refused):
+            self.shown[key] = stored or refused
 
     def refresh_current_page_overlays(self, **options):
         if self.current_page_uid != options["page"].uid:
             return False
         before = dict(self.shown)
-        self._show(
-            options["page"],
-            self._kept(options["takeoffs"]),
-            self._kept(options.get("annotations") or ()),
-        )
+        self._show(options["page"], *self._with_local_edits(options))
         for key, newest in self.newest_local_moves().items():
             if before.get(key) == newest and self.shown.get(key) != newest:
                 self.regressions.append(
@@ -113,11 +120,13 @@ class ModelPlan:
         if self.current_page_uid == options["page"].uid:
             self.refresh_current_page_overlays(**options)
             return
-        self._show(options["page"], options["takeoffs"], options.get("annotations"))
+        incoming = [*options["takeoffs"], *(options.get("annotations") or ())]
+        self._show(options["page"], _keyed(incoming), {})
 
     def clear(self) -> None:
         self.current_page_uid = None
         self.shown = {}
+        self.stored = {}
 
     def set_snap_settings(self, *_settings) -> None:
         return None
@@ -129,9 +138,11 @@ class ModelPlan:
         return self.editing
 
     def shows_overlay_state(self, page, takeoffs, _conditions, _colors, **options):
-        return self.current_page_uid == page.uid and self.shown == _keyed(
-            self._kept([*takeoffs, *(options.get("annotations") or ())])
-        )
+        shown, stored = self._with_local_edits({**options, "takeoffs": takeoffs})
+        if self.current_page_uid != page.uid or self.shown != shown:
+            return False
+        self.stored = stored
+        return True
 
     def overlay_state_marker(self) -> object:
         return (self.current_page_uid, dict(self.shown))
@@ -298,18 +309,12 @@ class ModelPlanSurface:
         self.previews.append((operation, key, shown))
 
     def _newest_local_moves(self) -> dict:
-        """Items with a local move newer than the oldest unanswered save, as
+        """Items with a local move that waits for its answer, as
         PlanViewActionHandler reports them with set_newer_local_edit_uids."""
-        unanswered = Counter(
-            key
-            for operation, key, _before in self.previews
-            if not operation.results
-            or operation.results[-1].outcome_status not in TERMINAL_STATUSES
-        )
         return {
             key: self.local[key]
-            for key, count in unanswered.items()
-            if count > 1 and key in self.local
+            for _operation, key, _before in self.previews
+            if key in self.local
         }
 
     def tick(self) -> None:
@@ -327,10 +332,12 @@ class ModelPlanSurface:
             ):
                 continue
             self.previews.remove(entry)
+            refused = (
+                operation.results[-1].outcome_status != MutationOutcomeStatus.COMMITTED
+            )
             if not any(other_key == key for _op, other_key, _b in self.previews):
                 self.plan.pending.discard(key)
-            if operation.results[-1].outcome_status != MutationOutcomeStatus.COMMITTED:
-                self.plan.shown[key] = before
+                self.plan.show_answered(key, before if refused else None)
 
     def switch_page(self, page_uid: str) -> None:
         self.state.active_page_uid = page_uid
@@ -460,7 +467,7 @@ class ModelDetachedSurface:
     def _newest_local_moves(self) -> dict:
         return {
             key: self.local[key]
-            for key in self.saves.newer(self.context)
+            for key in self.saves.pending(self.context)
             if key in self.local
         }
 
@@ -484,9 +491,9 @@ class ModelDetachedSurface:
             )
             due = self.saves.finish(self.context, save, committed, {key: move})
             self.plan.pending = self.saves.pending(self.context)
-            self.plan.shown.update(
-                {item: target for item, (target, _shown) in due.items()}
-            )
+            if key not in self.plan.pending:
+                target, _shown = due.get(key, (None, None))
+                self.plan.show_answered(key, target)
 
     def close_window(self) -> None:
         self.closed = True

@@ -182,13 +182,6 @@ class ProjectReadServiceTests(unittest.TestCase):
                 set(),
             ),
             (
-                self.service.get_condition_type_uids_in_use,
-                self.reader.get_condition_type_uids_in_use,
-                ("db",),
-                {"1"},
-                set(),
-            ),
-            (
                 self.service.get_employees_and_pay_classes,
                 self.reader.get_employees_and_pay_classes,
                 ("db",),
@@ -303,6 +296,12 @@ class ProjectReadServiceTests(unittest.TestCase):
                 self.reader.get_master_data_uids_in_use,
                 ("db", "employees"),
                 {"4"},
+            ),
+            (
+                self.service.get_condition_type_uids_in_use,
+                self.reader.get_condition_type_uids_in_use,
+                ("db",),
+                {"1"},
             ),
         ):
             with self.subTest(operation=operation.__name__):

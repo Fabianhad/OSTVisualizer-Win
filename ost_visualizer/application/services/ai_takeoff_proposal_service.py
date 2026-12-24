@@ -3,7 +3,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
@@ -15,6 +15,7 @@ from ...domain.entities.ai_changeset import (
     KIND_SCALE,
     MAX_ABS_TOP_ELEVATION_IN,
     MAX_SLAB_THICKNESS_IN,
+    PAGE_DRAWING_PREFIX,
     STATUS_APPLIED,
     STATUS_APPLYING,
     STATUS_FAILED,
@@ -43,6 +44,7 @@ from ...domain.services.ai_dashed_outline import (
     DashedBoundary,
     dashed_boundary,
     dashed_components,
+    style_key,
 )
 from ...domain.services.ai_linework import (
     KIND_DASHED,
@@ -73,7 +75,11 @@ from ...domain.services.ai_planar_regions import (
     point_in_ring,
     ring_area,
 )
-from ...domain.services.ai_polygon_simplify import SimplifiedSlab, simplify_slab
+from ...domain.services.ai_polygon_simplify import (
+    SimplifiedSlab,
+    simplify_slab,
+    split_at_repeated_corners,
+)
 from ...domain.services.ai_sheet_text import parse_dimension_in
 from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_DASHED_OUTLINE_IGNORED,
@@ -81,9 +87,11 @@ from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_HOLES_LEFT_OUT,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_MORE_OPENINGS_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ON_PAGE,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_HOLE_LEFT_OUT,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PAGE_SCALE,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB_THICKNESS,
@@ -96,9 +104,12 @@ from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_MORE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_ONE_MORE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SEED_IS_INSIDE_A_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SLAB_THICKNESS_WAS_NOT_GIVEN,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THESE_OUTLINES_WERE_NOT_CHECKED,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THIS_REGION_WAS_NOT_CHECKED_FOR,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_TRACED_HOLES_CROSSED_THE_OUTLINE,
 )
@@ -122,6 +133,7 @@ from ..dtos.ai_takeoff_dtos import (
     ok_result,
 )
 from .ai_changeset_store import AiChangesetProposals
+from .ai_takeoff_tokens import DIGEST_MISSING
 
 _SCALE_RATIO_PART_COUNT = 2
 
@@ -151,6 +163,7 @@ BOUNDARY_KINDS = (KIND_WALL, KIND_DASHED, KIND_THIN)
 LEAK_GAP_MAX_IN = 72.0
 LEAK_SPLIT_SHARE = 0.05
 MAX_OPEN_GAPS = 20
+LEAK_GUARD_OPEN_GAPS_TRUNCATED = "open_gaps_truncated"
 DASHED_MATCH_SHARE = 0.005
 DASHED_ANALYSIS_BUDGET_S = 20.0
 DASHED_ANALYSIS_COMPLETE = "complete"
@@ -240,6 +253,8 @@ class _RegionRecord:
     dashed_outline_sf: float | None = None
     width_note: str | None = None
     leak_check_skipped: bool = False
+    gaps_checked: bool = True
+    drawing_looks: tuple[Callable[[], str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -317,6 +332,8 @@ class _ElementProposal:
     bid_uid: str
     warnings: tuple[tuple[str, str], ...] = ()
     notes: tuple[tuple[str, str], ...] = ()
+    gaps_checked: bool = True
+    drawing_looks: tuple[Callable[[], str], ...] = ()
 
 
 def _number(value: Any, label: str) -> float:
@@ -359,6 +376,7 @@ class AiTakeoffProposalService:
         raster_fill: Callable[..., object | None],
         level_uids: Callable[[], set[str]] = set,
         apply_blocked: Callable[[str], str] = lambda _database_id: "",
+        look_at_drawing: Callable[[str], Callable[[], str]] | None = None,
     ):
         self._read_service = read_service
         self._proposals = proposals
@@ -368,6 +386,7 @@ class AiTakeoffProposalService:
         self._raster_fill = raster_fill
         self._level_uids = level_uids
         self._apply_blocked = apply_blocked
+        self._look_at_drawing = look_at_drawing
         self._regions: OrderedDict[str, _RegionRecord] = OrderedDict()
         self._region_counter = 0
         self._lock = threading.Lock()
@@ -562,6 +581,7 @@ class AiTakeoffProposalService:
             else _numbers(options.seed_pts, "seed_pts", 2)
         )
         page = _region_page(options.cursor, options.limit)
+        looks = self._drawing_looks(snapshot.image_path)
         (
             status,
             linework,
@@ -577,6 +597,9 @@ class AiTakeoffProposalService:
                 },
                 status,
             )
+        if _known_drawing_token(looks) is None:
+            looks += self._drawing_looks(snapshot.image_path)
+        snapshot = replace(snapshot, drawing_looks=looks)
         lines = [line for _segment_id, line in linework]
         filters, width_report, width_note = _suggested_width_filters(lines, filters)
         lines, kinds, symbols = _linework_in_box(lines, box, filters.symbol_max_pts)
@@ -637,6 +660,9 @@ class AiTakeoffProposalService:
             search.status,
             search.meta,
         )
+
+    def _drawing_looks(self, path: str) -> tuple[Callable[[], str], ...]:
+        return () if self._look_at_drawing is None else (self._look_at_drawing(path),)
 
     def _search_regions(
         self,
@@ -743,7 +769,7 @@ class AiTakeoffProposalService:
         deadline: float | None = None,
     ) -> tuple[dict | None, PlanarRegionReport, str, str]:
         k = snapshot.ost_per_page_point
-        open_gaps: tuple[RegionGap, ...] = ()
+        open_gaps: tuple[RegionGap, ...] | None = None
         leak_guard = ANALYSIS_NOT_RUN
         if closed is not None:
             choice = _SeedChoice(PlanarRegionReport((closed,), ()), region=closed)
@@ -759,8 +785,12 @@ class AiTakeoffProposalService:
             open_gaps, leak_guard = _open_gaps(
                 segments, choice, seed, ring, k, filters.symbol_max_pts, deadline
             )
+            if len(open_gaps) > MAX_OPEN_GAPS:
+                leak_guard = LEAK_GUARD_OPEN_GAPS_TRUNCATED
         outline_sf = _ignored_outline_sf(outline, ring, k)
         leak_skipped = leak_guard == ANALYSIS_SKIPPED_SEGMENT_CAP
+        if leak_skipped:
+            open_gaps = None
         if choice.region is not None:
             item = self._vector_item(
                 snapshot,
@@ -967,6 +997,8 @@ class AiTakeoffProposalService:
             bid_uid=bid_uid,
             warnings=warnings,
             notes=notes,
+            gaps_checked=record is not None and record.gaps_checked,
+            drawing_looks=() if record is None else record.drawing_looks,
         )
 
         def finish() -> dict:
@@ -1068,14 +1100,29 @@ class AiTakeoffProposalService:
             kind=KIND_ELEMENTS,
             created_at=0.0,
             conditions=conditions,
-            takeoffs=(ProposedTakeoff("t1", page_uid, condition_key, polygon, holes),),
+            takeoffs=(
+                ProposedTakeoff(
+                    "t1",
+                    page_uid,
+                    condition_key,
+                    polygon,
+                    holes,
+                    proposal.gaps_checked,
+                ),
+            ),
             assumptions=tuple(assumptions),
             summary=summary
             or AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ON_PAGE.format(
                 base=base, page_uid=page_uid
             ),
         )
-        result = ok_result(self.describe(self._add(changeset)))
+        drawing_token = _known_drawing_token(proposal.drawing_looks)
+        drawings = (
+            {}
+            if drawing_token is None
+            else {f"{PAGE_DRAWING_PREFIX}{page_uid}": drawing_token}
+        )
+        result = ok_result(self.describe(self._add(changeset, drawings)))
         if slab is not None:
             result["data"]["geometry"] = {
                 "outline_vertices": list(slab.outline_vertices),
@@ -1119,6 +1166,10 @@ class AiTakeoffProposalService:
                     length,
                 )
             elif op == "revise":
+                if length_in is not None:
+                    raise AiTakeoffRequestError(
+                        ERROR_INVALID_ARGUMENT, "length_in is only for op add"
+                    )
                 assumption_uid = _text(assumption_id, "assumption_id", required=True)
                 if any(
                     item.uid == assumption_uid and item.subject == SUBJECT_SCALE
@@ -1141,7 +1192,9 @@ class AiTakeoffProposalService:
             raise _request_error(exc) from exc
         return ok_result(self.describe(changeset))
 
-    def apply_changeset(self, changeset_id: Any) -> dict:
+    def apply_changeset(
+        self, changeset_id: Any, drawings: Mapping[str, str] | None = None
+    ) -> dict:
         uid = _text(changeset_id, "changeset_id", required=True)
         try:
             changeset = self._proposals.get(uid)
@@ -1150,7 +1203,7 @@ class AiTakeoffProposalService:
             blocked = self._apply_blocked(changeset.database_id)
             if blocked:
                 raise AiTakeoffRequestError(ERROR_SQL_APPLY_UNAVAILABLE, blocked)
-            changeset = self._proposals.request_apply(uid)
+            changeset = self._proposals.request_apply(uid, drawings)
         except ChangesetError as exc:
             raise _request_error(exc) from exc
         data = self.describe(changeset)
@@ -1222,6 +1275,13 @@ class AiTakeoffProposalService:
                 for delta in quantity_delta(changeset)
             ],
         }
+        if changeset.unchecked_outlines:
+            data["outlines_to_confirm"] = [
+                takeoff.key for takeoff in changeset.unchecked_outlines
+            ]
+            data["outline_message"] = (
+                AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THESE_OUTLINES_WERE_NOT_CHECKED
+            )
         if changeset.scale is not None:
             data["scale"] = {
                 "page_uid": changeset.scale.page_uid,
@@ -1241,9 +1301,11 @@ class AiTakeoffProposalService:
             }
         return data
 
-    def _add(self, changeset: AiChangeset) -> AiChangeset:
+    def _add(
+        self, changeset: AiChangeset, drawings: Mapping[str, str] | None = None
+    ) -> AiChangeset:
         try:
-            return self._proposals.add(changeset)
+            return self._proposals.add(changeset, drawings)
         except ChangesetError as exc:
             raise _request_error(exc) from exc
 
@@ -1323,15 +1385,16 @@ class AiTakeoffProposalService:
         snapshot: PageSnapshot,
         region,
         k: float,
-        open_gaps: tuple[RegionGap, ...] = (),
+        open_gaps: tuple[RegionGap, ...] | None = None,
         outline_sf: float | None = None,
         width_note: str | None = None,
         leak_check_skipped: bool = False,
     ) -> dict:
-        polygon = tuple(value * k for point in region.outer for value in point)
+        outer, enclosed = split_at_repeated_corners(region.outer)
+        polygon = tuple(value * k for point in outer for value in point)
         holes = tuple(
             tuple(value * k for point in hole for value in point)
-            for hole in region.holes
+            for hole in (*region.holes, *enclosed)
         )
         record = _RegionRecord(
             snapshot.uid,
@@ -1340,10 +1403,12 @@ class AiTakeoffProposalService:
             _gap_records(region.gaps, k),
             False,
             k,
-            _gap_records(open_gaps, k),
+            _gap_records(open_gaps or (), k),
             outline_sf,
             width_note,
             leak_check_skipped,
+            open_gaps is not None or leak_check_skipped,
+            snapshot.drawing_looks,
         )
         return {
             "id": self._store_region(record),
@@ -1352,10 +1417,11 @@ class AiTakeoffProposalService:
             "holes_ost": [list(hole) for hole in holes],
             "area_sf": round(region.area * k * k / 144.0, 4),
             "leak_risk": _leak_risk(
-                bool(region.gaps) or bool(open_gaps), leak_check_skipped
+                bool(region.gaps) or bool(open_gaps), open_gaps is not None
             ),
             "gaps": _gap_items(region.gaps, k),
-            "open_gaps": _gap_items(open_gaps, k),
+            "open_gaps": _gap_items((open_gaps or ())[:MAX_OPEN_GAPS], k),
+            "open_gap_count": None if open_gaps is None else len(open_gaps),
             "dashed_outline": _outline_item(outline_sf),
         }
 
@@ -1366,7 +1432,7 @@ class AiTakeoffProposalService:
         k: float,
         gaps: tuple[RegionGap, ...] = (),
         sealed_in: float | None = None,
-        open_gaps: tuple[RegionGap, ...] = (),
+        open_gaps: tuple[RegionGap, ...] | None = None,
         outline_sf: float | None = None,
         width_note: str | None = None,
         leak_check_skipped: bool = False,
@@ -1382,10 +1448,12 @@ class AiTakeoffProposalService:
             records,
             bool(raster.leak),
             k,
-            _gap_records(open_gaps, k),
+            _gap_records(open_gaps or (), k),
             outline_sf,
             width_note,
             leak_check_skipped,
+            open_gaps is not None or leak_check_skipped,
+            snapshot.drawing_looks,
         )
         return {
             "id": self._store_region(record),
@@ -1395,13 +1463,19 @@ class AiTakeoffProposalService:
             "area_sf": round(abs(polygon_area(polygon)) / 144.0, 4),
             "leak_risk": _leak_risk(
                 bool(raster.leak) or bool(records) or bool(open_gaps),
-                leak_check_skipped,
+                open_gaps is not None,
             ),
             "gaps": _gap_items(gaps, k),
             "unlocated_gaps_up_to_in": sealed_in,
-            "open_gaps": _gap_items(open_gaps, k),
+            "open_gaps": _gap_items((open_gaps or ())[:MAX_OPEN_GAPS], k),
+            "open_gap_count": None if open_gaps is None else len(open_gaps),
             "dashed_outline": _outline_item(outline_sf),
         }
+
+
+def _known_drawing_token(looks: Sequence[Callable[[], str]]) -> str | None:
+    tokens = (look() for look in looks)
+    return next((token for token in tokens if token != DIGEST_MISSING), None)
 
 
 def _gap_assumption_text(gap: _GapRecord) -> tuple[str, str]:
@@ -1614,10 +1688,10 @@ def _planar_within_cap(
         return None
 
 
-def _leak_risk(found: bool, check_skipped: bool) -> bool | None:
+def _leak_risk(found: bool, checked: bool) -> bool | None:
     if found:
         return True
-    return None if check_skipped else False
+    return False if checked else None
 
 
 def _gap_records(gaps: Sequence[RegionGap], k: float) -> tuple[_GapRecord, ...]:
@@ -1846,17 +1920,19 @@ def _colored(
         if lines[index].color in colors
     }
     kept = {
-        point
+        (point, style_key(lines[index]))
         for index in pieces
         for point in (lines[index].points[:2], lines[index].points[2:])
     }
+    bridges = [
+        (bridge, style)
+        for bridge, style in zip(boundary.bridges, boundary.bridge_styles, strict=True)
+        if (bridge[:2], style) in kept and (bridge[2:], style) in kept
+    ]
     return DashedBoundary(
         pieces,
-        tuple(
-            bridge
-            for bridge in boundary.bridges
-            if bridge[:2] in kept and bridge[2:] in kept
-        ),
+        tuple(bridge for bridge, _style in bridges),
+        tuple(style for _bridge, style in bridges),
     )
 
 
@@ -1914,7 +1990,7 @@ def _open_gaps(
         if beyond.get(_gap_key(gap), math.inf) >= LEAK_SPLIT_SHARE * total
         and any(_same_gap(gap, candidate, reach) for candidate in candidates)
     )
-    return found[:MAX_OPEN_GAPS], ANALYSIS_COMPLETE
+    return found, ANALYSIS_COMPLETE
 
 
 def _gap_key(gap: RegionGap) -> tuple:
@@ -1981,8 +2057,27 @@ def _region_warnings(record: _RegionRecord) -> tuple[tuple[str, str], ...]:
                 y2=gap.p2_pts[1],
             ),
         )
-        for gap in record.open_gaps
+        for gap in record.open_gaps[:MAX_OPEN_GAPS]
     ]
+    unlisted = len(record.open_gaps) - MAX_OPEN_GAPS
+    if unlisted == 1:
+        warnings.append(
+            (
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED,
+                AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_ONE_MORE,
+            )
+        )
+    elif unlisted > 1:
+        warnings.append(
+            (
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_MORE_OPENINGS_NOT_CLOSED.format(
+                    gap_count=unlisted
+                ),
+                AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_MORE.format(
+                    gap_count=unlisted
+                ),
+            )
+        )
     if record.leak_check_skipped:
         warnings.append((LEAK_CHECK_SKIPPED_VALUE, LEAK_CHECK_SKIPPED_REASON))
     if record.dashed_outline_sf is not None:

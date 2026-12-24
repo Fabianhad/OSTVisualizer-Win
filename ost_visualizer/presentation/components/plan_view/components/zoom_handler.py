@@ -2,10 +2,11 @@ import math
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QTransform
-from PySide6.QtWidgets import QGraphicsView
+from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsView
 from shiboken6 import isValid
 
 from ....modes.cursor import CURSOR_MODE_ANNOTATION_PLACE, CURSOR_MODE_PLACE
+from .graphics_items import apply_page_transform
 
 _DISPLAY_ZOOM_RATIO = 0.333
 _FIT_IN_VIEW_MARGIN = 2
@@ -120,8 +121,6 @@ class ZoomHandlerMixin:
         QCoreApplication.sendPostedEvents(self, QEvent.Type.MetaCall)
 
     def _fit_in_view_with_stable_scrollbars(self, target_rect: QRectF) -> None:
-        h_scroll = self.horizontalScrollBar()
-        v_scroll = self.verticalScrollBar()
         h_policy = self.horizontalScrollBarPolicy()
         v_policy = self.verticalScrollBarPolicy()
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -131,10 +130,6 @@ class ZoomHandlerMixin:
         finally:
             self.setHorizontalScrollBarPolicy(h_policy)
             self.setVerticalScrollBarPolicy(v_policy)
-        if h_scroll is not None and h_scroll.maximum() <= 0:
-            h_scroll.setValue(0)
-        if v_scroll is not None and v_scroll.maximum() <= 0:
-            v_scroll.setValue(0)
 
     def _apply_zoom(self, factor: float) -> None:
         current_scale = self.transform().m11()
@@ -379,9 +374,9 @@ class ZoomHandlerMixin:
             self._visible_frame_item.setTransform(transform)
         for item in self._takeoff_items:
             if isValid(item):
-                item.setTransform(transform)
+                apply_page_transform(item, transform)
         for item in self._selection_items:
-            if isValid(item):
+            if isValid(item) and isinstance(item, QGraphicsPathItem):
                 item.setTransform(transform)
         for item in self._pdf_text_highlight_items:
             if isValid(item):

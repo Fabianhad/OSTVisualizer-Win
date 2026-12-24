@@ -5,6 +5,7 @@ from unittest.mock import patch
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.presentation.components.layers_sidebar import BidLayersSidebar
 from ost_visualizer.presentation.texts import (
@@ -513,7 +514,7 @@ class LayersSidebarMultiSelectDeleteTests(unittest.TestCase):
         sidebar.show()
         self.app.processEvents()
         sidebar.layer_usage_refresh_requested.connect(
-            lambda: sidebar.set_used_layer_uids(set(used))
+            lambda: sidebar.set_used_layer_uids(used)
         )
         self.single, self.many = [], []
         sidebar.layer_deleted.connect(self.single.append)
@@ -593,6 +594,24 @@ class LayersSidebarMultiSelectDeleteTests(unittest.TestCase):
             ("Delete Layer", 'Cannot delete "Roof" because it is in use.'),
         )
         self.assertEqual((self.many, self.single), ([], []))
+
+    def test_the_refusal_names_what_uses_each_layer(self):
+        used = UsedItems({"1": "conditions and zones", "2": ""})
+        for told in (used, UsedItems()):
+            with self.subTest(told=told):
+                sidebar = self._sidebar(used=told)
+                sidebar.layer_usage_refresh_requested.connect(
+                    lambda bar=sidebar: bar.set_used_layer_uids(used)
+                )
+                self._click(sidebar, 0)
+                self._click(sidebar, 1, QtCore.Qt.KeyboardModifier.ShiftModifier)
+                _question, warning = self._delete(sidebar)
+                self.assertEqual(
+                    warning.call_args.args[2],
+                    'Cannot delete "Walls" because it is used by conditions and '
+                    "zones.\n"
+                    'Cannot delete "Doors" because it is in use.',
+                )
 
     def test_all_layers_in_use_are_each_named(self):
         sidebar = self._sidebar(used={"1", "2"})

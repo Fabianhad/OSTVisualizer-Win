@@ -637,6 +637,15 @@ class UsageKindTests(unittest.TestCase):
             (root / "module.py").write_text(textwrap.dedent(source), encoding="utf-8")
             return wording.usage_kinds(root, texts)
 
+    def test_the_users_of_an_item_are_words_inside_the_message(self):
+        kinds = self.scan(
+            """
+            confirm_multi_delete(self, TITLE, ITEMS, USED, used_by=USERS)
+            """
+        )
+        self.assertEqual(kinds["USERS"], {"item"})
+        self.assertEqual(kinds["TITLE"], {"title"})
+
     def test_the_kind_comes_from_the_call_that_shows_the_constant(self):
         kinds = self.scan(
             """

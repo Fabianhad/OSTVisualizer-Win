@@ -1106,7 +1106,7 @@ def _metrics(rows: Sequence[dict]) -> list[tuple[str, str]]:
     repeated = _repeated_sheets(ok)
     truncated = [
         row
-        for row in ok
+        for row in plans
         if row.get("extraction_truncated") == "True"
         and row.get("box_quadrants_truncated") not in (None, "")
     ]

@@ -4,11 +4,11 @@
 #include <ctime>
 #include <cmath>
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <locale>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <qpdf/QUtil.hh>
 namespace ost_pdf_writer
 {
@@ -16,8 +16,11 @@ namespace ost_pdf_writer
     constexpr double CLOUD_SCALLOP_MIN_RADIUS = 15.0;
     constexpr double CLOUD_SCALLOP_MAX_RADIUS = 50.0;
     constexpr double CLOUD_SCALLOP_SIZE_SCALE = 0.25;
+    constexpr double RECT_BORDER_INSET = 2.0;
+    constexpr double INK_BOUNDS_PADDING = 7.0;
     constexpr double MEASUREMENT_CAPTION_FONT_SIZE = 12.0;
     constexpr double MEASUREMENT_CAPTION_LINE_HEIGHT = 13.8;
+    constexpr double QUARTER_TURN_TOLERANCE_DEGREES = 0.001;
     class PdfNumberFormat final : public std::num_put<char>
     {
     protected:
@@ -105,19 +108,55 @@ namespace ost_pdf_writer
     }
     static std::string escape_pdf_string(const std::string &s);
     static std::string escape_xml(const std::string &s);
-    static std::string escape_caption_pdf_string(
-        const std::vector<std::string> &lines)
+    static bool is_ascii(const std::string &text)
     {
-        std::ostringstream oss;
+        return std::all_of(text.begin(), text.end(), [](char c)
+                           { return static_cast<unsigned char>(c) < 0x80; });
+    }
+    static std::string pdf_unicode_string(const std::string &text)
+    {
+        return "<" + QUtil::hex_encode(QUtil::utf8_to_utf16(text)) + ">";
+    }
+    static std::string pdf_text_string(const std::string &text)
+    {
+        return is_ascii(text) ? "(" + escape_pdf_string(text) + ")" : pdf_unicode_string(text);
+    }
+    static std::string pdf_caption_string(const std::vector<std::string> &lines)
+    {
+        std::string escaped;
+        std::string joined;
         for (size_t index = 0; index < lines.size(); ++index)
         {
             if (index > 0)
             {
-                oss << "\\r";
+                escaped += "\\r";
+                joined += '\r';
             }
-            oss << escape_pdf_string(lines[index]);
+            escaped += escape_pdf_string(lines[index]);
+            joined += lines[index];
         }
-        return oss.str();
+        return is_ascii(joined) ? "(" + escaped + ")" : pdf_unicode_string(joined);
+    }
+    static std::string drawn_text(std::string text)
+    {
+        static const std::pair<const char *, const char *> replacements[] = {
+            {"\xC2\xA0", " "},
+            {"\xE2\x80\xAF", " "},
+            {"\xE2\x80\xB2", "'"},
+            {"\xE2\x80\xB3", "\""}};
+        if (is_ascii(text))
+        {
+            return text;
+        }
+        for (const auto &[from, to] : replacements)
+        {
+            const std::string pattern(from);
+            for (size_t at = text.find(pattern); at != std::string::npos; at = text.find(pattern, at + 1))
+            {
+                text.replace(at, pattern.size(), to);
+            }
+        }
+        return QUtil::utf8_to_pdf_doc(text, '?');
     }
     static std::array<double, 4> compute_bbox(
         const std::vector<std::array<double, 2>> &verts)
@@ -230,7 +269,7 @@ namespace ost_pdf_writer
         double rect_x2 = bb[2] + 5.5, rect_y2 = bb[3] + 5.5;
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(polygon.stroke_color);
         std::string hex_color = rgb_to_hex(polygon.stroke_color);
-        const std::string caption_text = escape_caption_pdf_string(polygon.caption.lines);
+        const std::string caption_text = pdf_caption_string(polygon.caption.lines);
         const bool captions_enabled = polygon.caption.measurement_types != 0;
         std::string pdf_date = generate_pdf_date();
         std::string nm = generate_nm();
@@ -238,7 +277,7 @@ namespace ost_pdf_writer
         oss << "/AlignOnSegment true\n";
         oss << "/Cap " << (captions_enabled ? "true" : "false") << "\n";
         oss << "/C [ " << stroke_r << " " << stroke_g << " " << stroke_b << " ]\n";
-        oss << "/Contents (" << caption_text << ")\n";
+        oss << "/Contents " << caption_text << "\n";
         oss << "/CreationDate (" << pdf_date << ")\n";
         if (!polygon.holes.empty())
         {
@@ -267,28 +306,30 @@ namespace ost_pdf_writer
         oss << "/FillOpacity " << polygon.fill_opacity << "\n";
         oss << "/IC [ " << stroke_r << " " << stroke_g << " " << stroke_b << " ]\n";
         oss << "/IT /PolygonDimension\n";
-        oss << "/Label (" << escape_pdf_string(polygon.caption.label) << ")\n";
+        oss << "/Label " << pdf_text_string(polygon.caption.label) << "\n";
         oss << "/M (" << pdf_date << ")\n";
         oss << "/MeasurementTypes " << polygon.caption.measurement_types << "\n";
         oss << "/NM (" << nm << ")\n";
         oss << "/PitchRun 12\n";
         if (!polygon.caption.lines.empty())
         {
-            oss << "/RC (<?xml version=\"1.0\"?>"
-                << "<body xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" "
-                << "xfa:contentType=\"text/html\" "
-                << "xfa:APIVersion=\"BluebeamPDFRevu:2018\" "
-                << "xfa:spec=\"2.2.0\" "
-                << "style=\"font:Helvetica " << MEASUREMENT_CAPTION_FONT_SIZE
-                << "pt; text-align:center; line-height:"
-                << MEASUREMENT_CAPTION_LINE_HEIGHT << "pt; color:"
-                << hex_color << "\" "
-                << "xmlns=\"http://www.w3.org/1999/xhtml\">";
+            PdfStream rich_text;
+            rich_text << "<?xml version=\"1.0\"?>"
+                      << "<body xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" "
+                      << "xfa:contentType=\"text/html\" "
+                      << "xfa:APIVersion=\"BluebeamPDFRevu:2018\" "
+                      << "xfa:spec=\"2.2.0\" "
+                      << "style=\"font:Helvetica " << MEASUREMENT_CAPTION_FONT_SIZE
+                      << "pt; text-align:center; line-height:"
+                      << MEASUREMENT_CAPTION_LINE_HEIGHT << "pt; color:"
+                      << hex_color << "\" "
+                      << "xmlns=\"http://www.w3.org/1999/xhtml\">";
             for (const std::string &line : polygon.caption.lines)
             {
-                oss << "<p>" << escape_pdf_string(escape_xml(line)) << "</p>";
+                rich_text << "<p>" << escape_xml(line) << "</p>";
             }
-            oss << "</body>)\n";
+            rich_text << "</body>";
+            oss << "/RC " << pdf_text_string(rich_text.str()) << "\n";
         }
         oss << "/Rect [ " << rect_x1 << " " << rect_y1 << " " << rect_x2 << " " << rect_y2 << " ]\n";
         oss << "/SlopeType 1\n";
@@ -669,14 +710,15 @@ namespace ost_pdf_writer
         }
         if (!polygon.caption.lines.empty())
         {
-            double center_x = (bb[0] + bb[2]) / 2.0;
-            double center_y = (bb[1] + bb[3]) / 2.0;
+            auto [center_x, center_y] = polygon.caption.center.value_or(
+                std::array<double, 2>{(bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0});
             double text_y = center_y + (static_cast<double>(polygon.caption.lines.size() - 1) * MEASUREMENT_CAPTION_LINE_HEIGHT / 2.0) - MEASUREMENT_CAPTION_FONT_SIZE / 2.0;
             oss << "q 1 0 0 1 0 0 cm BT "
                 << stroke_r << " " << stroke_g << " " << stroke_b << " rg "
                 << "/Helv " << MEASUREMENT_CAPTION_FONT_SIZE << " Tf ";
-            for (const std::string &line : polygon.caption.lines)
+            for (const std::string &caption_line : polygon.caption.lines)
             {
+                const std::string line = drawn_text(caption_line);
                 double text_width = line.size() * MEASUREMENT_CAPTION_FONT_SIZE / 2.0;
                 double text_x = center_x - text_width / 2.0;
                 oss << "1 0 0 1 " << text_x << " " << text_y << " Tm "
@@ -778,9 +820,16 @@ namespace ost_pdf_writer
         oss << head.right_x << " " << head.right_y << " l b ";
         return oss.str();
     }
+    static double rect_border_inset(const BluebeamRect &rect, double side_length)
+    {
+        double half_border = std::min(rect.width, side_length) / 2.0;
+        return std::max(RECT_BORDER_INSET, half_border);
+    }
     std::string generate_bluebeam_rect_dict(const BluebeamRect &rect)
     {
         PdfStream oss;
+        double inset_x = rect_border_inset(rect, rect.max_x - rect.min_x);
+        double inset_y = rect_border_inset(rect, rect.max_y - rect.min_y);
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(rect.color);
         std::string pdf_date = rect.created_date.empty() ? generate_pdf_date() : rect.created_date;
         std::string nm = generate_nm();
@@ -791,7 +840,7 @@ namespace ost_pdf_writer
         oss << "/F 4\n";
         oss << "/M (" << pdf_date << ")\n";
         oss << "/NM (" << nm << ")\n";
-        oss << "/RD [ 2 2 2 2 ]\n";
+        oss << "/RD [ " << inset_x << " " << inset_y << " " << inset_x << " " << inset_y << " ]\n";
         oss << "/Rect [ " << rect.min_x << " " << rect.min_y << " " << rect.max_x << " " << rect.max_y << " ]\n";
         oss << "/Subj (Rectangle)\n";
         oss << "/Subtype /Square\n";
@@ -805,11 +854,12 @@ namespace ost_pdf_writer
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(rect.color);
         double width = rect.max_x - rect.min_x;
         double height = rect.max_y - rect.min_y;
-        double inset = 2.0;
-        double x = rect.min_x + inset;
-        double y = rect.min_y + inset;
-        double w = width - 2 * inset;
-        double h = height - 2 * inset;
+        double inset_x = rect_border_inset(rect, width);
+        double inset_y = rect_border_inset(rect, height);
+        double x = rect.min_x + inset_x;
+        double y = rect.min_y + inset_y;
+        double w = width - 2 * inset_x;
+        double h = height - 2 * inset_y;
         PdfStream oss;
         oss << stroke_r << " " << stroke_g << " " << stroke_b << " RG ";
         oss << rect.width << " w ";
@@ -861,11 +911,24 @@ namespace ost_pdf_writer
         oss << line.x2 << " " << line.y2 << " l S ";
         return oss.str();
     }
+    static std::array<double, 2> text_direction(double angle)
+    {
+        constexpr double pi = 3.14159265358979323846;
+        double turned = std::fmod(std::fmod(angle, 360.0) + 360.0, 360.0);
+        double nearest = std::round(turned / 90.0);
+        if (std::abs(turned - nearest * 90.0) < QUARTER_TURN_TOLERANCE_DEGREES)
+        {
+            static constexpr std::array<double, 2> quarter_turns[] = {
+                {1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0}};
+            return quarter_turns[static_cast<int>(nearest) % 4];
+        }
+        return {std::cos(turned * pi / 180.0), std::sin(turned * pi / 180.0)};
+    }
     static double dimension_text_width(const BluebeamDimension &dimension)
     {
         double font_size = std::max(1.0, dimension.font_size);
         return std::max(font_size * 2.0,
-                        static_cast<double>(dimension.content.size()) * font_size * 0.55);
+                        static_cast<double>(drawn_text(dimension.content).size()) * font_size * 0.55);
     }
     struct DimensionTextLayout
     {
@@ -884,20 +947,17 @@ namespace ost_pdf_writer
         double dy)
     {
         double font_size = std::max(1.0, dimension.font_size);
-        double angle = std::atan2(dy, dx);
-        constexpr double pi = 3.14159265358979323846;
-        if (angle > pi / 2.0 || angle < -pi / 2.0)
-        {
-            angle += pi;
-        }
-        double ux = std::cos(angle);
-        double uy = std::sin(angle);
+        auto [ux, uy] = text_direction(dimension.label_angle);
         double nx = -uy;
         double ny = ux;
-        double offset = std::max(4.0, font_size * 0.35);
+        double offset = std::max(4.0, font_size * 0.35) / std::hypot(dx, dy);
+        if (dimension.is_mirrored)
+        {
+            offset = -offset;
+        }
         return {
-            (dimension.x1 + dimension.x2) / 2.0 + nx * offset,
-            (dimension.y1 + dimension.y2) / 2.0 + ny * offset,
+            (dimension.x1 + dimension.x2) / 2.0 - dy * offset,
+            (dimension.y1 + dimension.y2) / 2.0 + dx * offset,
             ux,
             uy,
             nx,
@@ -960,8 +1020,6 @@ namespace ost_pdf_writer
         std::string hex_color = rgb_to_hex(dimension.color);
         std::string pdf_date = dimension.created_date.empty() ? generate_pdf_date() : dimension.created_date;
         std::string nm = generate_nm();
-        std::string escaped_content = escape_pdf_string(dimension.content);
-        std::string xml_content = escape_pdf_string(escape_xml(dimension.content));
         std::array<double, 4> rect = compute_dimension_rect(dimension);
         double font_size = std::max(1.0, dimension.font_size);
         double line_height = font_size * 1.15;
@@ -971,7 +1029,7 @@ namespace ost_pdf_writer
         oss << "/BS << /S /S /Type /Border /W " << dimension.width << " >>\n";
         oss << "/C [ " << stroke_r << " " << stroke_g << " " << stroke_b << " ]\n";
         oss << "/Cap true\n";
-        oss << "/Contents (" << escaped_content << ")\n";
+        oss << "/Contents " << pdf_text_string(dimension.content) << "\n";
         oss << "/CreationDate (" << pdf_date << ")\n";
         oss << "/DA (" << stroke_r << " " << stroke_g << " " << stroke_b << " rg /Helv " << font_size << " Tf)\n";
         oss << "/DS (font: Helvetica " << font_size << "pt; text-align:center; line-height:"
@@ -989,16 +1047,18 @@ namespace ost_pdf_writer
         oss << "/MeasurementTypes 130\n";
         oss << "/NM (" << nm << ")\n";
         oss << "/PitchRun 12\n";
-        oss << "/RC (<?xml version=\"1.0\"?>"
-            << "<body xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" "
-            << "xfa:contentType=\"text/html\" "
-            << "xfa:APIVersion=\"BluebeamPDFRevu:2018\" "
-            << "xfa:spec=\"2.2.0\" "
-            << "style=\"font:Helvetica " << font_size << "pt; text-align:center; line-height:"
-            << lh_str.str() << "pt; color:" << hex_color << "\" "
-            << "xmlns=\"http://www.w3.org/1999/xhtml\">"
-            << "<p>" << xml_content << "</p>"
-            << "</body>)\n";
+        PdfStream rich_text;
+        rich_text << "<?xml version=\"1.0\"?>"
+                  << "<body xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" "
+                  << "xfa:contentType=\"text/html\" "
+                  << "xfa:APIVersion=\"BluebeamPDFRevu:2018\" "
+                  << "xfa:spec=\"2.2.0\" "
+                  << "style=\"font:Helvetica " << font_size << "pt; text-align:center; line-height:"
+                  << lh_str.str() << "pt; color:" << hex_color << "\" "
+                  << "xmlns=\"http://www.w3.org/1999/xhtml\">"
+                  << "<p>" << escape_xml(dimension.content) << "</p>"
+                  << "</body>";
+        oss << "/RC " << pdf_text_string(rich_text.str()) << "\n";
         oss << "/Rect [ " << rect[0] << " " << rect[1] << " " << rect[2] << " " << rect[3] << " ]\n";
         oss << "/SlopeType 1\n";
         oss << "/Subj (Length Measurement)\n";
@@ -1044,7 +1104,7 @@ namespace ost_pdf_writer
                 << "/Helv " << font_size << " Tf "
                 << text.ux << " " << text.uy << " " << -text.uy << " " << text.ux << " "
                 << text_x << " " << text_y << " Tm "
-                << "(" << escape_pdf_string(dimension.content) << ") Tj "
+                << "(" << escape_pdf_string(drawn_text(dimension.content)) << ") Tj "
                 << "ET Q ";
         }
         return oss.str();
@@ -1246,12 +1306,16 @@ namespace ost_pdf_writer
         double padding = poly.is_cloud ? std::max(5.0, poly.width / 2.0 + 2.0) : 5.0;
         return {bb[0] - padding, bb[1] - padding, bb[2] + padding, bb[3] + padding};
     }
+    std::array<double, 4> compute_ink_rect(const BluebeamInk &ink)
+    {
+        auto bb = compute_bbox_strokes(ink.strokes);
+        return {bb[0] - INK_BOUNDS_PADDING, bb[1] - INK_BOUNDS_PADDING,
+                bb[2] + INK_BOUNDS_PADDING, bb[3] + INK_BOUNDS_PADDING};
+    }
     std::string generate_bluebeam_ink_dict(const BluebeamInk &ink)
     {
         PdfStream oss;
-        auto bb = compute_bbox_strokes(ink.strokes);
-        double rect_x1 = bb[0] - 7.0, rect_y1 = bb[1] - 7.0;
-        double rect_x2 = bb[2] + 7.0, rect_y2 = bb[3] + 7.0;
+        std::array<double, 4> rect = compute_ink_rect(ink);
         auto [stroke_r, stroke_g, stroke_b] = color_to_rgb(ink.color);
         std::string pdf_date = ink.created_date.empty() ? generate_pdf_date() : ink.created_date;
         std::string nm = generate_nm();
@@ -1263,6 +1327,8 @@ namespace ost_pdf_writer
         oss << "/InkList [ ";
         for (const auto &stroke : ink.strokes)
         {
+            if (stroke.empty())
+                continue;
             oss << "[ ";
             for (const auto &point : stroke)
             {
@@ -1273,7 +1339,7 @@ namespace ost_pdf_writer
         oss << "]\n";
         oss << "/M (" << pdf_date << ")\n";
         oss << "/NM (" << nm << ")\n";
-        oss << "/Rect [ " << rect_x1 << " " << rect_y1 << " " << rect_x2 << " " << rect_y2 << " ]\n";
+        oss << "/Rect [ " << rect[0] << " " << rect[1] << " " << rect[2] << " " << rect[3] << " ]\n";
         oss << "/Subj (Pen)\n";
         oss << "/Subtype /Ink\n";
         oss << "/T (" << ink.author << ")\n";
@@ -1351,12 +1417,16 @@ namespace ost_pdf_writer
         }
         return 0;
     }
+    static bool is_text_space(char c)
+    {
+        return c == ' ' || (c >= '\t' && c <= '\r');
+    }
     static double estimate_text_width(const std::string &text, double font_size)
     {
         double width = 0.0;
-        for (unsigned char c : text)
+        for (char c : text)
         {
-            width += (std::isspace(c) ? 0.30 : 0.55) * font_size;
+            width += (is_text_space(c) ? 0.30 : 0.55) * font_size;
         }
         return width;
     }
@@ -1448,7 +1518,7 @@ namespace ost_pdf_writer
                 current_line.clear();
                 continue;
             }
-            if (std::isspace(static_cast<unsigned char>(c)))
+            if (is_text_space(c))
             {
                 append_wrapped_word(lines, current_line, current_word, max_width, font_size);
                 current_word.clear();
@@ -1469,18 +1539,18 @@ namespace ost_pdf_writer
         std::string hex_color = rgb_to_hex(text.color);
         std::string pdf_date = text.created_date.empty() ? generate_pdf_date() : text.created_date;
         std::string nm = generate_nm();
-        std::string escaped_content = escape_pdf_string(text.content);
-        std::string xml_content = escape_pdf_string(escape_xml(text.content));
         double line_height = text.font_size * 1.15;
         std::ostringstream lh_str;
         lh_str << std::fixed << std::setprecision(5) << line_height;
         std::string line_height_str = lh_str.str();
         std::string align = text.text_align.empty() ? "left" : text.text_align;
+        std::array<double, 4> rect = compute_text_rect(text);
+        auto [ux, uy] = text_direction(text.angle);
         PdfStream oss;
         oss << "<<\n";
         oss << "/BS << /W 0 /S /S /Type /Border >>\n";
         oss << "/C []\n";
-        oss << "/Contents (" << escaped_content << ")\n";
+        oss << "/Contents " << pdf_text_string(text.content) << "\n";
         oss << "/CreationDate (" << pdf_date << ")\n";
         oss << "/DA (" << r << " " << g << " " << b << " rg /Helv " << text.font_size << " Tf)\n";
         oss << "/DS (font: Helvetica " << text.font_size << "pt; text-align:" << align
@@ -1489,23 +1559,43 @@ namespace ost_pdf_writer
         oss << "/M (" << pdf_date << ")\n";
         oss << "/NM (" << nm << ")\n";
         oss << "/Q " << text_align_to_pdf_q(align) << "\n";
-        oss << "/RC (<?xml version=\"1.0\"?>"
-            << "<body xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" "
-            << "xfa:contentType=\"text/html\" "
-            << "xfa:APIVersion=\"BluebeamPDFRevu:2018\" "
-            << "xfa:spec=\"2.2.0\" "
-            << "style=\"font:Helvetica " << text.font_size << "pt; text-align:" << align
-            << "; margin:3pt; line-height:" << line_height_str << "pt; color:" << hex_color << "\" "
-            << "xmlns=\"http://www.w3.org/1999/xhtml\">"
-            << "<p>" << xml_content << "</p>"
-            << "</body>)\n";
-        oss << "/Rect [ " << text.min_x << " " << text.min_y << " " << text.max_x << " " << text.max_y << " ]\n";
+        PdfStream rich_text;
+        rich_text << "<?xml version=\"1.0\"?>"
+                  << "<body xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\" "
+                  << "xfa:contentType=\"text/html\" "
+                  << "xfa:APIVersion=\"BluebeamPDFRevu:2018\" "
+                  << "xfa:spec=\"2.2.0\" "
+                  << "style=\"font:Helvetica " << text.font_size << "pt; text-align:" << align
+                  << "; margin:3pt; line-height:" << line_height_str << "pt; color:" << hex_color << "\" "
+                  << "xmlns=\"http://www.w3.org/1999/xhtml\">"
+                  << "<p>" << escape_xml(text.content) << "</p>"
+                  << "</body>";
+        oss << "/RC " << pdf_text_string(rich_text.str()) << "\n";
+        oss << "/Rect [ " << rect[0] << " " << rect[1] << " " << rect[2] << " " << rect[3] << " ]\n";
+        if (uy == 1.0 || ux == -1.0 || uy == -1.0)
+        {
+            oss << "/Rotate " << (uy == 1.0 ? 90 : ux == -1.0 ? 180
+                                                              : 270)
+                << "\n";
+        }
         oss << "/Subj (Text Box)\n";
         oss << "/Subtype /FreeText\n";
         oss << "/T (" << escape_pdf_string(text.author) << ")\n";
         oss << "/Type /Annot\n";
         oss << ">>";
         return oss.str();
+    }
+    std::array<double, 4> compute_text_rect(const BluebeamText &text)
+    {
+        auto [ux, uy] = text_direction(text.angle);
+        double center_x = (text.min_x + text.max_x) / 2.0;
+        double center_y = (text.min_y + text.max_y) / 2.0;
+        double width = text.max_x - text.min_x;
+        double height = text.max_y - text.min_y;
+        double half_width = (width * std::abs(ux) + height * std::abs(uy)) / 2.0;
+        double half_height = (width * std::abs(uy) + height * std::abs(ux)) / 2.0;
+        return {center_x - half_width, center_y - half_height,
+                center_x + half_width, center_y + half_height};
     }
     std::string generate_text_appearance_stream(const BluebeamText &text)
     {
@@ -1515,10 +1605,15 @@ namespace ost_pdf_writer
         double box_height = std::max(1.0, text.max_y - text.min_y);
         double max_text_width = std::max(1.0, box_width - margin * 2.0);
         double line_height = std::max(1.0, text.font_size * 1.15);
-        std::vector<std::string> lines = wrap_text_lines(text.content, max_text_width, text.font_size);
+        std::vector<std::string> lines = wrap_text_lines(drawn_text(text.content), max_text_width, text.font_size);
         double y_text = text.max_y - margin - text.font_size;
+        auto [ux, uy] = text_direction(text.angle);
+        double center_x = (text.min_x + text.max_x) / 2.0;
+        double center_y = (text.min_y + text.max_y) / 2.0;
         PdfStream oss;
-        oss << "q 1 0 0 1 0 0 cm "
+        oss << "q " << ux << " " << uy << " " << 0.0 - uy << " " << ux << " "
+            << center_x - ux * center_x + uy * center_y << " "
+            << center_y - uy * center_x - ux * center_y << " cm "
             << text.min_x << " " << text.min_y << " " << box_width << " " << box_height << " re W n "
             << "1 1 1 rg "
             << r << " " << g << " " << b << " RG 0 w "
@@ -1651,7 +1746,7 @@ namespace ost_pdf_writer
         oss << "/C [ " << r << " " << g << " " << b << " ]\n";
         if (!highlight.content.empty())
         {
-            oss << "/Contents (" << escape_pdf_string(highlight.content) << ")\n";
+            oss << "/Contents " << pdf_text_string(highlight.content) << "\n";
         }
         oss << "/CreationDate (" << pdf_date << ")\n";
         oss << "/F 4\n";

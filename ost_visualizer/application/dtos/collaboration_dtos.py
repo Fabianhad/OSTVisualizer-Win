@@ -4,7 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import uuid
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from decimal import Decimal
 from enum import Enum, StrEnum
 from functools import total_ordering
@@ -78,6 +78,8 @@ from ..errors import (
     unsupported_queued_project_write,
 )
 from .collaboration_resource_catalog import (
+    BID_CONTENT_FAMILY_BY_RESOURCE_TYPE,
+    CollaborationResourceFamily,
     CollaborationResourceType,
     parse_annotation_resource_id,
     resource_definition,
@@ -444,6 +446,14 @@ class EditLeaseResult:
             )
 
 
+PagePositionScale = tuple[str, float, float, tuple[str, ...]]
+_OMITTED_WHEN_EMPTY = "omitted_when_empty"
+
+
+def _page_scales_field() -> Any:
+    return field(default=(), repr=False, metadata={_OMITTED_WHEN_EMPTY: True})
+
+
 def _ost_text_value(value: Any) -> str:
     if isinstance(value, dt.date):
         return format_ost_datetime(value)
@@ -462,7 +472,11 @@ def _canonical_mutation_value(value: Any) -> Any:
     if isinstance(value, Enum):
         return value.value
     if is_dataclass(value):
-        return _canonical_mutation_value(asdict(value))
+        values = asdict(value)
+        for item in fields(value):
+            if item.metadata.get(_OMITTED_WHEN_EMPTY) and not values[item.name]:
+                del values[item.name]
+        return _canonical_mutation_value(values)
     if isinstance(value, dict):
         return {
             str(key): _canonical_mutation_value(item)
@@ -517,6 +531,7 @@ class AuthoritativeMutationResult:
     affected_page_uids: tuple[str, ...] = ()
     affected_condition_uids: tuple[str, ...] = ()
     affected_families: tuple[str, ...] = ()
+    left_out_resources: tuple[ResourceRef, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -591,6 +606,7 @@ class PlanGeometryPayload:
     takeoff_positions: tuple[tuple[str, tuple[float, ...]], ...] = ()
     takeoff_rotations: tuple[tuple[str, float], ...] = ()
     annotation_positions: tuple[tuple[str, str, tuple[float, ...]], ...] = ()
+    page_scales: tuple[PagePositionScale, ...] = _page_scales_field()
 
     def __post_init__(self) -> None:
         if not (
@@ -619,6 +635,7 @@ class PlanPropertyPayload:
     property_kind: str
     updates_json: str
     takeoff_ownership: tuple[PlanTakeoffOwnership, ...] = ()
+    page_scales: tuple[PagePositionScale, ...] = _page_scales_field()
 
     def __post_init__(self) -> None:
         if self.property_kind not in {
@@ -659,6 +676,7 @@ class PlanPropertyPayload:
 class PageSettingsPayload:
     setting_kind: str
     updates_json: str
+    page_scales: tuple[PagePositionScale, ...] = _page_scales_field()
 
     def __post_init__(self) -> None:
         if self.setting_kind not in {
@@ -793,6 +811,7 @@ class QueuedMutationRequest:
     lifecycle_critical: bool = True
     request_hash: str = field(init=False)
     edit_lease_handle: EditLeaseHandle | None = None
+    compares_settings: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -935,6 +954,8 @@ class QueuedMutationResult:
     rejection_reason: MutationRejectionReason | None = None
     lock_holder: LockHolder | None = None
     connection_lost: bool = False
+    sign_in_required: bool = False
+    outlasted_a_close: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -981,6 +1002,20 @@ class DatabaseChange:
     changed_fields: tuple[str, ...] = ()
     payload: str = ""
     source_kind: ChangeSourceKind = ChangeSourceKind.OST_VISUALIZER
+
+
+def replaced_bid_content_families(changes: Iterable[DatabaseChange]) -> set[str]:
+    families = set()
+    for change in changes:
+        family = BID_CONTENT_FAMILY_BY_RESOURCE_TYPE.get(change.resource.resource_type)
+        if family is None:
+            continue
+        families.add(family)
+        if family == CollaborationResourceFamily.PAGES.value and (
+            not change.changed_fields or "scale" in change.changed_fields
+        ):
+            families.add(CollaborationResourceFamily.ANNOTATIONS.value)
+    return families
 
 
 @dataclass(frozen=True)

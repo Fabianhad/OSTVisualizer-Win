@@ -50,11 +50,13 @@ from ....domain.entities.annotation_view import AnnotationView
 from ....domain.entities.bid import Bid
 from ....domain.entities.config import Config
 from ....domain.entities.page import Page
+from ....domain.services.page_scale_transform import PageScale
 from ...actions.action_ids import ACTION_COPY, ACTION_PASTE
 from ...adapters.hotlink_event_adapter import HotlinkEventAdapter
 from ...components.page_combo import SinglePageComboBox
 from ...components.plan_view.view import TakeoffPlanView
 from ...components.resizable_combo import ResizableComboBox
+from ...components.status_panel import UnsavedChangeLabel
 from ...components.viewer_cursors import make_zoom_cursor
 from ...config import (
     COMPACT_MARGINS,
@@ -86,6 +88,7 @@ from ...services.selection_commands import (
     InsertAnnotationsCommand,
     PasteAnnotationsCommand,
 )
+from ...services.undo_redo_service import HistoryTargetUnavailableError
 from ...texts import (
     ACTION_NEXT_PAGE_TOOLTIP,
     ACTION_PAN_TOOLTIP,
@@ -102,6 +105,7 @@ from ...texts import (
     COMPONENTS_WINDOW_TITLE_NAMED_VIEW,
     COMPONENTS_WINDOW_TITLE_OPEN_PAGE,
     NAMED_VIEWS_TOOLTIP,
+    PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_HOTLINK_WAS_NOT_PLACED,
     SCALE_LABEL,
     SCALE_TOOLTIP,
     VIEW_LABEL,
@@ -128,16 +132,31 @@ from ...utils.annotation_style_controls import (
 from ...utils.keyword_options import reject_unknown_options
 from ...utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
-    lock_holder_refusal_message,
     log_lock_refusal,
+    lost_edit_message,
+    publish_lost_edit,
+    report_lost_edit,
 )
-from ...utils.messagebox import confirm, show_error, show_warning
+from ...utils.messagebox import (
+    confirm,
+    queued_change_failure_message,
+    show_error,
+    show_warning,
+)
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
     named_view_name_exists,
+    renames_named_view_to_blank,
+    show_blank_named_view_name,
     show_duplicate_named_view_name,
 )
-from ...utils.plan_edit_saves import PlanEditSaves
+from ...utils.plan_edit_saves import (
+    ClosedPlan,
+    PlanEditSave,
+    PlanEditSaves,
+    PlanItems,
+    no_plan_items,
+)
 from ...utils.plan_tool_registry import PlanToolSpec
 from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.scales import ALL_SCALES, format_custom_scale
@@ -233,6 +252,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     area_placement_state_changed = QtCore.Signal(bool)
     inline_text_edit_state_changed = QtCore.Signal(bool)
     _PAGE_UID_ROLE = QtCore.Qt.ItemDataRole.UserRole
+    _waiting_restores: tuple[Callable[[bool], None], ...] = ()
 
     def __init__(
         self,
@@ -379,6 +399,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._geometry_edit_refusal: tuple[frozenset[str], str] | None = None
         self._geometry_edit_refused_resources: tuple[ResourceRef, ...] = ()
         self._lock_refusal_notice = ""
+        self._unsaved_change_label: UnsavedChangeLabel | None = None
         self._lock_refusal_notice_timer = QtCore.QTimer(self)
         self._lock_refusal_notice_timer.setSingleShot(True)
         self._lock_refusal_notice_timer.setInterval(LOCK_REFUSAL_NOTICE_MS)
@@ -390,6 +411,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._annotation_clipboard_svc: SelectionClipboardService | None = (
             SelectionClipboardService() if config.allow_annotation_editing else None
         )
+        self._annotation_clipboard_scale: PageScale | None = None
         self.plan_view: TakeoffPlanView | None = None
         self._access_state = PlanSurfaceAccessState()
         if self._undo_svc is not None:
@@ -1315,6 +1337,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
     def set_access_state(self, access_state: PlanSurfaceAccessState) -> None:
         self._access_state = access_state
+        if self._waiting_restores:
+            QtCore.QTimer.singleShot(0, self._run_waiting_restores)
         self._clear_geometry_edit_refusal_on_access_change()
         if not access_state.can_edit_plan_items:
             self._release_geometry_edit_lease()
@@ -1542,15 +1566,24 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         if selection:
             self._on_geometry_edit_lease_requested(sorted(selection))
 
+    def _settle_property_edit_lease(
+        self, held_lease: tuple[EditLeaseHandle | None, bool]
+    ) -> None:
+        handle, request_cancelled = held_lease
+        self._settle_geometry_edit_lease(handle)
+        if request_cancelled and not self._is_closing:
+            self._on_geometry_edit_lease_requested(sorted(self._edit_lease_uids()))
+
     def _hold_geometry_edit_lease_for_annotations(
         self, bid_ref
-    ) -> EditLeaseHandle | None:
+    ) -> tuple[EditLeaseHandle | None, bool]:
         handle = self._geometry_edit_lease_handle
         if handle is None or handle.database_id != bid_ref.file_path:
+            request_cancelled = bool(self._geometry_edit_lease_request_id)
             self._release_geometry_edit_lease()
-            return None
+            return None, request_cancelled
         self._geometry_edit_lease_holds += 1
-        return handle
+        return handle, False
 
     def _settling_lease_after(self, complete, held_lease):
         window_ref = weakref.ref(self)
@@ -1568,7 +1601,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     and not window._sql_result_remains_pending(result)
                 ):
                     settled = True
-                    window._settle_geometry_edit_lease(held_lease)
+                    window._settle_property_edit_lease(held_lease)
 
         return settling_complete
 
@@ -1641,6 +1674,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     ) -> None:
         selection = set(self.plan_view.get_selected_uids())
         if result.lock_holder is None or not result.message or not selection:
+            self._notify_lost_edit(result, resources)
             return
         self._show_geometry_edit_refusal(selection, resources, result.message)
 
@@ -1652,17 +1686,44 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self.plan_view.set_geometry_edit_refused(False)
         self._render_status_notice()
 
-    def _notify_lock_refusal(
+    def _notify_lost_edit(
         self, result: QueuedMutationResult, resources: Iterable[object]
     ) -> None:
-        message = lock_holder_refusal_message(result)
-        if message:
-            self._report_lock_refusal(message, result.outcome_status.value, resources)
+        report_lost_edit(result, resources, self._show_unsaved_change)
+
+    def _show_unsaved_change(self, message: str) -> None:
+        if self._unsaved_change_label is None:
+            self._unsaved_change_label = UnsavedChangeLabel()
+            self.statusBar().addPermanentWidget(self._unsaved_change_label)
+        self._unsaved_change_label.add_notice(message)
+
+    def _told_after_close(
+        self,
+        complete: Callable[[QueuedMutationResult], None],
+        resources: Iterable[object],
+    ) -> Callable[[QueuedMutationResult], None]:
+        window_ref = weakref.ref(self)
+        event_bus = self.event_bus
+        lost = False
+
+        def tell_after_close(result: QueuedMutationResult) -> None:
+            nonlocal lost
+            window = window_ref()
+            if not lost and lost_edit_message(result):
+                lost = True
+                if window is None or window._is_closing:
+                    publish_lost_edit(event_bus, result, resources)
+            complete(result)
+
+        return tell_after_close
 
     def _report_lock_refusal(
         self, message: str, reason: str, resources: Iterable[object]
     ) -> None:
         log_lock_refusal(message, reason, resources)
+        self._show_lock_refusal_notice(message)
+
+    def _show_lock_refusal_notice(self, message: str) -> None:
         if (
             message == self._lock_refusal_notice
             and self._lock_refusal_notice_timer.isActive()
@@ -1884,7 +1945,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if self._undo_svc.is_forward_mutation_current(history_token):
                 self._undo_svc.finish_forward_mutation(history_token)
 
-        steps = [lambda: complete(queue_submission_failure_result(database_id, error))]
+        steps = [
+            lambda: complete(
+                replace(
+                    queue_submission_failure_result(database_id, error),
+                    message=queued_change_failure_message(error),
+                )
+            )
+        ]
         if self._undo_svc is not None:
             steps.append(finish_token)
         for step in steps:
@@ -1921,39 +1989,102 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self.plan_view.set_pending_mutation_uids(
             self._annotation_keys_for_identities(saves.pending(active_context))
         )
+
+    def _begin_annotation_restore(
+        self, bid_ref, kind: str, changes: list
+    ) -> PlanEditSave:
+        save = self._annotation_restore_saves.begin_changes(
+            bid_ref, {kind: changes}, self._plan_items(bid_ref)
+        )
+        self._keep_unanswered_edits_shown()
+        return save
+
+    def _plan_items(self, bid_ref) -> PlanItems:
+        if self.plan_view is None:
+            return no_plan_items
+        find = self._annotation_write_coordinator.plan_items
+        plan_view = self.plan_view
+        return lambda keys: find(bid_ref, plan_view, keys)
+
+    def _closed_window_settlement(self, bid_ref) -> Callable[..., None]:
+        find = self._annotation_write_coordinator.plan_items
+
+        def settle(
+            window: DetachedPageViewWindow | None,
+            save: PlanEditSave,
+            result: QueuedMutationResult,
+            history_token,
+        ) -> None:
+            if window is not None and window._undo_svc is not None:
+                window._undo_svc.finish_forward_mutation(history_token)
+            if DetachedPageViewWindow._sql_result_remains_pending(result):
+                return
+            committed = result.outcome_status == MutationOutcomeStatus.COMMITTED
+            save.answer(committed)
+            save.finish(committed, lambda keys: find(bid_ref, ClosedPlan, keys))
+
+        return settle
+
+    def _keep_unanswered_edits_shown(self) -> None:
+        if self.plan_view is None:
+            return
+        bid_ref = self.view.bid_ref if self.view is not None else None
         self.plan_view.set_newer_local_edit_uids(
-            self._annotation_keys_for_identities(saves.newer(active_context))
+            self._annotation_keys_for_identities(
+                (str(uid), str(annotation_type))
+                for _kind, uid, annotation_type in (
+                    self._annotation_restore_saves.pending(bid_ref)
+                )
+            )
         )
 
-    def _finish_annotation_move(
-        self, bid_ref, save: int, result, ann_changes: list, identities
-    ) -> list:
-        moves = {
-            (str(uid), str(annotation_type)): (old_position, new_position)
-            for uid, annotation_type, old_position, new_position in ann_changes
-        }
-        due = self._annotation_edit_saves.finish(
-            self._edit_context(bid_ref),
-            save,
-            result.outcome_status == MutationOutcomeStatus.COMMITTED,
-            {identity: moves.get(identity, (None, None)) for identity in identities},
+    def _restorable_changes(
+        self, bid_ref, page_context, kind: str, due: list[tuple], waited: bool
+    ) -> list[tuple]:
+        page_uids, page_identities = page_context
+        if not self._editing_enabled() or not self._annotation_context_is_current(
+            bid_ref, page_uids
+        ):
+            return []
+        always = not waited and self._page_identities_are_current(
+            page_uids, page_identities
         )
-        self._show_annotation_saves()
         return [
-            (uid, annotation_type, list(position), shown)
-            for (uid, annotation_type), (position, shown) in due.items()
-            if position
+            change
+            for change in due
+            if always or self.plan_view.shows_plan_change(kind, change)
         ]
 
-    def _annotation_shows_position(self, uid, annotation_type, position) -> bool:
-        if self.plan_view is None or not position:
-            return False
-        keys = self.plan_view.find_annotation_keys_by_uid_type({(uid, annotation_type)})
-        annotations = (self.plan_view.get_annotation(key) for key in keys)
-        return any(
-            annotation is not None and annotation.position == list(position)
-            for annotation in annotations
-        )
+    def _restore_annotation_changes(
+        self,
+        bid_ref,
+        page_context,
+        kind: str,
+        finish: Callable[[], dict[str, list[tuple]]],
+        apply: Callable[[list], None],
+    ) -> None:
+        def restore(waited: bool) -> None:
+            due = self._restorable_changes(
+                bid_ref, page_context, kind, finish().get(kind, []), waited
+            )
+            if due:
+                apply(due)
+            self._keep_unanswered_edits_shown()
+
+        self._restore_after_interaction(restore)
+
+    def _restore_after_interaction(self, restore: Callable[[bool], None]) -> None:
+        if not self._access_state.interaction_active:
+            restore(False)
+            return
+        self._waiting_restores = (*self._waiting_restores, restore)
+
+    def _run_waiting_restores(self) -> None:
+        if self._is_closing or self._access_state.interaction_active:
+            return
+        waiting, self._waiting_restores = self._waiting_restores, ()
+        for restore in waiting:
+            restore(True)
 
     def _annotation_keys_for_identities(self, identities) -> set[str]:
         if self.plan_view is None:
@@ -2040,6 +2171,33 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             page_identities,
         )
 
+    def _drawn_position(
+        self, page_uid: str, position: list, annotation_type: str
+    ) -> list:
+        scales = self._annotation_write_coordinator.capture_page_scales((page_uid,))
+        return self.plan_view.drawn_position_at_scale(
+            page_uid, position, scales[str(page_uid)], annotation_type
+        )
+
+    def _shown_item_at_project_scale(self, annotation):
+        if not annotation.page_uid:
+            return annotation
+        position = self._drawn_position(
+            annotation.page_uid, annotation.position, annotation.annotation_type
+        )
+        if position == list(annotation.position):
+            return annotation
+        return replace(annotation, position=position)
+
+    def _item_page_scales(self, annotations: list) -> dict[str, PageScale]:
+        return self._annotation_write_coordinator.capture_page_scales(
+            {
+                str(annotation.page_uid)
+                for annotation in annotations
+                if annotation.page_uid
+            }
+        )
+
     def _queue_sql_annotation_geometry(self, db_path: str, ann_changes: list) -> None:
         bid_ref = self.view.bid_ref if self.view else None
         if bid_ref is None:
@@ -2049,14 +2207,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if self._undo_svc is not None
             else None
         )
+        page_uid = self.plan_view.current_page_uid
         new_changes = [
-            (str(uid), str(annotation_type), list(new_position))
+            (
+                str(uid),
+                str(annotation_type),
+                self._drawn_position(page_uid, new_position, annotation_type),
+            )
             for uid, annotation_type, _old_position, new_position in ann_changes
-        ]
-        old_changes = [
-            (str(uid), str(annotation_type), list(old_position))
-            for uid, annotation_type, old_position, _new_position in ann_changes
-            if old_position
         ]
         identities = {
             (uid, annotation_type) for uid, annotation_type, _position in new_changes
@@ -2069,10 +2227,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
         resources, dependencies = self._annotation_edit_resources(bid_ref, keys)
         edit_lease_handle = self._claim_geometry_edit_lease(resources, dependencies)
-        save = self._annotation_edit_saves.begin(
-            self._edit_context(bid_ref), identities
+        self._set_annotation_items_pending(bid_ref, identities, True)
+        save = self._begin_annotation_restore(
+            bid_ref, "annotation_position", ann_changes
         )
-        self._show_annotation_saves()
+        settle_closed = self._closed_window_settlement(bid_ref)
         selection_revision = self.plan_view.begin_deferred_selection()
         window_ref = weakref.ref(self)
         failure_delivered = False
@@ -2080,11 +2239,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         def complete(result: QueuedMutationResult) -> None:
             nonlocal failure_delivered
             window = window_ref()
-            if window is None:
-                return
-            if window._is_closing:
-                if window._undo_svc is not None:
-                    window._undo_svc.finish_forward_mutation(history_token)
+            if window is None or window._is_closing:
+                settle_closed(window, save, result, history_token)
                 return
             if window._sql_completion_was_applied(result):
                 return
@@ -2095,24 +2251,21 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     return
                 failure_delivered = True
             current_keys = window._annotation_keys_for_identities(identities)
-            restores = window._finish_annotation_move(
-                bid_ref, save, result, ann_changes, identities
+            window._set_annotation_items_pending(bid_ref, identities, False)
+            committed = result.outcome_status == MutationOutcomeStatus.COMMITTED
+            old_changes = save.answer(committed)
+            same_page = window._editing_enabled() and (
+                window._annotation_context_is_current(
+                    bid_ref, page_uids, page_identities
+                )
             )
-            restorable = (
-                window._annotation_context_is_current(bid_ref, page_uids)
-                and window._editing_enabled()
+            window._restore_annotation_changes(
+                bid_ref,
+                (page_uids, page_identities),
+                "annotation_position",
+                lambda: save.finish(committed, window._plan_items(bid_ref)),
+                lambda due: window.plan_view.restore_flushed_positions([], due),
             )
-            same_page = restorable and window._page_identities_are_current(
-                page_uids, page_identities
-            )
-            restores = [
-                change
-                for change in restores
-                if same_page
-                or window._annotation_shows_position(*change[:2], change[3])
-            ]
-            if restores and restorable:
-                window.plan_view.restore_flushed_positions([], restores)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
                 if (
                     same_page
@@ -2139,7 +2292,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             ):
                 window._push_sql_annotation_geometry_history(
                     bid_ref,
-                    old_changes,
+                    old_changes.get("annotation_position", []),
                     new_changes,
                     page_uids,
                     captured_scales=captured_scales,
@@ -2153,7 +2306,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 window._undo_svc.finish_forward_mutation(history_token)
 
         complete = self._settling_geometry_completion(
-            complete, window_ref, edit_lease_handle
+            self._told_after_close(complete, resources),
+            window_ref,
+            edit_lease_handle,
         )
         try:
             self._project_write_svc.queue_plan_geometry(
@@ -2265,11 +2420,6 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             (str(uid), str(annotation_type), dict(new_value))
             for uid, annotation_type, _old_value, new_value in changes
         ]
-        old_updates = [
-            (str(uid), str(annotation_type), dict(old_value))
-            for uid, annotation_type, old_value, _new_value in changes
-            if old_value
-        ]
         identities = {
             (uid, annotation_type) for uid, annotation_type, _properties in new_updates
         }
@@ -2279,20 +2429,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         page_identities = self._capture_page_identities(page_uids)
         self._set_annotation_items_pending(bid_ref, identities, True)
         selection_revision = self.plan_view.begin_deferred_selection()
-        finish_restore = self._annotation_restore_saves.begin_changes(
-            bid_ref, {property_kind: changes}
-        )
+        save = self._begin_annotation_restore(bid_ref, property_kind, changes)
+        settle_closed = self._closed_window_settlement(bid_ref)
         window_ref = weakref.ref(self)
         failure_delivered = False
 
         def complete(result: QueuedMutationResult) -> None:
             nonlocal failure_delivered
             window = window_ref()
-            if window is None:
-                return
-            if window._is_closing:
-                if window._undo_svc is not None:
-                    window._undo_svc.finish_forward_mutation(history_token)
+            if window is None or window._is_closing:
+                settle_closed(window, save, result, history_token)
                 return
             if window._sql_completion_was_applied(result):
                 return
@@ -2304,9 +2450,15 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 failure_delivered = True
             current_keys = window._annotation_keys_for_identities(identities)
             window._set_annotation_items_pending(bid_ref, identities, False)
-            due = finish_restore(
-                result.outcome_status == MutationOutcomeStatus.COMMITTED
-            ).get(property_kind)
+            committed = result.outcome_status == MutationOutcomeStatus.COMMITTED
+            old_updates = save.answer(committed).get(property_kind, [])
+            window._restore_annotation_changes(
+                bid_ref,
+                (page_uids, page_identities),
+                property_kind,
+                lambda: save.finish(committed, window._plan_items(bid_ref)),
+                restore,
+            )
             restorable = window._editing_enabled() and (
                 window._annotation_context_is_current(
                     bid_ref,
@@ -2314,10 +2466,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                     page_identities,
                 )
             )
-            if due and restorable:
-                restore(due)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                window._notify_lock_refusal(result, identities)
+                window._notify_lost_edit(result, identities)
                 if (
                     restorable
                     and window.plan_view.selection_revision == selection_revision
@@ -2356,7 +2506,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._undo_svc is not None:
                 window._undo_svc.finish_forward_mutation(history_token)
 
-        complete = self._settling_lease_after(complete, held_lease)
+        complete = self._settling_lease_after(
+            self._told_after_close(complete, identities), held_lease
+        )
         try:
             self._project_write_svc.queue_plan_properties(
                 db_path,
@@ -2437,7 +2589,15 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     ) -> None:
         if not specs:
             return
-        specs = deepcopy(specs)
+        specs = [
+            replace(
+                deepcopy(spec),
+                position=self._drawn_position(
+                    spec.page_uid, spec.position, spec.annotation_type
+                ),
+            )
+            for spec in specs
+        ]
         self._annotation_write_coordinator.apply_default_annotation_layer(
             bid_ref, specs
         )
@@ -2484,6 +2644,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._sql_result_remains_pending(result):
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                window._notify_lost_edit(result, page_uids)
                 if window._undo_svc is not None:
                     window._undo_svc.finish_forward_mutation(history_token)
                 return
@@ -2541,6 +2702,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._undo_svc is not None:
                 window._undo_svc.finish_forward_mutation(history_token)
 
+        complete = self._told_after_close(complete, page_uids)
         try:
             self._project_write_svc.queue_plan_items_paste(
                 bid_ref.file_path,
@@ -2553,9 +2715,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 "SQL annotation insert blocked: the active bid is locked"
             )
             complete(locked_bid_refusal_result(bid_ref.file_path))
-        except Exception:
-            if self._undo_svc is not None:
-                self._undo_svc.finish_forward_mutation(history_token)
+        except Exception as error:
+            self._unwind_failed_submission(
+                complete, bid_ref.file_path, error, history_token=history_token
+            )
             raise
 
     def _push_sql_annotation_insert_history(
@@ -2638,6 +2801,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         saved_annotations: list,
         skipped_selection_keys: set[str],
         requested_annotation_identities: set[tuple[str, str]],
+        *,
+        page_scales: dict[str, PageScale] | None = None,
     ) -> None:
         saved_annotations = deepcopy(saved_annotations)
         history_token = (
@@ -2665,8 +2830,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             )
         )
         page_identities = self._capture_page_identities(page_uids)
-        captured_scales = self._annotation_write_coordinator.capture_page_scales(
-            page_uids
+        captured_scales = (
+            self._annotation_write_coordinator.capture_page_scales(page_uids)
+            if page_scales is None
+            else page_scales
         )
         self._set_annotation_items_pending(bid_ref, pending_identities, True)
         self.plan_view.set_selected_uids(set(skipped_selection_keys))
@@ -2704,7 +2871,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 failure_delivered = True
             window._set_annotation_items_pending(bid_ref, pending_identities, False)
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                window._notify_lock_refusal(result, pending_identities)
+                window._notify_lost_edit(result, pending_identities)
                 if (
                     window._annotation_context_is_current(
                         bid_ref,
@@ -2760,6 +2927,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._undo_svc is not None:
                 window._undo_svc.finish_forward_mutation(history_token)
 
+        complete = self._told_after_close(complete, pending_identities)
         try:
             self._project_write_svc.queue_plan_items_delete(
                 bid_ref.file_path,
@@ -2869,6 +3037,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         db_path = self._get_db_path()
         if not db_path:
+            return
+        if renames_named_view_to_blank(changes):
+            self.plan_view.restore_annotation_text_properties(changes)
+            show_blank_named_view_name(self)
             return
         if self._uses_sql_mutation_queue():
             self._queue_sql_annotation_properties(
@@ -3104,14 +3276,28 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             source_file_path=self.view.bid_ref.file_path,
         )
         if self.plan_view is not None:
+            self._annotation_clipboard_scale = self.plan_view.drawn_scale(
+                self.plan_view.current_page_uid
+            )
             self.plan_view.clipboard_changed.emit()
+
+    def _known_page_scale(self, page_uid: str) -> PageScale | None:
+        try:
+            scales = self._annotation_write_coordinator.capture_page_scales((page_uid,))
+        except HistoryTargetUnavailableError:
+            return None
+        return scales[page_uid]
 
     def _on_paste_requested(self) -> None:
         if not self._can_paste_annotations():
             return
         bid_ref = self.view.bid_ref
         page_uid = self.plan_view.current_page_uid
-        clipboard_annotations = self._annotation_clipboard_svc.annotations
+        clipboard_annotations = self.plan_view.pasted_items_at_drawn_scale(
+            self._annotation_clipboard_svc.annotations,
+            self._annotation_clipboard_scale,
+            self._known_page_scale,
+        )
         paste_dx, paste_dy, source_anchor = annotation_paste_translation(
             self.plan_view, clipboard_annotations
         )
@@ -3413,6 +3599,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         if bid_ref is None:
             return
         page_identities = self._capture_page_identities((str(page_uid),))
+        clicked_scale = self.plan_view.drawn_scale(page_uid)
         self.plan_view.cancel_place_mode()
         dialog = SelectNamedViewDialog(self._named_views, parent=self)
         try:
@@ -3421,17 +3608,36 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 not isValid(dialog)
                 or not isValid(self.plan_view)
                 or self._is_closing
-                or not self._annotation_context_is_current(
-                    bid_ref, (str(page_uid),), page_identities
-                )
                 or not self._annotation_placement_enabled()
             ):
                 return
             accepted = result_code == QtWidgets.QDialog.DialogCode.Accepted
+            if not self._annotation_context_is_current(
+                bid_ref, (str(page_uid),), page_identities
+            ):
+                if accepted:
+                    self._tell_hotlink_dropped_by_reload(bid_ref, page_uid, dialog)
+                return
             result = dialog.result_data() if accepted else None
         finally:
             delete_later_if_valid(dialog)
-        self._place_hotlink_for_selection(bid_ref, page_uid, position, result)
+        self._place_hotlink_for_selection(
+            bid_ref,
+            page_uid,
+            self.plan_view.redrawn_position(page_uid, position[:2], clicked_scale),
+            result,
+        )
+
+    def _tell_hotlink_dropped_by_reload(self, bid_ref, page_uid: str, dialog) -> None:
+        if (
+            not self._annotation_context_is_current(bid_ref, (str(page_uid),))
+            or self._page_entity_for_uid(str(page_uid)) is None
+        ):
+            return
+        if dialog.result_data().named_view_uid:
+            self._show_lock_refusal_notice(
+                PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_HOTLINK_WAS_NOT_PLACED
+            )
 
     def _place_hotlink_for_selection(
         self, bid_ref, page_uid: str, position: list, result
@@ -3537,12 +3743,28 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 )
         if not saved_annotations:
             return
+        uses_sql_queue = self._uses_sql_mutation_queue()
+        page_scales: dict[str, PageScale] = {}
+        if uses_sql_queue:
+            saved_annotations = [
+                self._shown_item_at_project_scale(annotation)
+                for annotation in saved_annotations
+            ]
+            page_scales.update(self._item_page_scales(saved_annotations))
+
+        def find_hotlinks(named_view_uids: set[str]) -> list:
+            if self._linked_hotlink_resolver is None:
+                return []
+            hotlinks = self._linked_hotlink_resolver(named_view_uids)
+            if uses_sql_queue:
+                page_scales.update(self._item_page_scales(hotlinks))
+            return hotlinks
+
         skipped_namedview_uids: set[str] = set()
         if any(annotation.is_namedview for annotation in saved_annotations):
-            resolver = self._linked_hotlink_resolver or (lambda _uids: [])
             delete_plan = plan_named_view_hotlink_delete(
                 saved_annotations,
-                resolver,
+                find_hotlinks,
                 lambda _annotation: confirm(
                     self,
                     COMPONENTS_WINDOW_TITLE_DELETE_NAMED_VIEW,
@@ -3557,12 +3779,13 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         skipped_selection_keys = skipped_named_view_selection_keys(
             annotation_selection_keys, skipped_namedview_uids
         )
-        if self._uses_sql_mutation_queue():
+        if uses_sql_queue:
             self._queue_sql_annotation_delete(
                 bid_ref,
                 saved_annotations,
                 skipped_selection_keys,
                 set(annotation_selection_keys),
+                page_scales=page_scales,
             )
             return
         if not self._delete_saved_annotations(db_path, saved_annotations):

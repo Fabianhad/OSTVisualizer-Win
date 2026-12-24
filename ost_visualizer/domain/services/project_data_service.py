@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -15,14 +15,15 @@ from ...domain.entities.condition import Condition
 from ...domain.entities.file_results import BidLoadResult
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.hierarchy_data import HierarchyData, HierarchyFileEntry
-from ...domain.entities.identity_refs import BidRef
+from ...domain.entities.identity_refs import BidRef, UsedItems
 from ...domain.entities.page import Page
 from ...domain.entities.project_factory import build_bid, build_projects
 from ...domain.entities.takeoff import Takeoff
 from ...shared.texts import (
+    BULK_WRITE_HELPERS_LABEL_CONDITIONS,
     PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
 )
-from ..entities.annotation import BidAnnotation
+from ..entities.annotation import ANNOTATION_KIND_LABELS, BidAnnotation
 from ..entities.condition_folder import BidConditionFolder
 from ..entities.layer import (
     ANNOTATION_LAYER_NAME,
@@ -68,6 +69,10 @@ class CollectedTakeoffsResult:
 
     def is_empty(self) -> bool:
         return not self.takeoffs
+
+
+def _converted_or_none(convert: Callable[[object], object], value: object):
+    return None if value is None else convert(value)
 
 
 class ProjectDataService:
@@ -569,16 +574,25 @@ class ProjectDataService:
 
     def get_layer_uids_in_use(self) -> set[str]:
         used = {
-            str(condition.layer_uid)
+            str(condition.layer_uid): {BULK_WRITE_HELPERS_LABEL_CONDITIONS}
             for condition in self.model.bid_conditions.values()
             if condition.layer_uid
         }
-        used.update(
-            str(annotation.layer_uid)
-            for annotation in self.model.get_all_annotations()
-            if annotation.layer_uid
+        for annotation in self.model.get_all_annotations():
+            if annotation.layer_uid:
+                used.setdefault(str(annotation.layer_uid), set()).add(
+                    ANNOTATION_KIND_LABELS.get(annotation.annotation_type, "")
+                )
+        ordered = (
+            BULK_WRITE_HELPERS_LABEL_CONDITIONS,
+            *ANNOTATION_KIND_LABELS.values(),
         )
-        return used
+        return UsedItems.by_kinds(
+            {
+                uid: [kind for kind in ordered if kind in kinds]
+                for uid, kinds in used.items()
+            }
+        )
 
     def get_bid_area_snapshot(
         self, takeoffs: Iterable[Takeoff] | None = None
@@ -1022,11 +1036,17 @@ class ProjectDataService:
         self, takeoff: Takeoff, properties: dict[str, object]
     ) -> None:
         if "dimension_font_name" in properties:
-            takeoff.dimension_font_name = str(properties["dimension_font_name"])
+            takeoff.dimension_font_name = _converted_or_none(
+                str, properties["dimension_font_name"]
+            )
         if "dimension_font_color" in properties:
-            takeoff.dimension_font_color = int(properties["dimension_font_color"])
+            takeoff.dimension_font_color = _converted_or_none(
+                int, properties["dimension_font_color"]
+            )
         if "dimension_font_size" in properties:
-            takeoff.dimension_font_size = int(properties["dimension_font_size"])
+            takeoff.dimension_font_size = _converted_or_none(
+                int, properties["dimension_font_size"]
+            )
         if "dimension_font_bold" in properties:
             takeoff.dimension_font_bold = bool(properties["dimension_font_bold"])
         if "dimension_font_italic" in properties:
@@ -1036,11 +1056,17 @@ class ProjectDataService:
                 properties["dimension_font_underline"]
             )
         if "name_font_name" in properties:
-            takeoff.name_font_name = str(properties["name_font_name"])
+            takeoff.name_font_name = _converted_or_none(
+                str, properties["name_font_name"]
+            )
         if "name_font_color" in properties:
-            takeoff.name_font_color = int(properties["name_font_color"])
+            takeoff.name_font_color = _converted_or_none(
+                int, properties["name_font_color"]
+            )
         if "name_font_size" in properties:
-            takeoff.name_font_size = int(properties["name_font_size"])
+            takeoff.name_font_size = _converted_or_none(
+                int, properties["name_font_size"]
+            )
         if "name_font_bold" in properties:
             takeoff.name_font_bold = bool(properties["name_font_bold"])
         if "name_font_italic" in properties:

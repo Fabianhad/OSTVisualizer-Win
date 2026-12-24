@@ -187,7 +187,7 @@ class ScaleParsingTests(unittest.TestCase):
     def test_engineering_nts_and_graphic_scales(self):
         (hit,) = parse_scales('1" = 20\'-0"')
         self.assertEqual((hit.label, hit.sf1, hit.sf2), ("1\"=20'", 1.0, 240.0))
-        for text in ("NTS", "N.T.S.", "NOT TO SCALE"):
+        for text in ("NTS", "N.T.S.", "N. T. S.", "NOT TO SCALE"):
             with self.subTest(text=text):
                 self.assertEqual([h.label for h in parse_scales(text)], ["NTS"])
                 self.assertIsNone(parse_scales(text)[0].ost_per_point)
@@ -2951,6 +2951,36 @@ class RunLoopContractTests(unittest.TestCase):
             {(r["rel"], r["pages_in_pdf"]) for r in rows}, {(self.REL, "5")}
         )
 
+    def test_a_plan_page_cap_measures_plan_pages_only(self):
+        measured = []
+        kinds = ["general_notes", "plan", "plan", "detail"]
+
+        def sheets(command):
+            hints = [{"index": i, "kind": kind} for i, kind in enumerate(kinds)]
+            _write(command[5], hints)
+            return OK
+
+        def page(command):
+            measured.append(command[5])
+            _write(command[7], {"status": "ok"})
+            return OK
+
+        handlers = {
+            "prepare": lambda c: _prepared(c, pages=len(kinds)),
+            "sheets": sheets,
+            "page": page,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            _write_sample(out, [self.REL])
+            path, _commands, _printed = _drive(out, handlers, cap=2)
+            rows = corpus.read_csv(path)
+        self.assertEqual(measured, ["u1", "u2"])
+        self.assertEqual(
+            [row["status"] for row in rows],
+            ["not_measured", "ok", "ok", "not_measured"],
+        )
+
     def test_worker_files_are_read_as_utf_8_and_the_first_hand_value_is_listed(self):
         def write(path, payload):
             Path(path).write_text(
@@ -3098,6 +3128,18 @@ class CopySampleContractTests(unittest.TestCase):
             corpus.copy_sample(source, out, self.rows(), 3, float("inf"))
             for name in others:
                 self.assertTrue((files / name).read_bytes().startswith(b"pdf body"))
+
+    def test_a_smaller_second_sample_removes_the_files_of_the_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = self.share(directory, (0, 1, 2))
+            out = Path(directory) / "out"
+            corpus.copy_sample(source, out, self.rows(), 3, float("inf"))
+            self.assertEqual(len(list((out / "files").iterdir())), 3)
+            (kept,) = corpus.copy_sample(source, out, self.rows(), 1, float("inf"))
+            self.assertEqual(
+                [path.name for path in (out / "files").iterdir()], [kept["local"]]
+            )
+            self.assertEqual(corpus.read_csv(out / "sample.csv"), [kept])
 
     def test_files_over_the_size_limit_are_not_copied(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3625,6 +3667,104 @@ class ReportThresholdTests(unittest.TestCase):
             "| Vector pages without any text (outlined text) | 1/2 (50%) |", lines
         )
 
+    def test_every_column_of_the_width_setting_table_counts_its_own_pages(self):
+        def found(page, **values):
+            return _plan_row(
+                page,
+                default_found=True,
+                **{f"default_{key}": value for key, value in values.items()},
+            )
+
+        rows = [
+            found(
+                1,
+                leak=True,
+                open_gaps=1,
+                dashed_outline=True,
+                touches_edge=True,
+                box_ratio=0.9,
+            ),
+            found(
+                2,
+                leak=True,
+                open_gaps=2,
+                dashed_outline=True,
+                touches_edge=True,
+                box_ratio=0.85,
+            ),
+            found(
+                3,
+                leak=True,
+                open_gaps=1,
+                dashed_outline=True,
+                touches_edge=True,
+                box_ratio=0.5,
+            ),
+            found(4, leak=True, open_gaps=3, dashed_outline=True, box_ratio=0.4),
+            found(5, leak=True, open_gaps=1, box_ratio=0.3),
+            found(6, leak=True, open_gaps=0, box_ratio=0.2),
+            found(7),
+            _plan_row(
+                8, default_found=False, default_wall_failure=True, default_box_ratio=0.1
+            ),
+        ]
+        lines = _report_lines(rows)
+        header = next(line for line in lines if line.startswith("| Width | Seeded |"))
+        row = self.table_row(lines, "## Seeded regions by width setting", "default")
+        self.assertEqual(
+            dict(
+                zip(
+                    [cell.strip() for cell in header.strip("|").split("|")],
+                    row,
+                    strict=True,
+                )
+            ),
+            {
+                "Width": "default",
+                "Seeded": "8",
+                "Found": "7",
+                "leak_risk": "6",
+                "Open gaps": "5",
+                "Dashed outline": "4",
+                "Touches box edge": "3",
+                "Above 80% of box": "2",
+                "Wall-filter failure": "1",
+                "Median area / box": "0.45",
+            },
+        )
+
+    def test_each_rate_leaves_out_the_pages_it_does_not_apply_to(self):
+        rows = [
+            _plan_row(
+                1,
+                text_runs=1,
+                scale_status="multiple",
+                filtered_status="invalid_argument",
+                suggestion_removes_dominant=True,
+                default_found=True,
+                default_box_ratio=0.0,
+                proposal_status="ok",
+            ),
+            _plan_row(
+                2, scale_status="none", filtered_status="ok", default_found=False
+            ),
+            _plan_row(3, kind=KIND_UNKNOWN),
+        ]
+        lines = _report_lines(rows)
+        for expected in (
+            "| Extractable text | 3/3 (100%) |",
+            "| Page kind recognised | 2/3 (67%) |",
+            "| Plan: numeric scale read | 1/2 (50%) |",
+            "| Plan: under the 20,000 region cap (filtered) | 1/2 (50%) |",
+            "| Plan: changeset proposed (never applied) | 1/1 (100%) |",
+            "| Suggestion removes the dominant wall weight | 1/1 (100%) |",
+            "| Seeded region above 80% of the box | 0/2 (0%) |",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, lines)
+        start = lines.index("| Status | Count |")
+        self.assertEqual(lines[start + 2 : start + 4], ["| ok | 1 |", ""])
+
 
 class CompareContractTests(unittest.TestCase):
     def test_the_comparison_is_a_titled_two_column_table_ending_in_one_newline(self):
@@ -3665,6 +3805,43 @@ class CompareContractTests(unittest.TestCase):
             "2/3 (67%)",
         )
 
+    def test_an_empty_or_unreadable_quadrant_count_is_not_a_truncated_quarter(self):
+        name = "Truncated plan pages still truncated in a quarter-page box"
+        for counts, expected in (
+            ([""], "not measured"),
+            (["", 1], "1/1 (100%)"),
+            (["n/a", 1], "1/2 (50%)"),
+        ):
+            with self.subTest(counts=counts):
+                rows = [
+                    _plan_row(
+                        index, extraction_truncated=True, box_quadrants_truncated=count
+                    )
+                    for index, count in enumerate(counts)
+                ]
+                table = {
+                    key: new for key, _old, new in corpus.compare_metrics([], rows)
+                }
+                self.assertEqual(table[name], expected)
+
+    def test_only_plan_pages_count_in_the_quarter_page_rate(self):
+        after = [
+            _plan_row(1, extraction_truncated=True, box_quadrants_truncated=1),
+            _plan_row(
+                2,
+                extraction_truncated=True,
+                box_quadrants_truncated=0,
+                kind="detail",
+            ),
+        ]
+        name = "Truncated plan pages still truncated in a quarter-page box"
+        for rows, expected in ((after, "1/1 (100%)"), (after[1:], "not measured")):
+            with self.subTest(expected=expected):
+                table = {
+                    key: new for key, _old, new in corpus.compare_metrics([], rows)
+                }
+                self.assertEqual(table[name], expected)
+
     def test_pages_read_whole_are_outside_the_quarter_page_rate(self):
         after = [
             _plan_row(1, extraction_truncated=True, box_quadrants_truncated=1),
@@ -3675,6 +3852,32 @@ class CompareContractTests(unittest.TestCase):
             table["Truncated plan pages still truncated in a quarter-page box"],
             "1/1 (100%)",
         )
+
+    def test_failed_pages_and_missing_values_stay_out_of_the_rates(self):
+        after = [
+            _plan_row(1, sheet_number="S-1", proposal_status="ok"),
+            _plan_row(2),
+            _plan_row(3),
+            _plan_row(4, status="hang"),
+        ]
+        table = {name: new for name, _old, new in corpus.compare_metrics([], after)}
+        self.assertEqual(table["Sheet number found"], "1/3 (33%)")
+        self.assertEqual(table["Sheet number repeated within its PDF"], "0/3 (0%)")
+        self.assertEqual(table["Plan: proposal failures"], "0/1 (0%)")
+
+    def test_a_sheet_number_used_in_two_pdfs_is_not_repeated_within_its_pdf(self):
+        first = _plan_row(1, sheet_number="S-1")
+        other_pdf = _plan_row(1, rel="2025\\B\\b.pdf", sheet_number="S-1")
+        same_pdf = _plan_row(2, sheet_number="S-1")
+        for second, expected in ((other_pdf, "0/2 (0%)"), (same_pdf, "2/2 (100%)")):
+            with self.subTest(rel=second["rel"]):
+                table = {
+                    name: new
+                    for name, _old, new in corpus.compare_metrics([], [first, second])
+                }
+                self.assertEqual(
+                    table["Sheet number repeated within its PDF"], expected
+                )
 
     def test_only_sheet_numbers_made_of_zeros_are_zero_sheet_numbers(self):
         for number, expected in (

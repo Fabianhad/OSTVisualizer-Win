@@ -81,6 +81,17 @@ class AppPathsTests(unittest.TestCase):
             ):
                 self.assertEqual(app_paths.get_default_working_dir(), preferred)
 
+    def test_default_folders_are_the_folders_of_on_screen_takeoff_and_the_user(self):
+        self.assertEqual(app_paths._OST_WORKING_DIR, Path("C:/OCS Documents/OST"))
+        self.assertEqual(
+            app_paths._FALLBACK_WORKING_DIR,
+            Path(os.path.expanduser("~")) / "Documents" / "OST",
+        )
+        with patch.object(Path, "home", return_value=Path("H:/Estimator")):
+            self.assertEqual(
+                app_paths.get_app_data_dir(), Path("H:/Estimator/.ost_visualizer")
+            )
+
 
 class HwidV1Tests(unittest.TestCase):
     def test_machine_data_path_uses_programdata_known_folder(self):

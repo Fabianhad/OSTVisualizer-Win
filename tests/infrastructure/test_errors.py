@@ -78,6 +78,10 @@ EXPECTED = {
         (),
         Raised(ValueError, "Imported date value is invalid"),
     ),
+    "audit_folder_not_restricted": (
+        (),
+        Raised(OSError, "The audit folder could not be restricted to the current user"),
+    ),
     "invalid_audit_key": ((), Raised(ValueError, "Invalid audit key")),
     "invalid_integer": ((), Raised(ValueError, "invalid integer")),
     "invalid_json": (

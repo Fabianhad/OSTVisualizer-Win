@@ -36,7 +36,10 @@ from ..application.services.waiting_sql_change_keeper import WaitingSqlChangeKee
 from ..domain.aggregates.config_aggregate import ConfigAggregate
 from ..domain.entities.ai_changeset import apply_block_for
 from ..domain.entities.config import Config
-from ..domain.repositories.i_config_repository import IConfigRepository
+from ..domain.repositories.i_config_repository import (
+    DamagedSettingsNotCopiedError,
+    IConfigRepository,
+)
 from ..infrastructure.app_paths import get_app_data_dir
 from ..infrastructure.database.descriptor_registry import DatabaseDescriptorRegistry
 from ..infrastructure.database.entity_version_reader import DatabaseEntityVersionReader
@@ -87,6 +90,8 @@ def read_startup_theme_choice(
 ) -> str:
     try:
         theme = (repository or JsonConfigRepository()).load().theme
+    except DamagedSettingsNotCopiedError as exc:
+        theme = exc.readable.theme
     except (OSError, TypeError, ValueError):
         return Config.THEME_SYSTEM
     if theme in ConfigAggregate.VALID_THEMES:
@@ -275,7 +280,9 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
     )
     container.register_singleton(
         "ai_changeset_store",
-        lambda: AiChangesetStore(token_reader=container.get("ai_takeoff_token_reader")),
+        lambda: AiChangesetStore(
+            token_reader=container.get("ai_takeoff_token_reader").read_or_refuse
+        ),
     )
     container.register_singleton(
         "ai_changeset_proposals",
@@ -300,6 +307,7 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
                 container.get("ai_takeoff_sidecar_service")
             ),
             apply_blocked=container.get("ai_takeoff_apply_gate"),
+            look_at_drawing=container.get("ai_takeoff_token_reader").look_at_drawing,
         ),
     )
     container.register_singleton(

@@ -9,6 +9,7 @@ from ost_visualizer.application.interfaces.i_window_icon_provider import (
     IWindowIconProvider,
 )
 from ost_visualizer.domain.entities.employee import Employee
+from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from tests.helpers.workspace_state import make_workspace_state_model
 
@@ -22,6 +23,7 @@ from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_BUTTON_NEW,
     EMPLOYEES_DIALOG_MESSAGE_FAILED_TO_CREATE_EMPLOYEE,
     EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
+    MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -67,6 +69,14 @@ class EmployeesDialogEditingTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = _master_data_support__app()
 
+    def setUp(self):
+        warning = patch(
+            "ost_visualizer.presentation.dialogs.employees_dialog.show_warning"
+        )
+        unexpected = warning.start()
+        self.addCleanup(warning.stop)
+        self.addCleanup(unexpected.assert_not_called)
+
     def tearDown(self):
         self.app.processEvents()
 
@@ -84,7 +94,7 @@ class EmployeesDialogEditingTests(unittest.TestCase):
             menu_mode=menu_mode,
         )
 
-    def _employee_dialog_with_save(self, save_fn):
+    def _employee_dialog_with_save(self, save_fn, **sources):
         return _master_data_support_MasterEmployeesDialog(
             _master_data_support_FakeIconProvider(),
             employees=[
@@ -95,7 +105,7 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                     last_name="Lee",
                 )
             ],
-            sources=EmployeesDialogSources(save_fn=save_fn),
+            sources=EmployeesDialogSources(save_fn=save_fn, **sources),
             menu_mode=True,
         )
 
@@ -295,6 +305,449 @@ class EmployeesDialogEditingTests(unittest.TestCase):
                     dialog.close()
                     dialog.cleanup()
                     dialog.deleteLater()
+
+    def test_a_raised_save_error_is_shown_and_nothing_changes_in_the_list(self):
+        module = "ost_visualizer.presentation.dialogs.employees_dialog"
+        missing = (
+            'Nothing was saved because "Ann Lee" no longer exists. Delete it from the '
+            "list and save again."
+        )
+
+        def create(dialog):
+            with patch(
+                f"{module}.EmployeeDetailDialog", self._employee_detail_dialog_stub()
+            ):
+                dialog._on_new_with_first_name("Mia")
+
+        def delete(dialog):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            with patch(f"{module}.confirm_multi_delete", return_value=[("x", "emp-1")]):
+                dialog._on_delete()
+
+        for action in (create, delete, lambda dialog: dialog.accept()):
+            for text, message in (
+                (missing, missing),
+                (
+                    "driver text",
+                    MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
+                ),
+            ):
+                with self.subTest(action=action, message=message):
+                    error = RuntimeError(text)
+                    dialog = self._employee_dialog_with_save(Mock(side_effect=error))
+                    try:
+                        with patch(f"{module}.show_warning") as warning:
+                            action(dialog)
+                        warning.assert_called_once_with(
+                            dialog, EMPLOYEES_DIALOG_TITLE_EMPLOYEES, message, error
+                        )
+                        self.assertNotEqual(
+                            dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                        )
+                        self.assertEqual([e.uid for e in dialog._employees], ["emp-1"])
+                        self.assertEqual(dialog.tree.topLevelItemCount(), 1)
+                    finally:
+                        dialog.close()
+                        dialog.cleanup()
+                        dialog.deleteLater()
+
+    def _delete_one_of_two_selected(self, save_fn, selected_uid, deleted):
+        dialog = _master_data_support_MasterEmployeesDialog(
+            _master_data_support_FakeIconProvider(),
+            employees=[
+                Employee(uid=uid, employee_no=uid, first_name=name)
+                for uid, name in (("1", "Ann"), ("2", "Bob"), ("3", "Cy"))
+            ],
+            selected_uid=selected_uid,
+            sources=EmployeesDialogSources(save_fn=save_fn),
+            menu_mode=True,
+        )
+        dialog.tree.clearSelection()
+        for row in (0, 1):
+            dialog.tree.topLevelItem(row).setSelected(True)
+        with patch(
+            "ost_visualizer.presentation.dialogs.employees_dialog.confirm_multi_delete",
+            return_value=[deleted],
+        ) as confirm:
+            dialog._on_delete()
+        confirm.assert_called_once_with(
+            dialog,
+            "Delete Employee",
+            [("Ann", "1"), ("Bob", "2")],
+            set(),
+            used_by="bids",
+        )
+        return dialog
+
+    def _listed_uids(self, dialog):
+        rows = [
+            dialog.tree.topLevelItem(row).data(0, dialog._UID_ROLE)
+            for row in range(dialog.tree.topLevelItemCount())
+        ]
+        self.assertEqual([employee.uid for employee in dialog._employees], rows)
+        return rows
+
+    def test_an_employee_leaves_the_list_only_after_an_accepted_delete(self):
+        for outcome, listed, selected in (
+            (None, ["1", "2", "3"], "1"),
+            (False, ["1", "2", "3"], "1"),
+            ({}, ["2", "3"], None),
+        ):
+            with self.subTest(outcome=outcome):
+                save = Mock(return_value=outcome)
+                dialog = self._delete_one_of_two_selected(save, "1", ("Ann", "1"))
+                try:
+                    save.assert_called_once_with(
+                        {"new": [], "updated": [], "deleted_uids": ["1"]}
+                    )
+                    self.assertEqual(self._listed_uids(dialog), listed)
+                    self.assertEqual(dialog._selected_uid, selected)
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_delete_keeps_the_selection_of_another_employee(self):
+        for save_fn in (None, Mock(return_value={})):
+            with self.subTest(save_fn=save_fn):
+                dialog = self._delete_one_of_two_selected(save_fn, "3", ("Bob", "2"))
+                try:
+                    self.assertEqual(self._listed_uids(dialog), ["1", "3"])
+                    self.assertEqual(dialog._selected_uid, "3")
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_delete_checks_the_usage_first_and_can_be_cancelled(self):
+        error = RuntimeError("driver text")
+        for used, confirmed in (
+            (Mock(side_effect=error), 0),
+            (Mock(return_value={7}), 1),
+        ):
+            with self.subTest(used=used):
+                save = Mock()
+                dialog = self._employee_dialog_with_save(save, used_uids_fn=used)
+                try:
+                    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+                    with (
+                        patch(
+                            "ost_visualizer.presentation.dialogs.employees_dialog.confirm_multi_delete",
+                            return_value=None,
+                        ) as confirm,
+                        patch(
+                            "ost_visualizer.presentation.dialogs.employees_dialog.show_warning"
+                        ) as warning,
+                    ):
+                        dialog._on_delete()
+                    if confirmed:
+                        confirm.assert_called_once_with(
+                            dialog,
+                            "Delete Employee",
+                            [("Ava Lee", "emp-1")],
+                            {"7"},
+                            used_by="bids",
+                        )
+                        warning.assert_not_called()
+                    else:
+                        confirm.assert_not_called()
+                        warning.assert_called_once_with(
+                            dialog,
+                            "Delete Employee",
+                            "Failed to validate usage.",
+                            error,
+                        )
+                    save.assert_not_called()
+                    self.assertEqual(dialog.tree.topLevelItemCount(), 1)
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_queued_delete_is_sent_with_ok(self):
+        queue = Mock(return_value=True)
+        dialog = self._employee_dialog_with_save(
+            lambda _changes: self.fail("sync save must not run"), save_async_fn=queue
+        )
+        try:
+            dialog._employees.append(
+                EmployeeRecord("new_0", is_new=True, first_name="Mia")
+            )
+            dialog._populate()
+            dialog.tree.selectAll()
+            with patch(
+                "ost_visualizer.presentation.dialogs.employees_dialog."
+                "confirm_multi_delete",
+                return_value=[("Ava Lee", "emp-1"), ("Mia", "new_0")],
+            ):
+                dialog._on_delete()
+            queue.assert_not_called()
+            self.assertEqual(self._listed_uids(dialog), [])
+            dialog.accept()
+            queue.assert_called_once()
+            self.assertEqual(
+                queue.call_args.args[0],
+                {"new": [], "updated": [], "deleted_uids": ["emp-1"]},
+            )
+            self.assertNotEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+            queue.call_args.args[1](True, {})
+            self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_a_refused_queued_delete_brings_the_employees_back(self):
+        sent = []
+
+        def queue(changes, completed):
+            sent.append((changes, completed))
+            return True
+
+        for removed_meanwhile, listed in (
+            ((), ["1", "2", "3"]),
+            (("2",), ["1", "3"]),
+        ):
+            with self.subTest(removed_meanwhile=removed_meanwhile):
+                sent.clear()
+                employees = [
+                    Employee(uid=uid, employee_no=uid, first_name=name)
+                    for uid, name in (("1", "Ann"), ("2", "Bob"), ("3", "Cid"))
+                ]
+                dialog = _master_data_support_MasterEmployeesDialog(
+                    _master_data_support_FakeIconProvider(),
+                    employees=employees,
+                    sources=EmployeesDialogSources(save_async_fn=queue),
+                    menu_mode=True,
+                )
+                try:
+                    dialog._employees[2].first_name = "Typed"
+                    for row in (0, 1):
+                        dialog.tree.topLevelItem(row).setSelected(True)
+                    with patch(
+                        "ost_visualizer.presentation.dialogs.employees_dialog."
+                        "confirm_multi_delete",
+                        return_value=[("Ann", "1"), ("Bob", "2")],
+                    ):
+                        dialog._on_delete()
+                    self.assertEqual(self._listed_uids(dialog), ["3"])
+                    dialog.accept()
+                    self.assertEqual(sent[0][0]["deleted_uids"], ["1", "2"])
+                    for uid in removed_meanwhile:
+                        dialog._employee_baselines.pop(uid)
+                    sent[0][1](False, None)
+                    self.assertEqual(
+                        sorted(
+                            dialog.tree.topLevelItem(row).text(0)
+                            for row in range(dialog.tree.topLevelItemCount())
+                        ),
+                        listed,
+                    )
+                    self.assertEqual(
+                        max(e.first_name for e in dialog._employees), "Typed"
+                    )
+                    dialog.accept()
+                    self.assertEqual(sent[1][0]["deleted_uids"], [])
+                    self.assertEqual(
+                        sorted(e.uid for e in sent[1][0]["updated"]), listed
+                    )
+                    sent[1][1](True, {})
+                    self.assertEqual(
+                        dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                    )
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_the_refusal_names_the_bids_of_the_employee(self):
+        used = UsedItems({"1": 'bid "Pier"'})
+        for arguments in (
+            {"used_uids": used},
+            {"sources": EmployeesDialogSources(used_uids_fn=lambda: used)},
+        ):
+            with self.subTest(arguments=list(arguments)):
+                dialog = _master_data_support_MasterEmployeesDialog(
+                    _master_data_support_FakeIconProvider(),
+                    employees=[Employee(uid="1", employee_no="1", first_name="Ann")],
+                    menu_mode=True,
+                    **arguments,
+                )
+                try:
+                    dialog.tree.topLevelItem(0).setSelected(True)
+                    with patch(
+                        "ost_visualizer.presentation.utils.messagebox.show_warning"
+                    ) as warning:
+                        dialog._on_delete()
+                    self.assertEqual(
+                        warning.call_args.args[2],
+                        'Cannot delete "Ann" because it is used by bid "Pier".',
+                    )
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_an_employee_refused_twice_is_listed_once(self):
+        sent = []
+
+        def queue(changes, completed):
+            sent.append(changes)
+            completed(False, None)
+            return True
+
+        dialog = _master_data_support_MasterEmployeesDialog(
+            _master_data_support_FakeIconProvider(),
+            employees=[
+                Employee(uid="1", employee_no="1", first_name="Ann"),
+                Employee(uid="2", employee_no="2", first_name="Bob"),
+            ],
+            sources=EmployeesDialogSources(save_async_fn=queue),
+            menu_mode=True,
+        )
+        try:
+            for attempt in (1, 2):
+                dialog.tree.clearSelection()
+                for row in range(dialog.tree.topLevelItemCount()):
+                    item = dialog.tree.topLevelItem(row)
+                    item.setSelected(item.data(0, dialog._UID_ROLE) == "1")
+                with patch(
+                    "ost_visualizer.presentation.dialogs.employees_dialog."
+                    "confirm_multi_delete",
+                    return_value=[("Ann", "1")],
+                ):
+                    dialog._on_delete()
+                dialog.accept()
+                self.assertEqual(len(sent), attempt)
+                self.assertEqual(sent[-1]["deleted_uids"], ["1"])
+                self.assertEqual(
+                    sorted(
+                        dialog.tree.topLevelItem(row).data(0, dialog._UID_ROLE)
+                        for row in range(dialog.tree.topLevelItemCount())
+                    ),
+                    ["1", "2"],
+                )
+                self.assertEqual(sorted(e.uid for e in dialog._employees), ["1", "2"])
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_a_queued_delete_that_does_not_start_brings_the_employees_back(self):
+        for queue in (Mock(return_value=False), Mock(side_effect=OSError("queue"))):
+            with self.subTest(queue=queue):
+                dialog = _master_data_support_MasterEmployeesDialog(
+                    _master_data_support_FakeIconProvider(),
+                    employees=[
+                        Employee(uid="1", employee_no="1", first_name="Ann"),
+                        Employee(uid="2", employee_no="2", first_name="Bob"),
+                    ],
+                    sources=EmployeesDialogSources(save_async_fn=queue),
+                    menu_mode=True,
+                )
+                try:
+                    dialog.tree.topLevelItem(0).setSelected(True)
+                    with patch(
+                        "ost_visualizer.presentation.dialogs.employees_dialog."
+                        "confirm_multi_delete",
+                        return_value=[("Ann", "1")],
+                    ):
+                        dialog._on_delete()
+                    self.assertEqual(self._listed_uids(dialog), ["2"])
+                    if queue.side_effect is None:
+                        dialog.accept()
+                    else:
+                        with self.assertRaisesRegex(OSError, "queue"):
+                            dialog.accept()
+                    self.assertEqual(queue.call_args.args[0]["deleted_uids"], ["1"])
+                    self.assertEqual(
+                        sorted(
+                            dialog.tree.topLevelItem(row).data(0, dialog._UID_ROLE)
+                            for row in range(dialog.tree.topLevelItemCount())
+                        ),
+                        ["1", "2"],
+                    )
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_ok_on_an_empty_list_closes_without_saving(self):
+        for queue in (None, Mock()):
+            with self.subTest(queue=queue):
+                save = Mock()
+                dialog = self._employee_dialog_with_save(save, save_async_fn=queue)
+                try:
+                    dialog._employees = []
+                    dialog.accept()
+                    save.assert_not_called()
+                    if queue is not None:
+                        queue.assert_not_called()
+                    self.assertEqual(
+                        dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                    )
+                finally:
+                    dialog.close()
+                    dialog.cleanup()
+                    dialog.deleteLater()
+
+    def test_a_detail_without_a_current_employee_leaves_the_list_alone(self):
+        detail = self._employee_detail_dialog_stub()
+        detail.get_current_uid = lambda _detail: None
+        save = Mock()
+        dialog = self._employee_dialog_with_save(save)
+        try:
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            with patch(
+                "ost_visualizer.presentation.dialogs.employees_dialog."
+                "EmployeeDetailDialog",
+                detail,
+            ):
+                dialog._on_change()
+            save.assert_not_called()
+            self.assertEqual([e.first_name for e in dialog._employees], ["Ava"])
+            self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Ava Lee")
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_a_changed_employee_is_saved_only_with_ok(self):
+        save = Mock(return_value={})
+        dialog = self._employee_dialog_with_save(save)
+        try:
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            with patch(
+                "ost_visualizer.presentation.dialogs.employees_dialog."
+                "EmployeeDetailDialog",
+                self._employee_detail_dialog_stub(),
+            ):
+                dialog._on_change()
+            save.assert_not_called()
+            dialog.accept()
+            ((changes,), _options) = save.call_args
+            self.assertEqual([e.first_name for e in changes["updated"]], ["Mia"])
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
+
+    def test_ok_sends_new_and_stored_employees_apart(self):
+        save = Mock(return_value={"new_0": "9"})
+        dialog = self._employee_dialog_with_save(save)
+        try:
+            (stored,) = dialog._employees
+            added = EmployeeRecord("new_0", is_new=True, first_name="Mia")
+            dialog._employees.append(added)
+            dialog.accept()
+            save.assert_called_once_with(
+                {"new": [added], "updated": [stored], "deleted_uids": []}
+            )
+            self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        finally:
+            dialog.close()
+            dialog.cleanup()
+            dialog.deleteLater()
 
     def test_employee_detail_new_employee_remains_after_reopen_from_saved_source(self):
         saved_employees = []

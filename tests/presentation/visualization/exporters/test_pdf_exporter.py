@@ -1,3 +1,4 @@
+import logging
 import math
 import os
 import tempfile
@@ -55,6 +56,8 @@ from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainSer
 from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
 from ost_visualizer.presentation.texts import (
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
+    PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
@@ -685,6 +688,96 @@ class PDFOverlayExportTests(unittest.TestCase):
         )
         self.assertEqual(writer.pages, [])
 
+    def test_the_message_names_the_page_or_its_number_when_it_has_no_name(self):
+        for name, page_index, expected in (
+            ("Ground floor", 2, "Ground floor"),
+            ("", 0, "Page 1"),
+            ("", 2, "Page 3"),
+        ):
+            with self.subTest(name=name, page_index=page_index):
+                exporter = _overlay_export_support__make_exporter(
+                    _overlay_export_support__FakeWriter()
+                )
+                exporter._export_page_cache = _overlay_export_support__ImageCache(None)
+                with self.assertLogs(
+                    "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
+                    level="ERROR",
+                ):
+                    result = _overlay_export_support__export_single_page(
+                        exporter,
+                        _overlay_export_support__page(
+                            name=name,
+                            page_index=page_index,
+                            overlay_image_path="overlay.png",
+                            image_show_mode=SHOW_BOTH,
+                            overlay_rect=(0.0, 0.0, 544.0, 704.0),
+                        ),
+                    )
+                self.assertEqual(
+                    result.error_message,
+                    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
+                        page_name=expected
+                    ),
+                )
+
+    def test_an_overlay_without_a_size_is_not_opened(self):
+        for size in ((0.0, 0.0), (0.0, 704.0), (544.0, 0.0)):
+            with self.subTest(size=size):
+                writer = _overlay_export_support__FakeWriter()
+                opened = []
+                writer.get_page_geometries = lambda path, opened=opened: (
+                    opened.append(path) or [_overlay_export_support__geometry()] * 3
+                )
+                result = _overlay_export_support__export_single_page(
+                    _overlay_export_support__make_exporter(writer),
+                    _overlay_export_support__page(
+                        overlay_image_path="overlay.pdf",
+                        image_show_mode=SHOW_BOTH,
+                        overlay_rect=(0.0, 0.0, *size),
+                    ),
+                )
+                self.assertTrue(result.success)
+                self.assertEqual(set(opened), {"main.pdf"})
+                self.assertEqual(
+                    (writer.pages[0].source_pdf, writer.pages[0].overlay_pdf),
+                    ("main.pdf", ""),
+                )
+
+    def test_an_overlay_is_sized_by_its_first_page(self):
+        writer = _overlay_export_support__FakeWriter()
+        writer.get_page_geometries = lambda path: [
+            _overlay_export_support__geometry((0.0, 0.0, *size))
+            for size in (
+                ((400.0, 300.0), (300.0, 900.0))
+                if path == "overlay.pdf"
+                else ((612.0, 792.0),) * 3
+            )
+        ]
+        result = _overlay_export_support__export_single_page(
+            _overlay_export_support__make_exporter(writer),
+            _overlay_export_support__page(
+                overlay_image_path="overlay.pdf",
+                image_show_mode=SHOW_BOTH,
+                overlay_rect=(0.0, 0.0, 544.0, 704.0),
+            ),
+        )
+        self.assertTrue(result.success)
+        exported_page = writer.pages[0]
+        self.assertEqual(exported_page.overlay_page_index, 0)
+        self.assertEqual(
+            (exported_page.overlay_width, exported_page.overlay_height), (400.0, 300.0)
+        )
+
+    def test_an_overlay_picture_is_shrunk_evenly_to_the_largest_pdf_page(self):
+        for pixels, points in (
+            ((200, 150), (200.0, 150.0)),
+            ((14400, 7), (14400.0, 7.0)),
+            ((28800, 7200), (14400.0, 3600.0)),
+            ((7200, 28800), (3600.0, 14400.0)),
+        ):
+            with self.subTest(pixels=pixels):
+                self.assertEqual(PDFExporter._raster_layer_size(*pixels), points)
+
     def test_main_and_overlay_falls_back_to_main_when_composite_render_fails(self):
         writer = _overlay_export_support__FakeWriter()
         merge = writer.merge_pages_with_annotations
@@ -934,7 +1027,7 @@ class PDFOverlayExportTests(unittest.TestCase):
             self.assertLogs(
                 "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
                 level="ERROR",
-            ),
+            ) as logs,
         ):
             result = exporter.export(
                 [],
@@ -948,6 +1041,10 @@ class PDFOverlayExportTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(result.error_code, ExportErrorCode.NO_DATA)
         self.assertEqual(result.error_message, "No valid pages selected for export.")
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["No valid pages to export"],
+        )
         self.assertEqual(writer.merge_calls, 0)
         self.assertEqual(page_cache.clear_calls, 1)
 
@@ -1009,29 +1106,31 @@ class PDFOverlayExportTests(unittest.TestCase):
         with self.assertLogs(
             "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
             level="ERROR",
-        ):
+        ) as logs:
             result = _overlay_export_support__export_single_page(
                 exporter, _overlay_export_support__page()
             )
+        self.assertIs(logs.records[0].exc_info[1], error)
         self.assertFalse(result.success)
+        self.assertEqual(result.format_name, "PDF")
         self.assertEqual(result.error_code, code)
         self.assertEqual(result.error_message, message)
         self.assertEqual(page_cache.clear_calls, 1)
         self.assertEqual(composite_renderer.clear_calls, 1)
 
     def test_export_geometry_follows_native_unit_rotation_and_user_rotation(self):
-        # Visible box is 300 x 400 native units at UserUnit 2: 600 x 800 pt.
+        # Visible box is 300 x 400 units at UserUnit 2: the export keeps both.
         box = (10.0, 20.0, 310.0, 420.0)
         cases = (
             # native rotation, user rotation, (source w, h), (export w, h), stored rotation
-            (0, 0, (600.0, 800.0), (600.0, 800.0), 0),
-            (90, 0, (800.0, 600.0), (800.0, 600.0), 0),
-            (270, 0, (800.0, 600.0), (800.0, 600.0), 0),
-            (0, 90, (600.0, 800.0), (800.0, 600.0), 90),
-            (90, 90, (800.0, 600.0), (600.0, 800.0), 90),
-            (0, 180, (600.0, 800.0), (600.0, 800.0), 180),
-            (0, -90, (600.0, 800.0), (800.0, 600.0), 270),
-            (0, 450, (600.0, 800.0), (800.0, 600.0), 90),
+            (0, 0, (300.0, 400.0), (300.0, 400.0), 0),
+            (90, 0, (400.0, 300.0), (400.0, 300.0), 0),
+            (270, 0, (400.0, 300.0), (400.0, 300.0), 0),
+            (0, 90, (300.0, 400.0), (400.0, 300.0), 90),
+            (90, 90, (400.0, 300.0), (300.0, 400.0), 90),
+            (0, 180, (300.0, 400.0), (300.0, 400.0), 180),
+            (0, -90, (300.0, 400.0), (400.0, 300.0), 270),
+            (0, 450, (300.0, 400.0), (400.0, 300.0), 90),
         )
         for native, user, source, export, stored in cases:
             with self.subTest(native_rotation=native, user_rotation=user):
@@ -1051,6 +1150,7 @@ class PDFOverlayExportTests(unittest.TestCase):
                     (exported.source_width, exported.source_height), source
                 )
                 self.assertEqual((exported.page_width, exported.page_height), export)
+                self.assertEqual(exported.user_unit, 2.0)
                 self.assertEqual(exported.rotation, stored)
                 self.assertEqual(exported.flip_x, user == 0 and native == 0)
                 self.assertFalse(exported.flip_y)
@@ -1769,6 +1869,20 @@ class PdfExportQuantityDataTests(unittest.TestCase):
         self.assertAlmostEqual(polygon.depth, 0.5)
         self.assertEqual((polygon.scale_factor1, polygon.scale_factor2), (0.25, 8.0))
         self.assertEqual(len(polygon.vertices), 4)
+        self.assertEqual([len(ring) for ring in polygon.holes], [4])
+
+    def test_an_unusable_cutout_does_not_drop_the_next_one(self):
+        cutouts = [
+            Takeoff(uid=uid, condition_uid="c", position=position, parent_uid="a")
+            for uid, position in (
+                ("short", [10.0, 10.0, 20.0, 10.0]),
+                ("usable", self.square(60.0, 30.0)),
+            )
+        ]
+        parent = Takeoff(uid="a", condition_uid="c", position=self.square(120.0))
+        ((polygon,), _callouts) = self.collect(
+            [parent, *cutouts], [self.area_condition()]
+        )
         self.assertEqual([len(ring) for ring in polygon.holes], [4])
 
     def test_missing_scale_factors_in_the_page_information_default_to_one(self):
@@ -2559,6 +2673,375 @@ class PdfElevationCalloutTests(unittest.TestCase):
             _elevation_support__EXPECTED_PDF_CALLOUT_LINES,
         )
 
+    def export_page(
+        self,
+        takeoffs,
+        conditions,
+        callouts,
+        captions=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
+        **options,
+    ):
+        writer = _elevation_support__CapturingPdfWriter()
+        self.exporter._writer = writer
+        page = Page(uid="page-1", name="A1", width_pts=612.0, height_pts=792.0)
+        result = self.exporter.export(
+            [
+                PageExportData(
+                    page=page,
+                    bid_takeoffs=takeoffs,
+                    bid_conditions={item.uid: item for item in conditions},
+                )
+            ],
+            "out.pdf",
+            Config.DISPLAY_MODE_ORIGINAL,
+            False,
+            captions,
+            callouts,
+            **{
+                "inactive_object_color": Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                **options,
+            },
+        )
+        self.assertTrue(result.success, result.error_message)
+        return result, writer.pages[0]
+
+    def test_export_uses_the_selected_area_and_the_callout_settings_and_color(self):
+        self.condition.color_fill = 0x00FF0000
+        outside = _elevation_support__area_takeoff(uid="outside", area_uid="area-2")
+        _result, page = self.export_page(
+            [self.takeoff, outside],
+            [self.condition],
+            PdfElevationCallouts(
+                enabled=True,
+                settings=ElevationCalloutSettings(
+                    include_condition=True,
+                    include_top=False,
+                    include_bottom=False,
+                    include_cubic_yards=False,
+                ),
+                color="#abcdef",
+            ),
+            page_area_selections={"page-1": "area-1"},
+            inactive_object_color="#0a0b0c",
+        )
+        self.assertEqual(page.takeoffs[1].color, [0x0A, 0x0B, 0x0C])
+        self.assertNotEqual(page.takeoffs[0].color, page.takeoffs[1].color)
+        self.assertEqual(
+            [(text.content, text.color) for text in page.texts],
+            [("F9", [0xAB, 0xCD, 0xEF])] * 2,
+        )
+
+    def test_captions_leave_out_every_number_that_needs_an_invalid_size(self):
+        linear, area, count, attachment = (
+            Condition.TYPE_LINEAR,
+            Condition.TYPE_AREA,
+            Condition.TYPE_COUNT,
+            Condition.TYPE_ATTACHMENT,
+        )
+        sloped = {"L", "A", "V", "WA", "Slope"}
+        lines = {
+            area: ["L", "A", "V", "D", "WA", "W", "H", "Slope"],
+            linear: ["L", "A", "V", "D", "WA", "W", "H", "Slope"],
+            count: ["A", "V", "D", "WA", "W", "H"],
+            attachment: ["A", "V", "D", "WA", "W", "H"],
+        }
+        no_callout, no_volume, whole_callout = 4, 1, 0
+        cases = [
+            (area, "thickness", {"V", "D", "WA"}, no_callout),
+            (area, "height", set(), whole_callout),
+            (linear, "height", {"V", "D", "WA"}, no_callout),
+            (linear, "depth", set(), whole_callout),
+        ]
+        for condition_type in (area, linear):
+            cases += [
+                (condition_type, "rise", sloped, no_volume),
+                (condition_type, "run", sloped, no_volume),
+            ]
+        for condition_type in (count, attachment):
+            cases += [
+                (condition_type, "height", {"V", "D", "WA"}, no_callout),
+                (condition_type, "depth", {"A", "V", "WA", "H"}, no_volume),
+                (condition_type, "rise", set(), whole_callout),
+            ]
+        cases += [
+            (condition_type, "round_up", set(), no_volume) for condition_type in lines
+        ]
+        good = {
+            "thickness": 6.0,
+            "height": 24.0,
+            "width": 36.0,
+            "depth": 48.0,
+            "rise": 5.0,
+            "run": 12.0,
+            "round_up": 0.0,
+        }
+        settings = AnnotationCaptionSettingsDto(True, tuple(AnnotationCaptionId))
+
+        def texts(condition_type, sizes):
+            condition = Condition(
+                uid="c",
+                name="Mark @B 10'",
+                condition_type=condition_type,
+                round_quantity=True,
+                **sizes,
+            )
+            takeoff = Takeoff(
+                uid="t",
+                condition_uid="c",
+                page_uid="page-1",
+                position={
+                    linear: [0.0, 0.0, 120.0, 50.0],
+                    area: [0.0, 0.0, 120.0, 0.0, 120.0, 60.0, 0.0, 60.0],
+                }.get(condition_type, [60.0, 60.0]),
+            )
+            result, page = self.export_page(
+                [takeoff],
+                [condition],
+                PdfElevationCallouts(enabled=True),
+                captions=settings,
+            )
+            self.assertEqual(result.warnings, ())
+            caption = list(page.takeoffs[0].caption.lines)
+            callout = page.texts[0].content.splitlines() if page.texts else []
+            return caption, callout, page.takeoffs[0].depth
+
+        def name(line):
+            return line.split(" = ")[0]
+
+        for condition_type, field, missing, missing_callout_lines in cases:
+            caption, callout, depth = texts(condition_type, good)
+            self.assertEqual(
+                [name(line) for line in caption],
+                ["Mark @B 10'", *lines[condition_type]],
+            )
+            self.assertEqual(len(callout), 4)
+            for value in (math.nan, math.inf, -math.inf, 1.0e200):
+                with self.subTest(
+                    condition_type=condition_type, field=field, value=value
+                ):
+                    actual = texts(condition_type, {**good, field: value})
+                    self.assertEqual(
+                        actual[0],
+                        [line for line in caption if name(line) not in missing],
+                    )
+                    self.assertEqual(actual[1], callout[: 4 - missing_callout_lines])
+                    self.assertEqual(actual[2], 0.0 if "D" in missing else depth)
+
+    def test_a_rounding_step_that_is_not_used_changes_nothing(self):
+        callouts = PdfElevationCallouts(enabled=True)
+        _result, expected = self.export_page([self.takeoff], [self.condition], callouts)
+        self.condition.round_up = math.nan
+        _result, page = self.export_page([self.takeoff], [self.condition], callouts)
+        self.assertEqual(page.texts[0].content, expected.texts[0].content)
+
+    def test_marks_without_a_stored_size_are_exported(self):
+        self.condition.thickness = None
+        count = Condition(
+            uid="count",
+            condition_type=Condition.TYPE_COUNT,
+            shape=shapes.RECTANGLE,
+            width=None,
+            depth=None,
+        )
+        marker = Takeoff(
+            uid="marker",
+            condition_uid="count",
+            page_uid="page-1",
+            position=[60.0, 60.0],
+        )
+        note = BidAnnotation(
+            uid="note",
+            annotation_type=ANNOTATION_TYPE_TEXT,
+            page_uid="page-1",
+            position=[60.0, 70.0, 30.0, 20.0],
+            color="#0000ff",
+            width=None,
+            properties={"Text": "Note"},
+        )
+        result, page = self.export_page(
+            [self.takeoff, marker],
+            [self.condition, count],
+            PdfElevationCallouts(enabled=False),
+            bid_annotations=[note],
+        )
+        self.assertEqual(result.warnings, ())
+        self.assertEqual([item.depth for item in page.takeoffs], [0.0, 0.0])
+        self.assertEqual([item.content for item in page.texts], ["Note"])
+
+    def test_cutouts_go_with_their_area_and_a_lost_cutout_has_its_own_warning(self):
+        def square(start, side):
+            end = start + side
+            return [start, start, end, start, end, end, start, end]
+
+        def takeoff(uid, start, side, parent="0", condition="condition-1"):
+            return Takeoff(
+                uid=uid,
+                condition_uid=condition,
+                page_uid="page-1",
+                position=[*square(start, side)[:-1], math.nan]
+                if uid.startswith("bad")
+                else square(start, side),
+                parent_uid=parent,
+            )
+
+        def line(uid, parent):
+            return Takeoff(
+                uid=uid,
+                condition_uid="line",
+                page_uid="page-1",
+                position=[0.0, 0.0, 12.0, 0.0],
+                parent_uid=parent,
+            )
+
+        conditions = [
+            self.condition,
+            _elevation_support__area_condition(uid="hidden", layer_visible=False),
+            Condition(uid="line", condition_type=Condition.TYPE_LINEAR, thickness=12.0),
+        ]
+        one_mark = (
+            "One takeoff or annotation on page A1 was left out of the PDF because its "
+            "position or size is not valid."
+        )
+        one_cutout = (
+            "A cutout on page A1 was left out, so the area around it is shown larger "
+            "than it is."
+        )
+        two_cutouts = (
+            "2 cutouts on page A1 were left out, so the areas around them are shown "
+            "larger than they are."
+        )
+        area = takeoff("area", 0.0, 120.0)
+        other = takeoff("other", 200.0, 24.0)
+        for name, takeoffs, polygons, warnings, logged in (
+            (
+                "valid cutout",
+                [area, takeoff("cutout", 12.0, 12.0, "area")],
+                [(99.0, 1)],
+                (),
+                "",
+            ),
+            (
+                "cutouts of an invalid area, at every depth and in any order",
+                [
+                    takeoff("inner", 14.0, 2.0, "cutout"),
+                    takeoff("cutout", 12.0, 12.0, "bad"),
+                    takeoff("second", 48.0, 12.0, "bad"),
+                    takeoff("bad", 0.0, 120.0),
+                    other,
+                ],
+                [(4.0, 0)],
+                (one_mark,),
+                "bad",
+            ),
+            (
+                "invalid cutout of an invalid area",
+                [
+                    takeoff("bad", 0.0, 120.0),
+                    takeoff("bad cutout", 12.0, 12.0, "bad"),
+                    other,
+                ],
+                [(4.0, 0)],
+                (one_mark,),
+                "bad",
+            ),
+            (
+                "invalid cutout with a cutout of its own",
+                [
+                    area,
+                    takeoff("bad cutout", 12.0, 12.0, "area"),
+                    takeoff("inner", 14.0, 2.0, "bad cutout"),
+                ],
+                [(100.0, 0)],
+                (one_cutout,),
+                "bad cutout",
+            ),
+            (
+                "invalid cutouts beside a valid one and an invalid area",
+                [
+                    area,
+                    takeoff("bad 1", 12.0, 12.0, "area"),
+                    takeoff("cutout", 48.0, 12.0, "area"),
+                    takeoff("bad 2", 72.0, 12.0, "area"),
+                    takeoff("bad area", 200.0, 24.0),
+                ],
+                [(99.0, 1)],
+                (one_mark, two_cutouts),
+                "bad 1, bad 2, bad area",
+            ),
+            (
+                "invalid cutout on a hidden condition",
+                [area, takeoff("bad", 12.0, 12.0, "area", "hidden")],
+                [(100.0, 0)],
+                (one_cutout,),
+                "bad",
+            ),
+            (
+                "invalid cutout of a hidden area",
+                [
+                    takeoff("not shown", 0.0, 120.0, condition="hidden"),
+                    takeoff("bad", 12.0, 12.0, "not shown"),
+                    other,
+                ],
+                [(4.0, 0)],
+                (),
+                "",
+            ),
+            (
+                "invalid areas after a hidden one",
+                [
+                    takeoff("not shown", 0.0, 120.0, condition="hidden"),
+                    takeoff("bad 1", 0.0, 120.0),
+                    takeoff("bad 2", 0.0, 120.0),
+                    other,
+                ],
+                [(4.0, 0)],
+                (
+                    (
+                        "2 takeoffs or annotations on page A1 were left out of the PDF "
+                        "because their positions or sizes are not valid."
+                    ),
+                ),
+                "bad 1, bad 2",
+            ),
+            (
+                "line placed on an invalid area",
+                [takeoff("bad", 0.0, 120.0), line("line", "bad")],
+                [(1.0, 0)],
+                (one_mark,),
+                "bad",
+            ),
+        ):
+            logger_name = (
+                "ost_visualizer.presentation.visualization.exporters.pdf_exporter"
+            )
+            with (
+                self.subTest(case=name),
+                self.assertLogs(logger_name, "WARNING") as logs,
+            ):
+                logging.getLogger(logger_name).warning("start")
+                result, page = self.export_page(
+                    takeoffs, conditions, PdfElevationCallouts(enabled=False)
+                )
+                self.assertEqual(
+                    [
+                        (round(item.area_sf, 6), len(item.holes))
+                        for item in page.takeoffs
+                    ],
+                    polygons,
+                )
+                self.assertEqual(result.warnings, warnings)
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records[1:]],
+                    [
+                        (
+                            "PDF export left out marks with an invalid position or "
+                            f"size on page page-1: {logged}"
+                        )
+                    ]
+                    if logged
+                    else [],
+                )
+
     def test_configured_pdf_callout_lines_only_create_selected_text(self):
         _polygons, callouts = self.exporter._collect_takeoffs(
             [self.takeoff],
@@ -3095,7 +3578,9 @@ class PdfExportPageInfoTests(unittest.TestCase):
         values.update(overrides)
         return Page(**values)
 
-    def test_pdf_pages_take_their_size_from_the_visible_box_and_user_unit(self):
+    def test_pdf_pages_take_their_size_from_the_visible_box_and_keep_the_user_unit(
+        self,
+    ):
         exporter = self.exporter([self.geometry(), self.geometry(box=(0, 0, 50, 60))])
         info = exporter._build_page_info(self.page())
         self.assertEqual(
@@ -3106,29 +3591,35 @@ class PdfExportPageInfoTests(unittest.TestCase):
                 "rotation": 0,
                 "flip_x": False,
                 "flip_y": False,
-                "width": 600.0,
-                "height": 800.0,
-                "export_width": 600.0,
-                "export_height": 800.0,
+                "width": 300.0,
+                "height": 400.0,
+                "export_width": 300.0,
+                "export_height": 400.0,
                 "view_scale": INTERACTIVE_PDF_RENDER_SCALE,
+                "user_unit": 2.0,
             },
         )
         self.assertEqual(exporter._writer.paths, ["a.pdf"])
         info = exporter._build_page_info(self.page(page_index=1))
-        self.assertEqual((info["width"], info["height"]), (100.0, 120.0))
+        self.assertEqual((info["width"], info["height"]), (50.0, 60.0))
+        info = exporter._build_page_info(self.page(page_index=None))
+        self.assertEqual((info["width"], info["height"]), (300.0, 400.0))
+        exporter = self.exporter([self.geometry(box=(0.0, 0.0, 1.0, 0.5))])
+        info = exporter._build_page_info(self.page())
+        self.assertEqual((info["width"], info["height"]), (1.0, 0.5))
 
     def test_native_and_user_rotations_swap_the_page_and_export_sizes_independently(
         self,
     ):
         for native, user, size, export in (
-            (90, 0, (800.0, 600.0), (800.0, 600.0)),
-            (270, 0, (800.0, 600.0), (800.0, 600.0)),
-            (180, 0, (600.0, 800.0), (600.0, 800.0)),
-            (0, 90, (600.0, 800.0), (800.0, 600.0)),
-            (0, 270, (600.0, 800.0), (800.0, 600.0)),
-            (0, 180, (600.0, 800.0), (600.0, 800.0)),
-            (90, 90, (800.0, 600.0), (600.0, 800.0)),
-            (0, 450, (600.0, 800.0), (800.0, 600.0)),
+            (90, 0, (400.0, 300.0), (400.0, 300.0)),
+            (270, 0, (400.0, 300.0), (400.0, 300.0)),
+            (180, 0, (300.0, 400.0), (300.0, 400.0)),
+            (0, 90, (300.0, 400.0), (400.0, 300.0)),
+            (0, 270, (300.0, 400.0), (400.0, 300.0)),
+            (0, 180, (300.0, 400.0), (300.0, 400.0)),
+            (90, 90, (400.0, 300.0), (300.0, 400.0)),
+            (0, 450, (300.0, 400.0), (400.0, 300.0)),
         ):
             with self.subTest(native=native, user=user):
                 info = self.exporter([self.geometry(rotation=native)])._build_page_info(
@@ -3157,6 +3648,33 @@ class PdfExportPageInfoTests(unittest.TestCase):
             ):
                 self.exporter([self.geometry(box=box)])._build_page_info(self.page())
 
+    def test_the_message_for_a_missing_or_empty_drawing_names_the_page(self):
+        empty = self.geometry(box=(0, 0, 0, 10))
+        for geometries, template in (
+            (
+                [self.geometry()] * 2,
+                PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
+            ),
+            ([empty] * 3, PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE),
+        ):
+            for name, shown in (("Plan", "Plan"), ("", "Page 3")):
+                with (
+                    self.subTest(message=template, name=name),
+                    self.assertRaises(ValueError) as raised,
+                ):
+                    self.exporter(geometries)._build_page_info(
+                        self.page(name=name, page_index=2)
+                    )
+                self.assertEqual(
+                    raised.exception.user_message, template.format(page_name=shown)
+                )
+
+    def test_a_page_without_a_drawing_keeps_its_own_size(self):
+        exporter = self.exporter([])
+        info = exporter._build_page_info(self.page(image_path=None))
+        self.assertEqual((info["width"], info["height"]), (1.0, 2.0))
+        self.assertEqual(exporter._writer.paths, [])
+
     def test_image_pages_keep_their_own_size_and_never_touch_the_pdf_writer(self):
         exporter = self.exporter([])
         info = exporter._build_page_info(
@@ -3166,7 +3684,17 @@ class PdfExportPageInfoTests(unittest.TestCase):
         )
         self.assertEqual((info["width"], info["height"]), (300.0, 200.0))
         self.assertEqual((info["export_width"], info["export_height"]), (200.0, 300.0))
+        self.assertEqual(info["user_unit"], 1.0)
         self.assertEqual(exporter._writer.paths, [])
+
+
+_UPRIGHT_PAGE = {
+    "scale_factor1": 1.0,
+    "scale_factor2": 72.0,
+    "rotation": 0,
+    "flip_x": False,
+    "flip_y": False,
+}
 
 
 class PdfExportTextGeometryTests(unittest.TestCase):
@@ -3196,7 +3724,7 @@ class PdfExportTextGeometryTests(unittest.TestCase):
 
     def test_a_text_box_is_exported_around_its_centre_with_style_defaults(self):
         texts = self.exporter()._collect_texts(
-            "p", [self.text([100.0, 200.0, 40.0, 20.0])], {}
+            "p", [self.text([100.0, 200.0, 40.0, 20.0])], _UPRIGHT_PAGE
         )
         self.assertEqual(len(texts), 1)
         box = texts[0]
@@ -3207,9 +3735,19 @@ class PdfExportTextGeometryTests(unittest.TestCase):
         self.assertEqual(box.text_align, "left")
         self.assertEqual(box.color, [0x10, 0x20, 0x30])
 
+    def test_a_text_box_is_as_large_as_the_page_scale_makes_it(self):
+        (box,) = self.exporter()._collect_texts(
+            "p",
+            [self.text([100.0, 200.0, 40.0, -20.0])],
+            {**_UPRIGHT_PAGE, "scale_factor1": 0.5},
+        )
+        self.assertEqual(
+            (box.min_x, box.min_y, box.max_x, box.max_y), (90.0, 195.0, 110.0, 205.0)
+        )
+
     def test_text_style_properties_override_the_defaults(self):
         annotation = self.text([0.0, 0.0, 10.0, 6.0], FontSize=18, TextAlign="Right")
-        box = self.exporter()._collect_texts("p", [annotation], {})[0]
+        box = self.exporter()._collect_texts("p", [annotation], _UPRIGHT_PAGE)[0]
         self.assertEqual((box.font_size, box.text_align), (18.0, "right"))
         for raw, expected in (
             (1, "center"),
@@ -3223,7 +3761,9 @@ class PdfExportTextGeometryTests(unittest.TestCase):
                 self.assertEqual(PDFExporter._text_align_to_pdf_value(raw), expected)
 
     def test_text_boxes_without_a_full_box_are_skipped(self):
-        texts = self.exporter()._collect_texts("p", [self.text([1.0, 2.0, 3.0])], {})
+        texts = self.exporter()._collect_texts(
+            "p", [self.text([1.0, 2.0, 3.0])], _UPRIGHT_PAGE
+        )
         self.assertEqual(texts, [])
 
 
@@ -3267,7 +3807,7 @@ class PdfExportAnnotationDegenerateInputTests(unittest.TestCase):
         ("_collect_lines", ANNOTATION_TYPE_LINE, [1.0, 2.0, 30.0, 40.0], 2),
         ("_collect_rects", ANNOTATION_TYPE_RECT, [1.0, 2.0, 30.0, 40.0], 2),
         ("_collect_dimensions", ANNOTATION_TYPE_DIMENSION, [0.0, 0.0, 30.0, 0.0], 2),
-        ("_collect_texts", ANNOTATION_TYPE_TEXT, [20.0, 20.0, 10.0, 10.0], 2),
+        ("_collect_texts", ANNOTATION_TYPE_TEXT, [20.0, 20.0, 10.0, 10.0], 1),
         ("_collect_ovals", ANNOTATION_TYPE_OVAL, [0.0, 0.0, 20.0, 10.0], 3),
         (
             "_collect_polygons",
@@ -3283,11 +3823,11 @@ class PdfExportAnnotationDegenerateInputTests(unittest.TestCase):
         for method, kind, position, needed in self.FAMILIES:
             with self.subTest(method=method):
                 short = getattr(self.exporter(needed - 1), method)(
-                    "p", [self.annotation(kind, position)], {}
+                    "p", [self.annotation(kind, position)], _UPRIGHT_PAGE
                 )
                 self.assertEqual(short, [])
                 enough = getattr(self.exporter(needed), method)(
-                    "p", [self.annotation(kind, position)], {}
+                    "p", [self.annotation(kind, position)], _UPRIGHT_PAGE
                 )
                 self.assertEqual(len(enough), 1)
 
@@ -3309,10 +3849,88 @@ class PdfExportAnnotationDegenerateInputTests(unittest.TestCase):
             with self.subTest(method=method):
                 self.assertEqual(
                     getattr(self.exporter(), method)(
-                        "p", [self.annotation(kind, position)], {}
+                        "p", [self.annotation(kind, position)], _UPRIGHT_PAGE
                     ),
                     [],
                 )
+
+    def test_a_dropped_annotation_does_not_drop_the_next_one(self):
+        for method, kind, position, _needed in self.FAMILIES:
+            elsewhere = self.annotation(kind, position)
+            elsewhere.page_uid = "other"
+            dropped = {
+                "on another page": elsewhere,
+                "too few coordinates": self.annotation(kind, [1.0, 2.0]),
+            }
+            if kind == ANNOTATION_TYPE_DIMENSION:
+                for length in (0.0, 0.01):
+                    dropped[f"{length} long"] = self.annotation(
+                        kind, [0.0, 0.0, length, 0.0]
+                    )
+            for reason, invalid in dropped.items():
+                with self.subTest(method=method, dropped=reason):
+                    marks = getattr(self.exporter(), method)(
+                        "p", [invalid, self.annotation(kind, position)], _UPRIGHT_PAGE
+                    )
+                    self.assertEqual(len(marks), 1)
+
+    def test_a_failed_conversion_drops_only_its_own_annotation(self):
+        for method, kind, position, _needed in self.FAMILIES:
+            with self.subTest(method=method):
+                marks = getattr(self.exporter_failing_once(), method)(
+                    "p", [self.annotation(kind, position)] * 2, _UPRIGHT_PAGE
+                )
+                self.assertEqual(len(marks), 1)
+
+    def test_a_failed_conversion_drops_only_its_own_highlight_line(self):
+        first = [0.0, 0.0, 40.0, 0.0, 0.0, 10.0, 40.0, 10.0]
+        second = [0.0, 20.0, 40.0, 20.0, 0.0, 30.0, 40.0, 30.0]
+        (partial,), (complete,) = (
+            exporter._collect_highlights(
+                "p",
+                [self.annotation(ANNOTATION_TYPE_HIGHLIGHT, position)],
+                _UPRIGHT_PAGE,
+            )
+            for exporter, position in (
+                (self.exporter_failing_once(), [*first, *second]),
+                (self.exporter(), second),
+            )
+        )
+        self.assertEqual(partial.paths, complete.paths)
+
+    def exporter_failing_once(self):
+        exporter = self.exporter()
+        coordinates = exporter._coord_system
+        convert = coordinates.ost_to_pdf_coordinates
+
+        def fail_once(_flat, _page_info):
+            coordinates.ost_to_pdf_coordinates = convert
+            return []
+
+        coordinates.ost_to_pdf_coordinates = fail_once
+        return exporter
+
+    def test_annotations_keep_their_color_and_width(self):
+        for method, kind, position, _needed in self.FAMILIES:
+            with self.subTest(method=method):
+                (mark,) = getattr(self.exporter(), method)(
+                    "p", [self.annotation(kind, position)], _UPRIGHT_PAGE
+                )
+                self.assertEqual(mark.color, [0x10, 0x20, 0x30])
+                if kind not in (ANNOTATION_TYPE_TEXT, ANNOTATION_TYPE_HIGHLIGHT):
+                    self.assertEqual(mark.width, 2.0)
+
+    def test_a_highlight_keeps_its_text(self):
+        (highlight,) = self.exporter()._collect_highlights(
+            "p",
+            [
+                self.annotation(
+                    ANNOTATION_TYPE_HIGHLIGHT, [0.0, 0.0, 40.0, 10.0], Text="note"
+                )
+            ],
+            _UPRIGHT_PAGE,
+        )
+        self.assertEqual(highlight.content, "note")
 
     def test_a_dimension_too_short_to_label_is_dropped(self):
         for length in (0.0, 1e-12, 0.01):
@@ -3325,14 +3943,14 @@ class PdfExportAnnotationDegenerateInputTests(unittest.TestCase):
                                 ANNOTATION_TYPE_DIMENSION, [0.0, 0.0, length, 0.0]
                             )
                         ],
-                        {},
+                        _UPRIGHT_PAGE,
                     ),
                     [],
                 )
         kept = self.exporter()._collect_dimensions(
             "p",
             [self.annotation(ANNOTATION_TYPE_DIMENSION, [0.0, 0.0, 0.5, 0.0])],
-            {},
+            _UPRIGHT_PAGE,
         )
         self.assertEqual([dimension.content for dimension in kept], ['1/2"'])
 
@@ -3353,7 +3971,7 @@ class PdfExportAnnotationDegenerateInputTests(unittest.TestCase):
                             **properties,
                         )
                     ],
-                    {"scale_factor1": 2.0, "scale_factor2": 5.0},
+                    {**_UPRIGHT_PAGE, "scale_factor1": 2.0, "scale_factor2": 5.0},
                 )[0]
                 self.assertEqual(dimension.font_size, expected)
                 self.assertEqual(
@@ -3362,7 +3980,7 @@ class PdfExportAnnotationDegenerateInputTests(unittest.TestCase):
         missing_scale = self.exporter()._collect_dimensions(
             "p",
             [self.annotation(ANNOTATION_TYPE_DIMENSION, [0.0, 0.0, 30.0, 0.0])],
-            {},
+            {"flip_x": False, "flip_y": False},
         )[0]
         self.assertEqual(
             (missing_scale.scale_factor1, missing_scale.scale_factor2), (0.0, 0.0)
@@ -3507,6 +4125,7 @@ _GREEN = (0, 255, 0)
 _BLUE = (0, 0, 255)
 _YELLOW = (255, 255, 0)
 _WHITE = (255, 255, 255)
+_BLACK = (0, 0, 0)
 
 
 def _quadrant_image(width, height):
@@ -3914,7 +4533,7 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
         _quadrant_image(40, 20).save(str(self.dir / "main.tif"))
         _quadrant_image(20, 10).save(str(self.dir / "overlay.tif"))
 
-    def export(self, **overrides):
+    def run_export(self, **overrides):
         values = {
             "uid": "p",
             "name": "A",
@@ -3925,18 +4544,20 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
         }
         for key, value in overrides.items():
             values[key] = str(self.dir / value) if key.endswith("_path") else value
-        output = self.dir / "out.pdf"
-        result = self.exporter.export(
+        return self.exporter.export(
             [PageExportData(page=Page(**values))],
-            str(output),
+            str(self.dir / "out.pdf"),
             display_mode="color",
             grayscale_enabled=False,
             caption_settings=_overlay_export_support__DISABLED_CAPTION_SETTINGS,
             elevation_callouts=PdfElevationCallouts(enabled=False),
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
         )
+
+    def export(self, **overrides):
+        result = self.run_export(**overrides)
         self.assertTrue(result.success, result.error_message)
-        return _overlay_export_support__render_pdf_page(output, 2.0)
+        return _overlay_export_support__render_pdf_page(self.dir / "out.pdf", 2.0)
 
     def assertPixels(self, page, expected):
         self.assertEqual((page.width, page.height), (288, 144))
@@ -4007,6 +4628,93 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
                 (270, 130): _WHITE,
             },
         )
+
+    def test_a_pdf_overlay_fills_its_rect_with_the_page_as_it_is_displayed(self):
+        # Every overlay shows as 100 x 50 pt with one black quarter; the rect is
+        # the right half of the sheet (x 144..288 px, y 0..144 px).
+        left, right = (180, 108), (252, 108)
+        for case, size, options, black, white in (
+            (
+                "user unit",
+                (50, 25),
+                {"user_unit": 2.0, "content": b"0 g 0 0 25 12.5 re f"},
+                left,
+                right,
+            ),
+            (
+                "crop box",
+                (200, 100),
+                {
+                    "crop_box": (100, 50, 200, 100),
+                    "content": b"0 g 100 50 50 25 re f",
+                },
+                left,
+                right,
+            ),
+            (
+                "turned by 270 degrees",
+                (50, 100),
+                {"rotation": 270, "content": b"0 g 0 0 25 50 re f"},
+                right,
+                left,
+            ),
+        ):
+            with self.subTest(case):
+                _pdf_geometry_support__write_pdf(
+                    self.dir / "overlay.pdf", *size, **options
+                )
+                page = self.export(
+                    image_path="main.pdf",
+                    overlay_image_path="overlay.pdf",
+                    overlay_rect=(72.0, 0.0, 72.0, 72.0),
+                    image_show_mode=SHOW_OVERLAY,
+                )
+                corners = [(-32, -32), (32, -32), (-32, 32), (32, 32)]
+                self.assertPixels(
+                    page,
+                    {
+                        **{(black[0] + x, black[1] + y): _BLACK for x, y in corners},
+                        **{(white[0] + x, white[1] + y): _WHITE for x, y in corners},
+                        (180, 68): _WHITE,
+                        (252, 68): _WHITE,
+                        (140, 108): _WHITE,
+                    },
+                )
+
+    def test_an_unreadable_overlay_picture_stops_the_export_with_a_plain_message(self):
+        (self.dir / "broken.png").write_bytes(b"not a picture")
+        with self.assertLogs(
+            "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
+            level="ERROR",
+        ):
+            result = self.run_export(
+                image_path="main.pdf",
+                overlay_image_path="broken.png",
+                overlay_rect=(72.0, 0.0, 72.0, 72.0),
+                image_show_mode=SHOW_BOTH,
+            )
+        self.assertFalse(result.success)
+        self.assertEqual(
+            result.error_message,
+            PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
+                page_name="A"
+            ),
+        )
+
+    def test_only_an_export_of_both_drawings_has_pdf_layers(self):
+        for mode, layered in ((SHOW_BOTH, True), (SHOW_OVERLAY, False)):
+            with self.subTest(mode=mode):
+                self.export(
+                    image_path="main.pdf",
+                    overlay_image_path="overlay.tif",
+                    overlay_rect=(72.0, 0.0, 72.0, 72.0),
+                    image_show_mode=mode,
+                )
+                output = self.dir / "out.pdf"
+                text = _overlay_export_support__read_pdf_text(
+                    output
+                ) + _overlay_export_support__read_pdf_stream_text(output)
+                self.assertEqual("/OCG" in text, layered)
 
     def test_main_and_overlay_are_flattened_into_one_tinted_picture(self):
         page = self.export(

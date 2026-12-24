@@ -1,8 +1,9 @@
+import dataclasses
 import logging
 import os
 import unittest
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 from ost_visualizer.infrastructure import providers
 
@@ -85,10 +86,11 @@ class ProvidersPersistenceTests(unittest.TestCase):
         service_provider = self._service_provider()
         RecordingPdfRenderer.pages = [(72.0, 144.0, "Only")]
         RecordingPdfRenderer.reported_page_count = 0
-        self.assertEqual(
-            service_provider.get_pdf_page_sizes("empty-count.pdf"),
-            [(1.0, 2.0, "Only")],
-        )
+        with self.assertNoLogs("test", level="ERROR"):
+            self.assertEqual(
+                service_provider.get_pdf_page_sizes("empty-count.pdf"),
+                [(1.0, 2.0, "Only")],
+            )
         (renderer,) = RecordingPdfRenderer.instances
         self.assertEqual(renderer.closed, 1)
 
@@ -231,3 +233,268 @@ class ProvidersSqlCleanupTests(unittest.TestCase):
             "test.FileManager.MdbFileParser",
         )
         self.assertIs(repository.parser.parser, reader_type.return_value)
+
+
+class ProvidedObjectTests(unittest.TestCase):
+    LOGGER = logging.getLogger("test")
+
+    def _service_provider(self, **collaborators):
+        return providers.InfrastructureServiceProvider(
+            logger=self.LOGGER,
+            callback_bridge_factory=lambda: sentinel.bridge,
+            database_session_registry=sentinel.sessions,
+            **{
+                "descriptor_registry": sentinel.descriptors,
+                "credential_store": sentinel.credentials,
+                **collaborators,
+            },
+        )
+
+    def _assert_builds(self, provider, method, arguments, class_name, expected):
+        with (
+            self.subTest(method=method),
+            patch.object(providers, class_name, autospec=True) as created,
+        ):
+            self.assertIs(getattr(provider, method)(*arguments), created.return_value)
+            created.assert_called_once_with(*expected[0], **expected[1])
+
+    def test_repositories_log_below_the_logger_of_the_provider(self):
+        with patch.object(providers, "HWIDGenerator", autospec=True) as hwid_generator:
+            provider = RepositoryProvider(self.LOGGER)
+        hwid_generator.assert_called_once_with(
+            logger=logging.getLogger("test.HWIDGenerator")
+        )
+        self.assertIs(
+            provider.get_hwid_provider(), hwid_generator.return_value.get_hwid
+        )
+        for method, class_name, logger_name in (
+            (
+                "get_config_repository",
+                "JsonConfigRepository",
+                "test.ConfigRepository",
+            ),
+            (
+                "get_file_state_repository",
+                "JsonFileStateRepository",
+                "test.FileStateRepository",
+            ),
+            (
+                "get_workspace_state_repository",
+                "JsonWorkspaceStateRepository",
+                "test.WorkspaceStateRepository",
+            ),
+            (
+                "get_license_repository",
+                "JsonLicenseRepository",
+                "test.LicenseRepository",
+            ),
+            (
+                "get_license_signature_verifier",
+                "LicenseSignatureVerifier",
+                "test.LicenseSignatureVerifier",
+            ),
+        ):
+            self._assert_builds(
+                provider,
+                method,
+                (),
+                class_name,
+                ((), {"logger": logging.getLogger(logger_name)}),
+            )
+
+    def test_project_repository_and_its_parser_have_their_own_loggers(self):
+        provider = RepositoryProvider(
+            self.LOGGER, project_reader_factory=lambda _manager: sentinel.reader
+        )
+        with (
+            patch.object(providers, "MdbFileParser", autospec=True) as parser,
+            patch.object(providers, "FileProjectRepository", autospec=True) as created,
+        ):
+            provider.get_project_repository()
+        parser.assert_called_once_with(
+            logger=logging.getLogger("test.FileManager.MdbFileParser"),
+            parser=sentinel.reader,
+        )
+        created.assert_called_once_with(
+            parser=parser.return_value,
+            logger=logging.getLogger("test.FileManager.Repository"),
+            descriptor_registry=None,
+        )
+
+    def test_services_are_built_from_the_given_arguments(self):
+        provider = self._service_provider(message_notifier=sentinel.notifier)
+        pdf_arguments = (
+            sentinel.coordinates,
+            sentinel.colors,
+            sentinel.takeoffs,
+            sentinel.units,
+            sentinel.captions,
+        )
+        for method, arguments, class_name, expected in (
+            ("get_takeoff_domain_service", (), "TakeoffDomainService", ()),
+            ("get_uom_service", (), "UOMDomainService", ()),
+            (
+                "get_visualization_provider",
+                (sentinel.takeoffs,),
+                "VisualizationProvider",
+                (sentinel.takeoffs,),
+            ),
+            (
+                "get_coordinate_transformer_factory",
+                (),
+                "CoordinateTransformerFactory",
+                (),
+            ),
+            ("get_color_service", (), "ColorService", ()),
+            ("get_pdf_exporter", pdf_arguments, "PDFExporter", pdf_arguments),
+            ("get_ost_exporter", (sentinel.units,), "OstExporter", (sentinel.units,)),
+            (
+                "get_osp_exporter",
+                (sentinel.units, "2.0"),
+                "OspExporter",
+                (sentinel.units, "2.0", provider.get_ost_exporter),
+            ),
+            ("create_connection_manager", (), "MdbConnectionManager", ()),
+            ("get_database_creator", (), "DatabaseCreator", ()),
+            ("get_database_catalog", (), "SqlDatabaseCatalog", ()),
+            ("get_sql_database_creator", (), "SqlDatabaseCreator", ()),
+            (
+                "get_database_permission_probe",
+                (),
+                "SqlDatabasePermissionProbe",
+                (sentinel.descriptors, sentinel.credentials),
+            ),
+            ("get_default_working_dir", (), "get_default_working_dir", ()),
+        ):
+            self._assert_builds(provider, method, arguments, class_name, (expected, {}))
+        for method, arguments, class_name, expected in (
+            (
+                "get_transaction_monitor",
+                (),
+                "TransactionMonitor",
+                {"message_notifier": sentinel.notifier},
+            ),
+            (
+                "create_license_validation_scheduler",
+                (3600,),
+                "LicenseValidationScheduler",
+                {
+                    "interval_seconds": 3600,
+                    "logger": logging.getLogger("test.LicenseValidationScheduler"),
+                },
+            ),
+        ):
+            self._assert_builds(provider, method, arguments, class_name, ((), expected))
+
+    def test_given_collaborators_are_handed_out_and_missing_ones_are_created(self):
+        provider = self._service_provider(icon_provider=sentinel.icons)
+        self.assertIs(provider.get_icon_provider(), sentinel.icons)
+        self.assertIs(provider.get_thread_callback_bridge(), sentinel.bridge)
+        self.assertIs(provider.get_credential_store(), sentinel.credentials)
+        self.assertIs(provider.get_database_descriptor_registry(), sentinel.descriptors)
+        with (
+            patch.object(
+                providers, "DatabaseDescriptorRegistry", autospec=True
+            ) as registry,
+            patch.object(providers, "WindowsCredentialStore", autospec=True) as store,
+        ):
+            provider = self._service_provider(
+                descriptor_registry=None, credential_store=None
+            )
+        registry.assert_called_once_with()
+        store.assert_called_once_with()
+        self.assertIs(
+            provider.get_database_descriptor_registry(), registry.return_value
+        )
+        self.assertIs(provider.get_credential_store(), store.return_value)
+
+    def test_database_maintenance_serves_access_and_sql_databases(self):
+        with (
+            patch.object(
+                providers, "DatabaseMaintenanceRouter", autospec=True
+            ) as router,
+            patch.object(providers, "MdbDatabaseMaintenance", autospec=True) as access,
+            patch.object(providers, "SqlDatabaseMaintenance", autospec=True) as sql,
+        ):
+            maintenance = self._service_provider().get_database_maintenance(
+                sentinel.manager
+            )
+        self.assertIs(maintenance, router.return_value)
+        access.assert_called_once_with(sentinel.manager)
+        router.assert_called_once_with(
+            sentinel.descriptors, access.return_value, sql.return_value
+        )
+
+    def test_importers_write_through_the_writer_of_their_connection_manager(self):
+        provider = self._service_provider()
+        with (
+            patch.object(
+                providers.InfrastructureServiceProvider, "get_mdb_writer", autospec=True
+            ) as get_writer,
+            patch.object(providers, "OstImporter", autospec=True) as ost_importer,
+            patch.object(providers, "OspImporter", autospec=True) as osp_importer,
+        ):
+            self.assertIs(
+                provider.get_ost_importer(sentinel.manager), ost_importer.return_value
+            )
+            self.assertIs(
+                provider.get_osp_importer(sentinel.other_manager),
+                osp_importer.return_value,
+            )
+        self.assertEqual(
+            [call.kwargs["conn_manager"] for call in get_writer.call_args_list],
+            [sentinel.manager, sentinel.other_manager],
+        )
+        ost_importer.assert_called_with(get_writer.return_value)
+        osp_importer.assert_called_once_with(ost_importer.return_value)
+
+    def test_plan_view_renderers_share_one_page_cache(self):
+        fields = {
+            "page_cache": "PageCache",
+            "rendering_service": "PDFRenderingService",
+            "load_coordinator": "PageLoadStrategyService",
+            "prefetch_coordinator": "PageRenderPrefetchCoordinator",
+            "takeoff_renderer": "TakeoffRenderer",
+            "annotation_renderer": "AnnotationItemRenderer",
+            "linear_geometry": "LinearGeometry",
+        }
+        created = {}
+        for field, class_name in fields.items():
+            patcher = patch.object(providers, class_name, autospec=True)
+            created[field] = patcher.start()
+            self.addCleanup(patcher.stop)
+        renderers = self._service_provider().create_plan_view_renderers(
+            sentinel.coordinates, sentinel.colors
+        )
+        built = {field: getattr(renderers, field) for field in fields}
+        self.assertEqual(
+            {field.name for field in dataclasses.fields(renderers)}, set(fields)
+        )
+        self.assertEqual(
+            built, {field: created[field].return_value for field in fields}
+        )
+        cache = built["page_cache"]
+        created["page_cache"].assert_called_once_with()
+        created["rendering_service"].assert_called_once_with(cache, num_workers=1)
+        created["load_coordinator"].assert_called_once_with(cache)
+        created["prefetch_coordinator"].assert_called_once_with(
+            built["rendering_service"], built["load_coordinator"], cache
+        )
+        created["takeoff_renderer"].assert_called_once_with(
+            sentinel.coordinates, sentinel.colors
+        )
+        created["annotation_renderer"].assert_called_once_with(sentinel.coordinates)
+
+    def test_license_api_client_gets_the_windows_activation_identity(self):
+        with (
+            patch.object(providers, "LicenseApiClient", autospec=True) as client,
+            patch.object(
+                providers, "WindowsLicenseActivationIdentityProvider", autospec=True
+            ) as identity,
+        ):
+            created = providers.ApiClientProvider(self.LOGGER).get_license_api_client()
+        self.assertIs(created, client.return_value)
+        client.assert_called_once_with(
+            activation_identity_provider=identity.return_value,
+            logger=logging.getLogger("test.LicenseApiClient"),
+        )

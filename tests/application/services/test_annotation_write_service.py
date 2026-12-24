@@ -1,5 +1,6 @@
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from unittest.mock import Mock, create_autospec
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -59,10 +60,36 @@ def _annotation_write_service(**arguments):
         name: arguments.pop(name)
         for name in AnnotationWriteUseCases.__dataclass_fields__
     }
+    stored_scales = arguments.pop("stored_scales")
     return AnnotationWriteService(
         AnnotationWriteUseCases(**use_cases),
         WriteServiceDependencies(**arguments),
+        stored_scales,
     )
+
+
+class _StoredScales:
+    def __init__(self):
+        self.factor = 1.0
+        self.refused = False
+        self.asked = []
+
+    def _scaled(self, position):
+        if self.refused:
+            raise RuntimeError
+        return [value * self.factor for value in position]
+
+    def annotation_moves_at_stored_scale(self, database_id, bid_uid, positions):
+        self.asked.append((database_id, bid_uid))
+        return lambda: [
+            (uid, kind, self._scaled(position)) for uid, kind, position in positions
+        ]
+
+    def annotation_specs_at_stored_scale(self, database_id, bid_uid, specs):
+        self.asked.append((database_id, bid_uid))
+        return lambda: [
+            replace(spec, position=self._scaled(spec.position)) for spec in specs
+        ]
 
 
 class _Harness:
@@ -79,6 +106,7 @@ class _Harness:
         self.data.get_current_bid_ref.return_value = BidRef(
             r"C:\Jobs\Current.mdb", "41"
         )
+        self.scales = _StoredScales()
         self.executor = _MutationExecutor()
         self.tokens = _ConcurrencyTokens()
         self.events = _EventBus()
@@ -99,6 +127,7 @@ class _Harness:
             "event_bus": self.events,
             "bid_write_guard": self.guard,
             "project_data_service": self.data,
+            "stored_scales": self.scales,
         }
         self.service = _annotation_write_service(**self.arguments)
 
@@ -326,6 +355,46 @@ class AnnotationWriteServiceTests(unittest.TestCase):
         )
         self.assertEqual((specs, remap), before)
         self.assert_refreshed_once(harness)
+
+    def test_notes_are_written_at_the_stored_page_scale(self):
+        harness = _Harness()
+        harness.scales.factor = 2.0
+        specs = _specs()
+        before = deepcopy(specs)
+        moves = [("7", "text", [1.25, 2.5])]
+        self.assertTrue(harness.service.save_annotation_positions(DATABASE, moves))
+        harness.writer.save_annotation_positions.assert_called_once_with(
+            DATABASE, [("7", "text", [2.5, 5.0])]
+        )
+        self.assertEqual(
+            harness.service.insert_annotations(DATABASE, "41", specs), ["101", "102"]
+        )
+        self.assertEqual(
+            [
+                spec.position
+                for spec in harness.writer.insert_annotations.call_args.args[2]
+            ],
+            [[2.5, 5.0, 20.0, 40.0], [6.0, 8.0]],
+        )
+        self.assertEqual((specs, moves), (before, [("7", "text", [1.25, 2.5])]))
+        self.assertEqual(harness.scales.asked, [(DATABASE, 41), (DATABASE, "41")])
+
+    def test_a_refused_page_scale_writes_nothing_and_answers_like_a_failed_save(self):
+        harness = _Harness()
+        harness.scales.refused = True
+        self.assertIs(
+            harness.service.save_annotation_positions(
+                DATABASE, [("7", "text", [1.25, 2.5])]
+            ),
+            False,
+        )
+        self.assertEqual(
+            harness.service.insert_annotations(DATABASE, "41", _specs()), []
+        )
+        harness.writer.save_annotation_positions.assert_not_called()
+        harness.writer.insert_annotations.assert_not_called()
+        self.assertEqual(harness.executor.recorder.changes, [])
+        self.assertEqual(harness.reload.call_count, 0)
 
     def test_delete_records_each_typed_identity_in_one_mutation(self):
         harness = _Harness()

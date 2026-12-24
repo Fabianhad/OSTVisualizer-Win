@@ -118,6 +118,35 @@ def _bidtakeoffs_uid_participates_in_a_parentuid(uid) -> CyclicBidOwnedReference
     )
 
 
+def stored_page_settings(row: Any, overlay_rect: tuple) -> dict[str, Any]:
+    return {
+        "name": decode_value(row.Name),
+        "scale_factor1": parse_float(row.ScaleFactor1, 1.0),
+        "scale_factor2": parse_float(row.ScaleFactor2, 1.0),
+        "rotation": int(row.Rotation or 0) % 360,
+        "flip_x": row.FlipX in (-1, True),
+        "flip_y": row.FlipY in (-1, True),
+        "overlay_image_path": decode_value(row.OverlayImagePath) or None,
+        "overlay_rotation": parse_float(row.OverlayRotation, 0.0),
+        "overlay_resized": _is_stored_flag_set(row.OverlayResized),
+        "deskew_rotation_overlay": parse_float(row.DeskewRotationOverlay, 0.0),
+        "overlay_rect": overlay_rect,
+        "image_show_mode": int(row.Show) if row.Show is not None else 0,
+        "invert": row.Invert in (-1, True),
+        "bitonal": row.Bitonal in (-1, True),
+    }
+
+
+def stored_page_areas(rows: Any) -> dict[str, str]:
+    selected: dict[str, str] = {}
+    for row in rows:
+        selected.setdefault(
+            str(row.BidPageUID),
+            str(row.BidAreaUID) if row.BidAreaUID is not None else "0",
+        )
+    return selected
+
+
 def _is_stored_flag_set(value: Any) -> bool:
     if isinstance(value, (str, bytes)):
         return decode_value(value).strip().casefold() in _FLAG_TEXTS
@@ -800,7 +829,6 @@ class BidDataReaderMixin:
             require_valid_unique_bid_owned_uids((row.UID for row in rows), "BidPages")
             for row in rows:
                 uid = str(row.UID)
-                name_str = decode_value(row.Name)
                 overlay_rect_str = decode_value(row.OverlayRect)
                 try:
                     overlay_rect = parse_overlay_rect_storage(overlay_rect_str)
@@ -812,7 +840,7 @@ class BidDataReaderMixin:
                     )
                     overlay_rect = EMPTY_OVERLAY_RECT
                 bid_pages[uid] = BidPageInfo(
-                    name=name_str,
+                    **stored_page_settings(row, overlay_rect),
                     folder_uid=(
                         str(row.BidPageFolderUID) if row.BidPageFolderUID else None
                     ),
@@ -821,26 +849,13 @@ class BidDataReaderMixin:
                     image_path=decode_value(row.ImagePath) or None,
                     width_pts=parse_float(row.Width) * 72.0,
                     height_pts=parse_float(row.Height) * 72.0,
-                    scale_factor1=parse_float(row.ScaleFactor1, 1.0),
-                    scale_factor2=parse_float(row.ScaleFactor2, 1.0),
-                    rotation=int(row.Rotation or 0) % 360,
-                    flip_x=row.FlipX in (-1, True),
-                    flip_y=row.FlipY in (-1, True),
                     page_index=max(0, int(row.Index1 or 1) - 1),
                     layer_visible=image_layer_visible,
-                    overlay_image_path=decode_value(row.OverlayImagePath) or None,
                     overlay_offset_x=parse_float(row.OverlayOffsetX, 0.0),
                     overlay_offset_y=parse_float(row.OverlayOffsetY, 0.0),
-                    overlay_rotation=parse_float(row.OverlayRotation, 0.0),
-                    overlay_resized=_is_stored_flag_set(row.OverlayResized),
-                    deskew_rotation_overlay=parse_float(row.DeskewRotationOverlay, 0.0),
-                    overlay_rect=overlay_rect,
-                    image_show_mode=int(row.Show) if row.Show is not None else 0,
                     zoom_fac=parse_float(row.ZoomFac, 0.0),
                     current_x=parse_float(row.CurrentX, 0.0),
                     current_y=parse_float(row.CurrentY, 0.0),
-                    invert=row.Invert in (-1, True),
-                    bitonal=row.Bitonal in (-1, True),
                 )
             return bid_pages
 
@@ -865,15 +880,9 @@ class BidDataReaderMixin:
                 _PARSE_PAGE_AREA_SELECTIONS_FOR_BID_SQL.format(order_by=order_by),
                 bid_uid,
             )
-            selected_pages = set()
-            for row in cursor.fetchall():
-                page_uid = str(row.BidPageUID)
-                if page_uid not in page_area_selections or page_uid in selected_pages:
-                    continue
-                page_area_selections[page_uid] = (
-                    str(row.BidAreaUID) if row.BidAreaUID is not None else "0"
-                )
-                selected_pages.add(page_uid)
+            for page_uid, area_uid in stored_page_areas(cursor.fetchall()).items():
+                if page_uid in page_area_selections:
+                    page_area_selections[page_uid] = area_uid
         return page_area_selections
 
     def _parse_bid_conditions_for_bid(

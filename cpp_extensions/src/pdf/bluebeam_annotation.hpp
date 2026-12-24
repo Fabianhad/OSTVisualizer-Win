@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 namespace ost_pdf_writer
@@ -10,6 +11,7 @@ namespace ost_pdf_writer
         std::vector<std::string> lines;
         std::string label;
         uint32_t measurement_types = 0;
+        std::optional<std::array<double, 2>> center;
     };
     struct BluebeamPolygon
     {
@@ -110,6 +112,8 @@ namespace ost_pdf_writer
         double width;
         std::string content;
         double font_size;
+        double label_angle = 0.0;
+        bool is_mirrored = false;
         double scale_factor1;
         double scale_factor2;
         std::string author;
@@ -183,6 +187,7 @@ namespace ost_pdf_writer
     };
     std::string generate_bluebeam_ink_dict(const BluebeamInk &ink);
     std::string generate_ink_appearance_stream(const BluebeamInk &ink);
+    std::array<double, 4> compute_ink_rect(const BluebeamInk &ink);
     struct BluebeamText
     {
         double min_x;
@@ -193,6 +198,7 @@ namespace ost_pdf_writer
         double font_size;
         std::array<uint8_t, 3> color;
         std::string text_align;
+        double angle = 0.0;
         std::string author;
         std::string created_date;
         BluebeamText()
@@ -204,6 +210,7 @@ namespace ost_pdf_writer
     };
     std::string generate_bluebeam_text_dict(const BluebeamText &text);
     std::string generate_text_appearance_stream(const BluebeamText &text);
+    std::array<double, 4> compute_text_rect(const BluebeamText &text);
     struct BluebeamHighlight
     {
         std::vector<std::array<std::array<double, 2>, 8>> paths;

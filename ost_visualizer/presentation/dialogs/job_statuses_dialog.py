@@ -12,6 +12,7 @@ from ..config import (
 )
 from ..dtos.picker_dialog_result_dto import PickerDialogResult
 from ..texts import (
+    EMPLOYEES_DIALOG_LABEL_BIDS,
     JOB_STATUSES_DIALOG_BUTTON_MOVE_DOWN,
     JOB_STATUSES_DIALOG_BUTTON_MOVE_UP,
     JOB_STATUSES_DIALOG_BUTTON_OK,
@@ -51,6 +52,7 @@ class JobStatusesDialog(BasePickerDialog):
     _name_col = 1
     _edit_col = 1
     _delete_confirm_title = JOB_STATUSES_DIALOG_TITLE_DELETE_JOB_STATUS
+    _used_by = EMPLOYEES_DIALOG_LABEL_BIDS
 
     def __init__(
         self,

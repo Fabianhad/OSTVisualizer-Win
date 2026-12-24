@@ -1,4 +1,6 @@
+import errno
 import logging
+import msvcrt
 import os
 import tempfile
 import unittest
@@ -6,7 +8,10 @@ from collections import OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
+from unittest.mock import patch
 
+from ost_visualizer.application.dtos.pdf_metadata_dtos import PdfPageInfoDto
+from ost_visualizer.domain.utils import path_probe
 from ost_visualizer.infrastructure.pdf_metadata_provider import (
     NativePdfMetadataProvider,
 )
@@ -161,22 +166,68 @@ class PdfMetadataProviderBehaviourTests(unittest.TestCase):
             "vector segments": (provider.get_vector_segments, "segment_requests"),
         }
 
-    def test_page_indexes_are_clamped_to_the_pages_the_document_has(self):
-        cases = ((-5, 0), (0, 0), (2, 2), (3, 2), (99, 2), (None, 0))
+    def test_only_pages_the_document_has_are_read(self):
+        cases = ((-5, []), (-1, []), (0, [0]), (2, [2]), (3, []), (99, []), (None, [0]))
         for label in self.readers(self.provider):
             for requested, expected in cases:
                 with self.subTest(read=label, requested=requested):
                     provider = self.fresh_provider()
                     read, requests = self.readers(provider)[label]
-                    read(self.pdf, requested)
+                    answer = read(self.pdf, requested)
                     self.assertEqual(
-                        getattr(ScriptedRenderer.instances[-1], requests), [expected]
+                        getattr(ScriptedRenderer.instances[-1], requests), expected
+                    )
+                    if expected:
+                        continue
+                    self.assertEqual(
+                        answer,
+                        PdfPageInfoDto(status="page_not_found", page_count=3)
+                        if label == "page info"
+                        else [],
                     )
 
-    def test_a_document_without_pages_is_read_at_index_zero(self):
+    def test_a_document_without_pages_has_no_page_to_read(self):
         ScriptedRenderer.page_total = 0
-        self.provider.get_page_info(self.pdf, 5)
-        self.assertEqual(ScriptedRenderer.instances[-1].page_info_requests, [0])
+        for page_index in (0, 5):
+            for label in self.readers(self.provider):
+                with self.subTest(read=label, page_index=page_index):
+                    read, requests = self.readers(self.fresh_provider())[label]
+                    self.assertEqual(
+                        read(self.pdf, page_index),
+                        PdfPageInfoDto(status="page_not_found")
+                        if label == "page info"
+                        else [],
+                    )
+                    self.assertEqual(
+                        getattr(ScriptedRenderer.instances[-1], requests), []
+                    )
+
+    def test_a_page_the_document_does_not_have_is_looked_up_once(self):
+        for label in self.readers(self.provider):
+            with self.subTest(read=label):
+                read, _requests = self.readers(self.fresh_provider())[label]
+                read(self.pdf, 5)
+                read(self.pdf, 5)
+                self.assertEqual(len(ScriptedRenderer.instances), 1)
+
+    def test_the_default_logger_is_named_after_the_module(self):
+        ScriptedRenderer.fail_in = "page_info"
+        provider = NativePdfMetadataProvider(renderer_factory=ScriptedRenderer)
+        with self.assertLogs(
+            "ost_visualizer.infrastructure.pdf_metadata_provider", "WARNING"
+        ):
+            self.assertEqual(provider.get_page_info(self.pdf, 0).status, "unavailable")
+
+    def test_no_path_at_all_is_not_configured(self):
+        self.assertEqual(self.provider.get_page_info(None, 0).status, "not_configured")
+
+    def test_the_second_page_of_a_one_page_document_is_not_found(self):
+        ScriptedRenderer.page_total = 1
+        self.assertEqual(
+            self.provider.get_page_info(self.pdf, 1),
+            PdfPageInfoDto(status="page_not_found", page_count=1),
+        )
+        self.assertEqual(ScriptedRenderer.instances[-1].page_info_requests, [])
 
     def test_different_pages_of_one_file_are_cached_separately(self):
         first = self.provider.get_page_info(self.pdf, 0)
@@ -256,6 +307,53 @@ class PdfMetadataProviderBehaviourTests(unittest.TestCase):
                 self.assertEqual(self.provider.get_vector_segments(path, 0), [])
         self.assertEqual(ScriptedRenderer.instances, [])
 
+    def test_a_pdf_the_system_refuses_to_look_up_is_unavailable(self):
+        errors = (
+            PermissionError(errno.EACCES, "Access is denied", self.pdf),
+            OSError(errno.EINVAL, "The network name is gone", self.pdf),
+            OSError(None, "The network path was not found", self.pdf, 53),
+            OSError(None, "The network name cannot be found", self.pdf, 67),
+        )
+        for error in errors:
+            provider = self.fresh_provider()
+            for label, (read, _requests) in self.readers(provider).items():
+                expected = (
+                    PdfPageInfoDto(status="unavailable") if label == "page info" else []
+                )
+                with (
+                    self.subTest(read=label, error=str(error)),
+                    patch.object(path_probe, "_stat_file", side_effect=error),
+                    self.assertNoLogs(path_probe.logger, "WARNING"),
+                    self.assertLogs("tests.pdf_metadata_behaviour", "WARNING") as logs,
+                ):
+                    self.assertEqual(read(self.pdf, 0), expected)
+                    (record,) = logs.records
+                    self.assertTrue(
+                        record.getMessage().startswith(
+                            "Failed to look up PDF file: Cannot access the file: "
+                        )
+                    )
+                    self.assertNotIn(
+                        os.path.basename(self.directory), record.getMessage()
+                    )
+                    self.assertNotIn(os.path.basename(self.pdf), record.getMessage())
+        self.assertEqual(ScriptedRenderer.instances, [])
+
+    def test_a_pdf_is_read_again_once_it_can_be_looked_up(self):
+        for winerror in (5, 53, 67):
+            lost = OSError(None, "Windows error", self.pdf, winerror)
+            with self.subTest(winerror=winerror):
+                provider = self.fresh_provider()
+                with (
+                    patch.object(path_probe, "_stat_file", side_effect=lost),
+                    self.assertLogs("tests.pdf_metadata_behaviour", "WARNING"),
+                ):
+                    for read, _requests in self.readers(provider).values():
+                        read(self.pdf, 0)
+                self.assertEqual(provider.get_page_info(self.pdf, 0).status, "ok")
+                self.assertEqual(len(provider.get_text_runs(self.pdf, 0)), 2)
+                self.assertEqual(len(provider.get_vector_segments(self.pdf, 0)), 1)
+
 
 class PdfMetadataProviderTests(unittest.TestCase):
     def setUp(self):
@@ -298,7 +396,6 @@ class PdfMetadataProviderTests(unittest.TestCase):
         try:
             first = provider.get_page_info(path, 0)
             first_again = provider.get_page_info(path, 0)
-            negative_index = provider.get_page_info(path, -1)
             with open(path, "wb") as handle:
                 handle.write(b"second-version")
             os.utime(path, None)
@@ -306,7 +403,6 @@ class PdfMetadataProviderTests(unittest.TestCase):
         finally:
             os.unlink(path)
         self.assertIs(first, first_again)
-        self.assertIs(first, negative_index)
         self.assertNotEqual(first.effective_width_pts, second.effective_width_pts)
         self.assertEqual(RecordingRenderer.page_info_calls, [0, 0])
 
@@ -330,6 +426,7 @@ class PdfMetadataProviderTests(unittest.TestCase):
     def test_pdf_metadata_caches_are_bounded_lru(self):
         provider = NativePdfMetadataProvider(renderer_factory=RecordingRenderer)
         provider.MAX_CACHE_ENTRIES = 2
+        provider._file_signature = lambda _path: (1, 1)
         provider.get_page_info("a.pdf", 0)
         provider.get_page_info("b.pdf", 0)
         provider.get_page_info("a.pdf", 0)
@@ -488,6 +585,52 @@ class PdfMetadataUnknownOriginTests(unittest.TestCase):
             ["Failed to read PDF page geometry: OSError"] * 2,
         )
 
+    def test_coordinates_read_without_the_page_geometry_are_not_kept(self):
+        logger = logging.getLogger("tests.pdf_metadata_provider.geometry")
+        readers = iter([UnreadableGeometryReader] * 2)
+        writer = NativePdfMetadataProvider._load_geometry_reader_factory()
+
+        def reader():
+            return next(readers, writer)()
+
+        provider = NativePdfMetadataProvider(
+            logger=logger, geometry_reader_factory=reader
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = self.write_cropped_pdf(directory)
+            with self.assertLogs(logger, level="WARNING"):
+                self.assert_page_coordinates_are_unshifted(provider, pdf)
+            with self.assertNoLogs(logger, level="WARNING"):
+                (segment,) = provider.get_vector_segments(pdf, 0)
+                (run,) = provider.get_text_runs(pdf, 0)
+        self.assertEqual((round(segment.x1), round(segment.y1)), (100, 200))
+        self.assertAlmostEqual(run.left, 50.0, delta=2.0)
+        self.assertAlmostEqual(run.bottom, 400.0, delta=4.0)
+
+    def test_text_is_shifted_as_soon_as_the_page_geometry_can_be_read(self):
+        logger = logging.getLogger("tests.pdf_metadata_provider.geometry")
+        writer = NativePdfMetadataProvider._load_geometry_reader_factory()
+
+        def texts(*readers):
+            queue = iter(readers)
+
+            def read_geometry():
+                return next(queue)()
+
+            provider = NativePdfMetadataProvider(
+                logger=logger, geometry_reader_factory=read_geometry
+            )
+            return [provider.get_text_runs(pdf, 0) for _reader in readers]
+
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = self.write_cropped_pdf(directory)
+            (unshifted,), (shifted,) = texts(EmptyGeometryReader), texts(writer)
+            with self.assertLogs(logger, level="WARNING"):
+                reads = texts(UnreadableGeometryReader, writer)
+        self.assertEqual(len(unshifted), 1)
+        self.assertNotEqual(unshifted, shifted)
+        self.assertEqual(reads, [unshifted, shifted])
+
     def test_a_page_missing_from_the_geometry_keeps_page_coordinates(self):
         logger = logging.getLogger("tests.pdf_metadata_provider.geometry")
         provider = NativePdfMetadataProvider(
@@ -528,6 +671,175 @@ class _MalformedRunRenderer(ScriptedRenderer):
             SimpleNamespace(text="good", left=1.0, top=2.0, right=3.0, bottom=4.0),
             SimpleNamespace(text="none", left=None, top=0, right=0, bottom=0),
         ]
+
+
+class _FractionalRenderer(ScriptedRenderer):
+    def page_info(self, page_index):
+        return SimpleNamespace(
+            effective_width_pts=601.75,
+            effective_height_pts=781.5,
+            media_width_pts=612.25,
+            media_height_pts=792.75,
+            crop_width_pts=600.5,
+            crop_height_pts=780.25,
+            intrinsic_rotation=90,
+        )
+
+    def extract_text_runs(self, page_index):
+        return [
+            SimpleNamespace(
+                text="GRID", left=100.75, top=209.75, right=130.5, bottom=7.25
+            )
+        ]
+
+    def extract_path_segments(self, page_index):
+        return [(10.75, 20.75, 50.5, 21.25)]
+
+
+class _SwitchedRenderer(ScriptedRenderer):
+    opens = 0
+    failure = ""
+
+    def open(self, file_path):
+        type(self).opens += 1
+        if self.failure == "raises":
+            raise _failed(file_path)
+        return self.failure != "will not open"
+
+    def page_info(self, page_index):
+        return None if self.failure == "no page" else super().page_info(page_index)
+
+
+class PdfMetadataRetryTests(unittest.TestCase):
+    READS = ("get_page_info", "get_text_runs", "get_vector_segments")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.pdf = os.path.join(directory.name, "plan.pdf")
+        Path(self.pdf).write_bytes(b"%PDF-1.4")
+        for name, value in (("opens", 0), ("failure", "")):
+            switch = patch.object(_SwitchedRenderer, name, value)
+            switch.start()
+            self.addCleanup(switch.stop)
+        for name, value in (("page_total", 3), ("fail_in", None), ("instances", [])):
+            script = patch.object(ScriptedRenderer, name, value)
+            script.start()
+            self.addCleanup(script.stop)
+        logger = logging.getLogger("tests.pdf_metadata_retry")
+        disabled = patch.object(logger, "disabled", True)
+        disabled.start()
+        self.addCleanup(disabled.stop)
+        self.provider = NativePdfMetadataProvider(
+            logger=logger,
+            renderer_factory=_SwitchedRenderer,
+            geometry_reader_factory=EmptyGeometryReader,
+        )
+
+    def assert_failed(self, name, result):
+        if name == "get_page_info":
+            self.assertEqual(result.status, "unavailable")
+        else:
+            self.assertEqual(result, [])
+
+    def assert_read_once(self, name):
+        _SwitchedRenderer.failure = ""
+        _SwitchedRenderer.opens = 0
+        read = getattr(self.provider, name)
+        first = read(self.pdf, 0)
+        if name == "get_page_info":
+            self.assertEqual(first.status, "ok")
+        else:
+            self.assertTrue(first)
+        self.assertEqual(read(self.pdf, 0), first)
+        self.assertEqual(_SwitchedRenderer.opens, 1)
+
+    def test_a_denied_pdf_is_read_again_once_it_can_be_opened(self):
+        denied = PermissionError(errno.EACCES, "Access is denied")
+        cases = [(name, "will not open") for name in self.READS]
+        cases += [(name, "raises") for name in self.READS]
+        cases.append(("get_page_info", "no page"))
+        for name, failure in cases:
+            with self.subTest(read=name, failure=failure):
+                self.provider = NativePdfMetadataProvider(
+                    logger=logging.getLogger("tests.pdf_metadata_retry"),
+                    renderer_factory=_SwitchedRenderer,
+                    geometry_reader_factory=EmptyGeometryReader,
+                )
+                _SwitchedRenderer.failure = failure
+                with patch.object(Path, "open", side_effect=denied):
+                    self.assert_failed(name, getattr(self.provider, name)(self.pdf, 0))
+                self.assert_read_once(name)
+
+    def test_a_pdf_whose_content_is_locked_is_read_again_once_released(self):
+        for name in self.READS:
+            with self.subTest(read=name), open(self.pdf, "r+b") as holder:
+                _SwitchedRenderer.failure = "will not open"
+                msvcrt.locking(holder.fileno(), msvcrt.LK_NBLCK, 1)
+                try:
+                    self.assert_failed(name, getattr(self.provider, name)(self.pdf, 0))
+                finally:
+                    holder.seek(0)
+                    msvcrt.locking(holder.fileno(), msvcrt.LK_UNLCK, 1)
+                self.assert_read_once(name)
+
+    def test_a_pdf_lost_after_its_signature_was_taken_is_read_again(self):
+        gone = OSError(errno.EINVAL, "The network name is gone")
+        for name in self.READS:
+            with self.subTest(read=name):
+                with patch.object(path_probe, "_stat_file", side_effect=gone):
+                    self.assert_failed(name, getattr(self.provider, name)(self.pdf, 0))
+                self.assertEqual(_SwitchedRenderer.opens, 0)
+                self.assert_read_once(name)
+                _SwitchedRenderer.opens = 0
+
+    def test_a_damaged_pdf_is_parsed_only_once(self):
+        cases = [(name, "will not open") for name in self.READS]
+        cases += [(name, "raises") for name in self.READS]
+        cases.append(("get_page_info", "no page"))
+        ScriptedRenderer.page_total = len(cases)
+        for page_index, (name, failure) in enumerate(cases):
+            with self.subTest(read=name, failure=failure):
+                _SwitchedRenderer.failure = failure
+                _SwitchedRenderer.opens = 0
+                for _attempt in range(2):
+                    self.assert_failed(
+                        name, getattr(self.provider, name)(self.pdf, page_index)
+                    )
+                self.assertEqual(_SwitchedRenderer.opens, 1)
+
+    def test_a_folder_named_like_a_pdf_is_looked_up_only_once(self):
+        folder = os.path.join(os.path.dirname(self.pdf), "folder.pdf")
+        os.mkdir(folder)
+        for name in self.READS:
+            with self.subTest(read=name):
+                read = getattr(self.provider, name)
+                first = read(folder, 0)
+                with patch.object(path_probe, "_stat_file", side_effect=AssertionError):
+                    self.assertEqual(read(folder, 0), first)
+                if name == "get_page_info":
+                    self.assertEqual(first.status, "missing")
+        self.assertEqual(_SwitchedRenderer.opens, 0)
+
+    def test_a_missing_pdf_is_unavailable_once_its_share_is_down(self):
+        gone = os.path.join(os.path.dirname(self.pdf), "gone.pdf")
+        self.assertEqual(self.provider.get_page_info(gone, 0).status, "missing")
+        down = OSError(errno.ENOENT, "The network path was not found", gone, 53)
+        with patch.object(path_probe, "_stat_file", side_effect=down) as looked_up:
+            self.assertEqual(self.provider.get_page_info(gone, 0).status, "unavailable")
+        looked_up.assert_called_once()
+        self.assertEqual(self.provider.get_page_info(gone, 0).status, "missing")
+
+    def test_nothing_read_without_a_file_signature_is_kept(self):
+        for name in self.READS:
+            with self.subTest(read=name):
+                _SwitchedRenderer.opens = 0
+                read = getattr(self.provider, name)
+                with patch.object(self.provider, "_file_signature", return_value=None):
+                    for attempt in (1, 2):
+                        self.assertTrue(read(self.pdf, 0))
+                        self.assertEqual(_SwitchedRenderer.opens, attempt)
+                self.assert_read_once(name)
 
 
 class PdfMetadataStatusAndBoundsTests(unittest.TestCase):
@@ -584,6 +896,38 @@ class PdfMetadataStatusAndBoundsTests(unittest.TestCase):
             ("ok", 3, 101.0, 200.0, 100.0, 200.0, 100.0, 200.0, 0),
         )
 
+    def test_sizes_rotation_and_fractional_coordinates_are_kept(self):
+        provider = NativePdfMetadataProvider(
+            renderer_factory=_FractionalRenderer,
+            geometry_reader_factory=lambda: SimpleNamespace(
+                get_page_geometries=lambda _path: [
+                    SimpleNamespace(visible_box=(5.25, 5.5, 607.0, 787.0))
+                ]
+            ),
+        )
+        info = provider.get_page_info(self.pdf, 0)
+        self.assertEqual(
+            (
+                info.effective_width_pts,
+                info.effective_height_pts,
+                info.media_width_pts,
+                info.media_height_pts,
+                info.crop_width_pts,
+                info.crop_height_pts,
+                info.intrinsic_rotation,
+            ),
+            (601.75, 781.5, 612.25, 792.75, 600.5, 780.25, 90),
+        )
+        (run,) = provider.get_text_runs(self.pdf, 0)
+        self.assertEqual(
+            (run.left, run.top, run.right, run.bottom), (95.5, 204.25, 125.25, 1.75)
+        )
+        (segment,) = provider.get_vector_segments(self.pdf, 0)
+        self.assertEqual(
+            (segment.x1, segment.y1, segment.x2, segment.y2),
+            (5.5, 15.25, 45.25, 15.75),
+        )
+
     def test_a_document_that_will_not_open_is_unavailable_and_never_closed(self):
         provider = self.provider(_ClosedDocumentRenderer)
         info = provider.get_page_info(self.pdf, 0)
@@ -605,26 +949,23 @@ class PdfMetadataStatusAndBoundsTests(unittest.TestCase):
             [("good", 1.0, 2.0, 3.0, 4.0)],
         )
 
-    def test_a_missing_page_count_still_reads_page_zero(self):
-        for page_total in (0, 1):
-            with self.subTest(page_total=page_total):
-                ScriptedRenderer.page_total = page_total
-                ScriptedRenderer.instances = []
-                provider = self.provider(ScriptedRenderer)
-                provider.get_page_info(self.pdf, 5)
-                provider.get_text_runs(self.pdf, 5)
-                provider.get_vector_segments(self.pdf, 5)
-                renderer = ScriptedRenderer.instances
-                self.assertEqual(
-                    [r.page_info_requests for r in renderer], [[0], [], []]
-                )
-                self.assertEqual([r.text_requests for r in renderer], [[], [0], []])
-                self.assertEqual([r.segment_requests for r in renderer], [[], [], [0]])
+    def test_the_only_page_of_a_document_is_read(self):
+        ScriptedRenderer.page_total = 1
+        ScriptedRenderer.instances = []
+        provider = self.provider(ScriptedRenderer)
+        provider.get_page_info(self.pdf, 0)
+        provider.get_text_runs(self.pdf, 0)
+        provider.get_vector_segments(self.pdf, 0)
+        renderer = ScriptedRenderer.instances
+        self.assertEqual([r.page_info_requests for r in renderer], [[0], [], []])
+        self.assertEqual([r.text_requests for r in renderer], [[], [0], []])
+        self.assertEqual([r.segment_requests for r in renderer], [[], [], [0]])
 
     def test_the_cache_holds_exactly_the_documented_number_of_entries(self):
         provider = self.provider(ScriptedRenderer)
         limit = NativePdfMetadataProvider.MAX_CACHE_ENTRIES
         self.assertEqual(limit, 512)
+        provider._file_signature = lambda _path: (1, 1)
         for index in range(limit + 1):
             provider.get_page_info(f"missing-{index}.pdf", 0)
         keys = [key[0] for key in provider._page_info_cache]

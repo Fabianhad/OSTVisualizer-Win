@@ -315,6 +315,65 @@ class PageLoadStrategyTests(unittest.TestCase):
                     expected,
                 )
 
+    def test_each_show_mode_loads_only_the_drawings_that_exist(self):
+        service = PageLoadStrategyService(
+            FakePageSizeProvider(
+                {("base.pdf", 0): (612, 792), ("overlay.pdf", 0): (612, 792)}
+            )
+        )
+        for label, show_mode, image, overlay, expected in (
+            ("both, no main", SHOW_BOTH, None, "overlay.pdf", "overlay"),
+            ("both, no overlay", SHOW_BOTH, "base.pdf", None, "main"),
+            ("both, neither", SHOW_BOTH, None, None, ""),
+            ("original, no main", SHOW_ORIGINAL, None, "overlay.pdf", ""),
+            ("original, both files", SHOW_ORIGINAL, "base.pdf", "overlay.pdf", "main"),
+            ("overlay, both files", SHOW_OVERLAY, "base.pdf", "overlay.pdf", "overlay"),
+        ):
+            with self.subTest(label):
+                strategy = service.determine_load_strategy(
+                    self._page(
+                        "p1",
+                        image_path=image,
+                        overlay_image_path=overlay,
+                        image_show_mode=show_mode,
+                    )
+                )
+                self.assertIs(bool(strategy.load_main), expected == "main")
+                self.assertIs(bool(strategy.load_overlay), expected == "overlay")
+                self.assertIs(bool(strategy.load_composite), False)
+                self.assertIs(strategy.needs_async_loading, expected != "")
+
+    def test_the_view_scale_comes_from_the_drawing_that_sets_the_page(self):
+        service = PageLoadStrategyService(
+            FakePageSizeProvider(
+                {
+                    ("base.tif", 0): (1224.0, 1584.0),
+                    ("overlay.tif", 0): (3060.0, 3960.0),
+                    ("broken.tif", 0): (0.0, 0.0),
+                }
+            )
+        )
+        for label, show_mode, overlay, expected_scale, expected_placeholder in (
+            ("original", SHOW_ORIGINAL, "overlay.tif", 2.0, (1224.0, 1584.0)),
+            ("both", SHOW_BOTH, "overlay.tif", 2.0, (1224.0, 1584.0)),
+            ("overlay", SHOW_OVERLAY, "overlay.tif", 5.0, (3060.0, 3960.0)),
+            ("unreadable overlay", SHOW_OVERLAY, "broken.tif", 1.0, (612.0, 792.0)),
+        ):
+            with self.subTest(label):
+                strategy = service.determine_load_strategy(
+                    self._page(
+                        "p1",
+                        image_path="base.tif",
+                        overlay_image_path=overlay,
+                        image_show_mode=show_mode,
+                    )
+                )
+                self.assertEqual(strategy.view_scale, expected_scale)
+                self.assertEqual(
+                    (strategy.placeholder_width, strategy.placeholder_height),
+                    expected_placeholder,
+                )
+
     def test_empty_page_has_canvas_without_metadata_reads_or_async_loading(self):
         provider = FakePageSizeProvider()
         strategy = PageLoadStrategyService(provider).determine_load_strategy(

@@ -5119,14 +5119,19 @@ class DetachedWorldLifecycleTests(unittest.TestCase):
         self.assertEqual(
             window._access_state,
             PlanSurfaceAccessState(
-                can_place_plan_items=True, can_continue_annotation_placement=True
+                can_place_plan_items=True,
+                can_continue_annotation_placement=True,
+                interaction_active=True,
             ),
         )
         window.area_placement_state_changed.emit(False)
         self.assertEqual(window._access_state, everything)
         window.inline_text_edit_state_changed.emit(True)
         self.assertEqual(
-            window._access_state, PlanSurfaceAccessState(can_edit_annotation_text=True)
+            window._access_state,
+            PlanSurfaceAccessState(
+                can_edit_annotation_text=True, interaction_active=True
+            ),
         )
         window.inline_text_edit_state_changed.emit(False)
         self.assertEqual(window._access_state, everything)

@@ -148,6 +148,10 @@ EXPECTED = {
         ("<key>",),
         Raised(ValueError, "Saved SQL Server <key> value is invalid"),
     ),
+    "saved_setting_is_not_readable": (
+        ("<key>",),
+        Raised(TypeError, "Saved setting <key> is not readable"),
+    ),
     "saved_sql_server_value_is_out": (
         ("<key>",),
         Raised(ValueError, "Saved SQL Server <key> value is out of range"),

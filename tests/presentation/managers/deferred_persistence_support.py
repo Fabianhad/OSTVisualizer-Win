@@ -19,7 +19,12 @@ class FakeProjectWriteService:
         self.expected_deferred_write_blocked = False
         self.queue_sql_settings = False
         self.queued_settings = []
+        self.queued_bid_uids = []
         self.queued_setting_callbacks = []
+        self.queued_bases = []
+
+    def capture_setting_bases(self, _database_id, bid_uid, setting_kind, uids):
+        return tuple((bid_uid, setting_kind, uid) for uid in uids)
 
     def queue_page_setting_if_sql(
         self,
@@ -28,17 +33,24 @@ class FakeProjectWriteService:
         setting_kind,
         values,
         *,
+        bid_uid=None,
         callback=None,
+        bases=(),
     ):
         if not self.queue_sql_settings:
             return None
         if setting_kind == "bid_selected_page":
             return True
         self.queued_settings.append((db_path, resource_uid, setting_kind, list(values)))
+        self.queued_bid_uids.append(bid_uid)
         self.queued_setting_callbacks.append(callback)
+        self.queued_bases.append(bases)
         return True
 
-    def is_expected_deferred_write_blocked(self, db_path):
+    def locked_bid_refusal(self, _db_path, _bid_uid=None):
+        return None
+
+    def is_expected_deferred_write_blocked(self, _db_path, _bid_uid=None):
         return self.expected_deferred_write_blocked
 
     def save_page_view_state(self, db_path, page_uid, zoom_fac, current_x, current_y):
@@ -282,6 +294,9 @@ class RecordingDeferredPersistence:
     def flush_for_file(self, db_path):
         self.flush_calls.append(db_path)
         return self.flush_result
+
+    def has_held_settings(self, _db_path):
+        return False
 
     def cancel_for_file(self, db_path):
         self.cancel_calls.append(db_path)

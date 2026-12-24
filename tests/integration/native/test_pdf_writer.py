@@ -9,11 +9,10 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from tests.helpers import skips
+from tests.helpers import native_build
 from tests.integration.rendering.pdf_geometry_support import (
     _write_pdf as _pdf_geometry_support__write_pdf,
 )
-from tests.paths import REPO_ROOT
 
 
 def _pdf_object_was_not_found(object_number) -> AssertionError:
@@ -21,6 +20,10 @@ def _pdf_object_was_not_found(object_number) -> AssertionError:
 
 
 class NativePdfOvalAppearanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+
     @staticmethod
     def _try_write_pdf(oval):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -272,21 +275,9 @@ class NativePdfOvalAppearanceTests(unittest.TestCase):
 
 
 class PdfWriterAnnotationValidationTests(unittest.TestCase):
-    def setUp(self):
-        source_root = REPO_ROOT / "cpp_extensions" / "src"
-        source_paths = (
-            source_root / "module_pdf_writer.cpp",
-            source_root / "common" / "page_transform.hpp",
-            source_root / "pdf" / "pdf_writer.cpp",
-            source_root / "pdf" / "pdf_writer.hpp",
-            source_root / "pdf" / "bluebeam_annotation.cpp",
-            source_root / "pdf" / "bluebeam_annotation.hpp",
-        )
-        binary_path = Path(ost_pdf_writer.__file__)
-        if any(
-            path.stat().st_mtime > binary_path.stat().st_mtime for path in source_paths
-        ):
-            skips.skip_now(skips.NATIVE_BUILD_CURRENT)
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
 
     def test_empty_polygon_returns_failure_instead_of_accessing_missing_vertex(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -364,6 +355,106 @@ class PdfWriterAnnotationValidationTests(unittest.TestCase):
             self.assertFalse(writer.merge_pages_with_annotations([page], str(pdf_path)))
             self.assertIn("must contain points", writer.get_last_error())
 
+    @staticmethod
+    def _caption_at(center):
+        caption = ost_pdf_writer.AnnotationCaptionData()
+        caption.center = center
+        return caption
+
+    def test_marks_with_a_value_that_is_not_finite_are_refused(self):
+        square = [[0.0, 0.0], [9.0, 0.0], [9.0, 9.0]]
+        broken = [[0.0, 0.0], [9.0, math.nan], [9.0, 9.0]]
+        box = {"min_x": 1.0, "min_y": 1.0, "max_x": 9.0, "max_y": 9.0}
+        line = {"x1": 1.0, "y1": 1.0, "x2": 9.0, "y2": 9.0}
+        for family, kind, name, values in (
+            ("takeoffs", "PolygonAnnotationData", "takeoff", {"vertices": broken}),
+            (
+                "takeoffs",
+                "PolygonAnnotationData",
+                "takeoff",
+                {"vertices": square, "holes": [broken]},
+            ),
+            *(
+                (
+                    "takeoffs",
+                    "PolygonAnnotationData",
+                    "takeoff",
+                    {"vertices": square, field: value},
+                )
+                for field, value in (
+                    ("fill_opacity", math.nan),
+                    ("area_sf", math.inf),
+                    ("scale_factor1", math.nan),
+                    ("scale_factor2", math.inf),
+                    ("depth", math.inf),
+                )
+            ),
+            *(
+                (
+                    "dimensions",
+                    "DimensionAnnotationData",
+                    "dimension",
+                    {**line, field: math.inf},
+                )
+                for field in ("scale_factor1", "scale_factor2")
+            ),
+            ("arrows", "ArrowAnnotationData", "arrow", {**line, "y2": math.inf}),
+            ("rects", "RectAnnotationData", "rectangle", {**box, "min_x": math.nan}),
+            ("rects", "RectAnnotationData", "rectangle", {**box, "width": math.inf}),
+            ("lines", "LineAnnotationData", "line", {**line, "x1": -math.inf}),
+            (
+                "dimensions",
+                "DimensionAnnotationData",
+                "dimension",
+                {**line, "font_size": math.nan},
+            ),
+            (
+                "dimensions",
+                "DimensionAnnotationData",
+                "dimension",
+                {**line, "label_angle": math.nan},
+            ),
+            ("texts", "TextAnnotationData", "text", {**box, "angle": math.inf}),
+            *(
+                (
+                    "takeoffs",
+                    "PolygonAnnotationData",
+                    "takeoff",
+                    {"vertices": square, "caption": self._caption_at(center)},
+                )
+                for center in ((math.nan, 1.0), (1.0, math.inf))
+            ),
+            (
+                "polygons",
+                "PolygonAnnotationAnnotData",
+                "polygon",
+                {"vertices": broken},
+            ),
+            ("inks", "InkAnnotationData", "ink", {"strokes": [square, broken]}),
+            ("texts", "TextAnnotationData", "text", {**box, "max_y": math.nan}),
+        ):
+            with (
+                self.subTest(family=family, values=values),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                mark = getattr(ost_pdf_writer, kind)()
+                for field, value in values.items():
+                    setattr(mark, field, value)
+                page = ost_pdf_writer.PageExportData()
+                page.is_blank = True
+                page.page_width = page.page_height = 72.0
+                setattr(page, family, [mark])
+                output = Path(temp_dir) / "refused.pdf"
+                writer = ost_pdf_writer.PDFWriter()
+                self.assertFalse(
+                    writer.merge_pages_with_annotations([page], str(output))
+                )
+                self.assertEqual(
+                    writer.get_last_error(),
+                    f"PDF export page 0: {name} has a value that is not finite",
+                )
+                self.assertFalse(output.exists())
+
     def test_highlight_contract_rejects_empty_or_nonfinite_data(self):
         valid_path = [
             (0.0, 0.0),
@@ -408,6 +499,10 @@ class PdfWriterAnnotationValidationTests(unittest.TestCase):
 
 
 class NativePdfPageCopyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+
     def setUp(self):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
@@ -419,6 +514,13 @@ class NativePdfPageCopyTests(unittest.TestCase):
             page.is_blank = True
             page.page_width = width
             page.page_height = 50.0
+            rect = ost_pdf_writer.RectAnnotationData()
+            rect.min_x = rect.min_y = 5.0
+            rect.max_x = width - 5.0
+            rect.max_y = 40.0
+            rect.color = [255, 0, 0]
+            rect.width = 1.0
+            page.rects = [rect]
             pages.append(page)
         writer = ost_pdf_writer.PDFWriter()
         self.assertTrue(
@@ -455,8 +557,62 @@ class NativePdfPageCopyTests(unittest.TestCase):
                 )
                 self.assertFalse(output.exists())
 
+    def test_merge_exports_the_requested_page_of_a_source_with_several_pages(self):
+        for tint_layers in (False, True):
+            for index, width in enumerate((100.0, 200.0, 300.0)):
+                with self.subTest(tint_layers=tint_layers, index=index):
+                    page = ost_pdf_writer.PageExportData()
+                    page.source_pdf = str(self.source)
+                    page.page_index = index
+                    page.page_width = page.source_width = width
+                    page.page_height = page.source_height = 50.0
+                    page.tint_layers = tint_layers
+                    output = self.directory / "merged.pdf"
+                    writer = ost_pdf_writer.PDFWriter()
+                    self.assertTrue(
+                        writer.merge_pages_with_annotations([page], str(output)),
+                        writer.get_last_error(),
+                    )
+                    self.assertEqual(
+                        re.findall(rb"/BBox \[ 5 5 (\d+) 40 \]", output.read_bytes()),
+                        [str(int(width) - 5).encode("ascii")],
+                    )
+
+    def test_page_geometries_list_every_page_in_order(self):
+        writer = ost_pdf_writer.PDFWriter()
+        self.assertEqual(
+            [
+                tuple(geometry.media_box)
+                for geometry in writer.get_page_geometries(str(self.source))
+            ],
+            [
+                (0.0, 0.0, 100.0, 50.0),
+                (0.0, 0.0, 200.0, 50.0),
+                (0.0, 0.0, 300.0, 50.0),
+            ],
+        )
+
+    def test_page_geometries_name_the_bad_page_and_return_none_of_the_others(self):
+        content = self.source.read_bytes()
+        valid = b"/MediaBox [ 0 0 200 50 ]"
+        self.assertEqual(content.count(valid), 1)
+        damaged = self.directory / "damaged.pdf"
+        damaged.write_bytes(content.replace(valid, b"/MediaBox [ 0 0 000 50 ]"))
+        writer = ost_pdf_writer.PDFWriter()
+        self.assertEqual(writer.get_page_geometries(str(damaged)), [])
+        self.assertTrue(
+            writer.get_last_error().startswith(
+                "Failed to get geometry for PDF page 1: "
+            ),
+            writer.get_last_error(),
+        )
+
 
 class NativePdfPageValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+
     def setUp(self):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
@@ -485,13 +641,18 @@ class NativePdfPageValidationTests(unittest.TestCase):
             "overlay_height": 72.0,
         }
         singular = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        sheared_flat = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0]
         nonfinite = [1.0, 0.0, 0.0, 1.0, math.nan, 0.0]
         cases = (
             ({"page_width": -1.0}, "canonical dimensions must be"),
+            ({"user_unit": 0.5}, "user unit must be between 1 and 75000"),
+            ({"user_unit": 75001.0}, "user unit must be between 1 and 75000"),
+            ({"user_unit": math.nan}, "user unit must be between 1 and 75000"),
             ({"page_height": math.inf}, "canonical dimensions must be"),
             ({"source_width": 0.0}, "source dimensions must be"),
             ({"source_height": math.nan}, "source dimensions must be"),
             ({**overlay, "overlay_matrix": singular}, "overlay matrix must be"),
+            ({**overlay, "overlay_matrix": sheared_flat}, "overlay matrix must be"),
             ({**overlay, "overlay_matrix": nonfinite}, "overlay matrix must be"),
             ({**overlay, "overlay_width": 0.0}, "overlay dimensions must be"),
             ({**overlay, "overlay_height": math.inf}, "overlay dimensions must be"),
@@ -534,8 +695,33 @@ class NativePdfPageValidationTests(unittest.TestCase):
             writer.get_last_error(),
         )
 
+    def test_an_overlay_turned_by_45_degrees_is_placed_with_its_matrix(self):
+        part = math.sqrt(0.5)
+        page = self._page(
+            overlay_pdf=str(self.source),
+            overlay_width=72.0,
+            overlay_height=72.0,
+            overlay_matrix=[part, part, -part, part, 36.0, 0.0],
+        )
+        output = self.directory / "output.pdf"
+        writer = ost_pdf_writer.PDFWriter()
+        self.assertTrue(
+            writer.merge_pages_with_annotations([page], str(output)),
+            writer.get_last_error(),
+        )
+        streams = re.findall(
+            rb"/FlateDecode.*?stream\r?\n(.*?)endstream", output.read_bytes(), re.DOTALL
+        )
+        contents = [zlib.decompressobj().decompress(stream) for stream in streams]
+        placed = b"0.70711 0.70711 -0.70711 0.70711 36 0 cm"
+        self.assertEqual(sum(placed in content for content in contents), 1)
+
 
 class NativePdfPageGeometryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+
     def test_native_geometry_reads_every_value_inherited_from_the_page_tree(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir) / "inherited.pdf"

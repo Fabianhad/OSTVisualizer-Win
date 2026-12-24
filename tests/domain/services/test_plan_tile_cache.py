@@ -46,6 +46,27 @@ class PlanTileCacheTests(unittest.TestCase):
         self.assertEqual(cache.set_budget(2 * TILE, protected={"a"}), ["b", "c"])
         self.assertEqual(cache.keys(), ["a", "d"])
 
+    def test_a_negative_budget_is_zero_and_keeps_only_empty_or_protected_tiles(self):
+        cache = PlanTileCache(-5)
+        self.assertEqual(cache.budget_bytes, 0)
+        self.assertEqual(cache.put("a", 1), ["a"])
+        self.assertEqual(cache.put("empty", -3), [])
+        self.assertEqual((cache.keys(), cache.used_bytes), (["empty"], 0))
+        cache = PlanTileCache(2 * TILE)
+        cache.put("a", TILE)
+        cache.put("b", TILE)
+        self.assertEqual(cache.set_budget(-1, protected={"a"}), ["b"])
+        self.assertEqual((cache.budget_bytes, cache.used_bytes), (0, TILE))
+
+    def test_keys_that_are_not_loaded_change_nothing(self):
+        cache = PlanTileCache(2 * TILE)
+        cache.put("a", TILE)
+        cache.put("b", TILE)
+        cache.touch(["gone", "a"])
+        self.assertEqual(cache.keys(), ["b", "a"])
+        self.assertEqual(cache.put("c", TILE, protected={"gone"}), ["b"])
+        self.assertEqual(cache.keys(), ["a", "c"])
+
     def test_remove_and_clear_return_what_left(self):
         cache = PlanTileCache(4 * TILE)
         cache.put("a", TILE)

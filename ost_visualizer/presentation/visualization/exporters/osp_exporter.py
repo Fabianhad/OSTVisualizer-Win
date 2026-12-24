@@ -160,7 +160,9 @@ class OspExporter:
                     if temp_output:
                         with contextlib.suppress(FileNotFoundError):
                             os.remove(temp_output)
-            return ExportResultDto(success=True, format_name="OSP")
+            return ExportResultDto(
+                success=True, format_name="OSP", warnings=ost_result.warnings
+            )
         except OSError as exc:
             logger.error("OSP export failed: %s", exc, exc_info=True)
             return ExportResultDto(

@@ -5,6 +5,9 @@ import unittest
 from dataclasses import FrozenInstanceError, replace
 from unittest.mock import patch
 
+from ost_visualizer.application.interfaces.i_database_catalog import (
+    DatabaseCatalogError,
+)
 from ost_visualizer.application.services.navigation_load_service import (
     NavigationLoadResult,
     NavigationLoadService,
@@ -476,6 +479,32 @@ class NavigationLoadServiceBoundaryTests(_NavigationFixture):
         )
         self.assertIs(logged.records[0].exc_info[0], RuntimeError)
         self.assertIn(self.descriptor.database_id, logged.output[0])
+
+    def test_a_database_failure_keeps_the_sentence_of_the_database_error(self):
+        completed = []
+
+        def fail():
+            msg = "The server refused the sign-in."
+            raise DatabaseCatalogError(msg)
+
+        with self.assertLogs(
+            "ost_visualizer.application.services.navigation_load_service",
+            level="WARNING",
+        ):
+            state = self.service.submit(
+                self.descriptor.database_id, "bid", fail, completed.append
+            )
+            self.dispatcher.complete_one()
+        self.assertEqual(
+            completed,
+            [
+                replace(
+                    state,
+                    state=NavigationLoadState.FAILED,
+                    message="The server refused the sign-in.",
+                )
+            ],
+        )
 
     def test_injected_logger_receives_read_failures(self):
         logger = logging.getLogger("test.navigation.injected")

@@ -5,12 +5,17 @@ import time
 import unittest
 from collections import OrderedDict
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QColor
 
-from ost_visualizer.application.dtos.pdf_metadata_dtos import PdfVectorSegmentsDto
+from ost_visualizer.application.dtos.pdf_metadata_dtos import (
+    PdfPageInfoDto,
+    PdfVectorSegmentsDto,
+)
+from ost_visualizer.domain.utils import path_probe
 from ost_visualizer.presentation.services import ai_takeoff_pdf_source
 from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
     MAX_PAGE_PATH_ITEMS,
@@ -20,6 +25,9 @@ from ost_visualizer.presentation.services.ai_takeoff_pdf_source import (
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.pdfium_lock import pdfium_lock
+from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
+    PageRenderer,
+)
 from tests.presentation.services.ai_takeoff_pdf_support import (
     write_content_pdf,
     write_takeoff_pdf,
@@ -31,6 +39,13 @@ _RED = 0xFF0000FF
 _GREEN = 0x00FF00FF
 _BLUE = 0x0000FFFF
 _RED_PIXEL = "#ff0000"
+_PROBE_LOGGER = "ost_visualizer.domain.utils.path_probe"
+_PDF_WITHOUT_PAGES = (
+    b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n"
+    b"xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n"
+    b"trailer << /Size 3 /Root 1 0 R >>\nstartxref\n110\n%%EOF"
+)
 
 
 OFFSET_BOXES = {
@@ -69,6 +84,10 @@ def _write_two_page_pdf(path, first, second):
     )
     path.write_bytes(output.encode("ascii"))
     return path
+
+
+def _windows_error(winerror) -> OSError:
+    return OSError(None, "Windows error", None, winerror)
 
 
 def _no_geometry() -> OSError:
@@ -331,6 +350,157 @@ class PageCachePdfSourceTests(unittest.TestCase):
         image = self.source.render_frame(path, 1, 1.0, (0.0, 0.0, 50.0, 50.0))
         self.assertEqual(QColor(image.pixel(25, 25)).name(), _RED_PIXEL)
 
+    def test_a_page_the_pdf_does_not_have_is_an_error_and_never_another_page(self):
+        path = str(
+            _write_two_page_pdf(
+                self.directory / "two.pdf",
+                ("/MediaBox [0 0 612 792]", "10 10 m 50 10 l S"),
+                (
+                    "/MediaBox [0 0 400 300]",
+                    "20 20 m 60 20 l S BT /F1 12 Tf 100 100 Td (LAST) Tj ET",
+                ),
+            )
+        )
+        frame = (0.0, 0.0, 50.0, 50.0)
+        for page_index in (2, 99, -1):
+            with self.subTest(page_index=page_index):
+                self.assertEqual(
+                    self.source.get_page_info(path, page_index),
+                    PdfPageInfoDto(status="page_not_found"),
+                )
+                self.assertEqual(self.source.get_text_runs(path, page_index), [])
+                self.assertEqual(
+                    self.source.get_path_segments(path, page_index),
+                    PdfVectorSegmentsDto(),
+                )
+                self.assertIsNone(
+                    self.source.render_frame(path, page_index, 1.0, frame)
+                )
+        self.assertEqual(self.source.get_page_info(path, 1).status, "ok")
+        self.assertIsNotNone(self.source.render_frame(path, 1, 1.0, frame))
+
+    def test_a_page_count_that_cannot_be_read_is_unavailable_until_it_can(self):
+        path = str(
+            _write_two_page_pdf(
+                self.directory / "two.pdf",
+                ("/MediaBox [0 0 612 792]", "10 10 m 50 10 l S"),
+                (
+                    "/MediaBox [0 0 400 300]",
+                    "20 20 m 60 20 l S BT /F1 12 Tf 100 100 Td (LAST) Tj ET",
+                ),
+            )
+        )
+        frame = (0.0, 0.0, 50.0, 50.0)
+        with patch.object(PageRenderer, "_ensure_pdf_open_locked", return_value=None):
+            for page_index in (0, 1, 5):
+                with self.subTest(page_index=page_index):
+                    self.assertEqual(
+                        self.source.get_page_info(path, page_index).status,
+                        "unavailable",
+                    )
+                    self.assertEqual(self.source.get_text_runs(path, page_index), [])
+                    self.assertIsNone(
+                        self.source.render_frame(path, page_index, 1.0, frame)
+                    )
+        self.assertEqual(self.source.get_page_info(path, 1).status, "ok")
+        self.assertEqual(self.source.get_text_runs(path, 1)[0].text, "LAST")
+        self.assertIsNotNone(self.source.render_frame(path, 1, 1.0, frame))
+        self.assertEqual(self.source.get_page_info(path, 5).status, "page_not_found")
+
+    def test_one_failed_open_does_not_hide_a_page(self):
+        path = str(
+            _write_two_page_pdf(
+                self.directory / "two.pdf",
+                ("/MediaBox [0 0 612 792]", "10 10 m 50 10 l S"),
+                ("/MediaBox [0 0 400 300]", "20 20 m 60 20 l S"),
+            )
+        )
+        real_open = PageRenderer._ensure_pdf_open_locked
+        opens = []
+
+        def flaky_open(renderer, file_path):
+            opens.append(file_path)
+            return None if len(opens) == 1 else real_open(renderer, file_path)
+
+        with patch.object(PageRenderer, "_ensure_pdf_open_locked", flaky_open):
+            statuses = [self.source.get_page_info(path, 1).status for _ in range(3)]
+        self.assertNotIn("page_not_found", statuses)
+        self.assertEqual(statuses[1:], ["ok", "ok"])
+
+    def test_a_pdf_without_pages_has_no_first_page(self):
+        empty = self.directory / "empty.pdf"
+        empty.write_bytes(_PDF_WITHOUT_PAGES)
+        self.assertEqual(
+            self.source.get_page_info(str(empty), 0),
+            PdfPageInfoDto(status="page_not_found"),
+        )
+        self.assertEqual(self.source.get_text_runs(str(empty), 0), [])
+        self.assertEqual(self.source.get_vector_segments(str(empty), 0), [])
+
+    def test_a_box_is_read_unshifted_when_the_page_geometry_cannot_be_read(self):
+        renderer = Mock()
+        renderer.open.return_value = True
+        renderer.extract_path_items.return_value = SimpleNamespace(
+            items=[], truncated=False
+        )
+        source = PageCachePdfSource(
+            self.cache,
+            renderer_factory=lambda: renderer,
+            geometry_reader_factory=Mock(side_effect=_no_geometry()),
+        )
+        with self.assertLogs(
+            "ost_visualizer.presentation.visualization.pdf.pdf_visible_origin",
+            "WARNING",
+        ):
+            source.get_path_segments(str(self.pdf), 0, (1.0, 2.0, 3.0, 4.0))
+        self.assertEqual(
+            renderer.extract_path_items.call_args.args[2], (1.0, 2.0, 3.0, 4.0)
+        )
+
+    def test_a_damaged_pdf_is_unavailable_on_every_page(self):
+        damaged = self.directory / "damaged.pdf"
+        damaged.write_bytes(b"not a pdf")
+        for page_index in (0, 3):
+            with self.subTest(page_index=page_index):
+                self.assertEqual(
+                    self.source.get_page_info(str(damaged), page_index).status,
+                    "unavailable",
+                )
+
+    def test_segments_read_without_the_page_geometry_are_not_kept(self):
+        pdf = str(
+            write_takeoff_pdf(
+                self.directory / "cropped.pdf",
+                lines=[(150, 600, 350, 600)],
+                page_boxes=OFFSET_BOXES["crop box offset"],
+            )
+        )
+        around = (40.0, 490.0, 260.0, 510.0)
+        for label, box, failing_reads in (
+            ("whole page", None, (1,)),
+            ("box lookup", around, (1,)),
+            ("shift after a box", around, (2,)),
+        ):
+            with self.subTest(label=label):
+                reads = []
+
+                def reader(reads=reads, failing_reads=failing_reads):
+                    reads.append(1)
+                    if len(reads) in failing_reads:
+                        raise _no_geometry()
+                    return ai_takeoff_pdf_source.ost_pdf_writer.PDFWriter()
+
+                source = PageCachePdfSource(self.cache, geometry_reader_factory=reader)
+                with self.assertLogs(
+                    "ost_visualizer.presentation.visualization.pdf.pdf_visible_origin",
+                    "WARNING",
+                ):
+                    source.get_path_segments(pdf, 0, box)
+                self.assertEqual(len(source._paths), 0)
+                (segment,) = source.get_path_segments(pdf, 0, box).segments
+                self.assertEqual((segment.x1, segment.y1), (50.0, 500.0))
+                self.assertEqual(len(source._paths), 1)
+
     def test_path_segments_carry_widths_dashes_colors_ids_and_groups(self):
         pdf = write_content_pdf(
             self.directory / "styled.pdf",
@@ -587,11 +757,9 @@ class PageCachePdfSourceTests(unittest.TestCase):
         self.assertEqual(self.source.get_vector_segments(missing, 0), [])
 
     def test_a_pdf_that_disappears_after_the_status_check_gives_no_segments(self):
-        real_is_file = Path.is_file
-
-        def is_file_then_vanish(path):
-            found = real_is_file(path)
-            path.unlink()
+        def stat_then_vanish(path):
+            found = os.stat(path)
+            os.unlink(path)
             return found
 
         for label, box in (("page", None), ("box", (0.0, 0.0, 100.0, 100.0))):
@@ -599,9 +767,7 @@ class PageCachePdfSourceTests(unittest.TestCase):
                 pdf = write_content_pdf(
                     self.directory / f"{label}.pdf", "10 10 m 50 10 l S"
                 )
-                with patch.object(
-                    ai_takeoff_pdf_source.Path, "is_file", is_file_then_vanish
-                ):
+                with patch.object(path_probe, "_stat_file", stat_then_vanish):
                     result = self.source.get_path_segments(str(pdf), 0, box)
                 self.assertFalse(pdf.exists())
                 self.assertEqual(result, PdfVectorSegmentsDto())
@@ -610,7 +776,6 @@ class PageCachePdfSourceTests(unittest.TestCase):
         for error in (PermissionError("denied"), OSError("network name is gone")):
             with (
                 self.subTest(error=type(error).__name__),
-                patch.object(ai_takeoff_pdf_source.Path, "is_file", return_value=True),
                 patch.object(ai_takeoff_pdf_source.Path, "stat", side_effect=error),
             ):
                 result = self.source.get_path_segments(str(self.pdf), 0)
@@ -741,6 +906,77 @@ class PageCachePdfSourceTests(unittest.TestCase):
         )
 
 
+class FileLookupTests(unittest.TestCase):
+    def setUp(self):
+        path_probe._inaccessible_reasons.clear()
+        self.addCleanup(path_probe._inaccessible_reasons.clear)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.path = self.write("one.pdf")
+        cache = PageCache()
+        self.addCleanup(cache.clear)
+        self.source = PageCachePdfSource(cache)
+
+    def write(self, name):
+        return str(write_content_pdf(self.directory / name, "10 10 m 50 10 l S"))
+
+    def lookup_fails_with(self, winerror):
+        return patch.object(
+            path_probe, "_stat_file", side_effect=_windows_error(winerror)
+        )
+
+    def assert_nothing_is_read(self, status):
+        self.assertEqual(
+            self.source.get_page_info(self.path, 0), PdfPageInfoDto(status=status)
+        )
+        self.assertEqual(self.source.get_text_runs(self.path, 0), [])
+        self.assertEqual(self.source.get_vector_segments(self.path, 0), [])
+        self.assertEqual(
+            self.source.get_path_segments(self.path, 0), PdfVectorSegmentsDto()
+        )
+        self.assertIsNone(
+            self.source.render_frame(self.path, 0, 1.0, (0.0, 0.0, 100.0, 50.0))
+        )
+
+    def test_a_pdf_the_system_refuses_to_look_up_is_unavailable(self):
+        for winerror in (5, 53, 59, 64, 67, 1326):
+            with self.subTest(winerror=winerror):
+                path_probe._inaccessible_reasons.clear()
+                with (
+                    self.lookup_fails_with(winerror),
+                    self.assertLogs(_PROBE_LOGGER, "WARNING") as logs,
+                ):
+                    self.assert_nothing_is_read("unavailable")
+                self.assertEqual(len(logs.records), 1)
+                self.assertIn(f"WinError {winerror})", logs.records[0].getMessage())
+        self.assertEqual(self.source.get_page_info(self.path, 0).status, "ok")
+        self.assertEqual(len(self.source.get_vector_segments(self.path, 0)), 1)
+
+    def test_a_pdf_that_is_not_there_is_missing_without_a_warning(self):
+        for winerror in (2, 3):
+            with (
+                self.subTest(winerror=winerror),
+                self.lookup_fails_with(winerror),
+                self.assertNoLogs(_PROBE_LOGGER, "WARNING"),
+            ):
+                self.assert_nothing_is_read("missing")
+
+    def test_each_unreachable_pdf_is_reported_once(self):
+        paths = (self.path, self.write("two.pdf"))
+        with (
+            self.lookup_fails_with(5),
+            self.assertLogs(_PROBE_LOGGER, "WARNING") as logs,
+        ):
+            for path in paths * 2:
+                self.assertEqual(
+                    self.source.get_page_info(path, 0).status, "unavailable"
+                )
+        self.assertEqual(len(logs.records), 2)
+        for path, record in zip(paths, logs.records, strict=True):
+            self.assertIn(path, record.getMessage())
+
+
 class PathCacheEvictionTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -811,6 +1047,74 @@ class PathBoxEdgeTests(unittest.TestCase):
             self.assertEqual(found((290.0, 290.0, 294.0, 300.0)), [])
             self.assertEqual(found((290.0, 290.0, 340.0, 296.0)), hit)
             self.assertEqual(found((290.0, 290.0, 340.0, 294.0)), [])
+
+
+class FractionalCoordinateTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = str(
+            write_content_pdf(
+                Path(directory.name) / "fractional.pdf",
+                "[1.5 0.5] 0 d 10.75 20.5 m 50.25 20.75 l S "
+                "[] 0 d 300.5 300.75 m 340.5 300.75 l S "
+                "BT /F1 12 Tf 100.3 200.7 Td (GRID) Tj ET",
+                page_boxes="/MediaBox [0 0 612 792] /CropBox [5.25 5.5 607 787]",
+            )
+        )
+        self.cache = PageCache()
+        self.addCleanup(self.cache.clear)
+        self.source = PageCachePdfSource(self.cache)
+
+    def test_page_sizes_keep_their_fractions(self):
+        info = self.source.get_page_info(self.path, 0)
+        for name, expected in (
+            ("effective_width_pts", 601.75),
+            ("effective_height_pts", 781.5),
+            ("media_width_pts", 601.75),
+            ("media_height_pts", 781.5),
+            ("crop_width_pts", 601.75),
+            ("crop_height_pts", 781.5),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(info, name), expected)
+
+    def test_lines_and_dashes_keep_their_fractions(self):
+        dashed, solid = self.source.get_path_segments(self.path, 0).segments
+        self.assertEqual(
+            [(s.x1, s.y1, s.x2, s.y2) for s in (dashed, solid)],
+            [(5.5, 15.0, 45.0, 15.25), (295.25, 295.25, 335.25, 295.25)],
+        )
+        self.assertEqual(dashed.style.dash_pts, (1.5, 0.5))
+
+    def test_text_edges_keep_their_fractions(self):
+        (native,) = self.cache.get_text_runs(self.path, 0)
+        (run,) = self.source.get_text_runs(self.path, 0)
+        for edge, origin in (
+            ("left", 5.25),
+            ("top", 5.5),
+            ("right", 5.25),
+            ("bottom", 5.5),
+        ):
+            with self.subTest(edge=edge):
+                value = getattr(native, edge)
+                self.assertNotAlmostEqual(value, int(value), places=2)
+                self.assertAlmostEqual(getattr(run, edge), value - origin, places=6)
+
+    def test_a_box_edge_decides_by_less_than_one_point(self):
+        for label, box, count in (
+            ("left edge before the end", (335.0, 290.0, 400.0, 300.0), 1),
+            ("left edge past the end", (335.5, 290.0, 400.0, 300.0), 0),
+            ("bottom edge below the line", (290.0, 295.0, 340.0, 310.0), 1),
+            ("bottom edge above the line", (290.0, 295.5, 340.0, 310.0), 0),
+            ("right edge past the start", (290.0, 290.0, 295.5, 300.0), 1),
+            ("right edge before the start", (290.0, 290.0, 295.0, 300.0), 0),
+            ("top edge above the line", (290.0, 290.0, 340.0, 295.5), 1),
+            ("top edge below the line", (290.0, 290.0, 340.0, 295.0), 0),
+        ):
+            with self.subTest(label=label):
+                segments = self.source.get_path_segments(self.path, 0, box).segments
+                self.assertEqual(len(segments), count)
 
 
 class _FailingExtractRenderer(_RecordingRenderer):
@@ -919,6 +1223,26 @@ class VisibleOriginFallbackTests(unittest.TestCase):
                     .segments
                 )
             self.assertEqual((raw[0].x1, raw[0].y1, raw[0].x2), (300.0, 300.0, 340.0))
+
+    def test_an_unreadable_page_geometry_leaves_text_unshifted(self):
+        cache = Mock()
+        cache.get_page_count.return_value = 1
+        cache.get_text_runs.return_value = [
+            SimpleNamespace(text="A", left=10.0, top=40.0, right=20.0, bottom=30.0)
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            pdf = write_content_pdf(Path(directory) / "page.pdf", "")
+            source = PageCachePdfSource(
+                cache, geometry_reader_factory=Mock(side_effect=_no_geometry())
+            )
+            with self.assertLogs(
+                "ost_visualizer.presentation.visualization.pdf.pdf_visible_origin",
+                "WARNING",
+            ):
+                (run,) = source.get_text_runs(str(pdf), 0)
+        self.assertEqual(
+            (run.left, run.top, run.right, run.bottom), (10.0, 40.0, 20.0, 30.0)
+        )
 
 
 if __name__ == "__main__":

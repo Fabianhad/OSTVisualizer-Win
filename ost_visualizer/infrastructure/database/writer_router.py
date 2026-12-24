@@ -184,6 +184,11 @@ class DatabaseProjectWriter(SqlProjectWriter):
             return SqlProjectWriter._global_settings_read_table_sql()
         return MdbWriter._global_settings_read_table_sql()
 
+    def _held_rows_table_sql(self, table: str) -> str:
+        if self._current_backend() == DatabaseBackend.SQL_SERVER:
+            return SqlProjectWriter._held_rows_table_sql(table)
+        return MdbWriter._held_rows_table_sql(table)
+
     def _global_settings_write_table_sql(self) -> str:
         if self._current_backend() == DatabaseBackend.SQL_SERVER:
             return SqlProjectWriter._global_settings_write_table_sql()

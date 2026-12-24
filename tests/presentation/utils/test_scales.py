@@ -2,7 +2,47 @@
 
 import unittest
 
-from ost_visualizer.presentation.utils.scales import format_custom_scale
+from ost_visualizer.domain.services import page_scale_transform
+from ost_visualizer.domain.services.ai_sheet_text import parse_scale_label
+from ost_visualizer.presentation.utils.scales import (
+    ALL_SCALES,
+    ARCH_SCALES,
+    CIVIL_SCALES,
+    format_custom_scale,
+)
+
+
+class ScaleListTests(unittest.TestCase):
+    def test_the_scale_choices_and_the_ai_share_one_list_of_standard_scales(self):
+        self.assertIs(ARCH_SCALES, page_scale_transform.ARCH_SCALES)
+        self.assertIs(CIVIL_SCALES, page_scale_transform.CIVIL_SCALES)
+        standard = ARCH_SCALES + CIVIL_SCALES
+        self.assertEqual(ALL_SCALES[: len(standard)], standard)
+        for sf1, sf2, label in standard:
+            with self.subTest(label=label):
+                self.assertTrue(page_scale_transform.is_standard_scale(sf1, sf2))
+        self.assertFalse(page_scale_transform.is_standard_scale(1.125, 12.0))
+        self.assertFalse(page_scale_transform.is_standard_scale(1.0, 100.0))
+
+    def test_the_ai_reads_three_more_standard_scales_that_no_dialog_offers(self):
+        offered = {scale[:2] for scale in ALL_SCALES}
+        for ratio in ((6.0, 12.0), (12.0, 12.0), (1.0, 2400.0)):
+            with self.subTest(ratio=ratio):
+                self.assertTrue(page_scale_transform.is_standard_scale(*ratio))
+                self.assertNotIn(ratio, offered)
+        for ratio in ((1.0, 180.0), (1.25, 12.0)):
+            with self.subTest(ratio=ratio):
+                self.assertFalse(page_scale_transform.is_standard_scale(*ratio))
+
+    def test_every_standard_label_reads_back_as_its_own_scale(self):
+        self.assertIn((1.0, 1.0, '1" = 1"'), CIVIL_SCALES)
+        for sf1, sf2, label in ARCH_SCALES + CIVIL_SCALES:
+            if sf2 == 1.0:
+                continue
+            with self.subTest(label=label):
+                self.assertEqual(
+                    [reading[1:] for reading in parse_scale_label(label)], [(sf1, sf2)]
+                )
 
 
 class FormatCustomScaleTests(unittest.TestCase):

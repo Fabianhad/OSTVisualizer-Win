@@ -24,6 +24,21 @@ GATE = TagSchema(
     ),
 )
 POST = TagSchema("post", (KeySpec("height", Length(), "3 ft"),))
+LADDER = TagSchema(
+    "ladder",
+    (
+        KeySpec("rungs", SectionsOrLength(5.0, reach_base_ft=3.0), "2", 1, 4),
+        KeySpec(
+            "gap",
+            Length(),
+            "3 ft",
+            None,
+            4.0,
+            out_of_range_message="{token} is too wide.",
+        ),
+        KeySpec("width", Length(), "3 ft", None, 4.0),
+    ),
+)
 ROPE = TagSchema("rope", (KeySpec("length", Length(), "4 ft", 3.0),))
 
 
@@ -127,6 +142,8 @@ class TagGrammarTests(unittest.TestCase):
             ("1", 1),
             ("4", 4),
             ("10ft", 2),
+            ("8ft", 2),
+            ("12.4ft", 2),
             ("14ft", 3),
             ("3.048m", 2),
             ("6m", 4),
@@ -149,6 +166,15 @@ class TagGrammarTests(unittest.TestCase):
         )
         one = _parse("[gate leaves=5ft]").tag("gate")
         self.assertEqual(one.notes, ("[gate]: leaves=5ft \u2192 1 section (5.0 ft).",))
+        for text, count, note in (
+            ("8ft", 1, "[ladder]: rungs=8ft \u2192 1 section (8.0 ft reach)."),
+            ("12ft", 2, "[ladder]: rungs=12ft \u2192 2 sections (13.0 ft reach)."),
+        ):
+            with self.subTest(reach=text):
+                reach = _parse(f"[ladder rungs={text}]", (LADDER,)).tag("ladder")
+                self.assertEqual(
+                    (reach.values, reach.notes), ({"rungs": count}, (note,))
+                )
         # A count, a plain length key and a rejected length say nothing.
         for notes in ("[gate leaves=3]", "[gate height=8ft]", "[gate leaves=90ft]"):
             with self.subTest(notes=notes):
@@ -175,8 +201,46 @@ class TagGrammarTests(unittest.TestCase):
         metres = _parse("[gate swing=3.048m]").tag("gate").values["swing"]
         self.assertAlmostEqual(metres.feet, 10.0, places=9)
 
+    def test_a_value_of_equal_digits_is_not_a_quoted_value(self):
+        tag = _parse("[gate height=11]").tag("gate")
+        self.assertEqual(tag.values, {"height": TagLength(11.0)})
+
+    def test_a_unit_joins_only_the_number_right_before_it(self):
+        for notes, values, codes in (
+            ("[gate ft]", {}, [("unknown_key", "ft")]),
+            (
+                "[gate leaves=3 height=tall ft]",
+                {"leaves": 3},
+                [("bad_value", "height"), ("unknown_key", "ft")],
+            ),
+            ("[gate swing=half height=8 ft]", {"height": TagLength(8.0)}, None),
+        ):
+            with self.subTest(notes=notes):
+                tag = _parse(notes).tag("gate")
+                self.assertEqual(tag.values, values)
+                self.assertEqual(
+                    _codes(tag.warnings), codes or [("bad_value", "swing")]
+                )
+
+    def test_a_tag_after_other_brackets_is_still_read(self):
+        for other in ("[5]", "[]", "[see detail 5]", "[gaet leaves=1]", "[post]"):
+            with self.subTest(other=other):
+                self.assertEqual(
+                    _parse(f"{other} [gate leaves=3]").tag("gate").values, {"leaves": 3}
+                )
+
     def test_absent_tags_and_ordinary_brackets_are_not_tags(self):
-        for notes in ("", None, "gate", "(GATE)", "[see detail 5]", "[]", "[ ]", "[5]"):
+        for notes in (
+            "",
+            None,
+            "gate",
+            "(GATE)",
+            "[see detail 5]",
+            "[]",
+            "[ ]",
+            "[5]",
+            "[note 1=2]",
+        ):
             with self.subTest(notes=notes):
                 parsed = _parse(notes)
                 self.assertEqual(parsed.tag("gate"), ParsedTag())
@@ -259,10 +323,12 @@ class TagWarningTests(unittest.TestCase):
                 "[gate]: height=30 is outside 2 ft to 20 ft; using 6 ft.",
             ),
             ("[rope length=1]", "[rope]: length=1 is less than 3 ft; using 4 ft."),
+            ("[ladder width=5]", "[ladder]: width=5 is more than 4 ft; using 3 ft."),
+            ("[ladder gap=5]", "gap=5 is too wide."),
         )
         for notes, message in cases:
             with self.subTest(notes=notes):
-                parsed = parse_notes_tags(notes, (GATE, ROPE))
+                parsed = parse_notes_tags(notes, (GATE, ROPE, LADDER))
                 tag = next(tag for tag in parsed.tags.values() if tag.present)
                 self.assertEqual([w.message for w in tag.warnings], [message])
 
@@ -286,6 +352,17 @@ class TagWarningTests(unittest.TestCase):
                 tag = _parse(f"[gate {argument}]").tag("gate")
                 self.assertEqual(tag.values, {})
                 self.assertEqual(_codes(tag.warnings), [("out_of_range", key)])
+        for digits in (308, 309, 4301):
+            for argument, key in (
+                ("leaves=" + "9" * digits, "leaves"),
+                ("leaves=" + "9" * digits + "ft", "leaves"),
+                ("height=" + "9" * digits, "height"),
+            ):
+                with self.subTest(digits=digits, key=key, unit=argument[-2:]):
+                    tag = _parse(f"[gate {argument} swing=25%]").tag("gate")
+                    self.assertEqual(tag.values, {"swing": TagFraction(0.25)})
+                    self.assertEqual(_codes(tag.warnings), [("out_of_range", key)])
+                    self.assertEqual(tag.notes, ())
         # A distance on a fraction key has no range of its own.
         self.assertEqual(_parse("[gate swing=99m]").tag("gate").warnings, ())
 
@@ -309,8 +386,8 @@ class TagWarningTests(unittest.TestCase):
         self.assertEqual(_codes(tag.warnings), [("unexpected_text", "")])
 
     def test_the_first_of_a_repeated_key_or_tag_wins(self):
-        tag = _parse("[gate leaves=3 LEAVES=4]").tag("gate")
-        self.assertEqual(tag.values, {"leaves": 3})
+        tag = _parse("[gate leaves=3 LEAVES=4 height=8]").tag("gate")
+        self.assertEqual(tag.values, {"leaves": 3, "height": TagLength(8.0)})
         self.assertEqual(_codes(tag.warnings), [("duplicate_key", "leaves")])
         parsed = _parse("[gate leaves=3] then [gate leaves=4] and [GATE]")
         self.assertEqual(parsed.tag("gate").values, {"leaves": 3})
@@ -320,10 +397,16 @@ class TagWarningTests(unittest.TestCase):
         parsed = _parse("[gaet leaves=3]")
         self.assertFalse(parsed.tag("gate").present)
         self.assertEqual(_codes(parsed.warnings), [("unknown_object", "gaet")])
+        self.assertIn("[gaet ...]", parsed.warnings[0].message)
         self.assertIn("[gate], [post]", parsed.warnings[0].message)
         parsed = _parse("north [gate leaves=3")
         self.assertFalse(parsed.tag("gate").present)
         self.assertEqual(_codes(parsed.warnings), [("unclosed_tag", "gate")])
+        for notes in ("[foo bar [gate leaves=3", "[gate leaves=3 [gate leaves=2"):
+            with self.subTest(notes=notes):
+                self.assertEqual(
+                    _codes(_parse(notes).warnings), [("unclosed_tag", "gate")]
+                )
         # A closed tag earlier in the notes is still used.
         parsed = _parse("[gate] and [gate leaves=3")
         self.assertTrue(parsed.tag("gate").present)

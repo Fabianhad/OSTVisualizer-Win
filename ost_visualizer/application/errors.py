@@ -1,4 +1,5 @@
 from ..shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_DID_NOT_RETURN,
     PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_RESULT_IS_MISSING,
 )
@@ -29,6 +30,12 @@ def project_import_result_missing(result_name: str) -> RuntimeError:
         PROJECT_WRITE_SERVICE_MESSAGE_THE_PROJECT_IMPORT_RESULT_IS_MISSING.format(
             result_name=result_name
         )
+    )
+
+
+def condition_type_usage_could_not_be_read() -> RuntimeError:
+    return RuntimeError(
+        PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION
     )
 
 

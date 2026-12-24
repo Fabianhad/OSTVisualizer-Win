@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
+
+from PySide6 import QtCore, QtTest, QtWidgets
 
 import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
@@ -15,12 +18,18 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.dtos.update_condition_dto import UpdateConditionDto
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.use_cases.project.condition_summary_service import (
     ConditionSummaryService,
 )
+from ost_visualizer.application.use_cases.project.move_bids_use_case import (
+    MoveBidsUseCase,
+)
 from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.project_factory import build_loaded_files
 from ost_visualizer.domain.services import uom_service
 from ost_visualizer.domain.services.condition_quantity_service import (
     compute_page_quantities,
@@ -30,8 +39,16 @@ from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.xml_documents import (
     parse_xml_file,
 )
+from ost_visualizer.presentation.components.project_tree_view import ProjectView
+from ost_visualizer.presentation.handlers.project_write_handler import (
+    ProjectWriteHandler,
+)
 from tests.helpers import skips
 from tests.helpers.child_environment import isolated_child_environment
+from tests.integration.ai_takeoff import access_app_support as support
+
+HANDLER = "ost_visualizer.presentation.handlers.project_write_handler"
+WRITER = "ost_visualizer.infrastructure.mdb.mdb_writer.MdbWriter._require_write_columns"
 
 
 class CrossSystemMdbWorkflowTests(unittest.TestCase):
@@ -271,6 +288,24 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
+            sorted(
+                (tuple(t.position), t.rotation, t.area_uid, t.name_font_size)
+                for t in before[1]
+            ),
+            [
+                (
+                    (0.25, 0.25, 96.25, 0.25, 96.25, 96.25, 0.25, 96.25),
+                    0.0,
+                    project.area,
+                    13,
+                ),
+                ((0.25, 110.5, 24.25, 110.5), 0.0, project.area, None),
+                ((4.0, 4.0, 8.0, 4.0, 8.0, 8.0, 4.0, 8.0), 0.0, project.area, None),
+                ((12.25, 18.5), 33.125, "0", None),
+                ((48.25, 48.25), 17.5, project.area, None),
+            ],
+        )
+        self.assertEqual(
             {a.annotation_type: a.properties.get("Text") for a in before[6]},
             {
                 "text": "Room café / Ã©\n  end ",
@@ -439,3 +474,214 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
                 for c in conditions.values()
             ),
         )
+
+
+class AccessTreeWriteErrorTests(unittest.TestCase):
+    @support.in_access_child
+    def test_a_refused_access_write_opens_one_dialog_and_changes_nothing(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        with support.temporary_home() as home:
+            path = Path(home) / "generated.mdb"
+            bid_uid, _pages, _condition = support.seed_access_bid(
+                path, [("P", 10, 10, 1, 1)]
+            )
+            with support.configured_app(Path(home), path, bid_uid) as (container, ref):
+                database = str(path)
+                service = container.get("project_write_service")
+                data = container.get("project_data_service")
+                project = str(service.create_project_result(database, "Stored").value)
+                deferred = SimpleNamespace(
+                    flush_for_file=lambda _path: True,
+                    cancel_bid_selected_pages=lambda _path, _uids: None,
+                    cancel_bid_selected_pages_for_file=lambda _path: None,
+                )
+                ui = SimpleNamespace(get_selected_bid_ref=lambda: None)
+                handler = ProjectWriteHandler(None, data, service, ui, deferred)
+                before = self._rows(path)
+                bid = BidRef(database, ref.bid_uid)
+                commands = (
+                    ("Move Error", lambda: handler.move_bids([bid], project)),
+                    ("Move Error", lambda: handler.delete_bids([bid])),
+                    (
+                        "Paste Error",
+                        lambda: handler.paste_bids([bid], project, is_cut=True),
+                    ),
+                    ("Restore Error", lambda: handler.restore_bids([bid])),
+                    ("Job Status", lambda: handler.update_bid_job_status(bid, None)),
+                    (
+                        "Delete Error",
+                        lambda: handler.delete_projects(database, [project]),
+                    ),
+                    (
+                        "Rename Error",
+                        lambda: self._rename_in_the_tree(
+                            app, handler, data, database, project, "Refused", "Stored"
+                        ),
+                    ),
+                )
+                for title, command in commands:
+                    with (
+                        self.subTest(title=title),
+                        patch(WRITER, side_effect=OSError("could not lock file")),
+                        patch(f"{HANDLER}.show_error") as critical,
+                        patch(f"{HANDLER}.confirm", return_value=True),
+                    ):
+                        command()
+                        critical.assert_called_once()
+                        self.assertEqual(critical.call_args.args[1], title)
+                for result in self._create_results(service, database):
+                    self.assertFalse(result.write_success)
+                    self.assertEqual(result.failure_reason, "could not lock file")
+                self.assertEqual(self._rows(path), before)
+                self._refuse_the_second_project(handler, service, path, bid, project)
+                self._keep_a_stored_rename(app, handler, data, service, project, path)
+                self._keep_changes_whose_listener_failed(
+                    handler, service, container.get("event_bus"), path, bid, project
+                )
+                self.assertTrue(handler.move_bids([bid], None))
+                before = self._rows(path)
+                self.assertTrue(handler.move_bids([bid], project))
+                self.assertNotEqual(self._rows(path), before)
+
+    def _refuse_the_second_project(self, handler, service, path, bid, project):
+        database = str(path)
+        copy = BidRef(database, service.duplicate_bid(database, bid.bid_uid))
+        service.move_bids(database, [copy.bid_uid], project)
+        move = MoveBidsUseCase.execute
+        locked = OSError("could not lock file")
+
+        def refuse(bid_uid):
+            def execute(use_case, database_path, bid_uids, *projects):
+                if bid_uid in bid_uids:
+                    raise locked
+                return move(use_case, database_path, bid_uids, *projects)
+
+            return patch.object(MoveBidsUseCase, "execute", execute)
+
+        for title, command in (
+            ("Move Error", handler.delete_bids),
+            ("Restore Error", handler.restore_bids),
+        ):
+            before = self._rows(path)
+            with (
+                self.subTest(title=title, projects=2),
+                refuse(copy.bid_uid),
+                patch(f"{HANDLER}.show_error") as critical,
+                patch(f"{HANDLER}.confirm", return_value=True),
+            ):
+                command([bid, copy])
+                critical.assert_called_once()
+                self.assertEqual(critical.call_args.args[1], title)
+                self.assertIn("Failed to ", critical.call_args.args[2])
+                self.assertEqual(self._rows(path), before)
+            with patch(f"{HANDLER}.confirm", return_value=True):
+                command([bid, copy])
+            self.assertNotEqual(self._rows(path), before)
+
+    def _keep_a_stored_rename(self, app, handler, data, service, project, path):
+        with (
+            patch.object(service, "_reload_database", return_value=False),
+            patch(f"{HANDLER}.show_warning") as warning,
+            patch(f"{HANDLER}.show_error") as critical,
+        ):
+            self._rename_in_the_tree(
+                app, handler, data, str(path), project, "Renamed", "Renamed"
+            )
+        critical.assert_not_called()
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[1], "Refresh Error")
+        self.assertIn((int(project), "Renamed"), self._rows(path)[1])
+        self.assertTrue(service.reload_and_notify(str(path)))
+
+    def _keep_changes_whose_listener_failed(
+        self, handler, service, events, path, bid, project
+    ):
+        database = str(path)
+        handler.move_bids([bid], None)
+        spare = str(service.create_project_result(database, "Spare").value)
+        projects = len(self._rows(path)[1])
+
+        error = RuntimeError("listener failed")
+
+        def fail(**_event):
+            raise error
+
+        events.subscribe(AppEvents.DATABASE_REFRESHED, fail)
+        try:
+            for command in (
+                lambda: handler.move_bids([bid], project),
+                lambda: handler.restore_bids([bid]),
+                lambda: handler.rename_project(project, "Kept", database),
+                lambda: handler.delete_projects(database, [spare]),
+            ):
+                before = self._rows(path)
+                with (
+                    patch(f"{HANDLER}.show_warning") as warning,
+                    patch(f"{HANDLER}.show_error") as critical,
+                    patch(f"{HANDLER}.confirm", return_value=True),
+                ):
+                    command()
+                critical.assert_not_called()
+                warning.assert_called_once_with(
+                    None,
+                    "Refresh Error",
+                    "The change was saved, but the project tree could not be "
+                    "refreshed. Reopen the database to see the change.",
+                )
+                self.assertNotEqual(self._rows(path), before)
+            created = service.create_project_result(database, "Once")
+            self.assertTrue(created.refresh_failed)
+            self.assertIn((int(created.value), "Once"), self._rows(path)[1])
+            self.assertEqual(len(self._rows(path)[1]), projects)
+        finally:
+            events.unsubscribe(AppEvents.DATABASE_REFRESHED, fail)
+
+    @staticmethod
+    def _create_results(service, database):
+        with patch(WRITER, side_effect=OSError("could not lock file")):
+            return (
+                service.create_bid_result(database, None, {"job_name": "New"}),
+                service.create_project_result(database, "New"),
+            )
+
+    def _rename_in_the_tree(
+        self, app, handler, data, database, project, name, expected
+    ):
+        view = ProjectView(
+            None, SimpleNamespace(publish=lambda *_args, **_options: None)
+        )
+        view.set_ui_access_manager(
+            SimpleNamespace(
+                is_allowed=lambda _feature: True,
+                can_edit_project=lambda _path, _uid: True,
+            )
+        )
+        view.on_rename_project = handler.rename_project
+        view.build_complete_structure(build_loaded_files(data.get_hierarchy()))
+        view.top_tree.expandAll()
+        view.show()
+        item, _info = view._find_project_item(project, database)
+        view._start_project_rename(item, project, database)
+        app.processEvents()
+        editor = view.top_tree.viewport().findChild(QtWidgets.QLineEdit)
+        editor.setText(name)
+        QtTest.QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+        app.processEvents()
+        self.assertEqual(item.text(0), expected)
+        view.close()
+        view.deleteLater()
+
+    @staticmethod
+    def _rows(path):
+        connection = support.access._connect_mdb(path)
+        try:
+            cursor = connection.cursor()
+            return [
+                [tuple(row) for row in cursor.execute(sql).fetchall()]
+                for sql in (
+                    "SELECT [UID],[BidProjectUID],[JobStatusUID] FROM [Bids] ORDER BY [UID]",
+                    "SELECT [UID],[Name] FROM [BidProjects] ORDER BY [UID]",
+                )
+            ]
+        finally:
+            connection.close()

@@ -1,6 +1,6 @@
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6 import QtCore
 from PySide6.QtCore import QRect, Qt
@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
     QGraphicsPathItem,
+    QGraphicsPolygonItem,
+    QGraphicsRectItem,
     QGraphicsTextItem,
     QMenu,
     QRubberBand,
@@ -113,11 +115,20 @@ from ....visualization.core.geometry.takeoff_geometry import (
     mirror_point_takeoff_rotation,
 )
 from .geometry_utils import (
+    annotation_box_turn,
     mirror_position_coords,
     polygon_centroid,
     polygon_is_valid,
     rotate_points_around,
     rotate_position_coords,
+    turn_annotation_box,
+)
+from .graphics_items import (
+    DIMENSION_LABEL_ITEM_KIND,
+    PAGE_TEXT_LAYOUT_DATA,
+    ClippedTextGraphicsItem,
+    TextTurnPreview,
+    is_mirrored,
 )
 
 _TWO_POINT_POSITION_LENGTH = 4
@@ -345,9 +356,7 @@ class InputHandlerMixin:
                 orig = self._drag_item_orig_positions.get(id(item))
                 if orig is not None:
                     item.setPos(orig)
-                orig_path = self._drag_item_orig_paths.get(id(item))
-                if orig_path is not None and isinstance(item, QGraphicsPathItem):
-                    item.setPath(orig_path)
+                self._restore_dragged_item_shape(item)
                 orig_text_state = self._drag_item_orig_text_states.get(id(item))
                 if orig_text_state is not None and isinstance(item, QGraphicsTextItem):
                     (
@@ -357,6 +366,7 @@ class InputHandlerMixin:
                         transform_origin,
                         font,
                         color,
+                        *clip_rects,
                     ) = orig_text_state
                     item.setPlainText(text)
                     item.setTextWidth(text_width)
@@ -364,10 +374,33 @@ class InputHandlerMixin:
                     item.setTransformOriginPoint(transform_origin)
                     item.setFont(font)
                     item.setDefaultTextColor(color)
+                    for clip_rect in clip_rects:
+                        item.set_clip_rect(clip_rect)
         for item in self._selection_items:
             orig = self._drag_item_orig_positions.get(id(item))
             if orig is not None:
                 item.setPos(orig)
+        self._restore_dragged_hole_cutout()
+
+    def _restore_dragged_item_shape(self, item) -> None:
+        shape = self._drag_item_orig_paths.get(id(item))
+        if shape is None:
+            return
+        if isinstance(item, QGraphicsPathItem):
+            item.setPath(shape)
+        elif isinstance(item, QGraphicsRectItem):
+            item.setRect(shape)
+        else:
+            item.setData(PAGE_TEXT_LAYOUT_DATA, shape)
+
+    def _restore_dragged_hole_cutout(self) -> None:
+        takeoff = self._current_takeoffs.get(self._drag_plan_item_uid)
+        if (
+            takeoff is not None
+            and self._drag_last_valid_new_pos
+            and self._drag_last_valid_new_pos != takeoff.position
+        ):
+            self._update_hole_cutout_preview(takeoff, takeoff.position)
 
     def _clear_drag_tracking(self, restore_preview: bool = False) -> None:
         if (
@@ -424,6 +457,7 @@ class InputHandlerMixin:
         if event.buttons() & Qt.MouseButton.LeftButton:
             return
         self._cancel_active_drag_interaction(restore_preview=True)
+        self._cancel_rotation_drag_interaction()
 
     def _apply_pan_update(self, cur_vp: QtCore.QPoint) -> bool:
         if not self._panning or self._last_pan_point is None:
@@ -460,17 +494,19 @@ class InputHandlerMixin:
     def _cancel_rotation_drag_interaction(self) -> bool:
         if not self._rotation_drag_active:
             return False
-        for item in self._rotation_drag_preview_items:
-            item.setRotation(0.0)
+        self._turn_rotation_preview_items(0.0)
         for handle_item, orig_pos in self._rotation_drag_handle_origins:
             handle_item.setPos(orig_pos)
         self._update_rotation_handle_preview(0.0)
+        if self._rotation_drag_snapped_deg:
+            self._update_rotation_drag_hole_preview(0.0)
         self._rotation_drag_active = False
         self._rotation_drag_uid = None
         self._rotation_drag_last_angle = 0.0
         self._rotation_drag_accumulated_deg = 0.0
         self._rotation_drag_snapped_deg = 0.0
         self._rotation_drag_preview_items = []
+        self._rotation_drag_text_previews = []
         self._rotation_drag_handle_origins = []
         self._rotation_drag_orig_positions = {}
         self._rotation_drag_orig_rotations = {}
@@ -557,7 +593,7 @@ class InputHandlerMixin:
         self._last_mouse_vp_pos = vp_pos
         if (
             event.button() == Qt.MouseButton.LeftButton
-            and self._cursor_mode != CURSOR_MODE_ZOOM
+            and self._cursor_mode not in (CURSOR_MODE_ZOOM, CURSOR_MODE_PASTE_BACKOUT)
             and self._selection_enabled
         ):
             scene_pos = self.mapToScene(vp_pos)
@@ -670,7 +706,11 @@ class InputHandlerMixin:
         if not (
             event.button() == Qt.MouseButton.LeftButton
             and self._cursor_mode
-            not in (CURSOR_MODE_PLACE, CURSOR_MODE_ANNOTATION_PLACE)
+            not in (
+                CURSOR_MODE_PLACE,
+                CURSOR_MODE_ANNOTATION_PLACE,
+                CURSOR_MODE_PASTE_BACKOUT,
+            )
             and not rotate_handle_press
         ):
             return False
@@ -777,8 +817,7 @@ class InputHandlerMixin:
             self._cursor_mode == CURSOR_MODE_PASTE_BACKOUT
             and event.button() == Qt.MouseButton.LeftButton
         ):
-            self.handle_paste_backout_press(event)
-            return False
+            return bool(self.handle_paste_backout_press(event))
         if (
             self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
             and self._editing_enabled
@@ -819,6 +858,7 @@ class InputHandlerMixin:
         self._rotation_drag_orig_positions = {}
         self._rotation_drag_orig_rotations = {}
         self._rotation_drag_preview_items = []
+        self._rotation_drag_text_previews = []
         if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
             uid = self._rotate_handle_uid
             takeoff = self._current_takeoffs.get(uid)
@@ -875,12 +915,19 @@ class InputHandlerMixin:
         seen_preview_items = set()
         for sel_uid in rotation_preview_uids:
             for item in self._uid_to_items.get(sel_uid, []):
+                if isinstance(item, QGraphicsTextItem):
+                    if item.data(2) != "condition_label":
+                        self._rotation_drag_text_previews.append(
+                            TextTurnPreview.of(item)
+                        )
+                    continue
                 self._bake_item_rotation(item)
                 self._register_rotation_preview_item(item, seen_preview_items)
         for item in self._selection_items:
             if (
-                isinstance(item, QGraphicsPathItem)
+                isinstance(item, (QGraphicsPathItem, QGraphicsPolygonItem))
                 and item.data(0) in rotation_preview_uids
+                and item.data(2) != DIMENSION_LABEL_ITEM_KIND
             ):
                 self._bake_item_rotation(item)
                 self._register_rotation_preview_item(item, seen_preview_items)
@@ -909,8 +956,9 @@ class InputHandlerMixin:
                 self._select_band_dragged = False
                 event.accept()
             elif self._cursor_mode == CURSOR_MODE_PAN:
+                if not self._panning:
+                    self._pan_view_changed = False
                 self._panning = True
-                self._pan_view_changed = False
                 self._last_pan_point = vp_pos
                 self._update_cursor()
                 event.accept()
@@ -992,6 +1040,7 @@ class InputHandlerMixin:
         if any(u in self._selected_uids for u in self.find_takeoffs_at(scene_pos)):
             return True
         self._flush_dirty_positions()
+        self._selection_before_press = set(self._selected_uids)
         self._selected_uids = {hit_uid}
         self._on_selection_changed()
         self.update_selection_visuals()
@@ -1022,10 +1071,11 @@ class InputHandlerMixin:
         self._drag_orig_position = elem_pos
         self._snapshot_drag_item_state(uid)
         self._drag_handle_index = -1
-        for i, info in enumerate(self._handle_infos):
-            if self._is_handle_info_at_viewport_pos(info, vp_pos):
-                self._drag_handle_index = i
-                break
+        if ann is None or not ann.is_hotlink:
+            for i, info in enumerate(self._handle_infos):
+                if self._is_handle_info_at_viewport_pos(info, vp_pos):
+                    self._drag_handle_index = i
+                    break
         if takeoff:
             self._init_area_drag_corners(takeoff)
         elif ann and ann.can_resize:
@@ -1037,8 +1087,14 @@ class InputHandlerMixin:
         }
         self._drag_item_orig_paths = {
             id(item): QPainterPath(item.path())
-            for item in self._uid_to_items.get(uid, [])
             if isinstance(item, QGraphicsPathItem)
+            else item.rect()
+            if isinstance(item, QGraphicsRectItem)
+            else item.data(PAGE_TEXT_LAYOUT_DATA)
+            for item in self._uid_to_items.get(uid, [])
+            if isinstance(
+                item, (QGraphicsPathItem, QGraphicsRectItem, QGraphicsTextItem)
+            )
         }
         self._drag_item_orig_text_states = {
             id(item): (
@@ -1048,6 +1104,11 @@ class InputHandlerMixin:
                 item.transformOriginPoint(),
                 item.font(),
                 item.defaultTextColor(),
+                *(
+                    (item.clip_rect(),)
+                    if isinstance(item, ClippedTextGraphicsItem)
+                    else ()
+                ),
             )
             for item in self._uid_to_items.get(uid, [])
             if isinstance(item, QGraphicsTextItem)
@@ -1080,8 +1141,8 @@ class InputHandlerMixin:
             or len(ann.position) >= _TEXT_BOX_POSITION_LENGTH
         ):
             self._drag_handle_corner_count = 4
-            if self._drag_handle_index >= 0:
-                self._unrotate_annotation_for_resize(ann, uid)
+            if self._drag_handle_index >= 0 and ann.is_namedview:
+                self._unrotate_named_view_for_resize(ann, uid)
 
     def _track_multi_item_drag(self) -> None:
         self._drag_item_orig_positions = {}
@@ -1211,11 +1272,11 @@ class InputHandlerMixin:
             self._rotation_drag_snapped_deg = snapped_deg
             self._update_rotation_handle_preview(snapped_deg)
             return
-        if not self._rotation_drag_candidate_valid(single, snapped_deg):
+        model_deg = self._model_rotation_degrees(snapped_deg)
+        if not self._rotation_drag_candidate_valid(single, model_deg):
             return
         self._rotation_drag_snapped_deg = snapped_deg
-        for item in self._rotation_drag_preview_items:
-            item.setRotation(snapped_deg)
+        self._turn_rotation_preview_items(snapped_deg)
         self._update_rotation_handle_preview(snapped_deg)
         rad = math.radians(snapped_deg)
         cos_a = math.cos(rad)
@@ -1230,7 +1291,32 @@ class InputHandlerMixin:
                 cy + hdx * sin_a + hdy * cos_a,
             )
         if single:
-            self._update_rotation_drag_hole_preview(snapped_deg)
+            self._update_rotation_drag_hole_preview(model_deg)
+
+    def _model_rotation_degrees(self, scene_degrees: float) -> float:
+        transform = self._current_page_transform()
+        if transform is not None and is_mirrored(transform):
+            return -scene_degrees
+        return scene_degrees
+
+    def _turn_rotation_preview_items(self, scene_degrees: float) -> None:
+        model_degrees = self._model_rotation_degrees(scene_degrees)
+        for item in self._rotation_drag_preview_items:
+            item.setRotation(
+                scene_degrees
+                if isinstance(item, QGraphicsPolygonItem)
+                else model_degrees
+            )
+        for text_preview in self._rotation_drag_text_previews:
+            text_preview.turn(self._rotate_center_scene, scene_degrees)
+            if text_preview.item.data(2) == DIMENSION_LABEL_ITEM_KIND:
+                self._fit_dimension_label_border(text_preview.item)
+
+    def _fit_dimension_label_border(self, label: QGraphicsTextItem) -> None:
+        uid = label.data(0)
+        for border in self._selection_items:
+            if isinstance(border, QGraphicsPolygonItem) and border.data(0) == uid:
+                border.setPolygon(label.mapToScene(label.boundingRect()))
 
     def _rotation_drag_candidate_valid(self, single: bool, snapped_deg: float):
         if not single:
@@ -1263,17 +1349,21 @@ class InputHandlerMixin:
 
     def _update_rotation_drag_hole_preview(self, snapped_deg: float) -> None:
         takeoff = self._current_takeoffs.get(self._rotation_drag_uid)
-        condition = (
-            self._current_conditions.get(takeoff.condition_uid) if takeoff else None
-        )
-        if takeoff and takeoff.is_hole and condition and condition.is_area:
-            rotated_pos = rotate_position_coords(
-                self._rotation_drag_orig_positions[self._rotation_drag_uid],
-                snapped_deg,
-                is_area=True,
+        if takeoff is not None and takeoff.is_hole:
+            self._update_hole_cutout_preview(
+                takeoff,
+                rotate_position_coords(
+                    self._rotation_drag_orig_positions[self._rotation_drag_uid],
+                    snapped_deg,
+                    is_area=True,
+                ),
             )
+
+    def _update_hole_cutout_preview(self, takeoff, position: list[float]) -> None:
+        condition = self._current_conditions.get(takeoff.condition_uid)
+        if takeoff.is_hole and condition and condition.is_area:
             cs = self._scene_builder.get_coordinate_system()
-            hole_tx = cs.transform_vertices_to_2d(rotated_pos)
+            hole_tx = cs.transform_vertices_to_2d(position)
             hole_path = QPainterPath()
             hole_path.moveTo(hole_tx[0], hole_tx[1])
             for hi in range(2, len(hole_tx) - 1, 2):
@@ -1357,6 +1447,8 @@ class InputHandlerMixin:
         self, drag_ann, ost_dx: float, ost_dy: float, event: QMouseEvent
     ) -> list[float]:
         if drag_ann and drag_ann.is_interactive and self._drag_handle_index >= 0:
+            if not drag_ann.can_resize:
+                return list(self._drag_orig_position)
             return self._compute_ann_resize(
                 drag_ann,
                 self._drag_orig_position,
@@ -1502,15 +1594,18 @@ class InputHandlerMixin:
         self._rotation_drag_accumulated_deg = 0.0
         self._rotation_drag_snapped_deg = 0.0
         self._rotation_drag_preview_items = []
+        self._rotation_drag_text_previews = []
         self._rotation_drag_handle_origins = []
         if abs(snapped_deg) > _ROTATION_EPSILON_DEG:
             if slope_mode:
                 self._apply_slope_rotation(rotation_drag_uid, snapped_deg)
             elif single:
                 uid = next(iter(self._selected_uids))
-                self._apply_single_rotation(uid, snapped_deg)
+                self._apply_single_rotation(
+                    uid, self._model_rotation_degrees(snapped_deg)
+                )
             else:
-                self._apply_multi_rotation(snapped_deg)
+                self._apply_multi_rotation(self._model_rotation_degrees(snapped_deg))
         self._restore_rotation_handles_if_needed()
         self._update_cursor()
 
@@ -1534,6 +1629,7 @@ class InputHandlerMixin:
         if zoom_click and not was_dragged and self._drag_plan_item_uid is None:
             self._mark_user_view_changed_during_load()
             self._apply_zoom(self.ZOOM_FACTOR)
+            self._publish_current_page_view_state()
             event.accept()
             return
         if was_drag and self._rubber_band:
@@ -1696,8 +1792,9 @@ class InputHandlerMixin:
     def _translate_area_children_after_drag(self, uid: str, new_pos) -> None:
         parent_dx = new_pos[0] - self._drag_orig_position[0]
         parent_dy = new_pos[1] - self._drag_orig_position[1]
+        child_uids = self._expanded_takeoff_transform_uids({uid}) - {uid}
         for child in self._current_takeoffs.values():
-            if child.uid in self._expanded_takeoff_transform_uids({uid}) - {uid}:
+            if child.uid in child_uids:
                 orig_child_pos = list(child.position)
                 if child.uid not in self._position_before_edit:
                     self._position_before_edit[child.uid] = orig_child_pos
@@ -1809,6 +1906,11 @@ class InputHandlerMixin:
             if scene_rect.isValid():
                 self._mark_user_view_changed_during_load()
                 self.fitInView(scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
+                if self.transform().m11() > self.MAX_ZOOM:
+                    self.setTransform(
+                        QTransform.fromScale(self.MAX_ZOOM, self.MAX_ZOOM)
+                    )
+                    self.centerOn(scene_rect.center())
                 new_scale = self.transform().m11()
                 self._zoom_debouncer.handle_scale_changed(new_scale)
                 self.zoom_changed.emit(new_scale * self._scene_scale * 0.333)
@@ -1830,30 +1932,15 @@ class InputHandlerMixin:
         hits = self.find_takeoffs_at(scene_pos)
         return len(hits) > 1 and any(uid in self._selected_uids for uid in hits)
 
-    def _unrotate_annotation_for_resize(self, ann, uid: str) -> None:
-        pos = list(ann.position)
+    def _unrotate_named_view_for_resize(self, ann, uid: str) -> None:
         stored_rad = ann.stored_rotation_rad
         if stored_rad == 0.0:
             return
-        stored_deg = math.degrees(stored_rad)
-        atype = ann.annotation_type
-        if (
-            atype == ANNOTATION_TYPE_TEXT
-            and len(pos) >= _TEXT_POSITION_WITH_ROTATION_LENGTH
-        ):
-            pos[4] = 0.0
-        elif atype in (
-            ANNOTATION_TYPE_RECT,
-            ANNOTATION_TYPE_HIGHLIGHT,
-            ANNOTATION_TYPE_NAMED_VIEW,
-            ANNOTATION_TYPE_OVAL,
-        ):
-            n_coords = len(pos) - 1 if len(pos) % 2 == 1 else len(pos)
-            coord_pos = pos[:n_coords]
-            cx = sum(coord_pos[i] for i in range(0, n_coords, 2)) / (n_coords // 2)
-            cy = sum(coord_pos[i] for i in range(1, n_coords, 2)) / (n_coords // 2)
-            unrotated = rotate_points_around(coord_pos, -stored_deg, cx, cy)
-            pos = list(unrotated)
+        coord_pos = list(ann.position[:-1])
+        point_count = len(coord_pos) // 2
+        cx = sum(coord_pos[0::2]) / point_count
+        cy = sum(coord_pos[1::2]) / point_count
+        pos = rotate_points_around(coord_pos, -math.degrees(stored_rad), cx, cy)
         self._drag_model_orig_position = list(ann.position)
         self._drag_position_before_edit_existed = uid in self._position_before_edit
         if uid not in self._position_before_edit:
@@ -2127,6 +2214,27 @@ class InputHandlerMixin:
                 handle_idx,
                 0,
             )
+        turn = annotation_box_turn(ann, orig_pos)
+        if not turn.degrees:
+            return self._compute_box_resize(
+                ann, orig_pos, ost_dx, ost_dy, handle_idx, corner_count
+            )
+        straight = replace(
+            ann, position=turn_annotation_box(ann, orig_pos, turn, -turn.degrees)
+        )
+        resized = self._compute_box_resize(
+            straight,
+            straight.position,
+            *rotate_points_around([ost_dx, ost_dy], -turn.degrees, 0.0, 0.0),
+            handle_idx,
+            corner_count,
+        )
+        return turn_annotation_box(ann, resized, turn, turn.degrees)
+
+    def _compute_box_resize(
+        self, ann, orig_pos, ost_dx, ost_dy, handle_idx, corner_count
+    ):
+        atype = ann.annotation_type
         bbox = ann.get_bbox_ost()
         if not bbox:
             return list(orig_pos)
@@ -2532,6 +2640,20 @@ class InputHandlerMixin:
             self._current_takeoffs.values(), parents
         )
 
+    def _can_transform_now(
+        self, transform_kind: str, degrees: float, horizontal: bool
+    ) -> bool:
+        if self.request_geometry_edit_lease(set(self._selected_uids)):
+            return True
+        if self._transform_waiting_for_lease is None:
+            self._transform_waiting_for_lease = (
+                frozenset(self._selected_uids),
+                transform_kind,
+                degrees,
+                horizontal,
+            )
+        return False
+
     def _transform_selected_takeoffs(
         self, transform_kind: str, degrees: float = 0.0, horizontal: bool = False
     ) -> None:
@@ -2540,10 +2662,13 @@ class InputHandlerMixin:
         selected_uids = self._selected_takeoff_uids_for_transform()
         if not selected_uids:
             return
+        if not self._can_transform_now(transform_kind, degrees, horizontal):
+            return
         center = self._takeoff_transform_center(selected_uids)
         if center is None:
             return
         center_x, center_y = center
+        degrees = self._model_rotation_degrees(degrees)
         affected_uids = self._expanded_takeoff_transform_uids(selected_uids)
         position_overrides = {}
         rotation_overrides = {}
@@ -2599,6 +2724,7 @@ class InputHandlerMixin:
                 self._dirty_rotations[uid] = new_rotation
         if has_changes:
             self._flush_rotation_group()
+            self._restore_rotation_handles_if_needed()
 
     def _restore_rotation_handles_if_needed(self) -> None:
         if self._cursor_mode == CURSOR_MODE_SLOPE_ROTATE:
@@ -2718,8 +2844,26 @@ class InputHandlerMixin:
                 self._apply_cursor_mode(CURSOR_MODE_ROTATE)
                 self.cursor_mode_change_requested.emit(CURSOR_MODE_ROTATE)
 
+    def _is_dragging_items(self) -> bool:
+        return self._drag_plan_item_uid is not None or bool(
+            self._drag_multi_orig_positions
+        )
+
+    def _cancel_item_drag(self) -> None:
+        self._cancel_active_drag_interaction(restore_preview=True)
+        self.finish_intelligent_paste_placement()
+        if self._press_changed_selection:
+            self._press_changed_selection = False
+            self.set_selected_uids(self._selection_before_press)
+        else:
+            self.update_selection_visuals(emit=False)
+            self._restore_rotation_handles_if_needed()
+        self._update_cursor()
+
     def _handle_mode_cancel_key(self, event) -> bool:
-        if (
+        if event.key() == KEY_CANCEL and self._is_dragging_items():
+            self._cancel_item_drag()
+        elif (
             self._cursor_mode in (CURSOR_MODE_ROTATE, CURSOR_MODE_SLOPE_ROTATE)
             and event.key() == KEY_CANCEL
         ):
@@ -2814,6 +2958,9 @@ class InputHandlerMixin:
         return False
 
     def _nudge_selection_from_key(self, event) -> bool:
+        if self._rotation_drag_active or self._is_dragging_items():
+            event.accept()
+            return True
         if not self.request_geometry_edit_lease(set(self._selected_uids)):
             event.accept()
             return True
@@ -2828,6 +2975,8 @@ class InputHandlerMixin:
             -step if key == KEY_NUDGE_UP else (step if key == KEY_NUDGE_DOWN else 0.0)
         )
         moved = self._apply_position_keyboard_move(ost_dx, ost_dy)
+        if moved:
+            self._restore_rotation_handles_if_needed()
         attachment_selected = any(
             (takeoff := self._current_takeoffs.get(uid)) is not None
             and (condition := self._current_conditions.get(takeoff.condition_uid))

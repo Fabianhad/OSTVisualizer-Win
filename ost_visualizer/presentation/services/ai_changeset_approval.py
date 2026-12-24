@@ -1,6 +1,7 @@
 import contextlib
 import logging
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from PySide6 import QtCore, QtWidgets
@@ -8,6 +9,7 @@ from shiboken6 import isValid
 
 from ...application.dtos.ai_changeset_write_dtos import AppliedChangeset
 from ...domain.entities.ai_changeset import (
+    PAGE_DRAWING_PREFIX,
     STATUS_APPLIED,
     STATUS_APPLYING,
     STATUS_FAILED,
@@ -39,6 +41,72 @@ class ApplyOutcome:
     code: str = ""
 
 
+class DrawingCheck(QtCore.QObject):
+    _finished = QtCore.Signal(object, object)
+
+    def __init__(
+        self,
+        get_changeset: Callable[[str], AiChangeset],
+        plan_drawings: Callable[
+            [str, str, tuple[str, ...]], Callable[[], Mapping[str, str]]
+        ],
+        parent: QtCore.QObject | None = None,
+    ):
+        super().__init__(parent)
+        self._get_changeset = get_changeset
+        self._plan_drawings = plan_drawings
+        self._closed = False
+        self._finished.connect(self._deliver, QtCore.Qt.ConnectionType.QueuedConnection)
+
+    def __call__(self, uid: str, done: Callable[[Mapping[str, str]], None]) -> None:
+        try:
+            threading.Thread(
+                target=self._look_up,
+                args=(self._plan(uid), done),
+                name="ai-drawing-check",
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            logger.warning("AI drawing check not started: %s", type(exc).__name__)
+            self._finished.emit(done, {})
+
+    def cleanup(self) -> None:
+        self._closed = True
+
+    def _plan(self, uid: str) -> Callable[[], Mapping[str, str]]:
+        changeset = self._get_changeset(uid)
+        return self._plan_drawings(
+            changeset.database_id,
+            changeset.bid_uid,
+            tuple(
+                resource
+                for resource, _token in changeset.base_tokens
+                if resource.startswith(PAGE_DRAWING_PREFIX)
+            ),
+        )
+
+    def _look_up(
+        self,
+        look_up: Callable[[], Mapping[str, str]],
+        done: Callable[[Mapping[str, str]], None],
+    ) -> None:
+        drawings = {}
+        try:
+            drawings = look_up()
+        except Exception as exc:
+            logger.warning("AI drawing check failed: %s", type(exc).__name__)
+        try:
+            self._finished.emit(done, drawings)
+        except RuntimeError:
+            logger.info("AI drawing check finished after the window closed")
+
+    def _deliver(
+        self, done: Callable[[Mapping[str, str]], None], drawings: Mapping[str, str]
+    ) -> None:
+        if not self._closed:
+            done(drawings)
+
+
 class AiChangesetApprovalController(QtCore.QObject):
     changeset_finished = QtCore.Signal(str, str)
 
@@ -50,8 +118,11 @@ class AiChangesetApprovalController(QtCore.QObject):
         is_sql: Callable[[str], bool],
         parent_widget: Callable[[], QtWidgets.QWidget | None] = lambda: None,
         parent: QtCore.QObject | None = None,
+        check_drawings: DrawingCheck | None = None,
     ):
         super().__init__(parent)
+        self._check_drawings = check_drawings
+        self._checks: dict[str, AiChangesetReviewDialog] = {}
         self._store = store
         self._applier = applier
         self._preview = preview
@@ -97,14 +168,47 @@ class AiChangesetApprovalController(QtCore.QObject):
             dialog.finished.connect(lambda _result, uid=uid: self._forget(uid))
             self._dialogs[uid] = dialog
         else:
-            dialog.refresh(changeset)
+            dialog.refresh(
+                changeset,
+                keep_confirmed=changeset.revision == dialog.shown_revision,
+            )
         self._preview.show(changeset)
         dialog.show()
         dialog.raise_()
 
     def accept(self, uid: str) -> None:
+        revision = self._shown_revision(uid)
+        confirmed = self._confirmed_outlines(uid)
+        if self._check_drawings is None:
+            self._approve(uid, revision, confirmed, None)
+            return
+        dialog = self.dialog_for(uid)
+        if dialog is None:
+            self._approve(uid, revision, confirmed, {})
+            return
+        if uid in self._checks:
+            return
+        self._checks[uid] = dialog
+        dialog.set_checking(True)
+
+        def checked(drawings: Mapping[str, str]) -> None:
+            if self._checks.get(uid) is not dialog:
+                return
+            del self._checks[uid]
+            dialog.set_checking(False)
+            self._approve(uid, revision, confirmed, drawings)
+
+        self._check_drawings(uid, checked)
+
+    def _approve(
+        self,
+        uid: str,
+        revision: int | None,
+        confirmed: tuple[str, ...],
+        drawings: Mapping[str, str] | None,
+    ) -> None:
         try:
-            changeset = self._store.approve(uid, self._shown_revision(uid))
+            changeset = self._store.approve(uid, revision, confirmed, drawings)
         except ChangesetError as exc:
             self._report(uid, exc.message, refresh=True)
             return
@@ -130,6 +234,8 @@ class AiChangesetApprovalController(QtCore.QObject):
         self.changeset_finished.emit(uid, STATUS_REJECTED)
 
     def cleanup(self) -> None:
+        if self._check_drawings is not None:
+            self._check_drawings.cleanup()
         for uid in list(self._dialogs):
             self._close(uid)
         self._preview.clear()
@@ -167,6 +273,10 @@ class AiChangesetApprovalController(QtCore.QObject):
         dialog = self.dialog_for(uid)
         return None if dialog is None else dialog.shown_revision
 
+    def _confirmed_outlines(self, uid: str) -> tuple[str, ...]:
+        dialog = self.dialog_for(uid)
+        return () if dialog is None else dialog.confirmed_outlines
+
     def _update(self, uid: str, change: Callable[[], AiChangeset]) -> None:
         try:
             changeset = change()
@@ -175,7 +285,7 @@ class AiChangesetApprovalController(QtCore.QObject):
             return
         dialog = self.dialog_for(uid)
         if dialog is not None:
-            dialog.refresh(changeset)
+            dialog.refresh(changeset, keep_confirmed=True)
             dialog.show_error("")
 
     def _report(self, uid: str, message: str, refresh: bool = False) -> None:
@@ -197,6 +307,7 @@ class AiChangesetApprovalController(QtCore.QObject):
         self._forget(uid)
 
     def _forget(self, uid: str) -> None:
+        self._checks.pop(uid, None)
         dialog = self._dialogs.pop(uid, None)
         if dialog is not None and isValid(dialog):
             dialog.deleteLater()

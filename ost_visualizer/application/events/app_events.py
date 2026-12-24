@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..dtos.collaboration_dtos import EditLeaseLoss
+from ..dtos.collaboration_dtos import EditLeaseLoss, QueuedMutationResult
 from ..dtos.mesh_geometry_dto import MeshGeometry, MeshSceneIdentity
 from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
 
@@ -163,6 +163,21 @@ class FullReconciliationRequiredEvent:
 
 
 @dataclass
+class KeptWritesExpiredEvent:
+    database_id: str = ""
+
+
+@dataclass
+class SlowSaveStateChangedEvent:
+    running: bool = False
+
+
+@dataclass
+class SlowSaveFailedEvent:
+    result: QueuedMutationResult
+
+
+@dataclass
 class EditLeaseLostEvent:
     loss: EditLeaseLoss
 
@@ -199,11 +214,14 @@ class PlanEditRefusalChangedEvent:
 @dataclass
 class LockRefusalNoticeEvent:
     message: str = ""
+    unsaved_change: bool = False
 
 
 @dataclass
 class StatusNoticeEvent:
     message: str = ""
+    unsaved_change: bool = False
+    repeated: bool = False
 
 
 @dataclass
@@ -292,6 +310,9 @@ class AppEvents:
     PRESENCE_CHANGED = PresenceChangedEvent
     SYNCHRONIZATION_CONFLICT = SynchronizationConflictEvent
     FULL_RECONCILIATION_REQUIRED = FullReconciliationRequiredEvent
+    KEPT_WRITES_EXPIRED = KeptWritesExpiredEvent
+    SLOW_SAVE_STATE_CHANGED = SlowSaveStateChangedEvent
+    SLOW_SAVE_FAILED = SlowSaveFailedEvent
     EDIT_LEASE_LOST = EditLeaseLostEvent
     TAKEOFFS_CHANGED = TakeoffsChangedEvent
     ANNOTATIONS_CHANGED = AnnotationsChangedEvent

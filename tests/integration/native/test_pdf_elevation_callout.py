@@ -26,9 +26,14 @@ from tests.domain.services.elevation_support import (
     _area_condition as _elevation_support__area_condition,
     _area_takeoff as _elevation_support__area_takeoff,
 )
+from tests.helpers import native_build
 
 
 class PdfElevationCalloutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        native_build.require_current_build(ost_pdf_writer)
+
     def setUp(self):
         uom_service = UOMDomainService()
         self.exporter = PDFExporter(

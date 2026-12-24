@@ -628,6 +628,31 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             self.assertFalse(first_thread.is_alive() or second_thread.is_alive())
             self.assertEqual(repository.list_all(), (first, second))
 
+    def test_readers_and_removers_hold_the_lock_while_they_use_the_file(self):
+        record = _pending_record()
+        for operation, arguments, expected in (
+            ("list_all", (), (record,)),
+            ("keep_unreadable_file_aside", (), ""),
+            ("remove", (record.operation_id,), None),
+        ):
+            with (
+                self.subTest(operation=operation),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                _path, repository = self._repository(directory)
+                repository.save(record)
+                load = repository._load_json
+                held = []
+
+                def load_json(load=load, held=held, lock=repository._lock):
+                    held.append(lock.locked())
+                    return load()
+
+                repository._load_json = load_json
+                self.assertEqual(getattr(repository, operation)(*arguments), expected)
+                self.assertEqual(held, [True])
+                self.assertFalse(repository._lock.locked())
+
     def test_many_concurrent_savers_and_removers_leave_a_consistent_file(self):
         records = [
             _pending_record(

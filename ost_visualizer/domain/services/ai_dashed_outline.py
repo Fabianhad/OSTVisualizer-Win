@@ -39,6 +39,7 @@ StyleKey = tuple[float, str, bool]
 class DashedBoundary:
     pieces: dict[int, float]
     bridges: tuple[Segment, ...]
+    bridge_styles: tuple[StyleKey, ...] = ()
 
 
 class DashedAnalysisTimeout(Exception):
@@ -79,7 +80,12 @@ def dashed_boundary(
     deadline: float | None = None,
 ) -> DashedBoundary:
     pieces = dashed_pieces(lines, kinds, deadline)
-    return DashedBoundary(pieces, tuple(dash_bridges(lines, pieces, deadline)))
+    bridges = dash_bridges(lines, pieces, deadline)
+    return DashedBoundary(
+        pieces,
+        tuple(bridge for bridge, _style in bridges),
+        tuple(style for _bridge, style in bridges),
+    )
 
 
 def dashed_pieces(
@@ -438,7 +444,7 @@ def dash_bridges(
     lines: Sequence[LineSegment],
     pieces: dict[int, float],
     deadline: float | None = None,
-) -> list[Segment]:
+) -> list[tuple[Segment, StyleKey]]:
     indices = sorted(index for index in pieces if lines[index].length > 0.0)
     grid = SegmentGrid([lines[index].points for index in indices])
     ends: list[_End] = []
@@ -491,7 +497,7 @@ def dash_bridges(
         if first in used or second in used:
             continue
         used.update((first, second))
-        bridges.append(ends[first].point + ends[second].point)
+        bridges.append((ends[first].point + ends[second].point, ends[first].style))
     return bridges
 
 
@@ -503,11 +509,11 @@ def dashed_components(
     indices = sorted(index for index in boundary.pieces if lines[index].length > 0.0)
     grid = SegmentGrid([lines[index].points for index in indices])
     joined = _Union(len(indices))
-    owner: dict[Point, int] = {}
+    owners: dict[Point, dict[StyleKey, int]] = defaultdict(dict)
     for position, index in enumerate(indices):
         _check(deadline)
         for point in _ends(lines[index]):
-            owner[point] = position
+            owners[point][style_key(lines[index])] = position
             x, y = point
             for other in grid.query(
                 x - DASH_JOIN_PTS,
@@ -523,13 +529,17 @@ def dashed_components(
                     and point_segment_distance(x, y, *line.points) <= DASH_JOIN_PTS
                 ):
                     joined.join(position, other)
-    for bridge in boundary.bridges:
-        joined.join(owner[bridge[:2]], owner[bridge[2:]])
+    placed: list[tuple[int, Segment]] = []
+    for bridge, style in zip(boundary.bridges, boundary.bridge_styles, strict=True):
+        first, second = owners[bridge[:2]], owners[bridge[2:]]
+        if style in first and style in second:
+            joined.join(first[style], second[style])
+            placed.append((first[style], bridge))
     members: dict[int, list[Segment]] = defaultdict(list)
     for position, index in enumerate(indices):
         members[joined.find(position)].append(lines[index].points)
-    for bridge in boundary.bridges:
-        members[joined.find(owner[bridge[:2]])].append(bridge)
+    for position, bridge in placed:
+        members[joined.find(position)].append(bridge)
     return list(members.values())
 
 

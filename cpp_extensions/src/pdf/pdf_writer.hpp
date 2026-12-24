@@ -65,6 +65,8 @@ namespace ost_pdf_writer
             double width;
             std::string content;
             double font_size;
+            double label_angle;
+            bool is_mirrored;
             double scale_factor1;
             double scale_factor2;
         };
@@ -102,6 +104,7 @@ namespace ost_pdf_writer
             double font_size;
             std::array<uint8_t, 3> color;
             std::string text_align;
+            double angle;
         };
         struct HighlightAnnotationData
         {
@@ -142,6 +145,7 @@ namespace ost_pdf_writer
             double page_height;
             double source_width;
             double source_height;
+            double user_unit;
             int rotation;
             bool flip_x;
             bool flip_y;
@@ -159,7 +163,7 @@ namespace ost_pdf_writer
             std::string overlay_layer_name;
             PageExportData()
                 : source_pdf(""), page_index(0), page_width(0.0), page_height(0.0),
-                  source_width(0.0), source_height(0.0), rotation(0),
+                  source_width(0.0), source_height(0.0), user_unit(1.0), rotation(0),
                   flip_x(false), flip_y(false), is_blank(false),
                   overlay_pdf(""), overlay_page_index(0),
                   overlay_width(0.0), overlay_height(0.0),

@@ -81,6 +81,17 @@ class SceneBuilder:
             orientation_angle,
         )
 
+    def build_negative_marker(
+        self,
+        path: QPainterPath,
+        uid: str,
+        condition_uid: str,
+        center: tuple[float, float] | None = None,
+    ) -> QGraphicsPathItem | None:
+        return self._takeoff_renderer.build_negative_marker(
+            path, uid, condition_uid, center
+        )
+
     def create_white_canvas(
         self,
         scene: QGraphicsScene,

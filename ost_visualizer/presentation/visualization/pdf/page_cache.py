@@ -105,7 +105,9 @@ class PageCache:
         self._frame_cache: OrderedDict[FrameCacheKey, QImage] = OrderedDict()
         self._tinted_cache: OrderedDict[TintedCacheKey, QImage] = OrderedDict()
         self._page_info_cache: OrderedDict[_PageMetadataCacheKey, dict] = OrderedDict()
-        self._page_count_cache: OrderedDict[_PageCountCacheKey, int] = OrderedDict()
+        self._page_count_cache: OrderedDict[_PageCountCacheKey, int | None] = (
+            OrderedDict()
+        )
         self._page_size_cache: OrderedDict[_PageMetadataCacheKey, tuple] = OrderedDict()
         self._text_runs_cache: OrderedDict[_PageMetadataCacheKey, list] = OrderedDict()
         self._lock = threading.Lock()
@@ -207,6 +209,8 @@ class PageCache:
         if file_signature is None:
             return requested_index
         page_count = self._get_page_count(file_path, file_signature)
+        if page_count is None:
+            return requested_index
         if page_count <= 0:
             return 0
         return min(requested_index, page_count - 1)
@@ -564,17 +568,29 @@ class PageCache:
         while len(cache) > self.MAX_METADATA_ENTRIES:
             cache.popitem(last=False)
 
-    def _get_page_count(self, file_path: str, file_signature: _FileSignature) -> int:
+    def _get_page_count(
+        self,
+        file_path: str,
+        file_signature: _FileSignature,
+        *,
+        retry_failed: bool = False,
+    ) -> int | None:
         cache_key = (file_path, file_signature)
         with self._lock:
             if cache_key in self._page_count_cache:
-                self._page_count_cache.move_to_end(cache_key)
-                return self._page_count_cache[cache_key]
-        renderer = self._get_renderer()
-        count = renderer.get_page_count(file_path)
+                count = self._page_count_cache[cache_key]
+                if count is not None or not retry_failed:
+                    self._page_count_cache.move_to_end(cache_key)
+                    return count
+        count = self._get_renderer().get_page_count(file_path)
         with self._lock:
             self._store_lru(self._page_count_cache, cache_key, count)
         return count
+
+    def get_page_count(self, file_path: str) -> int | None:
+        return self._get_page_count(
+            file_path, self._file_signature(file_path), retry_failed=True
+        )
 
     def get_page_size(self, file_path: str, page_index: int = 0) -> tuple[float, float]:
         file_signature = self._file_signature(file_path)

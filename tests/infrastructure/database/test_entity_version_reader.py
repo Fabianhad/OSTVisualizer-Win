@@ -253,6 +253,62 @@ class EntityVersionReaderCollaborationTests(unittest.TestCase):
         )
         self.assertEqual(len(statements), 2)
 
+    def test_every_statement_of_a_large_selection_adds_its_rows(self):
+        stored = sqlite3.connect(":memory:")
+        self.addCleanup(stored.close)
+        stored.execute("ATTACH DATABASE ':memory:' AS ostv")
+        stored.execute(
+            "CREATE TABLE ostv.EntityVersions (ResourceType TEXT, ResourceId TEXT, "
+            "BidUID INTEGER, Token BLOB, IsDeleted INTEGER NOT NULL DEFAULT 0)"
+        )
+        stored.executemany(
+            "INSERT INTO ostv.EntityVersions VALUES ('takeoff', ?, 8, ?, ?)",
+            [
+                (str(uid), uid.to_bytes(8, "big"), int(uid in (0, 600)))
+                for uid in range(601)
+            ],
+        )
+
+        class _SqliteCursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def execute(self, sql, *params):
+                self._rows = stored.execute(sql, params).fetchall()
+
+            def fetchall(self):
+                return self._rows
+
+        class _SqliteManager:
+            @contextlib.contextmanager
+            def connection(self, _request, *, autocommit=False):
+                yield SimpleNamespace(cursor=_SqliteCursor)
+
+        descriptors = DatabaseDescriptorRegistry()
+        descriptor = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="localhost", database="OSTV"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        descriptors.register(descriptor)
+        reader = DatabaseEntityVersionReader(
+            descriptors, _CredentialStore(), _SqliteManager()
+        )
+        resources = tuple(ResourceRef("takeoff", str(uid), 8) for uid in range(601))
+        versions, deleted = reader.read_resource_states(
+            descriptor.database_id, resources
+        )
+        self.assertEqual(
+            versions,
+            {
+                resource: ConcurrencyToken(uid.to_bytes(8, "big"))
+                for uid, resource in enumerate(resources)
+            },
+        )
+        self.assertEqual(deleted, {resources[0], resources[600]})
+
     def test_versioned_sql_rejects_a_malformed_version_token(self):
         descriptors = DatabaseDescriptorRegistry()
         descriptor = DatabaseDescriptor.for_sql_server(

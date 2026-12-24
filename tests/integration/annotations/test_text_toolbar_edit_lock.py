@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import uuid
 
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -25,7 +26,10 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import ANNOTATION_TYPE_NAMED_VIEW
+from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.components.plan_view import view as view_module
 from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.config import LOCK_REFUSAL_NOTICE_MS
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
@@ -353,6 +357,180 @@ class TextToolbarWaitsForTheLockTests(_Case):
         self.assertEqual(surface.write.edit_lease_requests, [])
 
 
+class TextToolbarWaitsForTheSaveTests(_Case):
+    """2026-12-24, owner answer 58: a second change of a takeoff's label, made
+    while the first was still being saved, was refused as a change of another
+    session. The toolbar takes no input until the save is answered."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_plan()
+
+    def open_plan(self):
+        self.current = self.surface(_annotation("text", "42"))
+        self.plan = self.current.plan
+        self.plan.condition_text_properties_flushed.connect(
+            self.current.handler.on_condition_text_properties_flushed
+        )
+        self.takeoffs = [
+            Takeoff(
+                uid=uid,
+                page_uid="page-1",
+                condition_uid="c1",
+                position=[0.0] * 4,
+                name_font_name="Arial",
+                name_font_color=0,
+                name_font_size=9,
+            )
+            for uid in ("7", "8")
+        ]
+        self.current.harness.data.takeoffs = self.takeoffs
+        self.plan._current_takeoffs = {row.uid: row for row in self.takeoffs}
+        self.labels = {row.uid: self.label(row.uid) for row in self.takeoffs}
+        self.select("7")
+
+    def label(self, uid):
+        label = QtWidgets.QGraphicsTextItem("Condition")
+        for role, value in enumerate((uid, "c1", "condition_label", "display_name")):
+            label.setData(role, value)
+        self.plan._scene.addItem(label)
+        self.plan._register_uid_items(uid, [label])
+        return label
+
+    def select(self, uid):
+        self.plan._select_condition_text_label(self.labels[uid])
+        self.current.answer(True)
+
+    @property
+    def saves(self):
+        return self.current.write.queued_properties
+
+    def press(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def finish(self, status):
+        self.saves[-1][-1](
+            QueuedMutationResult(
+                database_id=self.saves[-1][0],
+                runtime_generation=3,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=status,
+                authoritative_result=AuthoritativeMutationResult(),
+            )
+        )
+
+    def test_a_second_change_waits_for_the_answer_to_the_first(self):
+        for status in (
+            MutationOutcomeStatus.COMMITTED,
+            MutationOutcomeStatus.CONFLICT,
+            MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            MutationOutcomeStatus.CANCELLED_BEFORE_START,
+        ):
+            with self.subTest(status=status):
+                self.open_plan()
+                self.press(self.plan._condition_text_bold_btn)
+                self.assertEqual(len(self.saves), 1)
+                for button in (
+                    self.plan._condition_text_italic_btn,
+                    self.plan._condition_text_underline_btn,
+                ):
+                    self.press(button)
+                    self.assertFalse(button.isEnabled())
+                    self.assertFalse(button.isChecked())
+                self.assertTrue(self.current.toolbar_visible())
+                self.assertEqual(len(self.saves), 1)
+                self.finish(status)
+                self.assertTrue(self.plan._condition_text_italic_btn.isEnabled())
+                saved = status == MutationOutcomeStatus.COMMITTED
+                self.assertEqual(self.takeoffs[0].name_font_bold, saved)
+                if not saved:
+                    self.labels["7"] = self.label("7")
+                    self.select("7")
+                self.press(self.plan._condition_text_italic_btn)
+                self.assertEqual(len(self.saves), 2)
+
+    def test_a_save_without_an_answer_yet_keeps_the_toolbar_closed(self):
+        self.press(self.plan._condition_text_bold_btn)
+        self.finish(MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN)
+        self.assertFalse(self.plan._condition_text_italic_btn.isEnabled())
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertTrue(self.plan._condition_text_italic_btn.isEnabled())
+
+    def test_only_the_toolbar_of_the_saving_takeoff_is_closed(self):
+        self.press(self.plan._condition_text_bold_btn)
+        self.select("8")
+        self.assertTrue(self.plan._condition_text_bold_btn.isEnabled())
+        self.press(self.plan._condition_text_bold_btn)
+        self.assertEqual([save[3][0][0] for save in self.saves], ["7", "8"])
+        self.saves[0][-1](
+            QueuedMutationResult(
+                database_id=self.saves[0][0],
+                runtime_generation=3,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.COMMITTED,
+                authoritative_result=AuthoritativeMutationResult(),
+            )
+        )
+        self.assertFalse(self.plan._condition_text_bold_btn.isEnabled())
+        self.select("7")
+        self.assertTrue(self.plan._condition_text_bold_btn.isEnabled())
+
+    def test_the_toolbar_of_a_text_annotation_stays_open_during_a_save(self):
+        self.plan._select_text_annotation_label("42")
+        self.current.answer(True)
+        self.assertTrue(self.current.toolbar_visible())
+        self.plan.set_pending_mutation_uids({"7", "42"})
+        self.assertTrue(self.plan._condition_text_bold_btn.isEnabled())
+
+    def test_a_change_that_arrives_during_the_save_is_ignored(self):
+        self.press(self.plan._condition_text_bold_btn)
+        self.plan._condition_text_size_combo.setCurrentText("24")
+        self.assertEqual(len(self.saves), 1)
+        self.assertNotEqual(self.labels["7"].font().pointSize(), 24)
+
+        def choose_while_saving(*_args):
+            self.plan.set_pending_mutation_uids({"7"})
+            return QColor("#123456")
+
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertNotEqual(self.plan._condition_text_size_combo.currentText(), "24")
+        with patch.object(view_module.QColorDialog, "getColor", choose_while_saving):
+            self.plan._pick_condition_text_color()
+        self.assertEqual(len(self.saves), 1)
+        self.assertNotEqual(self.labels["7"].defaultTextColor().name(), "#123456")
+
+    def open_window(self):
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.close)
+        layout = QtWidgets.QVBoxLayout(window)
+        for widget in (self.plan, QtWidgets.QLineEdit()):
+            layout.addWidget(widget)
+        self.addCleanup(self.plan.setParent, None)
+        window.show()
+        window.activateWindow()
+        self.app.processEvents()
+
+    def test_the_keyboard_returns_to_the_control_after_the_save(self):
+        self.open_window()
+        combo = self.plan._condition_text_size_combo
+        combo.setFocus()
+        self.assertIs(QtWidgets.QApplication.focusWidget(), combo)
+        combo.setCurrentText("24")
+        self.assertEqual(len(self.saves), 1)
+        self.assertIsNone(QtWidgets.QApplication.focusWidget())
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertIs(QtWidgets.QApplication.focusWidget(), combo)
+
+    def test_the_keyboard_stays_where_the_person_moved_it(self):
+        self.open_window()
+        combo = self.plan._condition_text_size_combo
+        combo.setFocus()
+        combo.setCurrentText("24")
+        self.plan.setFocus()
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertIs(QtWidgets.QApplication.focusWidget(), self.plan)
+
+
 class LockRefusalIsAStatusMessageTests(_Case):
     """2026-12-18: a refused lock opened an Editing Unavailable dialog; it is
     now one short status message naming the holder and nothing is selected."""
@@ -381,12 +559,17 @@ class LockRefusalIsAStatusMessageTests(_Case):
 
     def test_the_message_clears_after_a_few_seconds(self):
         surface = self.surface()
-        surface.status._lock_refusal_notice_timer.setInterval(20)
+        timer = surface.status._lock_refusal_notice_timer
+        self.assertFalse(timer.isActive())
         surface.click("42")
         surface.answer(False, HELD)
         self.assertEqual(surface.notice(), HELD)
-        QTest.qWait(150)
+        self.assertTrue(timer.isActive())
+        self.assertTrue(timer.isSingleShot())
+        self.assertEqual(timer.interval(), LOCK_REFUSAL_NOTICE_MS)
+        timer.timeout.emit()
         self.assertEqual(surface.notice(), "")
+        self.assertFalse(timer.isActive())
 
     def test_a_more_important_status_is_never_overwritten(self):
         surface = self.surface()
@@ -412,7 +595,7 @@ class LockRefusalIsAStatusMessageTests(_Case):
 
     def test_a_refused_write_is_a_status_message_too(self):
         surface = self.surface()
-        surface.handler._notify_lock_refusal(
+        surface.handler._notify_lost_edit(
             QueuedMutationResult(
                 database_id=surface.harness.bid_ref.file_path,
                 runtime_generation=1,
@@ -424,7 +607,8 @@ class LockRefusalIsAStatusMessageTests(_Case):
             ("42",),
         )
         self.assertEqual(self.dialogs, [])
-        self.assertEqual(surface.notice(), HELD)
+        self.assertEqual(surface.status.unsaved_change_label.text(), HELD)
+        self.assertFalse(surface.status.unsaved_change_label.isHidden())
 
 
 class PlacedItemIsLockedTests(_Case):
@@ -629,14 +813,16 @@ class DetachedWindowTextLockTests(_Case):
         harness = self.window()
         posted = []
         harness.window.statusBar().messageChanged.connect(posted.append)
-        harness.window._lock_refusal_notice_timer.setInterval(20)
+        timer = harness.window._lock_refusal_notice_timer
+        self.assertEqual(timer.interval(), LOCK_REFUSAL_NOTICE_MS)
         for _click in range(3):
             harness.plan.set_selected_uids({"42"})
             self.answer(harness, False, HELD)
         self.assertEqual(self.dialogs, [])
         self.assertEqual(posted, [HELD])
         self.assertEqual(set(harness.plan.get_selected_uids()), set())
-        QTest.qWait(150)
+        self.assertTrue(timer.isActive())
+        timer.timeout.emit()
         self.assertEqual(harness.window.statusBar().currentMessage(), "")
 
     def test_a_placed_item_is_locked_and_reclaimed_after_a_lost_lock(self):

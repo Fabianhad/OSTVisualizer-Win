@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pyodbc
 
+from ost_visualizer.application.dtos.active_bid_locked_error import ActiveBidLockedError
 from ost_visualizer.application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
     COLLABORATION_LOCK_SECONDS,
@@ -95,6 +96,7 @@ from ost_visualizer.infrastructure.sql.write_schema import CurrentSqlWriteSchema
 from ost_visualizer.infrastructure.sql.writer import (
     SqlProjectWriter,
     _BidLockedRefusal,
+    _HeldItem,
     _OptimisticConflict,
     _RecordedMutation,
     _SqlMutationState,
@@ -1138,7 +1140,8 @@ class WriterSqlCleanupTests(unittest.TestCase):
             ("future_kind", None, "SQL edit-lock validation failed."),
         ):
             with self.subTest(kind=kind):
-                cursor = _Cursor((kind, owner, None, None, None))
+                ordinal = 0 if kind == "item_owner" else None
+                cursor = _Cursor((kind, owner, ordinal, None, None))
                 with self.assertRaises(SqlInfrastructureError) as raised:
                     SqlProjectWriter._validate_mutation_locks(
                         state, strict_cursor(cursor), {resource}
@@ -1538,7 +1541,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 "_run_delete_takeoffs",
                 side_effect=pyodbc.Error("HY001", "System resource exceeded"),
             ) as delete,
-            self.assertRaisesRegex(pyodbc.Error, "System resource exceeded"),
+            self.assertRaises(SqlInfrastructureError) as raised,
         ):
             writer.execute(
                 _cleanup_support_DatabaseMutationRequest(
@@ -1548,6 +1551,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                     descriptor.database_id, ["10"]
                 ),
             )
+        self.assertEqual(raised.exception.details.sql_state, "HY001")
         self.assertEqual(delete.call_count, 1)
         self.assertEqual(manager.lease.commits, 0)
         self.assertEqual(manager.lease.rollbacks, 1)
@@ -1700,7 +1704,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 "_run_selected_takeoffs_value_update",
                 side_effect=pyodbc.Error("HY001", "System resource exceeded"),
             ) as update,
-            self.assertRaisesRegex(pyodbc.Error, "System resource exceeded"),
+            self.assertRaises(SqlInfrastructureError) as raised,
         ):
             writer.execute(
                 _cleanup_support_DatabaseMutationRequest(
@@ -1713,6 +1717,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                     "20",
                 ),
             )
+        self.assertEqual(raised.exception.details.sql_state, "HY001")
         self.assertEqual(update.call_count, 1)
         self.assertEqual(manager.lease.commits, 0)
         self.assertEqual(manager.lease.rollbacks, 1)
@@ -1753,7 +1758,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
             )
             return True
 
-        with self.assertRaisesRegex(pyodbc.Error, "page rescale failure"):
+        with self.assertRaises(SqlInfrastructureError) as raised:
             writer.execute(
                 _cleanup_support_DatabaseMutationRequest(
                     database_id=descriptor.database_id,
@@ -1761,6 +1766,7 @@ class WriterSqlCleanupTests(unittest.TestCase):
                 ),
                 mutate,
             )
+        self.assertEqual(raised.exception.details.sql_state, "42000")
         self.assertEqual(manager.lease.commits, 0)
         self.assertEqual(manager.lease.rollbacks, 1)
 
@@ -4019,6 +4025,21 @@ class WriterBidLockRuleTests(unittest.TestCase):
             ],
         )
 
+    def test_a_status_that_does_not_open_the_bid_is_refused_while_it_is_written(self):
+        def refuse():
+            raise ActiveBidLockedError
+
+        result, _request, server, executed = self._run(
+            [self.TAKEOFF], exempt=True, mutate=refuse
+        )
+        self.assertEqual(executed, [1])
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.REJECTED)
+        self.assertIs(result.rejection_reason, MutationRejectionReason.BID_LOCKED)
+        self.assertFalse(result.commit_attempted)
+        raw = server.connections[0]
+        self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
+        server.assert_everything_closed()
+
     def test_refusal_is_a_rejection_never_a_conflict_failure_or_exception(self):
         result, _request, _server, _executed = self._run([self.TAKEOFF])
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.REJECTED)
@@ -4221,7 +4242,7 @@ class WriterBidLockRuleTests(unittest.TestCase):
         result, _request, _server, executed = self._run(
             [self.TAKEOFF],
             exempt=True,
-            violation=("item_owner", "Pat", None, None, None),
+            violation=("item_owner", "Pat", 0, None, None),
         )
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.kind, SynchronizationConflictKind.LEASE)
@@ -4540,11 +4561,13 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         self.assertEqual(result.conflict.expected, ConcurrencyToken(b"\x01" * 8))
         self.assertEqual(executed, [])
 
-    def _assert_lock_conflict(self, result, request, server, executed, message):
+    def _assert_lock_conflict(
+        self, result, request, server, executed, message, *, held=None
+    ):
         self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
         self.assertEqual(result.conflict.kind, SynchronizationConflictKind.LEASE)
         self.assertEqual(result.conflict.reason, message)
-        self.assertEqual(result.conflict.resource, request.resources[0])
+        self.assertEqual(result.conflict.resource, held or request.resources[0])
         self.assertEqual(executed, [])
         raw = server.connections[0]
         self.assertEqual((raw.commits, raw.rollbacks), (0, 1))
@@ -4735,8 +4758,53 @@ class WriterLockValidationSemanticsTests(unittest.TestCase):
         for label, rows, resources, kwargs, message in cases:
             with self.subTest(case=label):
                 result, request, server, executed = self._run(rows, resources, **kwargs)
-                self._assert_lock_conflict(result, request, server, executed, message)
+                self._assert_lock_conflict(
+                    result,
+                    request,
+                    server,
+                    executed,
+                    message,
+                    held=condition if label == "dependency" else None,
+                )
                 self.assertEqual(result.conflict.lock_holder, holder)
+
+    def test_the_first_held_item_is_named_whether_written_or_only_versioned(self):
+        collection = ResourceRef("layers_collection", "8", 8)
+        layers = [ResourceRef("layer", uid, 8) for uid in ("51", "52", "53")]
+        versions = tuple(
+            ExpectedResourceVersion(layer, ConcurrencyToken(b"\x01" * 8))
+            for layer in reversed(layers)
+        )
+        for held, named in (
+            (layers[1:2], layers[1]),
+            (layers[:0:-1], layers[1]),
+            ([collection], collection),
+            ([collection, layers[2]], layers[2]),
+        ):
+            with self.subTest(held=[item.resource_id for item in held]):
+                database = self._database()
+                for layer in layers:
+                    database.add_version("layer", layer.resource_id, b"\x02" * 8)
+                for index, item in enumerate(held):
+                    database.add_lock(
+                        item.resource_type,
+                        item.resource_id,
+                        "ana-session",
+                        str(uuid.UUID(int=index + 1)),
+                        bid_uid=8,
+                    )
+                result, request, server, executed = self._run(
+                    database, [collection], expected_versions=versions
+                )
+                self._assert_lock_conflict(
+                    result,
+                    request,
+                    server,
+                    executed,
+                    "This item is being edited by Ana.",
+                    held=named,
+                )
+                self.assertEqual(result.conflict.lock_holder, LockHolder("Ana", ""))
 
     def test_a_holder_without_a_computer_name_is_named_by_user_alone(self):
         database = self._database().add_lock("bid", "8", "ana-session", self.LOCK_ID)
@@ -6834,14 +6902,19 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
             def fetchone(self):
                 return self.row
 
-        for kind, message in (
-            ("item_owner", "This item is being edited by another user."),
-            ("bid_owner", "This bid is being changed by another user."),
+        for kind, ordinal, message in (
+            ("item_owner", 0, "This item is being edited by another user."),
+            ("bid_owner", None, "This bid is being changed by another user."),
             (
                 "child_owner",
+                None,
                 "This bid contains an item being edited by another user.",
             ),
-            ("active_editor", "This bid is actively being edited by another user."),
+            (
+                "active_editor",
+                None,
+                "This bid is actively being edited by another user.",
+            ),
         ):
             for owner in (None, ""):
                 for computer in ("PC-7", None):
@@ -6850,7 +6923,7 @@ class WriterPrepareAndValidationEdgeTests(unittest.TestCase):
                             SqlProjectWriter._validate_mutation_locks(
                                 SimpleNamespace(request=request),
                                 strict_cursor(
-                                    _Cursor(kind, owner, None, None, computer)
+                                    _Cursor(kind, owner, ordinal, None, computer)
                                 ),
                                 {resource},
                             )
@@ -8542,6 +8615,8 @@ class WriterLockRulesOracleTests(unittest.TestCase):
             return "bid_locked", None
         except _OptimisticConflict as exc:
             return "rowversion", exc
+        except _HeldItem as exc:
+            return "item", (str(exc), exc.resource)
         except SqlInfrastructureError as exc:
             return "locked", str(exc)
         return None, None
@@ -8574,6 +8649,18 @@ class WriterLockRulesOracleTests(unittest.TestCase):
                     )
                 elif best_kind in self.FIXED:
                     self.assertEqual((kind, detail), ("locked", self.FIXED[best_kind]))
+                elif best_kind == "item_owner":
+                    [owner] = expected[0][2]
+                    self.assertEqual(
+                        (kind, detail),
+                        (
+                            "item",
+                            (
+                                self.MESSAGES[best_kind].format(owner),
+                                sorted(resources)[expected[0][0] // 10],
+                            ),
+                        ),
+                    )
                 else:
                     owners = set().union(*(entry[2] for entry in expected))
                     allowed = {self.MESSAGES[best_kind].format(name) for name in owners}

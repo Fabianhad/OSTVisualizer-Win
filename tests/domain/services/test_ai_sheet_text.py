@@ -1,6 +1,7 @@
 import unittest
 
 from ost_visualizer.domain.services.ai_sheet_text import (
+    ScaleCandidate,
     SheetCandidate,
     TextLine,
     consistent_sheet_numbers,
@@ -58,6 +59,43 @@ class TextLineTests(unittest.TestCase):
             [item.text for item in lines], ["FOUNDATION PLAN", "DETAIL 1 A"]
         )
         self.assertEqual((lines[1].left, lines[1].right), (300, 366))
+
+    def test_a_line_drifts_until_half_a_text_height_from_its_mean(self):
+        for tops, texts in (
+            ((100.0, 105.0), ["A B"]),
+            ((100.0, 105.1), ["A", "B"]),
+            ((100.0, 104.0, 106.9), ["A B C"]),
+            ((100.0, 104.0, 107.5), ["A B", "C"]),
+        ):
+            with self.subTest(tops=tops):
+                runs = [
+                    ("ABC"[i], 12.0 * i, top, 12.0 * i + 10.0, top + 10.0)
+                    for i, top in enumerate(tops)
+                ]
+                self.assertEqual([item.text for item in text_lines(runs)], texts)
+
+    def test_a_gap_of_two_text_heights_still_joins(self):
+        for left, texts in ((30.0, ["A B"]), (30.1, ["A", "B"])):
+            with self.subTest(left=left):
+                runs = [("A", 0, 0, 10, 10), ("B", left, 0, 40, 10)]
+                self.assertEqual([item.text for item in text_lines(runs)], texts)
+
+    def test_runs_in_any_order_give_reading_order_and_the_whole_box(self):
+        lines = text_lines(
+            [
+                ("LOW", 0, 300, 20, 310),
+                ("TOP", 30, 100, 900, 112),
+                ("END", 25, 300, 40, 310),
+                ("THE", 0, 101, 20, 110),
+            ]
+        )
+        self.assertEqual(
+            lines,
+            [
+                TextLine("THE TOP", 0, 100, 900, 112, 12),
+                TextLine("LOW END", 0, 300, 40, 310, 10),
+            ],
+        )
 
 
 class SheetNumberTests(unittest.TestCase):
@@ -137,6 +175,7 @@ class SheetNumberTests(unittest.TestCase):
             line("S-101", 0.3 * W, 0.3 * H + 12, 12),
             line("S-301", 0.75 * W, 0.75 * H, 12),
             line("S-401", 0.1 * W, 0.9 * H, 12),
+            line("SHEET NO: S-501", 0.75 * W, 0.3 * H, 12),
         ]
         found = {
             c.number: (round(c.score, 6), c.source)
@@ -149,8 +188,16 @@ class SheetNumberTests(unittest.TestCase):
                 "S-101": (5.0, "label"),
                 "S-301": (4.0, "title_block"),
                 "S-401": (3.0, "title_block"),
+                "S-501": (5.0, "label"),
             },
         )
+
+    def test_a_title_that_starts_with_sheet_is_not_a_label(self):
+        lines = [
+            line("SHEET METAL NOTES", 0.3 * W, 0.3 * H, 8),
+            line("S-101", 0.3 * W, 0.3 * H + 12, 10),
+        ]
+        self.assertIsNone(sheet_number(lines, W, H))
 
     def test_labels_beside_the_number_and_on_the_same_line(self):
         beside = [
@@ -162,8 +209,51 @@ class SheetNumberTests(unittest.TestCase):
         inline = sheet_number([line("SHEET NO: S-401", 0.3 * W, 0.3 * H, 10)], W, H)
         self.assertEqual((inline.number, inline.source), ("S-401", "label"))
 
+    def test_the_title_block_is_the_lower_right_corner_and_the_bottom_strip(self):
+        for x, y, found in (
+            (0.70, 0.70, True),
+            (0.69, 0.75, False),
+            (0.75, 0.69, False),
+            (0.10, 0.80, True),
+            (0.10, 0.79, False),
+        ):
+            with self.subTest(x=x, y=y):
+                candidates = sheet_number_candidates(
+                    [line("S-101", x * W, y * H)], W, H
+                )
+                self.assertEqual(bool(candidates), found)
+        for width, height in ((0.0, H), (W, 0.0)):
+            with self.subTest(width=width, height=height):
+                self.assertEqual(
+                    sheet_number_candidates([corner("S-101")], width, height), []
+                )
+
+    def test_a_label_reaches_only_the_number_right_below_or_beside_it(self):
+        for dx, dy, found in (
+            (0.0, 40.0, True),
+            (0.0, 40.5, False),
+            (59.0, 14.0, True),
+            (60.5, 14.0, False),
+            (-49.0, 14.0, True),
+            (-50.5, 14.0, False),
+            (0.0, -14.0, False),
+            (40.0, 0.0, True),
+            (100.0, 0.0, True),
+            (100.5, 0.0, False),
+            (60.0, 9.9, True),
+            (60.0, -10.0, True),
+            (60.0, -10.5, False),
+            (-32.0, -1.0, False),
+        ):
+            with self.subTest(dx=dx, dy=dy):
+                lines = [
+                    line("SHEET", 300.0, 300.0, width=40.0),
+                    line("S-101", 300.0 + dx, 300.0 + dy, width=30.0),
+                ]
+                self.assertEqual(sheet_number(lines, W, H) is not None, found)
+
     def test_candidates_carry_their_box_and_score_order(self):
-        lines = [corner("S-201", 30), line("S-101", 0.1 * W, 0.85 * H, 10)]
+        lines = [line("S-101", 0.1 * W, 0.85 * H, 10), corner("S-201", 30)]
         candidates = sheet_number_candidates(lines, W, H)
         self.assertEqual([c.number for c in candidates], ["S-201", "S-101"])
         self.assertGreater(candidates[0].score, candidates[1].score)
@@ -175,6 +265,54 @@ class ConsistentSheetNumberTests(unittest.TestCase):
         return SheetCandidate(
             number, (x * W, y * H, x * W + 40, y * H + 20), score, source
         )
+
+    def centred(self, number, width, height, x, y, score=3.0):
+        box = (x * width - 20, y * height - 10, x * width + 20, y * height + 10)
+        return SheetCandidate(number, box, score, "title_block")
+
+    def test_the_best_candidate_of_a_single_page_is_taken(self):
+        best = self.candidate("S-101", 0.9, 0.95, score=5.0)
+        second = self.candidate("S-102", 0.5, 0.95)
+        self.assertEqual(consistent_sheet_numbers([(W, H, [best, second])]), [best])
+
+    def test_a_number_may_be_a_little_off_the_common_location(self):
+        common = [(W, H, [self.centred(f"S10{i}", W, H, 0.8, 0.9)]) for i in range(3)]
+        for dx, dy, kept in (
+            (0.04, 0.0, True),
+            (0.0, 0.04, True),
+            (-0.04, 0.0, True),
+            (0.0, -0.04, True),
+            (0.08, 0.0, False),
+            (0.0, -0.08, False),
+        ):
+            with self.subTest(dx=dx, dy=dy):
+                moved = self.centred("S200", W, H, 0.8 + dx, 0.9 + dy)
+                chosen = consistent_sheet_numbers([*common, (W, H, [moved])])
+                self.assertEqual(chosen[3], moved if kept else None)
+                self.assertEqual(chosen[0].number, "S100")
+
+    def test_two_equal_places_among_many_are_no_common_location(self):
+        places = [(0.1 * i, 0.9) for i in range(1, 8)]
+        pages = [
+            (W, H, [self.centred(f"S10{i}", W, H, x, y)])
+            for i, (x, y) in enumerate([*places, places[0]])
+        ]
+        chosen = consistent_sheet_numbers(pages)
+        self.assertEqual([c.number for c in chosen], [f"S10{i}" for i in range(8)])
+
+    def test_labelled_numbers_neither_count_as_repeats_nor_are_dropped(self):
+        for sources, numbers in (
+            (("label", "label", "title_block"), ["S1", "S1", "S1", "S2", "S3"]),
+            (("title_block",) * 3 + ("label",), [None, None, None, "S1", "S2", "S3"]),
+        ):
+            with self.subTest(sources=sources):
+                pages = [
+                    [self.candidate("S1", 0.9, 0.95, source=source)]
+                    for source in sources
+                ]
+                pages += [[self.candidate(n, 0.9, 0.95)] for n in ("S2", "S3")]
+                chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
+                self.assertEqual([c and c.number for c in chosen], numbers)
 
     def test_pages_follow_the_dominant_location(self):
         pages = [
@@ -218,11 +356,15 @@ class ConsistentSheetNumberTests(unittest.TestCase):
         chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
         self.assertEqual([c.number for c in chosen], ["S101", "S102", "S103"])
 
-    def test_a_number_on_two_of_six_pages_is_kept(self):
-        numbers = ["S1", "S1", "S2", "S3", "S4", "S5"]
-        pages = [[self.candidate(number, 0.9, 0.95)] for number in numbers]
-        chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
-        self.assertEqual([c.number for c in chosen], numbers)
+    def test_a_number_on_less_than_half_of_the_pages_is_kept(self):
+        for numbers in (
+            ["S1", "S1", "S2", "S3", "S4", "S5"],
+            ["S1", "S1", "S1", "S2", "S3", "S4", "S5", "S6"],
+        ):
+            with self.subTest(numbers=numbers):
+                pages = [[self.candidate(number, 0.9, 0.95)] for number in numbers]
+                chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
+                self.assertEqual([c.number for c in chosen], numbers)
 
     def test_a_number_repeated_on_most_pages_is_dropped_unless_labelled(self):
         pages = [[self.candidate("S1", 0.9, 0.95)] for _ in range(4)]
@@ -237,6 +379,53 @@ class ConsistentSheetNumberTests(unittest.TestCase):
             ],
             ["S1"] * 4,
         )
+
+    def test_two_pages_are_too_few_for_a_common_location(self):
+        pages = [
+            [self.candidate("S1", 0.9, 0.9)],
+            [self.candidate("S2", 0.2, 0.9)],
+        ]
+        chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
+        self.assertEqual([c.number for c in chosen], ["S1", "S2"])
+
+    def test_a_number_on_half_of_the_pages_is_dropped(self):
+        numbers = ["S1", "S1", "S1", "S2", "S3", "S4"]
+        pages = [[self.candidate(number, 0.9, 0.95)] for number in numbers]
+        chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
+        self.assertEqual(
+            [None if c is None else c.number for c in chosen],
+            [None, None, None, "S2", "S3", "S4"],
+        )
+
+    def test_the_common_location_is_a_share_of_each_page_size(self):
+        small = (1224.0, 792.0)
+        pages = [
+            (W, H, [self.centred("S10", W, H, 0.9, 0.95)]),
+            (H, W, [self.centred("S11", H, W, 0.9, 0.95)]),
+            (
+                *small,
+                [
+                    self.centred("S92", *small, 0.75, 0.75, score=3.5),
+                    self.centred("S12", *small, 0.9, 0.95),
+                ],
+            ),
+        ]
+        self.assertEqual(
+            [c.number for c in consistent_sheet_numbers(pages)], ["S10", "S11", "S12"]
+        )
+
+    def test_an_empty_page_among_numbered_pages_stays_without_a_number(self):
+        pages = [
+            [self.candidate("S1", 0.9, 0.95)],
+            [],
+            [self.candidate("S2", 0.9, 0.95)],
+            [self.candidate("S3", 0.2, 0.2, source="label")],
+        ]
+        chosen = consistent_sheet_numbers([(W, H, page) for page in pages])
+        self.assertEqual(
+            [None if c is None else c.number for c in chosen], ["S1", None, "S2", "S3"]
+        )
+        self.assertEqual(consistent_sheet_numbers([(W, H, [])] * 3), [None, None, None])
 
     def test_single_pages_and_empty_pages(self):
         self.assertEqual(consistent_sheet_numbers([]), [])
@@ -286,7 +475,165 @@ class ScaleTests(unittest.TestCase):
             parse_scale_label('SCALE: 1-1/2"=1\'-0"'), [('1 1/2"=1\'-0"', 1.5, 12.0)]
         )
         self.assertEqual(
-            parse_scale_label('3-1/2" = 1\'-0"'), [('3 1/2"=1\'-0"', 3.5, 12.0)]
+            parse_scale_label('3-1/2" = 1\'-0"'),
+            [('3 1/2"=1\'-0"', 3.5, 12.0), ('1/2"=1\'-0"', 0.5, 12.0)],
+        )
+
+    def test_a_view_number_beside_the_scale_is_never_read_as_part_of_it(self):
+        for fraction in ("1/8", "1/4", "3/32", "3/16"):
+            scale = f'{fraction}" = 1\'-0"'
+            for texts in (
+                (("FOUNDATION PLAN", 200, 900), ("1", 200, 922), (scale, 215, 922)),
+                (("FOUNDATION PLAN", 200, 900), (f"SCALE: 1 {scale}", 200, 922)),
+                ((f"FOUNDATION PLAN: 1 {scale}", 200, 922),),
+                ((f"FOUNDATION PLAN (1 {scale})", 200, 922),),
+                ((f"1 {scale}", 200, 922),),
+            ):
+                with self.subTest(fraction=fraction, texts=texts):
+                    lines = text_lines(
+                        [
+                            (text, left, top, left + 5 * len(text), top + 10)
+                            for text, left, top in texts
+                        ]
+                    )
+                    candidates = scale_candidates(lines)
+                    self.assertIn(f'{fraction}"=1\'-0"', [c.label for c in candidates])
+                    plan = plan_scale(candidates)
+                    self.assertEqual((plan.status, plan.candidate), ("ambiguous", None))
+
+    def test_only_standard_scales_are_read_without_asking(self):
+        standard = {
+            '1/32" = 1\'-0"': (1 / 32, 12.0),
+            '1/16" = 1\'-0"': (1 / 16, 12.0),
+            '3/32" = 1\'-0"': (3 / 32, 12.0),
+            '1/8" = 1\'-0"': (1 / 8, 12.0),
+            '3/16" = 1\'-0"': (3 / 16, 12.0),
+            '1/4" = 1\'-0"': (1 / 4, 12.0),
+            '3/8" = 1\'-0"': (3 / 8, 12.0),
+            '1/2" = 1\'-0"': (1 / 2, 12.0),
+            '3/4" = 1\'-0"': (3 / 4, 12.0),
+            '1" = 1\'-0"': (1.0, 12.0),
+            '1 1/2" = 1\'-0"': (1.5, 12.0),
+            '3" = 1\'-0"': (3.0, 12.0),
+            '6" = 1\'-0"': (6.0, 12.0),
+            '12" = 1\'-0"': (12.0, 12.0),
+            "1\" = 200'": (1.0, 2400.0),
+        } | {f"1\" = {feet}'": (1.0, feet * 12.0) for feet in range(10, 101, 10)}
+        for text, ratio in standard.items():
+            for title, status in (("FOUNDATION PLAN", "resolved"), ("NOTES", "sheet")):
+                with self.subTest(text=text, title=title):
+                    plan = plan_scale(
+                        scale_candidates([line(title, 200, 900), line(text, 200, 914)])
+                    )
+                    self.assertEqual(plan.status, status)
+                    self.assertEqual((plan.candidate.sf1, plan.candidate.sf2), ratio)
+        for text in (
+            '5/8" = 1\'-0"',
+            '11/8" = 1\'-0"',
+            '1 1/4" = 1\'-0"',
+            '2" = 1\'-0"',
+            '0.2" = 1\'-0"',
+            "1\" = 15'",
+            "1\" = 110'",
+        ):
+            for title in ("FOUNDATION PLAN", "NOTES"):
+                with self.subTest(text=text, title=title):
+                    plan = plan_scale(
+                        scale_candidates([line(title, 200, 900), line(text, 200, 914)])
+                    )
+                    self.assertEqual((plan.status, plan.candidate), ("ambiguous", None))
+        detail = [line("TYPICAL DETAIL", 200, 900), line('2" = 1\'-0"', 200, 914)]
+        self.assertEqual(plan_scale(scale_candidates(detail)).status, "no_plan_view")
+
+    def test_text_after_the_feet_that_is_no_inch_value_keeps_the_scale(self):
+        twenty = ("1\"=20'", 1.0, 240.0)
+        eighth = ('1/8"=1\'-0"', 0.125, 12.0)
+        for text, hit in (
+            ('SCALE: 1"=20\' 24"x36"', twenty),
+            ('SCALE: 1"=20\' 24" X 36"', twenty),
+            ("SCALE: 1\"=20' 24X36", twenty),
+            ('SCALE: 1"=20\' 8 1/2"x11"', twenty),
+            ("SCALE: 1\"=20' 3 INTERIOR ELEVATIONS", twenty),
+            ("SCALE: 1\"=20' 3 FOUNDATION PLAN", twenty),
+            ("SCALE: 1\"=20'-30'", twenty),
+            ("SCALE: 1\"=20'-8'", twenty),
+            ('SCALE: 1/8"=1\' 11"x17"', eighth),
+            ("SCALE: 1/8\"=1'-2ND FLOOR", eighth),
+            ("SCALE: 1/8\"=1'-0 2 FOUNDATION PLAN", eighth),
+            ('SCALE: 1/8"=1\' 0 24"x36"', eighth),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [hit])
+
+    def test_a_number_that_may_belong_to_the_title_leaves_the_scale_open(self):
+        eighth = ('1/8"=1\'-0"', 0.125, 12.0)
+        for text, whole in (
+            ('FOUNDATION PLAN - AREA 1 1/8" = 1\'-0"', 1),
+            ('FOUNDATION PLAN - AREA 2 - 1/8" = 1\'-0"', 2),
+            ('ROOF PLAN #1 1/8" = 1\'-0"', 1),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    parse_scale_label(text),
+                    [(f'{whole} 1/8"=1\'-0"', whole + 0.125, 12.0), eighth],
+                )
+                plan = plan_scale(scale_candidates([line(text, 200, 900)]))
+                self.assertEqual((plan.status, plan.candidate), ("ambiguous", None))
+
+    def test_a_number_inside_a_word_is_not_part_of_the_scale(self):
+        text = 'FOUNDATION PLAN A1 1/8" = 1\'-0"'
+        self.assertEqual(parse_scale_label(text), [('1/8"=1\'-0"', 0.125, 12.0)])
+        plan = plan_scale(scale_candidates([line(text, 200, 900)]))
+        self.assertEqual(
+            (plan.status, plan.candidate.label), ("resolved", '1/8"=1\'-0"')
+        )
+
+    def test_a_mixed_number_after_a_scale_word_colon_or_bracket_stays_whole(self):
+        for text in (
+            '1 1/2" = 1\'-0"',
+            'SCALE 1 1/2" = 1\'-0"',
+            'SCALE1 1/2" = 1\'-0"',
+            'SCALE: 1-1/2" = 1\'-0"',
+            'WALL SECTION SCALE - 1 1/2" = 1\'-0"',
+            'WALL SECTION 3: 1 1/2" = 1\'-0"',
+            'WALL SECTION (1 1/2" = 1\'-0")',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    parse_scale_label(text), [('1 1/2"=1\'-0"', 1.5, 12.0)]
+                )
+
+    def test_inches_on_the_real_side_are_never_dropped(self):
+        for text in (
+            '1/8"=1\'-10"',
+            '1/8" = 1\' - 10"',
+            "1/8\"=1'-10",
+            '1/8"=1\' 6"',
+            '1/8"=1\'-0 1/2"',
+            '1/8"=1\'-06"',
+            '1"=20\'-6"',
+            '1" = 20\' 6 1/2"',
+            '1"=1\'-3"',
+            "1\"=20' 3 IN",
+            "1\"=20' 6 IN.",
+            "1\"=20' 6''",
+            '1"=20\'6"',
+            '1"=20\' 3/4"',
+            '1"=20\' 11"',
+            "1\"=20'-6 1/2",
+            '1/8"=1\'-12"',
+            '1/8"=1\'0 6"',
+            "1/8\"=1'-10 FOUNDATION PLAN",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [])
+        self.assertEqual(
+            parse_scale_label('1/8"=1\' 3/4"=1\'-0" 1 1/2" CLEAR'),
+            [('1/8"=1\'-0"', 0.125, 12.0), ('3/4"=1\'-0"', 0.75, 12.0)],
+        )
+        self.assertEqual(
+            parse_scale_label('1"=20\'-0" 1"=30\' 2 SHEETS'),
+            [("1\"=20'", 1.0, 240.0), ("1\"=30'", 1.0, 360.0)],
         )
 
     def test_reference_notes_are_not_view_titles(self):
@@ -367,6 +714,60 @@ class ScaleTests(unittest.TestCase):
         (alone,) = scale_candidates(far)
         self.assertEqual(alone.view_title, "")
 
+    def test_a_title_reaches_three_text_heights_down_and_two_sideways(self):
+        for dx, gap, kind in (
+            (0.0, 30.0, "plan"),
+            (0.0, 30.5, ""),
+            (0.0, -5.0, "plan"),
+            (0.0, -5.5, ""),
+            (120.0, 5.0, "plan"),
+            (120.5, 5.0, ""),
+            (-80.0, 5.0, "plan"),
+            (-80.5, 5.0, ""),
+        ):
+            with self.subTest(dx=dx, gap=gap):
+                (candidate,) = scale_candidates(
+                    [
+                        line("FOUNDATION PLAN", 200.0, 200.0, width=100.0),
+                        line('1/8"=1\'-0"', 200.0 + dx, 210.0 + gap, width=60.0),
+                    ]
+                )
+                self.assertEqual(candidate.view_kind, kind)
+
+    def test_a_schedule_is_a_view_of_its_own(self):
+        self.assertEqual(view_kind("FOOTING SCHEDULE - FOUNDATION PLAN"), "schedule")
+
+    def test_a_line_without_a_view_word_or_with_its_own_scale_is_no_title(self):
+        lines = [
+            line("FOUNDATION PLAN", 200, 180, width=100.0),
+            line('ROOF PLAN 1/4"=1\'-0"', 200, 192, width=100.0),
+            line("NORTH", 200, 204, width=100.0),
+            line('1/8"=1\'-0"', 200, 215, width=60.0),
+        ]
+        self.assertEqual(
+            [(c.label, c.view_title) for c in scale_candidates(lines)],
+            [
+                ('1/4"=1\'-0"', 'ROOF PLAN 1/4"=1\'-0"'),
+                ('1/8"=1\'-0"', "FOUNDATION PLAN"),
+            ],
+        )
+
+    def test_not_to_scale_beside_a_numeric_scale(self):
+        def candidate(label, sf1, kind):
+            return ScaleCandidate(label, sf1, 12.0, (0, 0, 1, 1), "", kind, None)
+
+        for first, second, status in (
+            (("NTS", None, "plan"), ("A", 0.125, "plan"), "resolved"),
+            (("NTS", None, ""), ("A", 0.125, ""), "sheet"),
+            (("NTS", None, ""), ("graphic", None, ""), "none"),
+        ):
+            with self.subTest(first=first, second=second):
+                plan = plan_scale([candidate(*first), candidate(*second)])
+                self.assertEqual(plan.status, status)
+                if status != "none":
+                    self.assertEqual(plan.candidate.label, "A")
+        self.assertIsNone(candidate("NTS", None, "").ost_per_point)
+
     def test_a_scale_with_no_title_nearby_has_no_view(self):
         (candidate,) = scale_candidates(
             [line('SCALE: 1/4"=1\'-0"', 100, 100), line("FOUNDATION PLAN", 900, 900)]
@@ -436,11 +837,25 @@ class DimensionTests(unittest.TestCase):
             "0'-8\"": 8.0,
             '8"': 8.0,
             '3 1/2"': 3.5,
+            '1"': 1.0,
+            "0'-1\"": 1.0,
+            "2'-3 1/4\"": 27.25,
+            "2\u2032-3\u2033": 27.0,
+            "10'-6 1/0\"": 126.0,
+            '5 1/0"': 5.0,
         }
         for text, value in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(parse_dimension_in(text), value)
-        for text in ("S-101", '1/8"=1\'-0"', '#5 @ 12"', "", "FOUNDATION"):
+        for text in (
+            "S-101",
+            '1/8"=1\'-0"',
+            '#5 @ 12"',
+            "",
+            "FOUNDATION",
+            "0'-0\"",
+            '0"',
+        ):
             with self.subTest(text=text):
                 self.assertIsNone(parse_dimension_in(text))
 

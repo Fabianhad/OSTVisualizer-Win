@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -123,6 +124,7 @@ from .services.ai_changeset_applier import AiChangesetApplier
 from .services.ai_changeset_approval import (
     AiChangesetApprovalController,
     AiChangesetPlanPreview,
+    DrawingCheck,
 )
 from .services.ai_render_3d import AiTopViewSource
 from .services.ai_sidecar_rebind_prompt import AiSidecarRebindPrompt
@@ -135,6 +137,8 @@ from .services.ai_undo_refusal_notice import AiUndoRefusalNotice
 from .services.bid_clipboard_service import BidClipboardService
 from .services.mcp_context_bridge import McpContextBridge
 from .texts import (
+    FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD,
+    FILE_OPERATION_HANDLER_TITLE_ERROR_LOADING_FILE,
     MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
@@ -215,6 +219,7 @@ class MainWindow(QtWidgets.QMainWindow):
     _shutdown_hidden_windows: tuple[QtWidgets.QWidget, ...] = ()
     _close_guard: WaitingChangesCloseGuard | None = None
     _closing_anyway = False
+    _shutdown_attempt: object | None = None
 
     def __init__(
         self, app_controller, splash_screen=None, startup_project_file_args=None
@@ -714,12 +719,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._ai_sidecars = app_controller.get_service("ai_takeoff_sidecar_service")
         self._ai_audit_log = app_controller.get_service("ai_takeoff_audit_log")
         self._ai_undo_notice = AiUndoRefusalNotice(lambda: self, parent=self)
+        ai_token_reader = app_controller.get_service("ai_takeoff_token_reader")
         self._ai_applier = AiChangesetApplier(
             write_service=self._project_write_service,
             project_data=self._project_data_service,
             undo_service=self._undo_service,
             store=self._ai_store,
-            token_reader=app_controller.get_service("ai_takeoff_token_reader"),
+            token_reader=ai_token_reader,
             access_check=self._ai_takeoff_write_denial,
             layer_uid=self._ai_takeoff_layer_uid,
             area_uid=self._ai_takeoff_area_uid,
@@ -731,6 +737,9 @@ class MainWindow(QtWidgets.QMainWindow):
             apply_blocked=app_controller.get_service("ai_takeoff_apply_gate"),
             undo_refused=self._ai_undo_notice.show,
         )
+        self._ai_drawing_check = DrawingCheck(
+            self._ai_store.get, ai_token_reader.plan_drawings, parent=self
+        )
         self._ai_approval = AiChangesetApprovalController(
             self._ai_store,
             self._ai_applier,
@@ -738,6 +747,7 @@ class MainWindow(QtWidgets.QMainWindow):
             is_sql=self._project_write_service.uses_sql_collaboration_mutations,
             parent_widget=lambda: self,
             parent=self,
+            check_drawings=self._ai_drawing_check,
         )
         self._ai_approval.changeset_finished.connect(self._on_ai_changeset_finished)
         self._ai_rebind_prompt = AiSidecarRebindPrompt(
@@ -766,6 +776,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     lambda: self._config_model.snapshot().inactive_object_color,
                 ),
                 apply_requested=self._ai_approval.on_apply_requested,
+                check_drawings=self._ai_drawing_check,
             ),
             audit=self._record_ai_tool,
         )
@@ -1353,6 +1364,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 AppEvents.FILE_OPENED,
                 file_path=result.file_path,
             )
+            return
+        show_warning(
+            self,
+            FILE_OPERATION_HANDLER_TITLE_ERROR_LOADING_FILE,
+            FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD.format(
+                display_name=Path(db_path).stem, reason=result.error_message
+            ),
+        )
 
     def _create_database_with_progress(self, name: str | None = None) -> str | None:
         reporter = ProgressReporter()
@@ -2691,8 +2710,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._close_guard is not None:
             self._close_guard.watch_shutdown(self._on_shutdown_save_wait_expired)
         collaboration = self.app_controller.get_service("sql_collaboration_coordinator")
+        attempt = self._shutdown_attempt = object()
         collaboration.drain_all_mutations_async(
-            self._on_shutdown_mutation_drain_complete
+            lambda success, message: self._on_shutdown_attempt_drained(
+                attempt, success, message
+            )
         )
 
     def _ask_about_waiting_changes(self) -> bool:
@@ -2723,17 +2745,26 @@ class MainWindow(QtWidgets.QMainWindow):
             False, MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED
         )
 
+    def _on_shutdown_attempt_drained(
+        self, attempt: object, success: bool, message: str
+    ) -> None:
+        if attempt is self._shutdown_attempt:
+            self._on_shutdown_mutation_drain_complete(success, message)
+
     def _on_shutdown_mutation_drain_complete(self, success: bool, message: str) -> None:
         if not self._collaboration_shutdown_pending:
             return
+        self._shutdown_attempt = None
         guard = self._close_guard
         waiting = 0
         if guard is not None:
             guard.stop_watching_shutdown()
             waiting = 0 if success else guard.waiting_count()
+        collaboration = self.app_controller.get_service("sql_collaboration_coordinator")
         if not success and not (waiting and self._closing_anyway):
             self._collaboration_shutdown_pending = False
             self._closing_anyway = False
+            collaboration.abandon_close_drain()
             self._deferred_persistence_manager.abort_shutdown()
             self.show()
             if waiting:
@@ -2747,7 +2778,8 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             self._resume_shutdown_deferred_callbacks()
             return
-        collaboration = self.app_controller.get_service("sql_collaboration_coordinator")
+        if not success:
+            guard.report_saves_left_running()
         if collaboration.shutdown_state == CollaborationShutdownState.CLOSED:
             self._on_collaboration_shutdown_complete(True, "")
             return

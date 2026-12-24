@@ -51,6 +51,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ordered_lock_resources,
     queued_takeoff_preview_uid,
     rejection_reason_message,
+    replaced_bid_content_families,
     resource_lock_sort_key,
     session_identities_equal,
 )
@@ -1265,6 +1266,78 @@ class PreviewUidContractTests(unittest.TestCase):
         self.assertTrue(is_queued_takeoff_preview_uid("pending:takeoff-placement:"))
 
 
+class PagePositionScaleContractTests(unittest.TestCase):
+    """2026-12-24 (question 54): positions carry the page scale they were drawn
+    with; a request without one keeps the bytes it had before."""
+
+    SCALES = (("20", 1.0, 48.0, ()),)
+
+    def test_only_a_payload_with_scales_shows_them_in_its_wire_form(self):
+        geometry = PlanGeometryPayload(takeoff_rotations=(("10", 45.0),))
+        for payload, plain in (
+            (
+                geometry,
+                {
+                    "annotation_positions": [],
+                    "takeoff_positions": [],
+                    "takeoff_rotations": [["10", 45.0]],
+                },
+            ),
+            (
+                PageSettingsPayload.from_updates("name", [["20", "N"]]),
+                {"setting_kind": "name", "updates_json": '[["20","N"]]'},
+            ),
+            (
+                PlanPropertyPayload.from_updates("takeoff_text", [["10", {}]]),
+                {
+                    "property_kind": "takeoff_text",
+                    "takeoff_ownership": [],
+                    "updates_json": '[["10",{}]]',
+                },
+            ),
+        ):
+            with self.subTest(type(payload).__name__):
+                self.assertEqual(canonical_mutation_payload(payload), plain)
+                self.assertEqual(
+                    canonical_mutation_request_hash(payload),
+                    canonical_mutation_request_hash(plain),
+                )
+                scaled = replace(payload, page_scales=self.SCALES)
+                self.assertEqual(
+                    canonical_mutation_payload(scaled),
+                    {**plain, "page_scales": [["20", 1.0, 48.0, []]]},
+                )
+                self.assertEqual(repr(scaled), repr(payload))
+
+    def test_a_page_change_replaces_the_annotations_when_its_scale_may_differ(self):
+        def families(resource_type, *fields):
+            return replaced_bid_content_families(
+                [
+                    DatabaseChange(
+                        sequence=1,
+                        commit_version=1,
+                        transaction_id="t",
+                        source_session_id=None,
+                        resource=ResourceRef(resource_type, "20", 7),
+                        operation=ChangeOperation.UPDATE,
+                        changed_fields=fields,
+                    )
+                ]
+            )
+
+        for resource_type, fields, expected in (
+            ("page", ("scale",), {"pages", "annotations"}),
+            ("page", ("name", "scale"), {"pages", "annotations"}),
+            ("page", (), {"pages", "annotations"}),
+            ("page", ("name",), {"pages"}),
+            ("takeoff", (), {"takeoffs"}),
+            ("condition", (), set()),
+        ):
+            with self.subTest(resource_type, fields=fields):
+                self.assertEqual(families(resource_type, *fields), expected)
+        self.assertEqual(replaced_bid_content_families([]), set())
+
+
 class CanonicalHashContractTests(unittest.TestCase):
     def _wire(self, payload):
         return hashlib.sha256(payload).hexdigest()
@@ -2212,7 +2285,7 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
         )
         self.assertEqual(
             CoverSheetDialog._parse_bid_date(decoded["bid_date"]),
-            (QDate(2026, 11, 20), (8, 30)),
+            (QDate(2026, 11, 20), (8, 30, 0)),
         )
         self.assertEqual(
             {key: value for key, value in decoded.items() if key != "bid_date"},

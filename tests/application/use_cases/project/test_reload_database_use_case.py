@@ -4,13 +4,16 @@ import unittest
 from ost_visualizer.application.use_cases.project.reload_database_use_case import (
     ReloadDatabaseUseCase,
 )
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.file_results import FileLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyBidInfo,
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
 
 
 def _inactive_refresh_must_not_retarget() -> AssertionError:
@@ -155,6 +158,49 @@ class ReloadDatabaseUseCaseTests(unittest.TestCase):
         self.assertEqual(model.clear_bid_count, 0)
         self.assertEqual(model.reselected_pages, ["page-1"])
         self.assertIs(model.hierarchy, hierarchy)
+
+    def test_a_reload_with_no_open_bid_shows_the_reloaded_file(self):
+        hierarchy = _hierarchy("other.mdb", "reloaded.mdb")
+        model = FakeModel(current_bid_ref=None)
+        file_manager = FakeFileManager(
+            FileLoadResult(success=True, hierarchy=hierarchy),
+            current_file_path="other.mdb",
+        )
+        load_bid = FakeLoadBid()
+        use_case = _use_case(model, file_manager, load_bid)
+        self.assertIs(use_case.execute("reloaded.mdb"), True)
+        self.assertEqual(model.cdn_types, {"cdn-for": "reloaded.mdb"})
+        self.assertIs(model.hierarchy, hierarchy)
+        self.assertEqual(
+            [project.file_path for project in model.projects],
+            ["other.mdb", "reloaded.mdb"],
+        )
+        self.assertEqual(load_bid.calls, [])
+        self.assertEqual(model.clear_bid_count, 0)
+
+    def test_the_selected_pages_come_back_after_the_bid_load_cleared_them(self):
+        bid_ref = BidRef("active.mdb", "bid-1")
+        hierarchy = HierarchyData(
+            [HierarchyFileEntry("active.mdb", orphan_bids=[HierarchyBidInfo("bid-1")])]
+        )
+        file_manager = FakeFileManager(
+            FileLoadResult(success=True, hierarchy=hierarchy)
+        )
+        model = OstAggregate(file_manager)
+        model.current_bid_ref = bid_ref
+        model.set_pages({uid: Page(uid, uid) for uid in ("p1", "p2", "p3")})
+        model.select_pages(["p3", "p1"])
+
+        class ClearingLoadBid(FakeLoadBid):
+            def execute(self, bid_ref):
+                model.set_pages({uid: Page(uid, uid) for uid in ("p2", "p3")})
+                model.deselect_pages()
+                return super().execute(bid_ref)
+
+        load_bid = ClearingLoadBid()
+        self.assertIs(_use_case(model, file_manager, load_bid).execute(), True)
+        self.assertEqual(load_bid.calls, [bid_ref])
+        self.assertEqual(model.get_selected_pages(), ["p3"])
 
     def test_execute_without_path_reloads_current_file_and_closes_connections(self):
         model = FakeModel()

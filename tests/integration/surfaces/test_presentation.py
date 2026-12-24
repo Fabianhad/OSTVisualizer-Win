@@ -24,6 +24,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
 )
+from ost_visualizer.application.dtos.color_dtos import ColorWithOpacity
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
@@ -56,6 +57,9 @@ from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.entities.workspace_state import WorkspaceState
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
     JsonWorkspaceStateRepository,
@@ -132,11 +136,17 @@ from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.renderers.page_renderer import (
     PageRenderer,
 )
+from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
+    TakeoffRenderer,
+)
 from ost_visualizer.presentation.visualization.pdf.services.composite_renderer import (
     CompositeRenderer,
 )
 from ost_visualizer.presentation.visualization.pdf.services.pdf_rendering_service import (
     PDFRenderingService,
+)
+from ost_visualizer.presentation.visualization.services.color_service import (
+    ColorService,
 )
 from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
@@ -275,12 +285,19 @@ def _plane_center(plane):
 def _render_scene_pixels(surface):
     image = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_ARGB32)
     image.fill(QtCore.Qt.GlobalColor.transparent)
-    painter = QtGui.QPainter(image)
-    surface._scene.render(
-        painter, QtCore.QRectF(0, 0, 64, 64), surface._scene.sceneRect()
-    )
-    painter.end()
+    with QtGui.QPainter(image) as painter:
+        surface._scene.render(
+            painter, QtCore.QRectF(0, 0, 64, 64), surface._scene.sceneRect()
+        )
     return image
+
+
+def _takeoff_colors(surface, takeoff_uid):
+    return [
+        item.pen().color().name()
+        for item in surface._scene.items()
+        if isinstance(item, QtWidgets.QGraphicsPathItem) and item.data(0) == takeoff_uid
+    ]
 
 
 class CrossSurfacePresentationTests(unittest.TestCase):
@@ -395,14 +412,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
 
     @staticmethod
     def _scene_center_color(surface):
-        output = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_ARGB32)
-        output.fill(QtCore.Qt.GlobalColor.transparent)
-        painter = QtGui.QPainter(output)
-        surface._scene.render(
-            painter, QtCore.QRectF(0, 0, 64, 64), surface._scene.sceneRect()
-        )
-        painter.end()
-        return output.pixelColor(32, 32)
+        return _render_scene_pixels(surface).pixelColor(32, 32)
 
     def _wait_until(self, predicate, timeout_ms=10000):
         # Event-driven wait for worker results posted back to the Qt thread: the
@@ -2866,13 +2876,12 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 self._wait_for_pages_loaded()
                 output = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_RGBA8888)
                 output.fill(QtCore.Qt.GlobalColor.transparent)
-                painter = QtGui.QPainter(output)
-                self.main_plan._scene.render(
-                    painter,
-                    QtCore.QRectF(0, 0, 64, 64),
-                    self.main_plan._page_scene_rect(),
-                )
-                painter.end()
+                with QtGui.QPainter(output) as painter:
+                    self.main_plan._scene.render(
+                        painter,
+                        QtCore.QRectF(0, 0, 64, 64),
+                        self.main_plan._page_scene_rect(),
+                    )
                 for mesh in (rig.main_mesh, rig.detached_mesh.viewer):
                     texture = mesh._current_plan_texture
                     for x, y in ((8, 8), (24, 24), (40, 24), (56, 40)):
@@ -4107,6 +4116,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
 
     def _local_page_write_service(self):
         service = ProjectWriteService.__new__(ProjectWriteService)
+        service._stored_setting_readers = {}
         BaseWriteService.__init__(service, lambda _path: True, self.bus)
         service._bid_write_guard = SimpleNamespace(
             blocks_active_locked_bid_write=lambda _path: False
@@ -5212,6 +5222,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.refresh()
         self._wait_for_scene_colors([QtGui.QColor("blue")] * 2)
         queued_service = ProjectWriteService.__new__(ProjectWriteService)
+        queued_service._stored_setting_readers = {}
         provider = _CapturedQueueProvider()
         queued_service._project_data = self.data
         # Unlocked Bid: page settings are refused at queue time on a locked one.
@@ -5364,16 +5375,9 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                 RenderResult(request_id, True, image, None)
                             )
                         self.app.processEvents()
-                        output = QtGui.QImage(64, 64, QtGui.QImage.Format.Format_ARGB32)
-                        output.fill(QtCore.Qt.GlobalColor.transparent)
-                        painter = QtGui.QPainter(output)
-                        surface._scene.render(
-                            painter,
-                            QtCore.QRectF(0, 0, 64, 64),
-                            surface._scene.sceneRect(),
+                        self.assertEqual(
+                            self._scene_center_color(surface), QtGui.QColor(color)
                         )
-                        painter.end()
-                        self.assertEqual(output.pixelColor(32, 32), QtGui.QColor(color))
                         if kind is None:
                             self.assertIsNone(surface._background_item)
                             self.assertFalse(surface._overlay_items)
@@ -5498,6 +5502,46 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     )
                 self.assertEqual(self.detached.current_area_selection_target()[1], "a1")
                 self.assertEqual(self.bar.get_selected_area_uid(), "a1")
+
+    def test_refresh_after_area_change_keeps_area_colors_equal_on_both_plan_surfaces(
+        self,
+    ):
+        page = self.data.page
+        condition = Condition(uid="c1", condition_type=Condition.TYPE_AREA)
+        takeoff = Takeoff(
+            uid="1",
+            condition_uid=condition.uid,
+            page_uid=page.uid,
+            area_uid="a1",
+        )
+        self.data.get_bid_conditions = lambda: {condition.uid: condition}
+        self.data.get_page_takeoffs = lambda _uid: [takeoff]
+        self.data.get_all_takeoffs = lambda: [takeoff]
+        surfaces = (self.main_plan, self.detached.plan_view)
+        for surface in surfaces:
+            surface._scene_builder._takeoff_renderer = TakeoffRenderer(
+                OSTCoordinateSystem(), ColorService()
+            )
+        inactive_color = Config.DEFAULT_INACTIVE_OBJECT_COLOR.lower()
+        color_mapping = ({}, {condition.uid: ColorWithOpacity("#336699", 0.5)})
+        with patch.object(
+            FakeColorService, "get_color_mapping", return_value=color_mapping
+        ):
+            for area_uid, size, color in (
+                ("a1", 20.0, "#336699"),
+                ("a2", 30.0, inactive_color),
+            ):
+                self.data.area_selections[page.uid] = area_uid
+                takeoff.position = [1.0, 1.0, size, 1.0, size, size, 1.0, size]
+                self.refresh()
+                for name, surface in zip(("main", "detached"), surfaces, strict=True):
+                    with self.subTest(area_uid=area_uid, surface=name):
+                        self.assertEqual(
+                            surface._current_page_area_selections, {page.uid: area_uid}
+                        )
+                        self.assertEqual(
+                            set(_takeoff_colors(surface, takeoff.uid)), {color}
+                        )
 
     def test_local_and_remote_layer_projection_clear_hidden_selection_on_both_surfaces(
         self,
@@ -6498,13 +6542,34 @@ class SceneControlPresentationTests(unittest.TestCase):
         identity = MeshSceneIdentity(BidRef("bid.mdb", "1"), ("page-1",), 1)
         for name, late_call in (
             ("reset", window._on_reset_view),
+            ("zoom-in", window._on_zoom_in),
             ("zoom-out", window._on_zoom_out),
             ("preset", lambda: window._on_zoom_combo_activated(0)),
+            (
+                "prepare",
+                lambda: window.prepare_scene_refresh(identity.bid_ref, ["page-1"]),
+            ),
             ("failure", lambda: window.apply_scene_failure(identity)),
             ("clear", window.clear_scene),
         ):
             with self.subTest(call=name):
                 self.assertIsNone(late_call())
+
+    def test_detached_3d_menu_uses_the_given_trigger_and_state_callbacks(self):
+        window = self._loaded_mesh_window()
+        triggered = []
+        window.set_context_menu_command_handlers(
+            triggered.append, lambda key: {"enabled": key == "allowed"}
+        )
+        menu = QtWidgets.QMenu()
+        self.addCleanup(menu.deleteLater)
+        window.viewer._add_context_command(menu, "Allowed", "allowed")
+        window.viewer._add_context_command(menu, "Blocked", "blocked")
+        allowed, blocked = menu.actions()
+        self.assertTrue(allowed.isEnabled())
+        self.assertFalse(blocked.isEnabled())
+        allowed.trigger()
+        self.assertEqual(triggered, ["allowed"])
 
     def test_failed_scene_of_another_bid_removes_the_scene_with_the_same_page_uids(
         self,
@@ -6513,8 +6578,8 @@ class SceneControlPresentationTests(unittest.TestCase):
         viewer = window.viewer
         first, second = BidRef("bid.mdb", "1"), BidRef("bid.mdb", "2")
         shown = MeshSceneIdentity(first, ("page-1",), 1)
-        viewer.prepare_scene_refresh(first, ["page-1"])
-        viewer.apply_mesh_data(
+        window.prepare_scene_refresh(first, ["page-1"])
+        window.apply_mesh_data(
             [[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
             [[0.0, 0.0, 1.0] * 3],
             [[0, 1, 2]],
@@ -6525,11 +6590,11 @@ class SceneControlPresentationTests(unittest.TestCase):
         )
         self.assertTrue(viewer.has_renderable_content)
         self.assertTrue(window._zoom_combo.isEnabled())
-        viewer.prepare_scene_refresh(second, ["page-1"])
-        viewer.apply_scene_failure(MeshSceneIdentity(second, ("page-1",), 2))
+        window.prepare_scene_refresh(second, ["page-1"])
+        window.apply_scene_failure(MeshSceneIdentity(second, ("page-1",), 2))
         self.assertFalse(viewer.has_renderable_content)
         self.assertFalse(window._zoom_combo.isEnabled())
-        self.assertFalse(viewer.present_displayed_scene(shown))
+        self.assertFalse(window.present_displayed_scene(shown))
 
     def test_page_image_only_scene_keeps_controls_until_texture_is_removed(self):
         window = MeshViewWindow(FakeWindowIconProvider(), SimpleNamespace())

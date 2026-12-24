@@ -1,3 +1,4 @@
+import http.client
 import json
 import logging
 import ssl
@@ -16,7 +17,12 @@ from .https_transport import https_opener, https_request, require_https
 _HTTP_SERVER_ERROR_MIN = 500
 
 
-_TRANSIENT_ERRORS = (urllib.error.URLError, TimeoutError, OSError)
+_TRANSIENT_ERRORS = (
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+    http.client.HTTPException,
+)
 
 
 class LicenseApiClient:
@@ -104,7 +110,7 @@ class LicenseApiClient:
                     return False, None
                 try:
                     error_data = self._decode_json_object(exc.read(), endpoint)
-                except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+                except _TRANSIENT_ERRORS:
                     self.logger.warning(
                         "License API error %s (no response body)", exc.code
                     )
@@ -121,7 +127,7 @@ class LicenseApiClient:
     ) -> dict[str, Any] | None:
         try:
             response_data = json.loads(response_body.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:
             self.logger.warning("Invalid JSON from license API %s: %s", context, exc)
             return None
         if not isinstance(response_data, dict):

@@ -1,4 +1,5 @@
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -161,6 +162,8 @@ def find_regions_coordinate_space() -> dict:
         "regions[].holes_ost": COORD_OST_INCHES,
         "regions[].gaps[].p1_pts": COORD_PAGE_PTS_Y_DOWN,
         "regions[].gaps[].p2_pts": COORD_PAGE_PTS_Y_DOWN,
+        "regions[].open_gaps[].p1_pts": COORD_PAGE_PTS_Y_DOWN,
+        "regions[].open_gaps[].p2_pts": COORD_PAGE_PTS_Y_DOWN,
         "suppressed_symbols_pts": COORD_PAGE_PTS_Y_DOWN,
     }
 
@@ -217,6 +220,7 @@ class PageSnapshot:
     height_pts: float
     ost_per_page_point: float | None
     is_pdf: bool
+    drawing_looks: tuple[Callable[[], str], ...] = ()
 
 
 @dataclass(frozen=True)

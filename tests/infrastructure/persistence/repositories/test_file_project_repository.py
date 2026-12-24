@@ -4,10 +4,12 @@ import threading
 import unittest
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, create_autospec, patch
+
+import pyodbc
 
 from ost_visualizer.domain.entities.cdn_type import CdnType
-from ost_visualizer.domain.entities.file_results import FileLoadResult
+from ost_visualizer.domain.entities.file_results import BidLoadResult, FileLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyData,
     HierarchyFileEntry,
@@ -15,6 +17,10 @@ from ost_visualizer.domain.entities.hierarchy_data import (
 )
 from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
     BidDataReaderMixin,
+)
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from ost_visualizer.infrastructure.mdb.schema_compatibility import (
+    UnsupportedMdbSchemaError,
 )
 from ost_visualizer.infrastructure.persistence.repositories import (
     file_project_repository,
@@ -28,6 +34,9 @@ from ost_visualizer.shared.texts import (
 
 _BLOCKED_RELOAD_PARSE = 2
 _REPLACEMENT_PARSE = 3
+_NOT_READ = (
+    "The file could not be read. It may be damaged or may not be an OST database."
+)
 
 
 FileProjectRepository = file_project_repository.FileProjectRepository
@@ -75,6 +84,290 @@ class FakeLifecycleParser:
 
     def parse(self, _file_path):
         return FileLoadResult(success=False, error_message="stop after refresh")
+
+
+class NumberedParser(FakeLifecycleParser):
+    def __init__(self):
+        super().__init__()
+        self.parsed = []
+        self.bid = BidLoadResult()
+        self.during_next_parse = None
+
+    def parse(self, file_path):
+        self.parsed.append(file_path)
+        number = str(len(self.parsed))
+        if self.during_next_parse is not None:
+            step, self.during_next_parse = self.during_next_parse, None
+            step()
+        return FileLoadResult(
+            success=True,
+            parsed_hierarchy=HierarchyFileEntry(
+                file_path="path named by the parser", display_name=f"read {number}"
+            ),
+            cdn_types={number: CdnType(uid=number, name="Wall")},
+            pages={f"page {number}": None},
+        )
+
+    def load_bid_data(self, _file_path, _bid_uid):
+        return self.bid
+
+
+class MdbFileParserDelegationTests(unittest.TestCase):
+    def setUp(self):
+        self.reader = create_autospec(MdbReader, instance=True)
+        self.parser = MdbFileParser(parser=self.reader)
+
+    def test_every_read_is_passed_to_the_reader_and_its_answer_returned(self):
+        for name, arguments in (
+            ("get_bid_layers_for_sidebar", ("a.mdb", "1")),
+            ("get_database_statistics", ("a.mdb",)),
+            ("get_raw_bid_data", ("a.mdb", "1")),
+        ):
+            with self.subTest(name=name):
+                method = getattr(self.reader, name)
+                self.assertIs(
+                    getattr(self.parser, name)(*arguments), method.return_value
+                )
+                self.assertEqual(method.mock_calls, [call(*arguments)])
+        self.parser.close_connection("a.mdb")
+        self.parser.close_connection()
+        self.parser.refresh_connection("b.mdb")
+        self.assertEqual(
+            self.reader.close_connection.mock_calls, [call("a.mdb"), call(None)]
+        )
+        self.assertEqual(self.reader.refresh_connection.mock_calls, [call("b.mdb")])
+
+    def test_a_parsed_file_gives_its_tree_and_condition_types(self):
+        tree = HierarchyFileEntry(file_path="a.mdb")
+        types = {"1": CdnType(uid="1", name="Wall")}
+        self.reader.parse_file.return_value = (tree, types)
+        self.assertEqual(
+            self.parser.parse("a.mdb"),
+            FileLoadResult(success=True, parsed_hierarchy=tree, cdn_types=types),
+        )
+        self.reader.parse_file.assert_called_once_with("a.mdb")
+
+    def test_access_files_are_read_when_no_reader_is_given(self):
+        self.assertIsInstance(MdbFileParser().parser, MdbReader)
+
+    def test_each_part_of_an_opened_bid_arrives_in_its_own_field(self):
+        self.reader.get_bid_data.return_value = (
+            "conditions",
+            "takeoffs",
+            "areas",
+            "page infos",
+            "area selections",
+            "condition types",
+            "annotations",
+            "folders",
+            "selected page",
+            "takeoff extras",
+            "cover sheet",
+            "pages with content",
+        )
+        self.reader.get_bid_layers_for_sidebar.return_value = "layers"
+        with patch.object(
+            file_project_repository, "build_pages_from_bid_data", return_value="pages"
+        ) as build_pages:
+            result = self.parser.load_bid_data("a.mdb", "1")
+        self.assertEqual(
+            result,
+            BidLoadResult(
+                bid_conditions="conditions",
+                bid_takeoffs="takeoffs",
+                bid_areas="areas",
+                bid_pages="page infos",
+                pages="pages",
+                page_area_selections="area selections",
+                bid_annotations="annotations",
+                bid_layers="layers",
+                bid_condition_folders="folders",
+                selected_page_uid="selected page",
+                takeoff_extras="takeoff extras",
+                cover_sheet_data="cover sheet",
+                page_delete_content_uids="pages with content",
+            ),
+        )
+        build_pages.assert_called_once_with("page infos", "takeoffs")
+        self.reader.get_bid_data.assert_called_once_with("a.mdb", "1")
+
+    def test_a_bid_opens_without_layers_when_the_driver_refuses_them(self):
+        self.reader.get_bid_data.return_value = (
+            FakeMdbReaderWithLayerFailure().get_bid_data("a.mdb", "1")
+        )
+        for error in (pyodbc.Error("HY000", "no layers"), TypeError("no layers")):
+            self.reader.get_bid_layers_for_sidebar.side_effect = error
+            with (
+                self.subTest(error=type(error).__name__),
+                self.assertLogs(self.parser.logger, "WARNING") as logs,
+            ):
+                self.assertEqual(self.parser.load_bid_data("a.mdb", "1").bid_layers, [])
+            self.assertEqual(len(logs.records), 1)
+
+
+class LoadedDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        self.parser = NumberedParser()
+        self.repository = FileProjectRepository(self.parser)
+
+    def entries(self):
+        return {
+            entry.file_path: entry.display_name
+            for entry in self.repository.current_hierarchy_data.loaded_files
+        }
+
+    def failing_parse(self, error):
+        return patch.object(self.parser, "parse", side_effect=error)
+
+    def test_a_loaded_file_keeps_the_path_it_was_opened_with(self):
+        result = self.repository.load_file("a")
+        self.assertTrue(result.success)
+        self.assertEqual(self.entries(), {"a": "read 1"})
+        self.assertIs(result.hierarchy, self.repository.current_hierarchy_data)
+
+    def test_opening_an_open_file_again_activates_it_without_reading_it(self):
+        self.repository.load_file("a")
+        self.repository.load_file("b")
+        self.assertEqual(self.repository.active_file_path, "b")
+        again = self.repository.load_file("a")
+        self.assertEqual(self.parser.parsed, ["a", "b"])
+        self.assertEqual(self.repository.active_file_path, "a")
+        self.assertTrue(again.success)
+        self.assertIs(again.hierarchy, self.repository.current_hierarchy_data)
+        self.assertEqual(list(again.cdn_types), ["1"])
+        self.assertEqual(list(again.pages), ["page 1"])
+        again.cdn_types.clear()
+        again.pages.clear()
+        third = self.repository.load_file("a")
+        self.assertEqual((len(third.cdn_types), len(third.pages)), (1, 1))
+
+    def test_a_file_opened_by_another_caller_meanwhile_is_not_replaced(self):
+        def open_both_files():
+            self.repository.load_file("a")
+            self.repository.load_file("b")
+
+        self.parser.during_next_parse = open_both_files
+        result = self.repository.load_file("a")
+        self.assertEqual(self.parser.parsed, ["a", "a", "b"])
+        self.assertEqual(self.entries(), {"a": "read 2", "b": "read 3"})
+        self.assertEqual(self.repository.active_file_path, "a")
+        self.assertTrue(result.success)
+        self.assertIs(result.hierarchy, self.repository.current_hierarchy_data)
+        self.assertEqual(list(result.cdn_types), ["2"])
+        self.assertEqual(list(result.pages), ["page 2"])
+        self.assertEqual(list(self.repository.get_cdn_types("a")), ["2"])
+
+    def test_a_file_that_cannot_be_used_is_reported_and_not_opened(self):
+        cases = (
+            (
+                UnsupportedMdbSchemaError("no Bids table."),
+                (
+                    "no Bids table. If this is an older OST database, test only on a "
+                    "backup copy."
+                ),
+                "Unsupported MDB schema for a.mdb: no Bids table.",
+                False,
+            ),
+            (
+                RuntimeError(""),
+                _NOT_READ,
+                "Load failed for a.mdb: RuntimeError",
+                True,
+            ),
+            (
+                RuntimeError("bad page"),
+                _NOT_READ,
+                "Load failed for a.mdb: bad page",
+                True,
+            ),
+        )
+        for error, message, log, with_traceback in cases:
+            with (
+                self.subTest(log=log),
+                self.failing_parse(error),
+                self.assertLogs(self.repository.logger, "ERROR") as logs,
+            ):
+                result = self.repository.load_file("a.mdb")
+            self.assertEqual((result.success, result.error_message), (False, message))
+            self.assertEqual([entry.getMessage() for entry in logs.records], [log])
+            self.assertEqual(bool(logs.records[0].exc_info), with_traceback)
+        refused = FileLoadResult(success=False, error_message="refused")
+        with patch.object(self.parser, "parse", return_value=refused):
+            self.assertIs(self.repository.load_file("a.mdb"), refused)
+        self.assertEqual(self.entries(), {})
+        self.assertIsNone(self.repository.active_file_path)
+
+    def test_registering_again_keeps_the_place_in_the_tree_and_copies_the_types(self):
+        for path, created_at in (("z", 5.0), ("a", 9.0), ("z", 99.0)):
+            types = {"1": CdnType(uid="1", name="Wall")}
+            self.repository.register_loaded_hierarchy(
+                HierarchyFileEntry(file_path=path, created_at=created_at), types
+            )
+            types.clear()
+        self.assertEqual(
+            [
+                (entry.file_path, entry.created_at)
+                for entry in self.repository.current_hierarchy_data.loaded_files
+            ],
+            [("z", 5.0), ("a", 9.0)],
+        )
+        self.assertEqual(list(self.repository.get_cdn_types("a")), ["1"])
+        self.assertEqual(list(self.repository.get_cdn_types("z")), ["1"])
+
+    def test_closing_files_changes_the_active_one_only_when_it_is_closed(self):
+        for path in ("a", "b", "c"):
+            self.repository.load_file(path)
+        self.assertIs(self.repository.unload_file("a"), True)
+        self.assertEqual(self.repository.active_file_path, "c")
+        self.repository.unload_file("c")
+        self.assertEqual(self.repository.active_file_path, "b")
+        self.repository.unload_file("b")
+        self.assertEqual(self.entries(), {})
+        self.assertIsNone(self.repository.active_file_path)
+        self.assertIs(self.repository.unload_file(), False)
+
+    def test_a_file_whose_connection_cannot_be_closed_stays_open(self):
+        self.repository.load_file("a")
+        with (
+            patch.object(
+                self.parser, "close_connection", side_effect=_database_is_locked()
+            ),
+            self.assertRaisesRegex(OSError, "database is locked"),
+        ):
+            self.repository.unload_file("a")
+        self.assertEqual(self.entries(), {"a": "read 1"})
+        self.assertIs(self.repository.load_bid("1", "a"), self.parser.bid)
+
+    def test_opening_a_bid_activates_its_database(self):
+        self.repository.load_file("a")
+        self.repository.load_file("b")
+        self.assertIs(self.repository.load_bid("1", "a"), self.parser.bid)
+        self.assertEqual(self.repository.active_file_path, "a")
+
+    def test_a_reload_renews_the_types_and_leaves_the_active_database(self):
+        self.repository.load_file("a")
+        self.repository.load_file("b")
+        self.assertTrue(self.repository.reload_database("a").success)
+        self.assertEqual(self.entries(), {"a": "read 3", "b": "read 2"})
+        self.assertEqual(list(self.repository.get_cdn_types("a")), ["3"])
+        self.assertEqual(self.repository.active_file_path, "b")
+
+    def test_a_reload_that_fails_in_any_way_keeps_what_was_read_before(self):
+        self.repository.load_file("a")
+        for error in (
+            pyodbc.Error("HY000", "gone"),
+            RuntimeError("bad page"),
+            UnsupportedMdbSchemaError("no Bids table."),
+        ):
+            with (
+                self.subTest(error=type(error).__name__),
+                self.failing_parse(error),
+                self.assertLogs(self.repository.logger, "ERROR") as logs,
+            ):
+                self.assertFalse(self.repository.reload_database("a").success)
+            self.assertIs(logs.records[0].exc_info[1], error)
+            self.assertEqual(self.entries(), {"a": "read 1"})
+            self.assertEqual(list(self.repository.get_cdn_types("a")), ["1"])
 
 
 class MdbFileParserTests(unittest.TestCase):
