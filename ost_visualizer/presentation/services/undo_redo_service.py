@@ -4,7 +4,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
+from ...application.dtos.active_bid_locked_error import (
+    ActiveBidLockedError,
+    locked_bid_refusal_result,
+)
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
     MutationOutcomeStatus,
@@ -25,7 +28,11 @@ from ..texts import (
     UNDO_REDO_SERVICE_TITLE_REDO,
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
-from ..utils.lock_refusal import lost_edit_message, publish_lost_edit
+from ..utils.lock_refusal import (
+    is_bid_locked_refusal,
+    lost_edit_message,
+    publish_lost_edit,
+)
 from ..utils.messagebox import show_error
 
 _HISTORY_TYPE_BY_FAMILY = {
@@ -625,6 +632,7 @@ class UndoRedoService:
             refused_by_the_action = (
                 outcome.outcome_status == MutationOutcomeStatus.REJECTED
                 and not outcome.message
+                and not is_bid_locked_refusal(outcome)
             )
             if (
                 not user_initiated
@@ -686,6 +694,7 @@ class UndoRedoService:
             self._history_transition_pending = False
             entry.state = MutationHistoryState.READY
             self._notify_change()
+            tell_loss(locked_bid_refusal_result(entry.bid_ref.file_path))
             return False
         except Exception as exc:
             if user_initiated:

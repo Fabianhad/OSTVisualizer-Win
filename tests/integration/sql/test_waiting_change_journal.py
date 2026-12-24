@@ -68,6 +68,8 @@ from tests.application.services.test_project_write_service import (
     _Harness,
     build_project_write_service,
 )
+from tests.helpers import skips
+from tests.helpers.file_in_use import OtherProgram
 from tests.helpers.sql.sqlite_lock_validation import LockDatabase
 from tests.helpers.sql.two_session_model import (
     BID,
@@ -81,6 +83,7 @@ _ROUNDS = 40
 _SECRET_X = 4321.5
 _FIRST_X = 11.5
 _LATER_X = 12.5
+_THIRD_X = 3.0
 _DROP_SECONDS = 300.0
 _STALE_SESSION_SECONDS = 50.0
 _CONNECT_SECONDS = 10.0
@@ -1347,6 +1350,187 @@ class UnusableJournalTests(_JournalBase):
         foreign["database_id"] = "another-database"
         logs = self.start_with_file(json.dumps(foreign).encode("utf-8"))
         self.assertNotIn(str(_SECRET_X), logs.output[0])
+
+
+@skips.requires_windows
+class JournalInUseTests(_JournalBase):
+    """Owner answer 151 of 2026-12-24: a good file that another program holds
+    at the start was treated as damaged, so its changes were never sent. It is
+    left untouched, told once and read again with the next change."""
+
+    NOT_LOADED = (
+        "The waiting changes could not be loaded because another program is using "
+        "their file."
+    )
+
+    def setUp(self):
+        super().setUp()
+        waits = patch.object(
+            json_repository_base,
+            "_SQL_JOURNAL_WAITS",
+            json_repository_base._SharedWaits(),
+        )
+        waits.start()
+        self.addCleanup(waits.stop)
+
+    def crashed_with_waiting(self, *edits):
+        operations = self.waiting(*edits)
+        self.model.crash(self.a, self.folder)
+        self.path = self.journal_path()
+        self.original = self.path.read_bytes()
+        self.program = OtherProgram(self.path)
+        self.addCleanup(self.program.let_go)
+        return operations
+
+    def start_while_held(self):
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.a = self.start("A2")
+            self.rounds(count=10)
+        self.assertEqual(len(logs.records), 1, logs.output)
+        self.assertNotIn(self.path.name, logs.output[0])
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+
+    def assert_untouched(self):
+        self.program.let_go()
+        self.assertEqual(self.path.read_bytes(), self.original)
+        self.assertEqual(
+            [path.name for path in self.folder.iterdir()], [self.path.name]
+        )
+
+    def assert_sent_once(self, *operations):
+        for operation in operations:
+            self.assertEqual(
+                self.model.database.commit_attempts.get(operation.operation_id), 1
+            )
+
+    def test_a_file_released_later_is_loaded_and_sent_with_the_next_change(self):
+        first, second, third = self.takeoffs
+        older = self.crashed_with_waiting((first, _FIRST_X), (second, _SECRET_X))
+        before = (self.x(first), self.x(second))
+        self.start_while_held()
+        self.assertEqual((self.x(first), self.x(second)), before)
+        self.program.let_go()
+        self.rounds(count=5)
+        self.assertEqual((self.x(first), self.x(second)), before)
+        newer = self.edit(self.a, third, _LATER_X)
+        self.assertTrue(self.rounds(lambda: self.x(third) == _LATER_X))
+        self.settled()
+        self.assertEqual((self.x(first), self.x(second)), (_FIRST_X, _SECRET_X))
+        self.assert_sent_once(*older, newer)
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assert_no_payload_logged()
+
+    def test_a_file_in_use_for_a_moment_is_loaded_at_the_start(self):
+        first, _second, _third = self.takeoffs
+        older = self.crashed_with_waiting((first, _FIRST_X))
+        real_sleep = time.sleep
+
+        def sleep(seconds):
+            self.program.let_go()
+            real_sleep(seconds)
+
+        clock = types.SimpleNamespace(sleep=sleep, monotonic=time.monotonic)
+        with (
+            patch.object(json_repository_base, "time", clock),
+            self.assertNoLogs(waiting_sql_change_keeper.logger, "WARNING"),
+        ):
+            self.a = self.start("A2")
+            self.assertTrue(self.rounds(lambda: self.x(first) == _FIRST_X))
+        self.settled()
+        self.assert_sent_once(*older)
+        self.assertEqual(self.a.notices, [])
+
+    def test_a_file_in_use_for_the_whole_session_is_untouched_and_told_once(self):
+        first, second, third = self.takeoffs
+        older = self.crashed_with_waiting((first, _FIRST_X))
+        self.start_while_held()
+        saved = []
+        for x in (1.0, 2.0, 3.0):
+            saved.append(self.edit(self.a, third, x))
+            self.rounds(count=3)
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            kept = self.waiting((second, _SECRET_X))
+            self.a.store.go_offline(0)
+            self.assertTrue(self.rounds(lambda: self.x(second) == _SECRET_X))
+        self.assertNotIn(str(_SECRET_X), "".join(logs.output))
+        self.settled()
+        self.assertEqual(self.x(third), 3.0)
+        self.assert_sent_once(*saved, *kept)
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+        self.assert_untouched()
+        self.model.crash(self.a, self.folder)
+        self.a = self.start("A3")
+        self.assertTrue(self.rounds(lambda: self.x(first) == _FIRST_X))
+        self.settled()
+        self.assert_sent_once(*older)
+
+    def test_a_change_kept_during_a_drop_joins_the_older_ones_once_released(self):
+        first, second, _third = self.takeoffs
+        older = self.crashed_with_waiting((first, _FIRST_X))
+        self.start_while_held()
+        self.program.let_go()
+        newer = self.waiting((second, _LATER_X))
+        self.assertEqual(
+            [change.operation_id for change in self.journaled()],
+            [operation.operation_id for operation in (*older, *newer)],
+        )
+        self.a.store.go_offline(0)
+        self.assertTrue(
+            self.rounds(lambda: (self.x(first), self.x(second)) == (_FIRST_X, _LATER_X))
+        )
+        self.settled()
+        self.assert_sent_once(*older, *newer)
+
+    def test_an_older_change_never_goes_over_one_saved_while_the_file_was_held(self):
+        first, _second, third = self.takeoffs
+        older = self.crashed_with_waiting((first, _FIRST_X))
+        self.start_while_held()
+        newer = self.edit(self.a, first, _LATER_X)
+        self.assertTrue(self.rounds(lambda: self.x(first) == _LATER_X))
+        self.rounds(count=3)
+        self.program.let_go()
+        self.edit(self.a, third, _THIRD_X)
+        self.assertTrue(self.rounds(lambda: self.x(third) == _THIRD_X))
+        self.settled()
+        self.assertEqual(self.x(first), _LATER_X)
+        self.assert_sent_once(newer)
+        self.assertEqual(
+            self.model.database.commit_attempts.get(older[0].operation_id), None
+        )
+        self.assertEqual(
+            self.a.notices, [self.NOT_LOADED, CHANGED.format(kinds=TAKEOFF_CHANGE)]
+        )
+
+    def test_an_older_change_goes_before_a_newer_one_of_the_same_item(self):
+        first, _second, _third = self.takeoffs
+        older = self.crashed_with_waiting((first, _FIRST_X))
+        self.start_while_held()
+        self.program.let_go()
+        newer = self.edit(self.a, first, _LATER_X)
+        self.assertTrue(self.rounds(lambda: self.x(first) == _LATER_X))
+        self.settled()
+        self.assert_sent_once(*older, newer)
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+
+    def test_a_held_file_that_turns_out_damaged_is_kept_aside(self):
+        first, _second, third = self.takeoffs
+        self.crashed_with_waiting((first, _FIRST_X))
+        self.program.let_go()
+        self.original = self.original[:-9]
+        self.path.write_bytes(self.original)
+        self.program = OtherProgram(self.path)
+        self.addCleanup(self.program.let_go)
+        self.start_while_held()
+        self.program.let_go()
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING") as logs:
+            self.edit(self.a, third, _THIRD_X)
+            self.assertTrue(self.rounds(lambda: self.x(third) == _THIRD_X))
+        self.settled()
+        self.assertEqual(len(logs.records), 1)
+        (aside,) = self.folder.iterdir()
+        self.assertIn(".unreadable-", aside.name)
+        self.assertEqual(aside.read_bytes(), self.original)
 
 
 _HUNT_SEEDS = 120

@@ -102,7 +102,7 @@ class JournalFileInUseTests(unittest.TestCase):
         self.now = 100.0
         self.waits = []
         self.refusals = 0
-        for name in ("replace", "unlink"):
+        for name in ("replace", "unlink", "read_bytes"):
             self.block(name)
         for name, value in (
             ("time", SimpleNamespace(sleep=self.wait, monotonic=lambda: self.now)),
@@ -142,6 +142,24 @@ class JournalFileInUseTests(unittest.TestCase):
                 delete()
                 self.assertEqual(len(self.waits), 2)
                 self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_a_journal_in_use_for_a_moment_is_read_after_a_short_wait(self):
+        self.journal.save(_journal(_change()))
+        self.refusals = 2
+        self.assertEqual(self.journal.load(_DATABASE), _journal(_change()))
+        self.assertEqual(len(self.waits), 2)
+
+    def test_a_journal_that_stays_in_use_is_not_reported_as_damaged(self):
+        self.journal.save(_journal(_change()))
+        (path,) = self.folder.iterdir()
+        stored = path.read_bytes()
+        self.refusals = 10_000
+        for _read in range(20):
+            with self.assertRaises(OSError):
+                self.journal.load(_DATABASE)
+        self.assertAlmostEqual(sum(self.waits), _FILE_WAIT_SECONDS)
+        self.refusals = 0
+        self.assertEqual(path.read_bytes(), stored)
 
     def test_a_blocked_journal_waits_a_fraction_of_a_second_for_all_its_changes(self):
         self.refusals = 10_000

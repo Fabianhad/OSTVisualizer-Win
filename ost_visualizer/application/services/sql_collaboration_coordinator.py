@@ -108,6 +108,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_JOURNAL_IS_UNAVAILABLE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_RUNTIME_CHANGED_BEFORE_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_SESSION_START_RECONCILIATION_PAYLOAD,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_WAITING_CHANGES_COULD_NOT_BE_LOADED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THIS_ITEM_WAS_DELETED_BY_ANOTHER,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_COMPLETE_SESSION_CLEANUP,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_PUBLISH_EDIT_LEASE_LOSS,
@@ -513,6 +514,7 @@ class _DatabaseRuntime:
     recovered_items: dict = field(default_factory=dict)
     placer_locks: dict = field(default_factory=dict)
     waiting_replay_due: bool = True
+    waiting_file_in_use: bool = False
     older_changes_first: bool = False
     overtaken_items: set[tuple[str, str]] = field(default_factory=set)
     drop_started_at: float | None = None
@@ -737,6 +739,7 @@ class SqlCollaborationCoordinator:
         waiting_changes: WaitingSqlChangeKeeper | None = None,
     ) -> None:
         self._waiting_changes = waiting_changes
+        self._waiting_files_told: set[str] = set()
         self._waiting_change_replayer: (
             Callable[[str, tuple[WaitingSqlChangeReplay, ...]], tuple[str, ...]] | None
         ) = None
@@ -2211,7 +2214,7 @@ class SqlCollaborationCoordinator:
         try:
             if not self._drop_queued_behind_stale_write(runtime, request):
                 with runtime.lock:
-                    if runtime.older_changes_first:
+                    if runtime.older_changes_first or runtime.waiting_file_in_use:
                         runtime.overtaken_items.update(
                             resource.lease_identity for resource in request.resources
                         )
@@ -3135,7 +3138,13 @@ class SqlCollaborationCoordinator:
         keeper = self._waiting_changes
         with runtime.lock:
             due = (
-                runtime.waiting_replay_due
+                (
+                    runtime.waiting_replay_due
+                    or (
+                        runtime.waiting_file_in_use
+                        and not runtime.mutation_requests.empty()
+                    )
+                )
                 and runtime.established
                 and runtime.healthy
                 and not runtime.pending_delivery
@@ -3145,9 +3154,16 @@ class SqlCollaborationCoordinator:
             return
         database_id = runtime.database_id
         fresh, expired = keeper.restore(database_id, self._database_guid(database_id))
+        file_in_use = keeper.file_in_use(database_id)
         with runtime.lock:
-            runtime.older_changes_first = bool(fresh)
+            runtime.waiting_file_in_use = file_in_use
+            runtime.waiting_replay_due = not file_in_use
+            if not file_in_use:
+                runtime.older_changes_first = bool(fresh)
             overtaken = frozenset(runtime.overtaken_items)
+        if file_in_use:
+            self._tell_waiting_file_in_use(database_id)
+            return
         try:
             lost, stored = self._split_stored_changes(database_id, expired)
             replays, changed = self._check_waiting_changes(
@@ -3177,6 +3193,19 @@ class SqlCollaborationCoordinator:
             )
         self._dispatcher.dispatch(
             self._send_older_changes_first, (runtime, replays, changed)
+        )
+
+    def _tell_waiting_file_in_use(self, database_id: str) -> None:
+        with self._lock:
+            if database_id in self._waiting_files_told:
+                return
+            self._waiting_files_told.add(database_id)
+        self._dispatcher.dispatch(self._publish_waiting_file_in_use, database_id)
+
+    def _publish_waiting_file_in_use(self, _database_id: str) -> None:
+        self._event_bus.publish(
+            AppEvents.STATUS_NOTICE,
+            message=SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_WAITING_CHANGES_COULD_NOT_BE_LOADED,
         )
 
     def _split_stored_changes(

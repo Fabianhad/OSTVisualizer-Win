@@ -1,5 +1,4 @@
 import contextlib
-import ctypes
 import hashlib
 import json
 import logging
@@ -8,7 +7,6 @@ import tempfile
 import threading
 import time
 import unittest
-from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -30,6 +28,7 @@ from ost_visualizer.infrastructure.persistence.repositories.json_config_reposito
 from ost_visualizer.presentation.controllers.menu_controller import MenuController
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
 from tests.helpers import skips
+from tests.helpers.file_in_use import SHARE_NOTHING, SHARE_READING, OtherProgram
 from tests.presentation.components.font_support import register_test_fonts
 
 NOT_SAVED = (
@@ -49,28 +48,6 @@ STORED = Config(
     default_auto_zoom_level=250,
     crosshair_color="#123456",
 )
-GENERIC_READ = 0x80000000
-SHARE_NOTHING = 0
-SHARE_READING = 1
-OPEN_EXISTING = 3
-
-
-class _OtherProgram:
-    def __init__(self, path, sharing=SHARE_NOTHING):
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateFileW.restype = wintypes.HANDLE
-        self._close_handle = kernel.CloseHandle
-        self._close_handle.argtypes = [wintypes.HANDLE]
-        self._handle = kernel.CreateFileW(
-            str(path), GENERIC_READ, sharing, None, OPEN_EXISTING, 0, None
-        )
-        if self._handle == wintypes.HANDLE(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
-
-    def let_go(self):
-        handle, self._handle = self._handle, None
-        if handle is not None:
-            self._close_handle(handle)
 
 
 @skips.requires_windows
@@ -108,7 +85,7 @@ class SettingsFileInUseTestCase(unittest.TestCase):
         return self.path.read_bytes()
 
     def lock(self, sharing=SHARE_NOTHING):
-        program = _OtherProgram(self.path, sharing)
+        program = OtherProgram(self.path, sharing)
         self.addCleanup(program.let_go)
         return program
 
@@ -583,7 +560,7 @@ class DamagedFileWithoutACopyTests(SettingsFileInUseTestCase):
     def test_a_copy_with_the_same_content_that_is_in_use_counts_as_made(self):
         damaged = self.damage()
         self.copy_path(damaged).write_bytes(damaged)
-        reader = _OtherProgram(self.copy_path(damaged), SHARE_READING)
+        reader = OtherProgram(self.copy_path(damaged), SHARE_READING)
         self.addCleanup(reader.let_go)
         self.start()
         self.assertEqual(self.model.snapshot(), self.READABLE)
@@ -595,7 +572,7 @@ class DamagedFileWithoutACopyTests(SettingsFileInUseTestCase):
     def test_a_copy_with_other_content_that_is_in_use_does_not_count(self):
         damaged = self.damage()
         self.copy_path(damaged).write_bytes(b"other")
-        reader = _OtherProgram(self.copy_path(damaged), SHARE_READING)
+        reader = OtherProgram(self.copy_path(damaged), SHARE_READING)
         self.addCleanup(reader.let_go)
         self.start()
         self.service.update_app_options({"grayscale_enabled": True})

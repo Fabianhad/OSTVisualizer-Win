@@ -1774,13 +1774,6 @@ class LostHistoryTransitionNoticeTests(unittest.TestCase):
         for name, result, options in (
             ("changed elsewhere", _refused(), {}),
             ("committed", _history_result(MutationOutcomeStatus.COMMITTED), {}),
-            (
-                "locked bid",
-                self._result(
-                    rejected, rejection_reason=MutationRejectionReason.BID_LOCKED
-                ),
-                {},
-            ),
             ("told by the close", self._result(outlasted_a_close=True), {}),
             ("refused by the action itself", self._result(rejected, message=""), {}),
             ("not asked by the person", self._result(), {"user_initiated": False}),
@@ -1789,6 +1782,45 @@ class LostHistoryTransitionNoticeTests(unittest.TestCase):
                 self.setUp()
                 self._lose(result, **options)
                 self.assertEqual(self.published, [])
+
+    def test_a_step_a_locked_bid_refuses_is_told_once_with_the_reason(self):
+        locked = "Your change was not saved. The bid is locked."
+        for name, fields in (
+            ("answered", {}),
+            ("without a message", {"message": ""}),
+            ("after a slow save", {"outlasted_a_close": True}),
+        ):
+            for redo in (False, True):
+                with self.subTest(name, redo=redo):
+                    self.setUp()
+                    self._lose(
+                        self._result(
+                            MutationOutcomeStatus.REJECTED,
+                            rejection_reason=MutationRejectionReason.BID_LOCKED,
+                            **fields,
+                        ),
+                        redo=redo,
+                    )
+                    self.assertEqual(self.published, self._notice(locked))
+                    self.assertEqual(self.history.can_redo(), redo)
+                    self.assertEqual(self.history.can_undo(), not redo)
+
+    def test_a_step_a_locked_bid_refuses_at_once_is_told_when_the_person_asked(self):
+        def refuse(_complete):
+            raise ActiveBidLockedError
+
+        for user_initiated in (True, False):
+            with self.subTest(user_initiated=user_initiated):
+                self.published.clear()
+                self.history.push_for_bid(_HISTORY_BID, refuse, refuse)
+                self.assertFalse(self.history.undo(user_initiated=user_initiated))
+                self.assertEqual(
+                    self.published,
+                    self._notice("Your change was not saved. The bid is locked.")
+                    if user_initiated
+                    else [],
+                )
+                self.assertTrue(self.history.can_undo())
 
     def test_an_entry_that_tells_its_refusals_itself_is_not_told_again(self):
         for options, expected in (

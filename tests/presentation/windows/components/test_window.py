@@ -2791,7 +2791,7 @@ class DetachedPageViewWindowOnElementsDeletedTests(
                 self.assertEqual(len(logs.records), 1)
                 self.assertNotIn("secret-7", _lasting_notice(window) + logs.output[0])
 
-    def test_a_detached_write_to_a_locked_bid_shows_no_message(self):
+    def test_a_detached_write_to_a_locked_bid_is_told_in_its_status_bar(self):
         for name, start in self._holder_cases():
             for result in (
                 self._holder_result(
@@ -2807,6 +2807,33 @@ class DetachedPageViewWindowOnElementsDeletedTests(
                         callback(result)
                     dialog.assert_not_called()
                     self.assertEqual(window._lock_refusal_notice, "")
+                    self.assertEqual(
+                        _lasting_notice(window),
+                        "Your change was not saved. The bid is locked.",
+                    )
+
+    def test_a_detached_edit_a_locked_bid_refuses_after_the_close_is_told_once(self):
+        for name, start in self._lost_cases():
+            with self.subTest(name):
+                window, _bar, published, callback = self._started(start)
+                window._is_closing = True
+                result = self._holder_result(
+                    lock_holder=None,
+                    outcome_status=MutationOutcomeStatus.REJECTED,
+                    rejection_reason=MutationRejectionReason.BID_LOCKED,
+                    message=BID_LOCKED_MESSAGE,
+                )
+                callback(result)
+                callback(result)
+                self.assertEqual(
+                    [payload for event, payload in published if event in self.NOTICES],
+                    [
+                        {
+                            "message": "Your change was not saved. The bid is locked.",
+                            "unsaved_change": True,
+                        }
+                    ],
+                )
 
     def test_detached_sql_annotation_delete_failure_restores_selection(self):
         annotation = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
@@ -4572,7 +4599,7 @@ class DetachedPageViewWindowLockedBidRefusalTests(
 ):
     """Decision P2: a SQL annotation write of the detached window refused with
     ActiveBidLockedError at submission (the Bid was locked after the window allowed the
-    edit) is a silent refusal: no exception out of the Qt slot, no dialog, the
+    edit) is told once in the window's status bar (owner answer 150): no exception out of the Qt slot, no dialog, the
     preview and selection are restored exactly as for a rejected write, no pending
     marker or forward-mutation token is left behind, the selection keeps its edit
     lease until it changes, one warning is logged, and the window stays usable."""
@@ -4588,9 +4615,14 @@ class DetachedPageViewWindowLockedBidRefusalTests(
         )
         window.logger = logging.getLogger("test.detached_window_locked_bid")
         plan_view.annotation_key_map[("a1", "text")] = "a1"
+        self.window = window
         return window, plan_view, queued_write, undo_service
 
     def _assert_state_freed(self, plan_view, undo_service):
+        self.assertEqual(
+            _lasting_notice(self.window),
+            "Your change was not saved. The bid is locked.",
+        )
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo_service.forward_mutations, [])
         self.assertEqual(undo_service.async_pushes, [])
@@ -4733,6 +4765,7 @@ class DetachedPageViewWindowBidLockedRejectionTests(
         )
         window.logger = logging.getLogger("test.detached_window_bid_locked_rejection")
         plan_view.annotation_key_map[("a1", "text")] = "a1"
+        self.window = window
         return window, plan_view, queued_write, undo_service
 
     @staticmethod
@@ -4754,6 +4787,10 @@ class DetachedPageViewWindowBidLockedRejectionTests(
             callback(result)
 
     def _assert_state_freed(self, plan_view, undo_service):
+        self.assertEqual(
+            _lasting_notice(self.window),
+            "Your change was not saved. The bid is locked.",
+        )
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo_service.forward_mutations, [])
         self.assertEqual(undo_service.async_pushes, [])
@@ -12746,7 +12783,7 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
                     self.assertEqual(len(stack), 1)
                     self.assertEqual(stack[-1].state.value, "ready")
 
-    def test_the_locked_bid_refusal_stays_silent_and_does_not_reraise(self):
+    def test_the_locked_bid_refusal_is_told_and_does_not_reraise(self):
         changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
         window, plan_view, _queued_write, undo_service = self._window(
             ActiveBidLockedError(), {"queue_plan_geometry"}

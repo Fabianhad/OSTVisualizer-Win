@@ -19,6 +19,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_TAKEOFF_CHANGE,
     WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_COULD_NOT,
     WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_COULD_NOT,
+    WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_IS_IN_USE,
     WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_WAS,
 )
 from ..dtos.collaboration_dtos import (
@@ -89,6 +90,7 @@ class WaitingSqlChangeKeeper:
         self._changes: dict[str, dict[str, WaitingSqlChange]] = {}
         self._guids: dict[str, str] = {}
         self._unmoved_files: dict[str, str] = {}
+        self._files_in_use: set[str] = set()
         self._queued_ids: set[str] = set()
         self._read_files: set[str] = set()
         self._read_before_restore: set[str] = set()
@@ -139,7 +141,7 @@ class WaitingSqlChangeKeeper:
     ) -> dict[str, WaitingSqlChange]:
         if database_id not in self._read_files:
             self._read_locked(database_id, database_guid)
-            if database_id not in self._unmoved_files:
+            if not self._keeps_its_file_locked(database_id):
                 self._read_before_restore.add(database_id)
         elif self._read_names_another_database_locked(database_id, database_guid):
             self._leave_another_database_locked(database_id, database_guid)
@@ -237,13 +239,29 @@ class WaitingSqlChangeKeeper:
         self._save_locked(database_id)
         return fresh, expired
 
+    def file_in_use(self, database_id: str) -> bool:
+        with self._lock:
+            return database_id in self._files_in_use
+
+    def _keeps_its_file_locked(self, database_id: str) -> bool:
+        return database_id in self._files_in_use or database_id in self._unmoved_files
+
     def _read_locked(self, database_id: str, database_guid: str) -> bool:
         self._read_files.add(database_id)
         try:
             journal = self._journal.load(database_id)
-        except (OSError, ValueError):
+        except OSError:
+            if database_id not in self._files_in_use:
+                self._files_in_use.add(database_id)
+                logger.warning(
+                    WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_IS_IN_USE
+                )
+            return False
+        except ValueError:
+            self._files_in_use.discard(database_id)
             self._keep_aside_locked(database_id, "unreadable")
             return False
+        self._files_in_use.discard(database_id)
         if journal is None:
             self._unmoved_files.pop(database_id, None)
             return False
@@ -299,6 +317,15 @@ class WaitingSqlChangeKeeper:
         return True
 
     def _save_locked(self, database_id: str) -> None:
+        if database_id in self._files_in_use:
+            self._read_locked(database_id, self._guids.get(database_id, ""))
+            if database_id in self._files_in_use:
+                self._log_not_saved(
+                    len(self._changes.get(database_id, {})), "file in use"
+                )
+            if self._keeps_its_file_locked(database_id):
+                return
+            self._read_before_restore.add(database_id)
         unmoved = self._unmoved_files.get(database_id)
         if unmoved is not None and not self._keep_aside_locked(database_id, unmoved):
             return

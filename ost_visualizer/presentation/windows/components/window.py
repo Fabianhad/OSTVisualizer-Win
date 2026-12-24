@@ -2630,8 +2630,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         selection_revision = self.plan_view.begin_deferred_selection()
         tool_revision = self.plan_view.tool_revision
         window_ref = weakref.ref(self)
+        failure_delivered = False
 
         def complete(result: QueuedMutationResult) -> None:
+            nonlocal failure_delivered
             window = window_ref()
             if window is None:
                 return
@@ -2644,6 +2646,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             if window._sql_result_remains_pending(result):
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                if failure_delivered:
+                    return
+                failure_delivered = True
                 window._notify_lost_edit(result, page_uids)
                 if window._undo_svc is not None:
                     window._undo_svc.finish_forward_mutation(history_token)

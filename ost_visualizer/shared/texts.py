@@ -2309,6 +2309,10 @@ WRITER_LOG_THE_SQL_TRANSACTION_COULD_NOT_BE = (
 WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_WAS = (
     "The waiting SQL changes file was kept aside ({reason}): {name}"
 )
+WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_IS_IN_USE = (
+    "The waiting SQL changes file is in use by another program and is left "
+    "unchanged; it is read again with the next change."
+)
 WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_COULD_NOT = (
     "The waiting SQL changes file could not be moved aside ({reason}) and is not "
     "overwritten; {count} changes are kept in memory only."
@@ -2316,6 +2320,10 @@ WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_FILE_COULD_NOT = (
 WAITING_SQL_CHANGE_KEEPER_LOG_THE_WAITING_SQL_CHANGES_COULD_NOT = (
     "The waiting SQL changes could not be saved ({count} changes, {error}); "
     "they are kept in memory only."
+)
+SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_WAITING_CHANGES_COULD_NOT_BE_LOADED = (
+    "The waiting changes could not be loaded because another program is using "
+    "their file."
 )
 SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_USER = (
     "Changes made before the restart were not saved because another user "

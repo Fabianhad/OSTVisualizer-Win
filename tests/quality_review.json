@@ -3889,6 +3889,20 @@
       "defect": "answer 120 refused many right fill regions because the traced outline touched itself",
       "fix": "traced again within 1 percent; linked or corner-touching columns become holes (answer 144)",
       "status": "fixed, failing tests first; independent check pending"
+    },
+    {
+      "round": "2026-12-24 owner answers 150 and 151",
+      "file": "ost_visualizer/presentation/handlers/plan_view_action_handler.py",
+      "defect": "a plan edit refused because the bid was locked went back without a message",
+      "fix": "the not saved notice gives the reason (answer 150)",
+      "status": "fixed, failing tests first; independent check pending"
+    },
+    {
+      "round": "2026-12-24 owner answers 150 and 151",
+      "file": "ost_visualizer/application/services/waiting_sql_change_keeper.py",
+      "defect": "a good file of waiting changes that another program held at the start was treated as damaged and its changes were not sent",
+      "fix": "an unreadable file in use stays untouched, is told once and read again before the next change is saved (answer 151)",
+      "status": "fixed, failing tests first; independent check pending"
     }
   ],
   "removed_tests": [
@@ -5282,6 +5296,26 @@
     {
       "test": "tests.presentation.test_main_window.MainWindowA3ImportCompletionTests.test_a_pending_run_reschedules_instead_of_overlapping_a_running_import",
       "reason": "2026-12-24: removed or renamed in the continuous round; the author's reason is in agents/*/report*.json of the round; not yet confirmed by a verifier"
+    },
+    {
+      "test": "tests.presentation.handlers.test_plan_view_action_handler.PlanViewActionHandlerBidLockedRejectionTests.test_a_rejected_takeoff_placement_removes_the_preview_silently",
+      "reason": "2026-12-24: renamed, the expected result changed with owner answer 150, told when the bid was locked; see the added tests of the same class"
+    },
+    {
+      "test": "tests.presentation.handlers.test_plan_view_action_handler.PlanViewActionHandlerBidLockedRejectionTests.test_a_locked_bid_placement_refusal_stays_silent",
+      "reason": "2026-12-24: renamed, the expected result changed with owner answer 150, told when the bid was locked; see the added tests of the same class"
+    },
+    {
+      "test": "tests.presentation.handlers.test_plan_view_action_handler.PlanViewActionHandlerQueueExceptionCleanupTests.test_the_locked_bid_refusal_stays_silent_and_does_not_reraise",
+      "reason": "2026-12-24: renamed, the expected result changed with owner answer 150, told when the bid was locked; see the added tests of the same class"
+    },
+    {
+      "test": "tests.presentation.windows.components.test_window.DetachedPageViewWindowOnElementsDeletedTests.test_a_detached_write_to_a_locked_bid_shows_no_message",
+      "reason": "2026-12-24: renamed, the expected result changed with owner answer 150, told when the bid was locked; see the added tests of the same class"
+    },
+    {
+      "test": "tests.presentation.windows.components.test_window.DetachedPageViewWindowQueueExceptionCleanupTests.test_the_locked_bid_refusal_stays_silent_and_does_not_reraise",
+      "reason": "2026-12-24: renamed, the expected result changed with owner answer 150, told when the bid was locked; see the added tests of the same class"
     }
   ],
   "evidence": [
@@ -39414,7 +39448,6 @@
         "PlanViewActionHandlerQueueExceptionCleanupTests.test_a_placement_queue_error_rolls_the_preview_back_and_frees_the_token": "Added (R4, audit pin): _queue_takeoff_placement already rolls everything back on any Exception (pending placement removed, provisional takeoff removed from the model, pending marks cleared with events True then False, token finished, error re-raised) for the three error types.",
         "PlanViewActionHandlerQueueExceptionCleanupTests.test_a_cleanup_delete_queue_error_frees_the_marks_selection_and_token": "Added (R4): the cancelled-placement cleanup delete (exempt entry queue_cancelled_placement_cleanup_delete) raising inside the placement's committed completion: before the fix the cleanup marks of the committed row stayed pending and the placement's forward token was never finished. Now the cleanup frees its own marks, the completion finishes the placement token and the same exception object propagates out of the callback. FAILED before the fix (3 subtests).",
         "PlanViewActionHandlerQueueExceptionCleanupTests.test_a_queue_error_during_history_replay_leaves_the_entry_replayable": "Added (R4, audit pin): for the six SQL flows (geometry, properties, delete, paste, annotation insert, placement) the undo AND redo submission closures hold no handler state: a RuntimeError from the queue entry point is caught by the real UndoRedoService (one ERROR record 'Error while submitting history mutation'), the transition flag is cleared, the entry stays READY on its stack and a retry after recovery queues exactly one more write.",
-        "PlanViewActionHandlerQueueExceptionCleanupTests.test_the_locked_bid_refusal_stays_silent_and_does_not_reraise": "Added (R4): ActiveBidLockedError from queue_plan_geometry stays a silent refusal (no exception, exactly one 'SQL plan geometry blocked: the active bid is locked' warning, preview restored, state freed): the generic branch does not change the lock behaviour.",
         "PlanViewActionHandlerNoSelectedBidFlushTests.test_the_real_access_manager_forbids_every_bid_less_plan_edit": "Added (R1, reachability evidence): with the REAL UIStateManager (database selected, no Bid) and the REAL UIAccessManager, EDIT_PLAN_ITEMS, EDIT_ANNOTATION_TEXT and EDIT_CONDITION are not allowed; with a selected Bid the same manager allows them (positive control). This is why the bid_ref None branches of the flush slots cannot run in the application.",
         "PlanViewActionHandlerNoSelectedBidFlushTests.test_every_flush_restores_and_writes_nothing_when_no_bid_is_selected": "Added (R1): with the real access manager and no selected Bid while the model still reports a current Bid file (bid.mdb), the position, rotation, group-rotation, annotation text, annotation style and condition text flushes (Access and SQL mode) only restore the preview (restore counts asserted per slot), write nothing locally or through the queue, register no history and open no dialog.",
         "PlanViewActionHandlerNoSelectedBidFlushTests.test_the_defensive_fallthrough_saves_locally_and_registers_history_without_a_bid": "Added (R1, pin): the bid_ref None fallthrough of on_rotations_flushed, on_annotation_text_properties_flushed and on_annotation_styles_flushed (reachable only with an access double that allows the edit without a Bid, i.e. not in the application) saves through the local writer even in SQL mode and registers three history entries whose targets carry bid_ref None, restoring nothing and queueing nothing. Pinned so a future change that makes the branch reachable decides the behaviour on purpose.",
@@ -39424,7 +39457,6 @@
         "PlanViewActionHandlerOnPasteRequestedTests.test_sql_paste_completed_after_another_selection_arms_nothing": "ADDED 2026-11-25 (author note; not independently reviewed): A selection-revision change before completion: no selection and no mark.",
         "PlanViewActionHandlerBidLockedRejectionTests.test_two_sessions_a_placement_refused_by_the_other_sessions_lock_is_reported": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 three more non-intrusive messages: Failed first with production unchanged (HEAD 1c002a69 plus the uncommitted round-16 changes; the pre-round modules loaded in memory). the lease refusal is one status notice and an INFO line; no message box. Previous note: ADDED 2026-11-26 (author note; not independently reviewed): Two handler sessions on one page; session B gets the CONFLICT (LEASE) result that session A's lock produces (writer side pinned in tests/infrastructure/sql/test_writer.py). Failed first: no notice and the removed ghost stayed selected. Now one non-modal notice (delivered twice, shown once) with the conflict reason, ghost removed from data and selection, undo state freed, session A untouched.",
         "PlanViewActionHandlerBidLockedRejectionTests.test_a_rejected_multi_takeoff_placement_counts_every_takeoff_not_placed": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 three more non-intrusive messages: Failed first with production unchanged (HEAD 1c002a69 plus the uncommitted round-16 changes; the pre-round modules loaded in memory). '3 takeoffs were not placed.' in the status bar; the count and reason only in the INFO line. Previous note: ADDED 2026-11-26 (author note; not independently reviewed): Failed first: a two-takeoff placement failed before commit gives the plural text with the default reason.",
-        "PlanViewActionHandlerBidLockedRejectionTests.test_a_locked_bid_placement_refusal_stays_silent": "CHANGED 2026-12-18 (author note; not independently reviewed): 2026-12-18 three more non-intrusive messages: now asserts no message box and no STATUS_NOTICE. Previous note: ADDED 2026-11-26 (author note; not independently reviewed): Pins the AGENTS.md rule: a locked-bid placement refusal shows no notice and frees the state.",
         "PlanViewActionHandlerUnstorableAnnotationTextTests.test_a_new_text_or_callout_with_an_unstorable_character_is_refused": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first (the insert ran): a text or callout with a euro sign is refused before the write with 'Annotation Text' and a sentence naming the character and U+20AC.",
         "PlanViewActionHandlerUnstorableAnnotationTextTests.test_an_edited_text_with_an_unstorable_character_is_refused_and_restored": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Failed first (the text save ran): the edit is refused, the text restored and the character named.",
         "PlanViewActionHandlerUnstorableAnnotationTextTests.test_latin_1_text_is_still_saved": "ADDED 2026-11-27 (author note; not independently reviewed): 2026-11-27 Windows defects from the iOS parity pass: Positive control: latin-1 text is saved without a warning.",
@@ -39552,7 +39584,11 @@
         "PlanViewActionHandlerReloadedEditTests.test_an_unsent_move_that_the_reload_sends_follows_its_answer": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an unsent move that the reload sends follows its answer.",
         "PlanViewActionHandlerReloadedEditTests.test_an_edit_refused_while_the_user_types_shows_the_loaded_value_later": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an edit refused while the user types shows the loaded value later.",
         "PlanViewActionHandlerReloadedEditTests.test_an_answer_after_the_plan_was_closed_shows_nothing": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an answer after the plan was closed shows nothing.",
-        "PlanViewActionHandlerReloadedEditTests.test_an_answer_for_another_bid_leaves_the_plan_alone": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an answer for another bid leaves the plan alone."
+        "PlanViewActionHandlerReloadedEditTests.test_an_answer_for_another_bid_leaves_the_plan_alone": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an answer for another bid leaves the plan alone.",
+        "PlanViewActionHandlerBidLockedRejectionTests.test_a_rejected_takeoff_placement_removes_the_preview_and_is_told_once": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a rejected takeoff placement removes the preview and is told once.",
+        "PlanViewActionHandlerBidLockedRejectionTests.test_a_placement_deleted_before_the_locked_bid_refuses_it_says_nothing": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a placement deleted before the locked bid refuses it says nothing.",
+        "PlanViewActionHandlerBidLockedRejectionTests.test_a_locked_bid_placement_refusal_opens_no_dialog_and_gives_the_reason": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a locked bid placement refusal opens no dialog and gives the reason.",
+        "PlanViewActionHandlerQueueExceptionCleanupTests.test_the_locked_bid_refusal_is_told_and_does_not_reraise": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: the locked bid refusal is told and does not reraise."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -40189,7 +40225,8 @@
         "owner answers 6, 7, 13, 45 of 2026-12-23: 27 tests added."
       ],
       "changes_2026-12-24": [
-        "92 tests added and 4 removed or renamed against 1521e5b1"
+        "92 tests added and 4 removed or renamed against 1521e5b1",
+        "owner answer 150, told when the bid was locked: 4 tests added, removed: PlanViewActionHandlerBidLockedRejectionTests.test_a_rejected_takeoff_placement_removes_the_preview_silently, PlanViewActionHandlerBidLockedRejectionTests.test_a_locked_bid_placement_refusal_stays_silent, PlanViewActionHandlerQueueExceptionCleanupTests.test_the_locked_bid_refusal_stays_silent_and_does_not_reraise."
       ]
     },
     "tests/presentation/handlers/test_project_write_handler.py": {
@@ -41931,7 +41968,9 @@
         "LostHistoryTransitionNoticeTests.test_an_entry_that_tells_its_refusals_itself_is_not_told_again": "ADDED 2026-12-23 (independently verified): test quality review, continuous round of 2026-12-23: an entry that tells its refusals itself is not told again.",
         "LostHistoryTransitionNoticeTests.test_an_entry_that_tells_its_refusals_itself_gives_its_reason_on_redo": "ADDED 2026-12-23 (independently verified): test quality review, continuous round of 2026-12-23: an entry that tells its refusals itself gives its reason on redo.",
         "RemoteChangeMappingTests.test_condition_and_area_families_name_their_items": "ADDED 2026-12-23 (independently verified): test quality review, continuous round of 2026-12-23: condition and area families name their items.",
-        "UndoRedoServiceButtonTests.test_the_buttons_are_told_when_they_wait_for_a_save": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: the buttons are told when they wait for a save."
+        "UndoRedoServiceButtonTests.test_the_buttons_are_told_when_they_wait_for_a_save": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: the buttons are told when they wait for a save.",
+        "LostHistoryTransitionNoticeTests.test_a_step_a_locked_bid_refuses_is_told_once_with_the_reason": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a step a locked bid refuses is told once with the reason.",
+        "LostHistoryTransitionNoticeTests.test_a_step_a_locked_bid_refuses_at_once_is_told_when_the_person_asked": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a step a locked bid refuses at once is told when the person asked."
       },
       "changes_2026-11-26": [
         "2026-11-26: error-reporting gaps: validation warnings pass validation=True, user undo/redo failures and user-triggered queue errors are asserted through the helper (QMessageBox patched where the real helper must log), expected calls updated exactly. No assertion removed."
@@ -41950,7 +41989,8 @@
         "test quality review, continuous round of 2026-12-23: 22 tests added."
       ],
       "changes_2026-12-24": [
-        "23 tests added and 0 removed or renamed against 1521e5b1"
+        "23 tests added and 0 removed or renamed against 1521e5b1",
+        "owner answer 150, told when the bid was locked: 2 tests added."
       ]
     },
     "tests/presentation/test_main_window.py": {
@@ -44415,7 +44455,6 @@
         "DetachedPageViewWindowQueueExceptionCleanupTests.test_a_delete_queue_error_restores_the_selection_and_frees_marks_and_token": "Added (R4): queue_plan_items_delete raising from _on_elements_deleted: the window had cleared the selection and marked the annotation pending; both are restored/cleared, token finished, same exception re-raised. FAILED before the fix (3 subtests).",
         "DetachedPageViewWindowQueueExceptionCleanupTests.test_an_insert_queue_error_frees_the_token_and_adds_no_history": "Added (R4, audit pin): _queue_sql_annotation_insert has no marks or lease; the generic branch's token release equals its non-committed branch: token freed, no history, same exception object.",
         "DetachedPageViewWindowQueueExceptionCleanupTests.test_a_queue_error_during_history_replay_leaves_the_entry_replayable": "Added (R4, audit pin): for the detached move, text edit and insert flows the undo and redo submission closures hold no window state; a RuntimeError from the queue entry point is logged by the real UndoRedoService (one 'Error while submitting history mutation' record), the entry stays READY on its stack and the transition flag is cleared.",
-        "DetachedPageViewWindowQueueExceptionCleanupTests.test_the_locked_bid_refusal_stays_silent_and_does_not_reraise": "Added (R4): ActiveBidLockedError from queue_plan_geometry stays a silent refusal in the detached window: one 'SQL annotation geometry blocked' warning, preview restored, state freed, no exception.",
         "DetachedPageViewWindowLoadPageContentTests.test_a_page_the_user_navigated_to_that_cannot_load_shows_an_error": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: for combobox, hotlink and named_view_combo a failed page load shows Open Page with the exception and the window logger.",
         "DetachedPageViewWindowLoadPageContentTests.test_a_refresh_or_restore_that_cannot_load_the_page_only_logs": "ADDED 2026-11-26 (author note; not independently reviewed): refresh and unknown (restore, remote update) only log.",
         "DetachedWindowShowAndFocusTests.test_a_named_view_the_user_chose_that_cannot_be_focused_shows_an_error": "ADDED 2026-11-26 (author note; not independently reviewed): Failed first: a failed Named View focus shows the Named View error for user sources and only logs for refresh.",
@@ -44477,7 +44516,6 @@
         "DetachedPageViewWindowOnElementsDeletedTests.test_an_edit_told_in_its_window_is_not_told_again_after_the_close": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an edit told in its window is not told again after the close.",
         "DetachedPageViewWindowOnElementsDeletedTests.test_an_edit_saved_or_told_elsewhere_after_the_close_says_nothing": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an edit saved or told elsewhere after the close says nothing.",
         "DetachedPageViewWindowOnElementsDeletedTests.test_a_detached_edit_that_could_not_be_queued_is_told_once": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a detached edit that could not be queued is told once.",
-        "DetachedPageViewWindowOnElementsDeletedTests.test_a_detached_write_to_a_locked_bid_shows_no_message": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a detached write to a locked bid shows no message.",
         "DetachedWindowDuplicateAndInvalidatedCompletionTests.test_edits_drawn_before_a_scale_refresh_are_sent_at_the_page_scale": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: edits drawn before a scale refresh are sent at the page scale.",
         "DetachedWindowDuplicateAndInvalidatedCompletionTests.test_a_paste_after_a_scale_change_keeps_the_real_size_of_its_page": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a paste after a scale change keeps the real size of its page.",
         "DetachedWindowDuplicateAndInvalidatedCompletionTests.test_a_note_deleted_from_an_older_drawing_comes_back_at_the_page_scale": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a note deleted from an older drawing comes back at the page scale.",
@@ -44502,7 +44540,10 @@
         "DetachedWindowMoveRestoreTests.test_a_refused_property_kept_over_a_reload_returns_while_it_is_shown": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a refused property kept over a reload returns while it is shown.",
         "DetachedWindowMoveRestoreTests.test_a_refused_property_change_selects_nothing_without_edit_access": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a refused property change selects nothing without edit access.",
         "DetachedWindowMoveRestoreTests.test_a_lease_stays_while_editing_stays_allowed": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a lease stays while editing stays allowed.",
-        "DetachedWindowMoveRestoreTests.test_a_move_stays_a_local_edit_until_its_last_save_is_answered": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a move stays a local edit until its last save is answered."
+        "DetachedWindowMoveRestoreTests.test_a_move_stays_a_local_edit_until_its_last_save_is_answered": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a move stays a local edit until its last save is answered.",
+        "DetachedPageViewWindowOnElementsDeletedTests.test_a_detached_write_to_a_locked_bid_is_told_in_its_status_bar": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a detached write to a locked bid is told in its status bar.",
+        "DetachedPageViewWindowOnElementsDeletedTests.test_a_detached_edit_a_locked_bid_refuses_after_the_close_is_told_once": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: a detached edit a locked bid refuses after the close is told once.",
+        "DetachedPageViewWindowQueueExceptionCleanupTests.test_the_locked_bid_refusal_is_told_and_does_not_reraise": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 150, told when the bid was locked: the locked bid refusal is told and does not reraise."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -44916,7 +44957,8 @@
         "owner answers 6, 7, 13, 45 of 2026-12-23: 4 tests added."
       ],
       "changes_2026-12-24": [
-        "37 tests added and 4 removed or renamed against 1521e5b1"
+        "37 tests added and 4 removed or renamed against 1521e5b1",
+        "owner answer 150, told when the bid was locked: 3 tests added, removed: DetachedPageViewWindowOnElementsDeletedTests.test_a_detached_write_to_a_locked_bid_shows_no_message, DetachedPageViewWindowQueueExceptionCleanupTests.test_the_locked_bid_refusal_stays_silent_and_does_not_reraise."
       ]
     },
     "tests/presentation/windows/test_mesh_view_window.py": {
@@ -55402,7 +55444,14 @@
         "OwnEarlierSaveTests.test_a_change_made_behind_kept_ones_is_saved_after_them": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a change made behind kept ones is saved after them.",
         "OwnEarlierSaveTests.test_a_save_whose_reply_was_lost_is_still_an_own_save": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a save whose reply was lost is still an own save.",
         "UnusableJournalTests.test_a_journal_with_an_invalid_operation_id_is_kept_aside": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a journal with an invalid operation id is kept aside.",
-        "OwnEarlierSaveHuntTests.test_seeded_hunt": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: seeded hunt."
+        "OwnEarlierSaveHuntTests.test_seeded_hunt": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: seeded hunt.",
+        "JournalInUseTests.test_a_file_released_later_is_loaded_and_sent_with_the_next_change": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a file released later is loaded and sent with the next change.",
+        "JournalInUseTests.test_a_file_in_use_for_a_moment_is_loaded_at_the_start": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a file in use for a moment is loaded at the start.",
+        "JournalInUseTests.test_a_file_in_use_for_the_whole_session_is_untouched_and_told_once": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a file in use for the whole session is untouched and told once.",
+        "JournalInUseTests.test_a_change_kept_during_a_drop_joins_the_older_ones_once_released": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a change kept during a drop joins the older ones once released.",
+        "JournalInUseTests.test_an_older_change_never_goes_over_one_saved_while_the_file_was_held": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: an older change never goes over one saved while the file was held.",
+        "JournalInUseTests.test_an_older_change_goes_before_a_newer_one_of_the_same_item": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: an older change goes before a newer one of the same item.",
+        "JournalInUseTests.test_a_held_file_that_turns_out_damaged_is_kept_aside": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a held file that turns out damaged is kept aside."
       },
       "changes_2026-12-21": [
         "2026-12-21 phase F waiting changes kept across a restart or crash: added WaitingChangesSurviveARestartTests.test_changes_waiting_at_a_crash_are_sent_once_after_the_restart, WaitingChangesSurviveARestartTests.test_a_change_on_an_item_another_user_changed_meanwhile_is_dropped_alone, WaitingChangesSurviveARestartTests.test_a_change_that_committed_before_the_crash_is_not_sent_again, WaitingChangesSurviveARestartTests.test_changes_older_than_ten_minutes_are_reported_and_not_sent, WaitingChangesSurviveARestartTests.test_the_journal_holds_at_most_the_bound_and_refuses_the_rest_aloud, WaitingChangesSurviveARestartTests.test_a_change_whose_reply_was_lost_before_the_crash_is_not_sent_again, WaitingChangesSurviveARestartTests.test_the_journal_is_read_once_per_session_start, UnusableJournalTests.test_a_corrupt_journal_is_kept_aside_with_one_warning, UnusableJournalTests.test_a_journal_for_another_database_is_kept_aside_with_one_warning, WaitingChangeHuntTests.test_seeded_hunt",
@@ -55415,7 +55464,8 @@
         "test quality review, continuous round of 2026-12-23: 3 tests added."
       ],
       "changes_2026-12-24": [
-        "31 tests added and 0 removed or renamed against 1521e5b1"
+        "31 tests added and 0 removed or renamed against 1521e5b1",
+        "owner answer 151, waiting changes file in use: 7 tests added."
       ]
     },
     "tests/application/services/test_waiting_sql_change_keeper.py": {
@@ -55457,7 +55507,10 @@
         "WaitingSqlChangeKeeperTests.test_a_group_of_changes_is_written_once_with_all_of_them": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a group of changes is written once with all of them.",
         "WaitingSqlChangeKeeperTests.test_a_group_that_could_not_be_written_is_written_with_the_next_change": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a group that could not be written is written with the next change.",
         "WaitingSqlChangeKeeperTests.test_the_kept_versions_follow_own_saves": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: the kept versions follow own saves.",
-        "KeptBeforeTheFirstRestoreTests.test_an_expired_older_change_stays_until_it_is_forgotten": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an expired older change stays until it is forgotten."
+        "KeptBeforeTheFirstRestoreTests.test_an_expired_older_change_stays_until_it_is_forgotten": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an expired older change stays until it is forgotten.",
+        "UnmovedWaitingSqlChangeFileTests.test_a_held_file_that_is_damaged_is_moved_aside_when_it_is_released": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a held file that is damaged is moved aside when it is released.",
+        "UnmovedWaitingSqlChangeFileTests.test_a_held_file_that_is_damaged_and_cannot_be_moved_stays": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a held file that is damaged and cannot be moved stays.",
+        "UnmovedWaitingSqlChangeFileTests.test_another_database_is_never_in_use_because_of_this_one": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: another database is never in use because of this one."
       },
       "changes_2026-12-21": [
         "2026-12-21 phase F waiting changes kept across a restart or crash: added WaitingSqlChangeKeeperTests.test_a_kept_change_survives_a_restart_with_its_versions, WaitingSqlChangeKeeperTests.test_a_forgotten_change_is_not_restored_and_the_last_one_removes_the_file, WaitingSqlChangeKeeperTests.test_the_journal_refuses_a_change_past_the_bound, WaitingSqlChangeKeeperTests.test_changes_older_than_the_age_bound_come_back_as_expired, WaitingSqlChangeKeeperTests.test_a_payload_past_the_size_bound_is_journaled_without_it, WaitingSqlChangeKeeperTests.test_a_journal_that_cannot_be_written_keeps_the_change_and_warns_once, WaitingSqlChangeKeeperTests.test_an_unusable_journal_is_kept_aside_with_one_warning_and_no_data, WaitingSqlChangeKeeperTests.test_nothing_is_logged_with_change_data, WaitingSqlChangeKeeperTests.test_the_change_kinds_are_named_once_each_in_order"
@@ -55466,7 +55519,8 @@
         "waiting changes kept in a file: two losses fixed: 24 tests added."
       ],
       "changes_2026-12-24": [
-        "27 tests added and 0 removed or renamed against 1521e5b1"
+        "27 tests added and 0 removed or renamed against 1521e5b1",
+        "owner answer 151, waiting changes file in use: 3 tests added."
       ]
     },
     "tests/infrastructure/persistence/repositories/test_json_waiting_sql_change_journal.py": {
@@ -55487,7 +55541,9 @@
         "JournalFileInUseTests.test_a_blocked_journal_waits_a_fraction_of_a_second_for_all_its_changes": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a blocked journal waits a fraction of a second for all its changes.",
         "JournalFileInUseTests.test_a_program_that_opens_the_journal_after_every_write_adds_no_more": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a program that opens the journal after every write adds no more.",
         "JournalFileInUseTests.test_the_journal_and_the_operation_records_wait_together": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: the journal and the operation records wait together.",
-        "JournalFileInUseTests.test_no_two_seconds_hold_more_waits_than_the_limit": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: no two seconds hold more waits than the limit."
+        "JournalFileInUseTests.test_no_two_seconds_hold_more_waits_than_the_limit": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: no two seconds hold more waits than the limit.",
+        "JournalFileInUseTests.test_a_journal_in_use_for_a_moment_is_read_after_a_short_wait": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a journal in use for a moment is read after a short wait.",
+        "JournalFileInUseTests.test_a_journal_that_stays_in_use_is_not_reported_as_damaged": "ADDED 2026-12-24 (author note; not independently reviewed): owner answer 151, waiting changes file in use: a journal that stays in use is not reported as damaged."
       },
       "changes_2026-12-21": [
         "2026-12-21 phase F waiting changes kept across a restart or crash: added JsonWaitingSqlChangeJournalTests.test_a_saved_journal_loads_back_unchanged, JsonWaitingSqlChangeJournalTests.test_each_database_has_its_own_file_and_nothing_else_is_written, JsonWaitingSqlChangeJournalTests.test_saving_no_changes_removes_the_file, JsonWaitingSqlChangeJournalTests.test_a_failed_save_leaves_the_previous_file_byte_for_byte, JsonWaitingSqlChangeJournalTests.test_data_that_is_not_canonical_is_refused, JsonWaitingSqlChangeJournalTests.test_a_file_kept_aside_is_renamed_byte_for_byte"
@@ -55496,7 +55552,8 @@
         "test quality review, continuous round of 2026-12-23: 5 tests added."
       ],
       "changes_2026-12-24": [
-        "10 tests added and 0 removed or renamed against 1521e5b1"
+        "10 tests added and 0 removed or renamed against 1521e5b1",
+        "owner answer 151, waiting changes file in use: 2 tests added."
       ]
     },
     "tests/helpers/sql/lock_hunt.py": {
@@ -62555,7 +62612,7 @@
           "mutation": "66 mutants of the changed lines, all killed",
           "summary": "verified in full earlier; difference re-verified: owner answers 6, 7, 13 and 45, and a guard so that an unexpected message box fails the test instead of blocking it"
         },
-        "outstanding": "resume here: 2026-12-24: check the A55 fixes (closed window settlement, answers name only their own properties); then D2 (137, 141 to 143), D4 (140), B10 and the whole second pass.",
+        "outstanding": "resume here: 2026-12-24: check the A55 fixes (closed window settlement, answers name only their own properties); then D2 (137, 141 to 143), D4 (140), B10 and the whole second pass. Also check the changes for owner answer 150, told when the bid was locked (2026-12-24, task E1).",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: owner answers 5, 8, 9, 10, 14, 15 built by AU_action2 (agents/AU_action2/report3.json); VE_action1 verifies (verify_ans3.json)."
       },
       "tests/presentation/test_main_window.py": {
@@ -62870,7 +62927,7 @@
           "mutation": "240 mutants of the changed lines: 236 killed; validation 43: 35 killed; survivors without a real gap",
           "summary": "verified in full earlier; difference re-verified: owner answers 6, 7, 13 and 45, and a guard so that an unexpected message box fails the test instead of blocking it"
         },
-        "outstanding": "resume here: 2026-12-24: check the A55 fixes; open defects D4 (text colour remembered twice), D5 (Undo of a delete restores the refused place of a move) and the Undo limit, ready tests in agents/VE_action1/a55/cand55.py; then D4 (136, 140) and B10.",
+        "outstanding": "resume here: 2026-12-24: check the A55 fixes; open defects D4 (text colour remembered twice), D5 (Undo of a delete restores the refused place of a move) and the Undo limit, ready tests in agents/VE_action1/a55/cand55.py; then D4 (136, 140) and B10. Also check the changes for owner answer 150, told when the bid was locked (2026-12-24, task E1).",
         "whole_second_pass_2026-12-24": {
           "verifier": "VE_action1",
           "test_sha256_lf": "fa38391474a16ed2d478022e0d4823766648ab5c8265a8c9259c398ebddc1acf",
@@ -78997,7 +79054,7 @@
           "summary": "whole module; an older file is never overwritten, each older change is sent once, none dropped at the limit of 64. While 64 older changes wait, a new one is only in memory until sent (log warning only)",
           "evidence": "C:/Users/fabia/AppData/Local/Temp/claude/s/027310291622/scratchpad/q1/agents/VE_services1/verify3.json"
         },
-        "outstanding": "resume here: 2026-12-24: changed lines verified at these hashes (agents/VE_main/verify5.json); question 151, B3 and C9 (134) change it; then close."
+        "outstanding": "resume here: 2026-12-24: changed lines verified at these hashes (agents/VE_main/verify5.json); question 151, B3 and C9 (134) change it; then close. Also check the changes for owner answer 151, waiting changes file in use (2026-12-24, task E2)."
       },
       "tests/application/services/test_local_draft_registry.py": {
         "status_before_continuous_2026-12-23": "In Progress",
@@ -79167,7 +79224,7 @@
           "summary": "whole module earlier; coordinator changed again (10-minute reason), verified by test_network_drop",
           "evidence": "agents/VE_main/verify3.json"
         },
-        "outstanding": "resume here: 2026-12-24: check the fixes of 2026-12-24 for verify5 D1 to D3; then the missing tests N1, N3, N4, N6 to N11 of gaps5.json.",
+        "outstanding": "resume here: 2026-12-24: check the fixes of 2026-12-24 for verify5 D1 to D3; then the missing tests N1, N3, N4, N6 to N11 of gaps5.json. Also check the changes for owner answer 151, waiting changes file in use (2026-12-24, task E2).",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: UI hang on an edit during a drop and the false \"not saved\" after a restart fixed (agents/AU_main/report7.json). Next: VE_main checks the copy agents/VE_main/snap_r7 after its round 4; task A58 changes the same files afterwards."
       },
       "tests/presentation/components/plan_view/components/test_graphics_items.py": {
@@ -80724,7 +80781,7 @@
           "summary": "whole module (569 mutants in verify4, the 9 missing tests are in); a held step stays in the history, a refused AI redo leaves the list",
           "evidence": "agents/VE_action1/verify4.json and verify5.json"
         },
-        "outstanding": "resume here: 2026-12-24: separate check of task B2 (briefs/VE_main_b2.md, frozen copy agents/VE_main/snap_b2). Changed since the verdict: test file differs from the hash, ost_visualizer/presentation/services/undo_redo_service.py changed."
+        "outstanding": "resume here: 2026-12-24: separate check of task B2 (briefs/VE_main_b2.md, frozen copy agents/VE_main/snap_b2). Changed since the verdict: test file differs from the hash, ost_visualizer/presentation/services/undo_redo_service.py changed. Also check the changes for owner answer 150, told when the bid was locked (2026-12-24, task E1)."
       },
       "tests/presentation/utils/test_plan_edit_saves.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
@@ -80829,7 +80886,7 @@
           "summary": "whole second pass, no real gap",
           "evidence": "agents/VE_bid/verify_infra1.json, agents/VE_view4/verify_infra1b.json"
         },
-        "outstanding": "resume here: 2026-12-24: check the fixes of 2026-12-24 for VE_main verify5 D1 to D3; then write the missing tests of agents/VE_main/gaps5.json. Changed since the verdict: test file differs from the hash, ost_visualizer/infrastructure/persistence/repositories/json_waiting_sql_change_journal.py changed."
+        "outstanding": "resume here: 2026-12-24: check the fixes of 2026-12-24 for VE_main verify5 D1 to D3; then write the missing tests of agents/VE_main/gaps5.json. Changed since the verdict: test file differs from the hash, ost_visualizer/infrastructure/persistence/repositories/json_waiting_sql_change_journal.py changed. Also check the changes for owner answer 151, waiting changes file in use (2026-12-24, task E2)."
       },
       "tests/infrastructure/persistence/repositories/test_json_ai_takeoff_sidecar_repository.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -85544,6 +85601,16 @@
         "date": "2026-12-24",
         "question": "A rectangle or highlight stored as two corners plus an angle is drawn straight; a rotate drag then adds the hidden angle and the shape jumps on release. The app itself never writes this form; unknown whether such data exists. Draw it with its angle? Recommended: only if On-Screen Takeoff writes it; otherwise leave it.",
         "answer": "leave it as it is (drawn straight) unless you find this two-corners-plus-angle form in a real OST or OSP file you already have; report if you do, and add a test that pins the current behavior."
+      },
+      "150": {
+        "date": "2026-12-24",
+        "question": "SQL: a plan edit (move, style, text) that is refused because the bid was locked right after it goes back without a message, as the rule 'a locked bid stays silent' (2026-12-18) says. Page and layer changes now show 'Your change was not saved. The bid is locked.' (answer 65). Show the same message for plan edits? Recommended: yes. (AU_main report8.json, smallest readings; not changed.)",
+        "answer": "yes: on SQL, when a plan edit is refused because the bid was just locked and the item goes back, show a short non-modal status bar message: \"Your change was not saved. The bid is locked.\" (texts through the texts files, log without values)."
+      },
+      "151": {
+        "date": "2026-12-24",
+        "question": "SQL: a good file of waiting changes that another program holds at the start of the app is treated like a damaged one (one log line, the changes are not sent). Handle it like the settings file in answer 129: tell it in the status bar and try again? Recommended: yes. (VE_main verify5.json D5; not changed.)",
+        "answer": "yes: if another program holds the file of waiting changes when the app starts, do not treat it as damaged: retry for a short moment (a fraction of a second in total), and if it is still blocked keep the file untouched, never overwrite it, tell me once with a short status bar message that waiting changes could not be loaded, and retry when the next change is saved. Failing tests first with real file locks in a scratch folder: locked at startup then released (the changes are loaded and sent), locked for the whole session (file untouched, message shown once), and a really damaged file keeps the existing quarantine behavior."
       }
     },
     "status": "decided; implemented only where production_fixes or a module entry says so",
@@ -85818,6 +85885,20 @@
         "what": "PDF: turned rectangle drawn turned",
         "entries": "native PDF modules, pdf_exporter",
         "state": "queued with B8 (owner's words)"
+      },
+      {
+        "task": "E1",
+        "answers": "150",
+        "what": "a SQL plan edit, placement, paste, Undo or Redo refused because the bid was locked shows the not saved notice with the reason; condition writes stay silent",
+        "entries": "plan_view_action_handler, window, undo_redo_service, lock_refusal",
+        "state": "built on 2026-12-24, failing tests first; separate check open"
+      },
+      {
+        "task": "E2",
+        "answers": "151",
+        "what": "a file of waiting changes in use is not damaged: short retry, untouched, told once, read again before the next change is saved",
+        "entries": "waiting_sql_change_keeper, json_waiting_sql_change_journal, json_repository_base, sql_collaboration_coordinator",
+        "state": "built on 2026-12-24, failing tests with real file locks first; separate check open"
       }
     ],
     "verbatim_114_to_123": "Owner answers, 2026-12-24, to questions 114 to 123. Record each word for word in the ledger with the date, apply the changes that are small and certain (failing test first), queue the larger ones as tasks, and keep the queue order of the goal.\n\n114 yes, fix both: on a locked bid, choosing an unlocked status saves everything typed (or tells me what was not saved), and a refused Bid Areas save shows a message. 115 yes, Add Page saves only what it needs (the new page), like answer 56. 116 yes, Esc after a finished export reports success because the file was written. 117 yes, both: ask about overwriting after the .csv extension is added, and write the CSV to a temporary file in the same folder and replace the target only when it is complete, so a failed write keeps the old file. 118 yes, clean the proposed file name for every export (PDF, OST, OSP, CSV) the same way. 119 yes: the AI asks whenever a scale is not on the list of standard architectural and engineering scales (so 1 1/8\" and 1 1/2\" at line start are checked against that list, and \"View 1\" at 1/8\" is not read as 1 1/8\"); common standard scales are still read without asking. Put the list in one place and test it. 120 yes, refuse AI outlines that touch themselves, with a clear reason. 121 keep: the other fields stay locked for a status that no longer exists. 122 yes, remove the unused takeoff commands in selection_commands with their tests, after confirming nothing calls them. 123 yes, skip NaN and infinite segments in extract_path_segments, as the similar function does.",
@@ -85828,9 +85909,10 @@
     "verbatim_131_to_133": "Owner answers, 2026-12-24, to questions 131 to 133. Record each word for word in the ledger with the date, apply the changes that are small and certain (failing test first), queue the larger ones.\n\n131 yes: if the copy of a damaged settings file cannot be written, leave the damaged file untouched (do not overwrite it) until a copy can be made; keep the readable settings in memory for the session, retry the copy on each later save, and tell me once with a short status bar message (no dialog), plus the log. 132 yes: when a page reloads while I am placing a hot link and the link is dropped, show a short non-modal status message. 133 no: keep it as it is; pasted items keep the size they had when they were copied. Add a test that pins this.",
     "verbatim_134_and_135": "Owner answers, 2026-12-24, to questions 134 and 135. Record each word for word in the ledger with the date, apply the changes that are small and certain (failing test first), queue the larger ones.\n\n134 yes, build the fix so that a waiting change is not lost when the app is killed after a lost reply, after the approved work. The waiting file's format may change, but old files written by earlier versions must still load unchanged (add a format version, a migration test with a file from the previous format, and a test for a damaged or half-written file, which keeps the existing quarantine behavior). The journal must still never log payloads. 135 yes: after a refused Bid Areas save, Cancel and the X close the window and discard the typed change, with no confirmation question and no new refusal. OK keeps its behavior: it tries again and shows the message. Failing tests first: Cancel after a refusal, X after a refusal, and OK still refused while locked.",
     "notes_114": "The status bar message says 'The bid is locked.', not 'by another user': the app only knows yes or no, and a person's own queued status change or second window can lead there. It shows 4 seconds and can be covered by the Bid Areas window.",
-    "instruction_136_149": "Owner answers, 2026-12-24, to questions 136 to 149. Record each word for word in the ledger with the date, apply the changes that are small and certain (failing test first), queue the larger ones as tasks, and keep the queue order of the goal."
+    "instruction_136_149": "Owner answers, 2026-12-24, to questions 136 to 149. Record each word for word in the ledger with the date, apply the changes that are small and certain (failing test first), queue the larger ones as tasks, and keep the queue order of the goal.",
+    "verbatim_150_and_151": "Owner answers, 2026-12-24, to questions 150 and 151. Record each word for word in the ledger with the date, apply the changes that are small and certain (failing test first), queue the larger ones.\n\n150 yes: on SQL, when a plan edit is refused because the bid was just locked and the item goes back, show a short non-modal status bar message: \"Your change was not saved. The bid is locked.\" (texts through the texts files, log without values). 151 yes: if another program holds the file of waiting changes when the app starts, do not treat it as damaged: retry for a short moment (a fraction of a second in total), and if it is still blocked keep the file untouched, never overwrite it, tell me once with a short status bar message that waiting changes could not be loaded, and retry when the next change is saved. Failing tests first with real file locks in a scratch folder: locked at startup then released (the changes are loaded and sent), locked for the whole session (file untouched, message shown once), and a really damaged file keeps the existing quarantine behavior."
   },
-  "owner_questions_2026-12-24_status": "54 to 149 answered on 2026-12-24, see owner_answers_2026-12-24; 79 and 80 wait for a test by the owner in On-Screen Takeoff; 150 and 151 open",
+  "owner_questions_2026-12-24_status": "54 to 151 answered on 2026-12-24, see owner_answers_2026-12-24; 79 and 80 wait for a test by the owner in On-Screen Takeoff",
   "pause_2026-12-24": {
     "from": "09:46",
     "to": "10:35",
@@ -85850,7 +85932,7 @@
   "resume_2026-12-24": {
     "resume_here": "work stopped by the owner on 2026-12-24 for one commit; nothing runs",
     "order": [
-      "separate checks: B2 (snap_b2), D1 (report14.json), D3 (report3.json), the fixes after verify5 and verify_a55, D1 of B1/C4 (snap_d1)",
+      "separate checks: B2 (snap_b2), D1 (report14.json), D3 (report3.json), the fixes after verify5 and verify_a55, D1 of B1/C4 (snap_d1), E1 and E2 (answers 150 and 151, built on 2026-12-24)",
       "D2 (143, 137, 142, 141)",
       "D4 (136, 140)",
       "B5 with D5 (139, 146, 147, 148)",
@@ -85872,9 +85954,7 @@
     ],
     "open_questions": [
       "79",
-      "80",
-      "150",
-      "151"
+      "80"
     ],
     "scratch": "briefs, reports and frozen copies: C:/Users/fabia/AppData/Local/Temp/claude/s/027310291622/scratchpad/q1 (may be cleared by a restart; the task texts and answers are in this ledger)",
     "entries": "each unfinished entry in audit_2026-11-05_checkpoint.modules carries its own resume here text"

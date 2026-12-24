@@ -49,7 +49,7 @@ class JsonWaitingSqlChangeJournal(IWaitingSqlChangeJournal):
     def load(self, database_id: str) -> WaitingSqlChangeJournal | None:
         with self._lock:
             try:
-                data = self._repository(database_id)._load_json()
+                data = self._repository(database_id)._load_json_when_free()
             except FileNotFoundError:
                 return None
             return _journal_from_dict(data)

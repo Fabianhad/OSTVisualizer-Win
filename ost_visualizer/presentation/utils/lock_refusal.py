@@ -58,14 +58,20 @@ def locked_bid_save_result(access: UIAccessManager) -> WriteReloadResult | None:
 def lock_holder_refusal_message(result: QueuedMutationResult) -> str:
     if (
         result.lock_holder is None
-        or result.rejection_reason == MutationRejectionReason.BID_LOCKED
+        or is_bid_locked_refusal(result)
         or not result.message
     ):
         return ""
     return result.message
 
 
+def is_bid_locked_refusal(result: QueuedMutationResult) -> bool:
+    return result.rejection_reason == MutationRejectionReason.BID_LOCKED
+
+
 def unsaved_change_message(result: QueuedMutationResult) -> str:
+    if is_bid_locked_refusal(result):
+        return locked_bid_save_message()
     if result.connection_lost:
         return LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE
     return LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
@@ -75,13 +81,11 @@ def unsaved_change_message(result: QueuedMutationResult) -> str:
 
 
 def lost_edit_message(result: QueuedMutationResult) -> str:
-    reported_elsewhere = (
-        result.outlasted_a_close
-        or result.rejection_reason == MutationRejectionReason.BID_LOCKED
-        or (
-            result.conflict is not None
-            and result.conflict.kind != SynchronizationConflictKind.LEASE
-        )
+    if is_bid_locked_refusal(result):
+        return locked_bid_save_message()
+    reported_elsewhere = result.outlasted_a_close or (
+        result.conflict is not None
+        and result.conflict.kind != SynchronizationConflictKind.LEASE
     )
     if reported_elsewhere or result.outcome_status in _NOT_LOST_OUTCOMES:
         return ""
@@ -114,13 +118,14 @@ def publish_lost_edit(
     wording: str = "",
 ) -> None:
     held = bool(lock_holder_refusal_message(result))
+    own_wording = held or is_bid_locked_refusal(result)
     event = AppEvents.LOCK_REFUSAL_NOTICE if held else AppEvents.STATUS_NOTICE
     report_lost_edit(
         result,
         resources,
         lambda message: event_bus.publish(
             event,
-            message=message if held else wording or message,
+            message=message if own_wording else wording or message,
             unsaved_change=True,
         ),
     )

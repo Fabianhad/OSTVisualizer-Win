@@ -18,7 +18,6 @@ from ...application.dtos.collaboration_dtos import (
     EditLeaseLoss,
     MutationExecutionResult,
     MutationOutcomeStatus,
-    MutationRejectionReason,
     PlanItemsPastePayload,
     QueuedMutationResult,
     ResourceRef,
@@ -121,6 +120,7 @@ from ..utils.font_catalog import resolve_font_definition
 from ..utils.keyword_options import reject_unknown_options
 from ..utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
+    is_bid_locked_refusal,
     log_lock_refusal,
     lost_edit_message,
     publish_lost_edit,
@@ -1872,7 +1872,7 @@ class PlanViewActionHandler:
         dependency_resources: tuple[ResourceRef, ...] = (),
         restore: PlanChangeRestore | None = None,
     ) -> None:
-        complete, abort = self.prepare_sql_property_completion(
+        complete, _abort = self.prepare_sql_property_completion(
             bid_ref,
             property_kind,
             new_updates,
@@ -1898,7 +1898,7 @@ class PlanViewActionHandler:
             logger.warning(
                 "SQL plan property %s blocked: the active bid is locked", property_kind
             )
-            abort()
+            complete(locked_bid_refusal_result(bid_ref.file_path))
         except Exception as error:
             self._unwind_failed_submission(complete, bid_ref.file_path, error)
             raise
@@ -3748,8 +3748,10 @@ class PlanViewActionHandler:
                 condition_uids,
             )
         self._deselect_rejected_placement(pending.pending_uids)
-        if result.rejection_reason != MutationRejectionReason.BID_LOCKED:
+        if not is_bid_locked_refusal(result):
             self._notify_rejected_placement(result, pending)
+        elif set(pending.pending_uids) - pending.deleted_pending_uids:
+            self._notify_lost_edit(result, pending.pending_uids)
         self._undo_svc.finish_forward_mutation(pending.history_token)
 
     def _request_pending_takeoff_deletions(self, uids: list) -> list:
@@ -4275,8 +4277,10 @@ class PlanViewActionHandler:
         selection_revision = self._plan_view.begin_deferred_selection()
         tool_revision = self._plan_view.tool_revision
         handler_ref = weakref.ref(self)
+        failure_delivered = False
 
         def complete(result: QueuedMutationResult) -> None:
+            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None:
                 return
@@ -4288,6 +4292,9 @@ class PlanViewActionHandler:
             }:
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                if failure_delivered:
+                    return
+                failure_delivered = True
                 handler._notify_lost_edit(result, originating_page_uids)
                 handler._undo_svc.finish_forward_mutation(history_token)
                 return
@@ -6055,18 +6062,23 @@ class PlanViewActionHandler:
         self._plan_view.clear_selection()
         selection_revision = self._plan_view.begin_deferred_selection()
         handler_ref = weakref.ref(self)
+        failure_delivered = False
 
         def complete(result: QueuedMutationResult) -> None:
+            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None:
                 return
             if handler._sql_completion_was_applied(result):
                 return
+            if result.outcome_status in {
+                MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+            }:
+                return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                if result.outcome_status not in {
-                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
-                    MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
-                }:
+                if not failure_delivered:
+                    failure_delivered = True
                     handler._notify_lost_edit(result, (page_uid,))
                     active_bid = handler._ui_state.get_selected_bid_ref()
                     if (
@@ -6082,10 +6094,6 @@ class PlanViewActionHandler:
                                 previous_annotation_selection,
                             )
                         )
-                if result.outcome_status not in {
-                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
-                    MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
-                }:
                     handler._undo_svc.finish_forward_mutation(history_token)
                 return
             takeoff_map, annotation_map = handler._created_uid_maps(result)

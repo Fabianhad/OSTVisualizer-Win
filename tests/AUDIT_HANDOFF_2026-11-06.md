@@ -8,11 +8,11 @@ Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (p
 
 The owner stopped the round on 2026-12-24 for one commit. Nothing runs. The sections below are older.
 
-- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24` (order of the queued work), `owner_answers_2026-12-24` (answers 54 to 149 word for word, and one task per group with its state), `owner_questions_2026-12-24`, and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
+- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24` (order of the queued work), `owner_answers_2026-12-24` (answers 54 to 151 word for word, and one task per group with its state), `owner_questions_2026-12-24`, and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
 - **Official figure.** A module counts only when it is `Verified` and the sha256 of the test and production files (LF line ends) match. Figure after this round: see `latest_validation.round_2026-12-23_test_quality_continuous.official_figure`.
-- **First: separate checks of work that is built but not checked.** B2 (status notices), D1 (new Access connection for every save), D3 (AI regions, answers 144 and 145), the settings file work (B1, C4), and the fixes made on 2026-12-24 after the checks of A55 and A58.
+- **First: separate checks of work that is built but not checked.** B2 (status notices), D1 (new Access connection for every save), D3 (AI regions, answers 144 and 145), the settings file work (B1, C4), the fixes made on 2026-12-24 after the checks of A55 and A58, and answers 150 and 151 (built on 2026-12-24).
 - **Then, in this order.** D2 (143, 137, 142, 141), D4 (136, 140), B5 with D5 (139, 146, 147, 148), the rest of B2 (closing a single file offers Reload), the open defects of A55 and A58, the missing tests, B3, B4, B6, B8 with 138, B9 with C2, B10, B11, B12, C3, the pins of KEEP, the whole second passes marked In Progress, and C9 (answer 134) last.
-- **Waiting for the owner.** 79 and 80 (a test in On-Screen Takeoff), 150 and 151.
+- **Waiting for the owner.** 79 and 80 (a test in On-Screen Takeoff).
 - **Rules that stay.** Author and verifier are separate; a production defect gets a failing test first; every wait for a file in use stays a fraction of a second in total; no payload in a log; no database schema change.
 
 ## Wave 13 (2026-12-15): read this first

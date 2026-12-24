@@ -427,22 +427,25 @@ class UnmovedWaitingSqlChangeFileTests(WaitingSqlChangeKeeperFixture):
         for private in (_NOTE_TEXT, self.path.name, str(self.folder)):
             self.assertNotIn(private, logs.output[0])
 
-    def restore_while_unmovable(self, reason="unreadable"):
+    def restore_while_unmovable(self, reason="in use"):
         self.journal.refused = {"keep_aside"}
-        if reason == "unreadable":
+        if reason == "in use":
             self.journal.refused.add("load")
         with self.one_warning():
             self.assertEqual(
                 self.keeper.restore(
-                    _DATABASE, _GUID if reason == "unreadable" else _OTHER_GUID
+                    _DATABASE, _OTHER_GUID if reason == "another database" else _GUID
                 ),
                 ((), ()),
             )
+        self.assertEqual(self.keeper.file_in_use(_DATABASE), reason == "in use")
         self.assertEqual(self.path.read_bytes(), self.original)
 
     def test_it_is_not_overwritten_and_a_later_save_moves_it_aside_first(self):
-        for reason in ("unreadable", "another database"):
+        whole = self.original
+        for reason, data in (("unreadable", whole[:-7]), ("another database", whole)):
             with self.subTest(reason):
+                self.original = data
                 self.path.write_bytes(self.original)
                 self.keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
                 self.restore_while_unmovable(reason)
@@ -510,10 +513,40 @@ class UnmovedWaitingSqlChangeFileTests(WaitingSqlChangeKeeperFixture):
             held.seek(0)
             msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
         self.assertEqual(self.path.read_bytes(), self.original)
-        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+        self.assertTrue(self.keeper.file_in_use(_DATABASE))
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
             self.keeper.keep(_GUID, _request("op-2", "1002"), ())
+        self.assertFalse(self.keeper.file_in_use(_DATABASE))
+        self.assertEqual(self.aside(), [])
+        self.assertEqual(self.restored_names(), ["old", "op-1", "op-2"])
+        fresh, _expired = self.keeper.restore(_DATABASE, _GUID)
+        self.assertEqual([_name(change.operation_id) for change in fresh], ["old"])
+
+    def test_a_held_file_that_is_damaged_is_moved_aside_when_it_is_released(self):
+        self.restore_while_unmovable()
+        self.original = self.original[:-7]
+        self.path.write_bytes(self.original)
+        self.journal.refused = set()
+        with self.one_warning():
+            self.keeper.keep(_GUID, _request("op-1"), ())
+        self.assertFalse(self.keeper.file_in_use(_DATABASE))
         self.assertEqual(self.aside(), [self.original])
-        self.assertEqual(self.restored_names(), ["op-1", "op-2"])
+        self.assertEqual(self.restored_names(), ["op-1"])
+
+    def test_a_held_file_that_is_damaged_and_cannot_be_moved_stays(self):
+        self.restore_while_unmovable()
+        self.original = self.original[:-7]
+        self.path.write_bytes(self.original)
+        self.journal.refused = {"keep_aside"}
+        with self.one_warning():
+            self.keeper.keep(_GUID, _request("op-1"), ())
+        self.assertFalse(self.keeper.file_in_use(_DATABASE))
+        self.assertEqual(self.path.read_bytes(), self.original)
+        self.assertEqual(self.aside(), [])
+
+    def test_another_database_is_never_in_use_because_of_this_one(self):
+        self.restore_while_unmovable()
+        self.assertFalse(self.keeper.file_in_use("sql:other"))
 
 
 class _CountingJournal(_BrokenJournal):

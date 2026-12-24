@@ -8,8 +8,11 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TypeVar
 
 from ...errors import invalid_json, unable_to_read
+
+T = TypeVar("T")
 
 _FILE_IN_USE_WAITS_SECONDS = (0.02, 0.04, 0.08, 0.1)
 _SHARED_WAITS_PERIOD_SECONDS = 2.0
@@ -130,18 +133,16 @@ class JsonRepositoryBase:
     def _remove_file(self) -> None:
         self._when_free(lambda: self._file_path.unlink(missing_ok=True))
 
-    def _when_free(self, change_file: Callable[[], object]) -> None:
+    def _when_free(self, use_file: Callable[[], T]) -> T:
         waits = self._file_in_use_waits()
         while True:
             try:
-                change_file()
+                return use_file()
             except PermissionError:
                 wait_seconds = next(waits, None)
                 if wait_seconds is None:
                     raise
                 time.sleep(wait_seconds)
-            else:
-                return
 
     def _file_in_use_waits(self) -> Iterator[float]:
         return iter(_FILE_IN_USE_WAITS_SECONDS)
@@ -205,5 +206,12 @@ _SQL_JOURNAL_WAITS = _SharedWaits()
 
 
 class JsonSqlJournalBase(JsonRepositoryBase):
+    def _load_json_when_free(self) -> dict:
+        try:
+            content = self._when_free(self._file_path.read_bytes)
+        except PermissionError as exc:
+            raise unable_to_read(self._entity_name, self._file_path) from exc
+        return self._parse_json(content)
+
     def _file_in_use_waits(self) -> Iterator[float]:
         return _SQL_JOURNAL_WAITS.limited(tuple(super()._file_in_use_waits()))

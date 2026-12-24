@@ -10304,6 +10304,7 @@ class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
                 request.operation_id for request, _base in kept
             ),
             restore=lambda _database_id, _guid: ((), ()),
+            file_in_use=lambda _database_id: False,
             forget=lambda operation_id, _follow: self.forgotten.append(operation_id),
             follow_own_saves=lambda _database_id, _follow: None,
         )

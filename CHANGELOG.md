@@ -16,8 +16,10 @@
   another program holds when the app starts is no longer replaced by defaults.
 - **Shared databases: no lost or overwritten changes.** Quick changes to the same
   item are all saved. Changes that wait for a lost connection survive a restart,
-  are sent in order and never go over a newer change of another user. The app no
-  longer hangs when you edit while the connection is down.
+  are sent in order and never go over a newer change of another user. If another
+  program holds the file with these changes when the app starts, the app says so
+  and loads them with your next change. The app no longer hangs when you edit
+  while the connection is down.
 - **Page scale changed at the same time.** Items that are moved, placed or pasted
   while a page scale change is being saved are stored where they were drawn.
 - **Refused changes and Undo.** When a change cannot be saved, the item goes back
@@ -55,7 +57,8 @@
 
 - **Messages in the status bar.** The message that a change was not saved stays
   until you click it, and one about a change dropped because of another user is
-  shown beside any status. Long messages are shortened, with the full text in the
+  shown beside any status. A plan edit refused because the bid was just locked now
+  says so. Long messages are shortened, with the full text in the
   tooltip.
 - **Closing while a reload is needed.** The program says so and offers Reload.
 - **AI takeoff review.** A region without a gap check must be confirmed before

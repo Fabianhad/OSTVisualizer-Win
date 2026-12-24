@@ -11834,13 +11834,27 @@ class _LockedBidWriteService(FakeWriteService):
         return super().queue_plan_items_paste(*args, **kwargs)
 
 
+_BID_LOCKED_NOTICE = {
+    "message": "Your change was not saved. The bid is locked.",
+    "unsaved_change": True,
+}
+
+
+def _locked_bid_notices(events):
+    return [
+        payload
+        for name, payload in events
+        if name in (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE)
+    ]
+
+
 class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
     """Decision P2: a SQL plan write refused with ActiveBidLockedError at submission
-    (the Bid was locked after the UI allowed the edit) is a silent refusal, like the
-    Access guarded command returning a failed result: no exception out of the Qt slot,
-    no dialog, the optimistic preview and selection are restored exactly as for a
-    rejected write, no pending marker or forward-mutation token is left behind, one
-    warning is logged and the surface stays usable (the retry reaches the service)."""
+    (the Bid was locked after the UI allowed the edit) is told once in the status bar
+    (owner answer 150 of 2026-12-24): no exception out of the Qt slot, no dialog, the
+    optimistic preview and selection are restored exactly as for a rejected write, no
+    pending marker or forward-mutation token is left behind, one warning is logged and
+    the surface stays usable (the retry reaches the service)."""
 
     def setUp(self):
         super().setUp()
@@ -11874,9 +11888,11 @@ class PlanViewActionHandlerLockedBidRefusalTests(_PlanViewActionHandlerFixture):
         handler = self._paste_handler(
             plan_view=plan_view, write=write, data=data, undo=undo
         )
+        self.told = handler._event_bus.events
         return handler, plan_view, write, undo
 
     def _assert_state_freed(self, plan_view, undo):
+        self.assertEqual(_locked_bid_notices(self.told), [_BID_LOCKED_NOTICE])
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo.forward_mutations, [])
         self.assertEqual(undo.count, 0)
@@ -12290,7 +12306,8 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
     locked the Bid) is handled exactly like the queue-time refusal (P2), which feeds
     the very same completion with locked_bid_refusal_result: the optimistic preview,
     selection and pending marker are restored, the forward-mutation token is freed,
-    no history entry is pushed, no dialog opens, the handler logs nothing itself (the
+    no history entry is pushed, the status bar says it once (owner answer 150 of
+    2026-12-24), no dialog opens, the handler logs nothing itself (the
     coordinator's BID_LOCKED_REJECTION hook logs the one warning and re-resolves the
     lock) and a second delivery of the same result changes nothing. Real handler;
     the write service, plan view, project data and undo service are the fakes of this
@@ -12329,6 +12346,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         handler = self._paste_handler(
             plan_view=plan_view, write=write, data=data, undo=undo
         )
+        self.told = handler._event_bus.events
         return handler, plan_view, write, undo
 
     def _deliver_twice(self, callback):
@@ -12336,6 +12354,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         with self.assertNoLogs(handler_module.logger, "INFO"):
             callback(result)
             callback(result)
+        self.assertEqual(_locked_bid_notices(self.told), [_BID_LOCKED_NOTICE])
 
     def _assert_state_freed(self, plan_view, undo):
         self.assertEqual(plan_view.pending_mutation_uids, set())
@@ -12470,7 +12489,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         self._deliver_twice(write.queued_pastes[0][-1])
         self._assert_state_freed(plan_view, undo)
 
-    def test_a_rejected_takeoff_placement_removes_the_preview_silently(self):
+    def test_a_rejected_takeoff_placement_removes_the_preview_and_is_told_once(self):
         data = FakeProjectData()
         plan_view = FakePlanView(data)
         plan_view.current_page_uid = "9"
@@ -12480,6 +12499,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         handler = self._paste_handler(
             plan_view=plan_view, write=write, data=data, undo=undo
         )
+        self.told = handler._event_bus.events
         handler.on_takeoff_created("c1", [1.0, 2.0], "9")
         operation_id, callback = write.queued_takeoff_callbacks[0]
         self.assertEqual(len(data.takeoffs), 1)
@@ -12490,7 +12510,7 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
             callback(result)
             callback(result)
         self.assertEqual(data.takeoffs, {})
-        self.assertEqual(_status_notices(handler), [])
+        self.assertEqual(_locked_bid_notices(self.told), [_BID_LOCKED_NOTICE])
         self._assert_state_freed(plan_view, undo)
         self.assertEqual(write.queued_deletes, [])
         self.assertEqual(write.cleanup_delete_calls, [])
@@ -12692,14 +12712,26 @@ class PlanViewActionHandlerBidLockedRejectionTests(_PlanViewActionHandlerFixture
         self.assertEqual(_status_notices(placer.handler), [])
         self._assert_state_freed(placer.plan_view, placer.undo)
 
-    def test_a_locked_bid_placement_refusal_stays_silent(self):
+    def test_a_placement_deleted_before_the_locked_bid_refuses_it_says_nothing(self):
+        placer = self._placing_session()
+        placer.handler.on_takeoff_created("c1", [1.0, 2.0], "9")
+        operation_id, callback = placer.write.queued_takeoff_callbacks[0]
+        placer.write.cancel_queued_mutation_result = False
+        placer.handler.on_elements_deleted(list(placer.data.takeoffs))
+        callback(_writer_bid_locked_rejection(operation_id))
+        self.assertEqual(_locked_bid_notices(placer.handler._event_bus.events), [])
+        self._assert_state_freed(placer.plan_view, placer.undo)
+
+    def test_a_locked_bid_placement_refusal_opens_no_dialog_and_gives_the_reason(self):
         placer = self._placing_session()
         placer.handler.on_takeoff_created("c1", [1.0, 2.0], "9")
         operation_id, callback = placer.write.queued_takeoff_callbacks[0]
         with patch.object(messagebox_module, "_report") as dialog:
             callback(_writer_bid_locked_rejection(operation_id))
         dialog.assert_not_called()
-        self.assertEqual(_status_notices(placer.handler), [])
+        self.assertEqual(
+            _locked_bid_notices(placer.handler._event_bus.events), [_BID_LOCKED_NOTICE]
+        )
         self._assert_state_freed(placer.plan_view, placer.undo)
 
     def test_a_placement_rejected_for_another_reason_still_logs_its_failure(self):
@@ -16120,13 +16152,6 @@ class PlanViewActionHandlerLockHolderRefusalTests(_PlanViewActionHandlerFixture)
             (
                 "stored but not shown",
                 {"status": MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED},
-            ),
-            (
-                "locked bid",
-                {
-                    "status": MutationOutcomeStatus.REJECTED,
-                    "rejection_reason": MutationRejectionReason.BID_LOCKED,
-                },
             ),
             *(
                 (
@@ -23546,7 +23571,7 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
             ).operation_id,
         )
 
-    def test_the_locked_bid_refusal_stays_silent_and_does_not_reraise(self):
+    def test_the_locked_bid_refusal_is_told_and_does_not_reraise(self):
         move = [("t1", [0.0, 0.0], [5.0, 6.0])]
         handler, plan_view, _write, undo = self._handler(
             ActiveBidLockedError(), {"queue_plan_geometry"}
@@ -23557,6 +23582,9 @@ class PlanViewActionHandlerQueueExceptionCleanupTests(_PlanViewActionHandlerFixt
         self.assertEqual(
             [record.getMessage() for record in logged.records],
             ["SQL plan geometry blocked: the active bid is locked"],
+        )
+        self.assertEqual(
+            _locked_bid_notices(handler._event_bus.events), [_BID_LOCKED_NOTICE]
         )
         self.assertEqual(plan_view.restored_positions, [(move, [])])
         self._assert_freed(handler, plan_view, undo, {"t1"})
