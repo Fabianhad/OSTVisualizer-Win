@@ -332,6 +332,30 @@ class PersistentDialogWindowStateTests(unittest.TestCase):
             window_state.apply_show_state()
         show_maximized.assert_not_called()
 
+    def _finish(self, *, maximized):
+        with mock.patch.object(self.dialog, "isMaximized", return_value=maximized):
+            self.window_state._on_finished(0)
+
+    def test_a_change_of_only_the_size_or_only_the_maximized_state_is_saved(self):
+        self._state(default_size=QtCore.QSize(450, 350))
+        self._finish(maximized=False)
+        self.dialog.resize(460, 350)
+        self._finish(maximized=False)
+        self.assertEqual(self.model.state.dialog_sizes["dlg"], [460, 350])
+        self.assertIs(self.model.state.dialog_maximized["dlg"], False)
+        self._finish(maximized=True)
+        self.assertEqual(self.model.state.dialog_sizes["dlg"], [460, 350])
+        self.assertIs(self.model.state.dialog_maximized["dlg"], True)
+
+    def test_a_maximized_dialog_stores_its_normal_size(self):
+        self._state(default_size=QtCore.QSize(450, 350))
+        self.dialog.resize(900, 700)
+        with mock.patch.object(
+            self.dialog, "normalGeometry", return_value=QtCore.QRect(5, 6, 450, 350)
+        ):
+            self._finish(maximized=True)
+        self.assertEqual(self.model.state.dialog_sizes["dlg"], [450, 350])
+
 
 _GWL_STYLE = -16
 _WS_MINIMIZEBOX = 0x00020000

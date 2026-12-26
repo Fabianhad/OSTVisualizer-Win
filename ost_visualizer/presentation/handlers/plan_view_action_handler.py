@@ -87,7 +87,9 @@ from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.selection_clipboard_service import SelectionClipboardService
 from ..services.undo_redo_service import (
     AnnotationHistoryTarget,
+    HistoryStepRefusedError,
     HistoryTargetUnavailableError,
+    LocalHistoryAction,
     TakeoffHistoryTarget,
 )
 from ..texts import (
@@ -102,7 +104,6 @@ from ..texts import (
     PLAN_VIEW_ACTION_HANDLER_TITLE_ANNOTATION_TEXT,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
 )
 from ..utils.annotation_defaults import build_placed_annotation_spec
@@ -121,9 +122,11 @@ from ..utils.keyword_options import reject_unknown_options
 from ..utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
     is_bid_locked_refusal,
+    local_refusal_result,
     log_lock_refusal,
     lost_edit_message,
     publish_lost_edit,
+    refused_local_save_result,
 )
 from ..utils.messagebox import (
     confirm,
@@ -143,6 +146,9 @@ from ..utils.plan_edit_saves import (
     PlanItems,
     no_plan_items,
     plan_items,
+    replay_completion,
+    takeoff_label_kind,
+    usable_page_scale,
 )
 from ..utils.qt_lifecycle import delete_later_if_valid
 
@@ -155,6 +161,11 @@ _POINT_COORDINATE_COUNT = 2
 if TYPE_CHECKING:
     from ..components.plan_view.view import TakeoffPlanView
 logger = logging.getLogger(__name__)
+_LABEL_STYLE_COLUMNS = {
+    f"{label}_font_{style}": f"{prefix}Font{style.title()}"
+    for label, prefix in (("dimension", ""), ("name", "Name"))
+    for style in ("name", "color", "size", "bold", "italic", "underline")
+}
 _SAME_BID_FAST_TAKEOFF_EXTRA_COLUMNS = frozenset(
     {
         "BidZoneUID",
@@ -185,6 +196,17 @@ _SAME_BID_FAST_TAKEOFF_EXTRA_COLUMNS = frozenset(
         "NameFontBold",
         "NameFontItalic",
         "NameFontUnderline",
+    }
+)
+
+_BID_SCOPED_TAKEOFF_EXTRA_COLUMNS = frozenset(
+    {
+        "BidZoneUID",
+        "BidTypAreaUID",
+        "TypGroupTakeoffUID",
+        "TypPageTakeoffUID",
+        "TypGroupUID",
+        "TypGroupMarkerUID",
     }
 )
 
@@ -685,6 +707,40 @@ class PlanViewActionHandler:
     ) -> None:
         if not told_by_owner:
             publish_lost_edit(self._event_bus, result, resources)
+
+    def _tell_refused_local_save(self, db_path: str, changes: list) -> None:
+        self._notify_lost_edit(
+            refused_local_save_result(db_path), [str(change[0]) for change in changes]
+        )
+
+    def _tell_refused_local_delete(self, bid_ref: BidRef, uids: Iterable[str]) -> None:
+        self._notify_lost_edit(local_refusal_result(self._write_svc, bid_ref), uids)
+
+    def _push_local_history(
+        self,
+        bid_ref: BidRef,
+        undo: Callable[[], bool],
+        redo: Callable[[], bool],
+        *,
+        stores_positions: bool = True,
+        takeoff_targets: tuple[TakeoffHistoryTarget, ...] = (),
+        annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
+        dependencies: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        targets = (*takeoff_targets, *annotation_targets)
+        page_uids = {target.page_uid for target in targets if stores_positions}
+
+        def refusal() -> QueuedMutationResult:
+            pages = map(self._data_svc.get_page, sorted(page_uids))
+            return local_refusal_result(self._write_svc, bid_ref, pages)
+
+        self._undo_svc.push_local(
+            LocalHistoryAction(undo, refusal),
+            LocalHistoryAction(redo, refusal),
+            takeoff_targets=takeoff_targets,
+            annotation_targets=annotation_targets,
+            dependencies=dependencies,
+        )
 
     def _report_lock_refusal(
         self, message: str, reason: str, resources: Iterable[object]
@@ -1287,6 +1343,7 @@ class PlanViewActionHandler:
             new_updates,
         ):
             self._plan_view.restore_condition_text_properties(changes)
+            self._tell_refused_local_save(bid_ref.file_path, changes)
             return
         if old_updates:
             self._push_local_property_history(
@@ -1821,22 +1878,30 @@ class PlanViewActionHandler:
             annotation_positions: list,
             takeoff_rotations: list,
         ) -> None:
-            def call_done(result):
-                return done(result)
-
+            takeoff_positions = self._takeoff_history_positions(
+                takeoff_positions, takeoff_targets, takeoff_scales
+            )
+            annotation_positions = self._annotation_history_positions(
+                annotation_positions, annotation_targets, annotation_scales
+            )
+            takeoff_rotations = self._property_history_updates(
+                takeoff_rotations, takeoff_targets
+            )
             self._write_svc.queue_plan_geometry(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
-                call_done,
-                takeoff_positions=self._takeoff_history_positions(
-                    takeoff_positions, takeoff_targets, takeoff_scales
+                self._replay_completion(
+                    done,
+                    bid_ref,
+                    {
+                        "takeoff_position": takeoff_positions,
+                        "annotation_position": annotation_positions,
+                        "takeoff_rotation": takeoff_rotations,
+                    },
                 ),
-                annotation_positions=self._annotation_history_positions(
-                    annotation_positions, annotation_targets, annotation_scales
-                ),
-                takeoff_rotations=self._property_history_updates(
-                    takeoff_rotations, takeoff_targets
-                ),
+                takeoff_positions=takeoff_positions,
+                annotation_positions=annotation_positions,
+                takeoff_rotations=takeoff_rotations,
                 page_uids=page_uids,
             )
 
@@ -2063,6 +2128,16 @@ class PlanViewActionHandler:
         self._keep_unanswered_edits_shown(bid_ref)
         return save
 
+    def _replay_completion(
+        self, done, bid_ref: BidRef, values_by_kind: dict[str, list]
+    ) -> Callable[[QueuedMutationResult], None]:
+        return replay_completion(
+            done,
+            self._plan_restore_saves.begin_replay(
+                bid_ref, values_by_kind, self._plan_items(bid_ref)
+            ),
+        )
+
     def _plan_items(self, bid_ref: BidRef) -> PlanItems:
         if self._data_svc.get_current_bid_ref() != bid_ref:
             return no_plan_items
@@ -2084,9 +2159,14 @@ class PlanViewActionHandler:
                     page_context,
                     save.finish(committed, handler._plan_items(bid_ref)),
                     waited,
-                ).get(property_kind)
-                if due and (owner_is_current is None or owner_is_current()):
-                    restore.apply(due)
+                )
+                if owner_is_current is not None and not owner_is_current():
+                    return
+                for kind, changes in due.items():
+                    if changes and kind == property_kind:
+                        restore.apply(changes)
+                    elif changes:
+                        handler._plan_view.restore_annotation_text_properties(changes)
 
             handler._restore_after_interaction(bid_ref, restore_due)
             if property_kind == "takeoff_text":
@@ -2205,18 +2285,24 @@ class PlanViewActionHandler:
         )
 
         def submit(done, updates: list) -> None:
-            def call_done(result):
-                return done(result)
-
+            updates = self._annotation_history_updates(
+                self._property_updates_for_current_scales(updates, targets, scales),
+                annotation_targets,
+            )
+            replayed = []
+            if property_kind in ("annotation_text", "annotation_style"):
+                replayed = updates
+            elif property_kind == "takeoff_text":
+                replayed = [
+                    (uid, takeoff_label_kind(properties), properties)
+                    for uid, properties in updates
+                ]
             self._write_svc.queue_plan_properties(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
                 property_kind,
-                self._annotation_history_updates(
-                    self._property_updates_for_current_scales(updates, targets, scales),
-                    annotation_targets,
-                ),
-                call_done,
+                updates,
+                self._replay_completion(done, bid_ref, {property_kind: replayed}),
                 page_uids=page_uids,
                 dependency_resources=dependency_resources,
             )
@@ -2334,13 +2420,7 @@ class PlanViewActionHandler:
         try:
             return resolve_hotlink_view_targets(self._data_svc, items, dependencies)
         except AnnotationHistoryDependencyError as error:
-            show_warning(
-                self._plan_view,
-                PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
-                str(error),
-                error,
-            )
-            raise
+            raise HistoryStepRefusedError(str(error)) from error
 
     def _payload_with_hotlink_views(self, payload, dependencies):
         return replace(
@@ -2426,9 +2506,11 @@ class PlanViewActionHandler:
                 dependency_resources=dependencies,
             )
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             lambda: submit(old_updates),
             lambda: submit(new_updates),
+            stores_positions=bool(scales),
             takeoff_targets=tuple(targets.values()),
             dependencies=self._property_history_dependencies(dependencies),
         )
@@ -2479,10 +2561,42 @@ class PlanViewActionHandler:
             return item
         return replace(item, position=position)
 
+    def _local_position_updates(
+        self, takeoff_changes: list, ann_changes: list
+    ) -> tuple[list, list, list, list]:
+        page_uid = self._plan_view.current_page_uid
+        return (
+            [
+                (uid, self._drawn_position(page_uid, old))
+                for uid, old, _new in takeoff_changes
+                if old
+            ],
+            [
+                (uid, self._drawn_position(page_uid, new))
+                for uid, _old, new in takeoff_changes
+            ],
+            [
+                (uid, kind, self._drawn_position(page_uid, old, kind))
+                for uid, kind, old, _new in ann_changes
+                if old
+            ],
+            [
+                (uid, kind, self._drawn_position(page_uid, new, kind))
+                for uid, kind, _old, new in ann_changes
+            ],
+        )
+
     def _known_page_scale(self, page_uid: str) -> PageScale | None:
         if self._data_svc.get_page(page_uid) is None:
             return None
         return self._page_scale_for_page_uid(page_uid)
+
+    def _copied_scale(self, items: list) -> PageScale | None:
+        pages = {
+            item.page_uid: self._data_svc.get_page(item.page_uid) for item in items
+        }
+        usable = all(usable_page_scale(page) for page in pages.values())
+        return self._clipboard_scale if usable else None
 
     def _curve_updates_at_project_scale(self, updates: list) -> list:
         return [
@@ -3012,13 +3126,15 @@ class PlanViewActionHandler:
             new_updates.append((str(uid), next_position, next_curve))
             if takeoff.page_uid not in page_uids:
                 page_uids.append(str(takeoff.page_uid))
+        new_updates = self._curve_updates_at_project_scale(new_updates)
+        old_updates = self._curve_updates_at_project_scale(old_updates)
         if self._uses_sql_mutation_queue(db_path):
             if new_updates:
                 self._queue_sql_plan_properties(
                     bid_ref,
                     "takeoff_curve",
-                    self._curve_updates_at_project_scale(new_updates),
-                    old_updates=self._curve_updates_at_project_scale(old_updates),
+                    new_updates,
+                    old_updates=old_updates,
                     plan_uids={str(update[0]) for update in new_updates},
                     takeoff_uids={str(update[0]) for update in new_updates},
                     page_uids=tuple(page_uids),
@@ -3060,10 +3176,9 @@ class PlanViewActionHandler:
                 annotation_changes=ann_changes,
             )
             return
-        t_old = [(uid, list(old)) for uid, old, _ in takeoff_changes if old]
-        t_new = [(uid, list(new)) for uid, _, new in takeoff_changes]
-        a_old = [(uid, t, list(old)) for uid, t, old, _ in ann_changes if old]
-        a_new = [(uid, t, list(new)) for uid, t, _, new in ann_changes]
+        t_old, t_new, a_old, a_new = self._local_position_updates(
+            takeoff_changes, ann_changes
+        )
         takeoff_scales = self._capture_takeoff_scales(t_old or t_new)
         annotation_scales = self._capture_annotation_scales(a_old or a_new)
         if not self._execute_local_plan_geometry(
@@ -3072,6 +3187,7 @@ class PlanViewActionHandler:
             annotation_positions=a_new,
         ):
             self._plan_view.restore_flushed_positions(takeoff_changes, ann_changes)
+            self._tell_refused_local_save(db_path, [*takeoff_changes, *ann_changes])
             return
         if not (t_old or a_old):
             return
@@ -3106,7 +3222,8 @@ class PlanViewActionHandler:
                 ),
             )
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             _undo_move,
             _redo_move,
             takeoff_targets=tuple(takeoff_targets.values()),
@@ -3174,6 +3291,7 @@ class PlanViewActionHandler:
         success = self._save_annotation_text_properties_fast(db_path, new_updates)
         if not success:
             self._plan_view.restore_annotation_text_properties(changes)
+            self._tell_refused_local_save(db_path, changes)
             return
         old_updates = [
             (uid, ann_type, dict(old_props))
@@ -3194,9 +3312,11 @@ class PlanViewActionHandler:
             )
 
         targets = self._annotation_history_targets(bid_ref, old_updates)
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             _undo_text_properties,
             _redo_text_properties,
+            stores_positions=False,
             annotation_targets=tuple(targets.values()),
         )
 
@@ -3251,6 +3371,7 @@ class PlanViewActionHandler:
         success = self._save_annotation_styles_fast(db_path, new_updates)
         if not success:
             self._plan_view.restore_annotation_styles(changes)
+            self._tell_refused_local_save(db_path, changes)
             return
         old_updates = [
             (uid, ann_type, dict(old_style))
@@ -3271,8 +3392,12 @@ class PlanViewActionHandler:
             )
 
         targets = self._annotation_history_targets(bid_ref, old_updates)
-        self._undo_svc.push_local(
-            _undo_styles, _redo_styles, annotation_targets=tuple(targets.values())
+        self._push_local_history(
+            bid_ref,
+            _undo_styles,
+            _redo_styles,
+            stores_positions=False,
+            annotation_targets=tuple(targets.values()),
         )
 
     def on_rotations_flushed(self, rotation_changes: list) -> None:
@@ -3299,6 +3424,7 @@ class PlanViewActionHandler:
         new_rotations = [(uid, new_rot) for uid, _old, new_rot in rotation_changes]
         if not self._save_takeoff_rotations_fast(db_path, new_rotations):
             self._plan_view.restore_flushed_rotations(rotation_changes)
+            self._tell_refused_local_save(db_path, rotation_changes)
             return
         r_old = [(uid, old) for uid, old, _ in rotation_changes if old is not None]
         r_new = [(uid, new) for uid, _, new in rotation_changes]
@@ -3318,8 +3444,12 @@ class PlanViewActionHandler:
                 db_path, self._property_history_updates(r_new, takeoff_targets)
             )
 
-        self._undo_svc.push_local(
-            _undo_rotate, _redo_rotate, takeoff_targets=tuple(takeoff_targets.values())
+        self._push_local_history(
+            bid_ref,
+            _undo_rotate,
+            _redo_rotate,
+            stores_positions=False,
+            takeoff_targets=tuple(takeoff_targets.values()),
         )
 
     def on_group_rotation_flushed(
@@ -3357,11 +3487,10 @@ class PlanViewActionHandler:
                 rotation_changes=rotation_changes,
             )
             return
-        t_new = [(uid, list(new)) for uid, _, new in takeoff_changes]
+        t_old, t_new, a_old, a_new = self._local_position_updates(
+            takeoff_changes, ann_changes
+        )
         r_new = [(uid, new) for uid, _, new in rotation_changes]
-        t_old = [(uid, list(old)) for uid, old, _ in takeoff_changes if old]
-        a_old = [(uid, t, list(old)) for uid, t, old, _ in ann_changes if old]
-        a_new = [(uid, t, list(new)) for uid, t, _, new in ann_changes]
         r_old = [(uid, old) for uid, old, _ in rotation_changes if old is not None]
         takeoff_scales = self._capture_takeoff_scales(t_old or t_new)
         annotation_scales = self._capture_annotation_scales(a_old or a_new)
@@ -3373,6 +3502,9 @@ class PlanViewActionHandler:
         ):
             self._plan_view.restore_flushed_positions(takeoff_changes, ann_changes)
             self._plan_view.restore_flushed_rotations(rotation_changes)
+            self._tell_refused_local_save(
+                db_path, [*takeoff_changes, *ann_changes, *rotation_changes]
+            )
             return
         annotation_targets = self._annotation_history_targets(bid_ref, a_old or a_new)
         takeoff_targets = self._property_history_targets(
@@ -3408,7 +3540,8 @@ class PlanViewActionHandler:
             )
 
         if t_old or a_old or r_old:
-            self._undo_svc.push_local(
+            self._push_local_history(
+                bid_ref,
                 _undo_group,
                 _redo_group,
                 takeoff_targets=tuple(takeoff_targets.values()),
@@ -4359,6 +4492,7 @@ class PlanViewActionHandler:
     def _insert_annotations_with_undo(
         self, bid_ref, specs: list[InsertAnnotationSpec]
     ) -> list[str]:
+        specs = list(self._drawn_specs_at_project_scale(specs))
         new_uids = self._insert_annotations_fast(bid_ref, specs)
         if not new_uids:
             return []
@@ -4404,7 +4538,9 @@ class PlanViewActionHandler:
                 current_specs, current_specs_scales
             )
             redone_specs = self._items_with_hotlink_views(redone_specs, hotlink_views)
-            redone_uids = self._insert_annotations_fast(bid_ref, redone_specs)
+            redone_uids = self._annotation_writes.insert_annotations(
+                bid_ref, redone_specs
+            )
             if len(redone_uids) != len(current_specs):
                 return False
             self._undo_svc.rebind_restored_annotations(
@@ -4424,7 +4560,8 @@ class PlanViewActionHandler:
                 self._plan_view.set_selected_uids(keys)
             return True
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             _undo_insert,
             _redo_insert,
             annotation_targets=(
@@ -4559,6 +4696,7 @@ class PlanViewActionHandler:
     def _insert_takeoffs_with_undo(
         self, bid_ref, specs: list[InsertTakeoffSpec], fast_refresh: bool = False
     ) -> bool:
+        specs = list(self._drawn_specs_at_project_scale(specs))
         use_fast_refresh = fast_refresh and self._takeoff_specs_allow_fast_refresh(
             specs
         )
@@ -4657,7 +4795,8 @@ class PlanViewActionHandler:
                 self._plan_view.set_selected_uids(set(redone_uids))
             return True
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             _undo_insert,
             _redo_insert,
             takeoff_targets=(*targets, *parents.values()),
@@ -4689,7 +4828,26 @@ class PlanViewActionHandler:
         if transient:
             self._data_svc.add_transient_takeoffs(takeoffs)
         else:
-            self._data_svc.add_takeoffs(takeoffs)
+            self._data_svc.add_takeoffs(
+                takeoffs,
+                {
+                    str(uid): self._stored_takeoff_extras(spec)
+                    for uid, spec in zip(new_uids, specs, strict=False)
+                },
+            )
+
+    def _stored_takeoff_extras(self, spec: InsertTakeoffSpec) -> dict:
+        bid_ref = self._data_svc.get_current_bid_ref()
+        if (
+            spec.source_bid_uid is None
+            or bid_ref is None
+            or str(spec.source_bid_uid) == str(bid_ref.bid_uid)
+        ):
+            return dict(spec.raw_extras)
+        return {
+            column: None if column in _BID_SCOPED_TAKEOFF_EXTRA_COLUMNS else value
+            for column, value in spec.raw_extras.items()
+        }
 
     @staticmethod
     def _int_extra_or_none(extras: dict, key: str, *, abs_value: bool = False):
@@ -4703,6 +4861,17 @@ class PlanViewActionHandler:
     def _str_extra_or_none(extras: dict, key: str):
         value = extras.get(key)
         return str(value) if value else None
+
+    def _extras_with_label_style(self, takeoff: Takeoff, extras: dict) -> dict:
+        stored = Takeoff(takeoff.uid, takeoff.condition_uid)
+        self._apply_takeoff_raw_extras(stored, extras)
+        shown, known = vars(takeoff), vars(stored)
+        changed = {
+            column: shown[name]
+            for name, column in _LABEL_STYLE_COLUMNS.items()
+            if shown[name] != known[name]
+        }
+        return {**extras, **changed}
 
     def _apply_takeoff_raw_extras(self, takeoff: Takeoff, extras: dict) -> None:
         if not extras:
@@ -4792,7 +4961,9 @@ class PlanViewActionHandler:
         takeoff_uids = list(takeoff_uids)
         simple_takeoff_delete = bool(saved_takeoffs) and not saved_annotations
         saved_takeoff_extras = {
-            t.uid: dict(self._data_svc.get_takeoff_extras(t.uid))
+            t.uid: self._extras_with_label_style(
+                t, self._data_svc.get_takeoff_extras(t.uid)
+            )
             for t in saved_takeoffs
         }
         if self._uses_sql_mutation_queue(db_path) and (
@@ -4865,6 +5036,7 @@ class PlanViewActionHandler:
         specs_scales = self._capture_takeoff_spec_scales(specs)
         if not self._delete_takeoffs_fast(db_path, takeoff_uids):
             self._plan_view.set_selected_uids(set(uids))
+            self._tell_refused_local_delete(bid_ref, uids)
             return
         targets = tuple(
             TakeoffHistoryTarget(bid_ref, str(item.page_uid), str(item.uid))
@@ -4908,7 +5080,8 @@ class PlanViewActionHandler:
                 self._plan_view.clear_selection()
             return success
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             _undo_delete,
             _redo_delete,
             takeoff_targets=(*targets, *parents.values()),
@@ -4932,6 +5105,7 @@ class PlanViewActionHandler:
         )
         if not self._delete_saved_annotations_fast(db_path, current_annotations):
             self._plan_view.set_selected_uids(set(uids))
+            self._tell_refused_local_delete(bid_ref, uids)
             return
         suspended = self._undo_svc.suspend_deleted_annotations(bid_ref, targets)
         hotlink_views = self._hotlink_view_dependencies(
@@ -4985,7 +5159,8 @@ class PlanViewActionHandler:
                     self._plan_view.clear_selection()
             return success
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             _undo_annotation_delete,
             _redo_annotation_delete,
             annotation_targets=(
@@ -5046,6 +5221,7 @@ class PlanViewActionHandler:
                 != MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
             ):
                 self._plan_view.set_selected_uids(set(uids))
+                self._tell_refused_local_delete(bid_ref, uids)
             return
         self._project_mdb_plan_items_deleted(
             takeoff_uids,
@@ -5085,6 +5261,9 @@ class PlanViewActionHandler:
             self._capture_item_page_scales([*saved_takeoffs, *saved_annotations])
             if page_scales is None
             else page_scales
+        )
+        settle_deleted = self._plan_restore_saves.deleted_items_settlement(
+            bid_ref, [*saved_takeoffs, *saved_annotations], self._plan_items(bid_ref)
         )
         history_token = self._undo_svc.begin_forward_mutation(bid_ref)
         takeoff_uids = [str(item.uid) for item in saved_takeoffs]
@@ -5189,11 +5368,17 @@ class PlanViewActionHandler:
             if handler._undo_svc.is_forward_mutation_current(
                 history_token
             ) and handler._page_identities_are_current(page_uids, page_identities):
+                settle_deleted()
                 handler._push_sql_delete_history(
                     bid_ref,
                     saved_takeoffs,
                     saved_annotations,
-                    saved_takeoff_extras,
+                    {
+                        item.uid: handler._extras_with_label_style(
+                            item, saved_takeoff_extras.get(item.uid, {})
+                        )
+                        for item in saved_takeoffs
+                    },
                     takeoff_uids,
                     annotations,
                     takeoff_scales=takeoff_scales,
@@ -5408,7 +5593,8 @@ class PlanViewActionHandler:
                 self._plan_view.clear_selection()
             return True
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             undo,
             redo,
             takeoff_targets=(*targets.values(), *parents.values()),
@@ -5617,8 +5803,11 @@ class PlanViewActionHandler:
                 takeoff_extras=takeoff_extras,
                 conditions=self._data_svc.get_bid_conditions(),
             )
-            self._clipboard_scale = self._plan_view.drawn_scale(
-                self._plan_view.current_page_uid
+            page = self._data_svc.get_page(self._plan_view.current_page_uid)
+            self._clipboard_scale = (
+                self._plan_view.drawn_scale(page.uid)
+                if usable_page_scale(page) and self._plan_view.drawn_scale_fits(page)
+                else None
             )
             self._plan_view.clipboard_changed.emit()
 
@@ -5636,7 +5825,7 @@ class PlanViewActionHandler:
             return
         all_items, clipboard_anns = (
             self._plan_view.pasted_items_at_drawn_scale(
-                items, self._clipboard_scale, self._known_page_scale
+                items, self._copied_scale(items), self._known_page_scale
             )
             for items in (all_items, clipboard_anns)
         )
@@ -5885,7 +6074,8 @@ class PlanViewActionHandler:
                 )
             return True
 
-        self._undo_svc.push_local(
+        self._push_local_history(
+            bid_ref,
             undo,
             redo,
             takeoff_targets=(*targets.values(), *parents.values()),

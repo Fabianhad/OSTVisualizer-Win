@@ -9,6 +9,8 @@ if TYPE_CHECKING:
 
 ComboOption = tuple[str, object, str | None]
 
+_OPENED_INDEX_PROPERTY = "openedIndex"
+
 
 class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
     def __init__(
@@ -63,7 +65,7 @@ class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
                     tooltip,
                     QtCore.Qt.ItemDataRole.ToolTipRole,
                 )
-        combo.activated.connect(lambda _index: self._commit_and_close(combo))
+        combo.activated.connect(lambda _index: self._commit_and_close(combo, page_uid))
         return combo
 
     def setEditorData(
@@ -78,7 +80,8 @@ class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
         for combo_index in range(editor.count()):
             if editor.itemData(combo_index) == current:
                 editor.setCurrentIndex(combo_index)
-                return
+                break
+        editor.setProperty(_OPENED_INDEX_PROPERTY, editor.currentIndex())
 
     def setModelData(
         self,
@@ -87,6 +90,8 @@ class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
         index: QtCore.QModelIndex,
     ) -> None:
         if not isinstance(editor, QtWidgets.QComboBox):
+            return
+        if editor.currentIndex() == editor.property(_OPENED_INDEX_PROPERTY):
             return
         page_uid = self._page_uid(index)
         if page_uid:
@@ -106,8 +111,8 @@ class CoverSheetComboDelegate(QtWidgets.QStyledItemDelegate):
             return str(data[1])
         return ""
 
-    def _commit_and_close(self, editor: QtWidgets.QComboBox) -> None:
-        self.commitData.emit(editor)
+    def _commit_and_close(self, editor: QtWidgets.QComboBox, page_uid: str) -> None:
+        self._commit_value(page_uid, editor.currentData())
         self.closeEditor.emit(
             editor,
             QtWidgets.QAbstractItemDelegate.EndEditHint.NoHint,

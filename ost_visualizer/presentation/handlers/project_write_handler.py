@@ -174,6 +174,7 @@ class ProjectWriteHandler:
             if on_failed is not None:
                 on_failed(None)
             logger.warning("%s blocked: the active bid is locked", title)
+            self._ui_event_coordinator.tell_bid_locked_before_the_save()
             return False
         except (RuntimeError, ValueError) as exc:
             self._pending_sql_operations.discard(key)

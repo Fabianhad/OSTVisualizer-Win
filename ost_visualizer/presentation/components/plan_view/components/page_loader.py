@@ -354,14 +354,16 @@ class PageLoaderMixin:
             return width, height
         return self._rendered_pdf_page_dimensions()
 
-    def _overlay_pdf_tile_transform(self) -> QTransform:
+    def _overlay_pdf_tile_transform(self) -> QTransform | None:
         page = self._current_page
         transform = QTransform()
         if page is None:
             return transform
         rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
+        if rect_w <= 0.0 or rect_h <= 0.0:
+            return None
         source_w, source_h = self._overlay_pdf_raster_size()
-        if rect_w <= 0.0 or rect_h <= 0.0 or source_w <= 0.0 or source_h <= 0.0:
+        if source_w <= 0.0 or source_h <= 0.0:
             return transform
         transform.translate(
             rect_x * self._scene_scale,
@@ -787,7 +789,7 @@ class PageLoaderMixin:
         self._visible_frame_kind = self._visible_frame_metadata.get("kind")
         self._visible_frame_scale = self._visible_frame_metadata.get("scale", 0.0)
 
-    def _visible_frame_item_transform(self, context: dict) -> QTransform:
+    def _visible_frame_item_transform(self, context: dict) -> QTransform | None:
         if context["kind"] == VISUAL_KIND_OVERLAY:
             return self._overlay_pdf_tile_transform()
         return self._get_page_transform(
@@ -843,6 +845,8 @@ class PageLoaderMixin:
             rotation = self._active_page_raster_rotation()
             source_w_pts, source_h_pts = self._overlay_tile_raster_dimensions()
             transform = self._overlay_pdf_tile_transform()
+            if transform is None:
+                return None
         elif self._can_zoom_rerender:
             kind = VISUAL_KIND_BASE
             file_path = page.image_path
@@ -1067,6 +1071,7 @@ class PageLoaderMixin:
             or self._visible_frame_key != context["key"]
             or not result.success
             or not result.image
+            or (item_transform := self._visible_frame_item_transform(context)) is None
         ):
             self._pending_visible_frame_metadata = None
             self._restore_visible_frame_state_from_current_metadata()
@@ -1075,7 +1080,6 @@ class PageLoaderMixin:
         old_item = self._visible_frame_item
         image = result.image
         scale = context["scale"]
-        item_transform = self._visible_frame_item_transform(context)
         local_rect = self._visible_frame_local_rect(context, image)
         item = TileGraphicsItem(
             image,

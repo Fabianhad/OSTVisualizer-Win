@@ -44,6 +44,9 @@ from ost_visualizer.presentation.handlers.plan_view_action_handler import (
 from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
 )
+from ost_visualizer.presentation.services.annotation_history import (
+    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
+)
 from tests.integration.annotations.dimension_support import _DimensionWriteOps
 from tests.presentation.handlers.test_plan_view_action_handler import (
     FakeAccess,
@@ -55,6 +58,8 @@ from tests.presentation.handlers.test_plan_view_action_handler import (
     FakeSettingsBar,
     FakeUiState,
     FakeWriteService,
+    forbid_message_boxes,
+    recorded_refusals,
 )
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
@@ -233,14 +238,11 @@ class PlanViewActionHandlerChaosHarness:
             if annotation.is_namedview
         }
         self.write.annotation_write_service = self.ann_write
-        # A refused Hot Link restore reports through this dialog; walks that keep
-        # every Named View's history intact must never reach it.
-        warning_patch = unittest.mock.patch.object(
-            action_handler_module, "show_warning"
-        )
-        self.warnings = warning_patch.start()
-        test_case.addCleanup(warning_patch.stop)
-        self.undo = UndoRedoService()
+        # Walks that keep every Named View's history intact are never refused a
+        # Hot Link restore.
+        forbid_message_boxes(test_case)
+        self.undo = UndoRedoService(event_bus=FakeEventBus())
+        self.refusals = recorded_refusals(self.undo)
         self.undo.set_active_bid(self.ui_state.get_selected_bid_ref())
         self.event_bus = FakeEventBus()
         self.access = FakeAccess(
@@ -695,7 +697,7 @@ class PlanViewActionHandlerChaosTests(unittest.TestCase):
                 harness = PlanViewActionHandlerChaosHarness(seed, self)
                 harness.run_random_actions(100)
                 self.assertEqual(harness.ann_write.rejected_inserts, 0)
-                harness.warnings.assert_not_called()
+                self.assertEqual(harness.refusals, [])
                 self.assertTrue(
                     any(
                         spec.annotation_type == ANNOTATION_TYPE_HOTLINK
@@ -855,7 +857,7 @@ class PlanViewActionHandlerChaosTests(unittest.TestCase):
         ]
         self.assertEqual(self._p1_state(harness), followed)
         self.assertEqual(harness.ann_write.rejected_inserts, 0)
-        harness.warnings.assert_not_called()
+        self.assertEqual(harness.refusals, [])
         self.assertFalse(harness.undo.can_undo())
         # Redo and undo again: the Hot Link keeps following the restored view.
         harness.undo.redo()
@@ -933,13 +935,7 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
 
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
-        # A refused Hot Link restore reports through this dialog, which would
-        # block the offscreen run; every test inspects the recorded calls instead.
-        warning_patch = unittest.mock.patch.object(
-            action_handler_module, "show_warning"
-        )
-        self.warning = warning_patch.start()
-        self.addCleanup(warning_patch.stop)
+        forbid_message_boxes(self)
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
         conn.executescript(
@@ -1058,7 +1054,8 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
             ),
         ]
         self.plan_view = FakePlanView(self.data)
-        self.undo = UndoRedoService()
+        self.undo = UndoRedoService(event_bus=FakeEventBus())
+        self.refusals = recorded_refusals(self.undo)
         self.undo.set_active_bid(FakeUiState().get_selected_bid_ref())
         self.handler = PlanViewActionHandler(
             plan_view=self.plan_view,
@@ -1155,17 +1152,15 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         )
         self.sync()
 
-    def undo_expecting_warning(self):
-        self.warning.reset_mock()
+    def undo_and_sync(self):
+        self.refusals.clear()
         self.undo.undo()
         self.sync()
-        return self.warning
 
-    def assert_hotlink_restore_refused(self, warning, model_before):
+    def assert_hotlink_restore_refused(self, model_before):
         # Clean refusal: the user is told, nothing was written, no Hot Link
         # (dangling or re-pointed) exists, and the entry stays for retry.
-        warning.assert_called_once()
-        self.assertIn("Named View", warning.call_args.args[2])
+        self.assertEqual(self.refusals, [HOTLINK_VIEW_UNAVAILABLE_MESSAGE])
         self.assertEqual(self.failed_mutations, [])
         self.assertEqual(self.hotlinks(), [])
         self.assertEqual(self.model(), model_before)
@@ -1200,7 +1195,7 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
             ],
         )
         self.assertFalse(self.undo.can_undo())
-        self.warning.assert_not_called()
+        self.assertEqual(self.refusals, [])
 
     def test_hotlink_follows_named_view_through_redo_undo_cycles(self):
         self.delete("hotlink:1")
@@ -1226,18 +1221,18 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
             self.assertEqual(self.hotlinks(), [])
             self.assertEqual(self.model(), [("namedview", "9", None)])
         self.assertEqual(self.failed_mutations, [])
-        self.warning.assert_not_called()
+        self.assertEqual(self.refusals, [])
 
     def test_hotlink_undo_refused_when_named_view_was_not_restored(self):
         self.delete("hotlink:1")
         self.delete_named_view_outside_history("5")
         before = self.model()
-        warning = self.undo_expecting_warning()
-        self.assert_hotlink_restore_refused(warning, before)
+        self.undo_and_sync()
+        self.assert_hotlink_restore_refused(before)
         self.assertEqual(self.named_views(), [9])
         # Repeating the undo is refused the same way instead of corrupting state.
-        warning = self.undo_expecting_warning()
-        self.assert_hotlink_restore_refused(warning, before)
+        self.undo_and_sync()
+        self.assert_hotlink_restore_refused(before)
 
     def test_hotlink_undo_not_repointed_to_unrelated_named_view_reusing_the_uid(self):
         self.delete("hotlink:1")
@@ -1245,9 +1240,9 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.add_unrelated_named_view("5")
         self.assertEqual(self.named_views(), [5, 9])
         before = self.model()
-        warning = self.undo_expecting_warning()
+        self.undo_and_sync()
         # Named View 5 exists again, but it is not the deleted Named View.
-        self.assert_hotlink_restore_refused(warning, before)
+        self.assert_hotlink_restore_refused(before)
         self.assertEqual(self.named_views(), [5, 9])
 
     def test_hotlink_undo_refused_after_history_cleared(self):
@@ -1269,8 +1264,8 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
                 annotation.page_uid = "8"
         self.sync()
         before = self.model()
-        warning = self.undo_expecting_warning()
-        self.assert_hotlink_restore_refused(warning, before)
+        self.undo_and_sync()
+        self.assert_hotlink_restore_refused(before)
 
     def hotlink_spec(self, target):
 
@@ -1315,7 +1310,7 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
                 if a.annotation_type == ANNOTATION_TYPE_HOTLINK
             )
         )
-        self.warning.assert_not_called()
+        self.assertEqual(self.refusals, [])
 
     def test_hotlink_paste_redo_follows_named_view_restored_by_cascade_delete(self):
 
@@ -1339,7 +1334,7 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.sync()
         self.assertEqual(self.failed_mutations, [])
         self.assertEqual([view for _uid, view in self.hotlinks()], [10, 10])
-        self.warning.assert_not_called()
+        self.assertEqual(self.refusals, [])
 
     def test_paste_redo_of_named_view_with_its_hotlink_keeps_same_batch_remap(self):
 
@@ -1381,7 +1376,7 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.assertEqual(self.failed_mutations, [])
         self.assertEqual(self.named_views(), [9, 11, 12])
         self.assertEqual(self.hotlinks(), [(3, 11), (4, 12)])
-        self.warning.assert_not_called()
+        self.assertEqual(self.refusals, [])
 
     def test_hotlink_undo_refused_when_named_view_vanished_without_lifetime_event(
         self,
@@ -1393,8 +1388,8 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.data.annotations = [a for a in self.data.annotations if a.uid != "5"]
         self.sync()
         before = self.model()
-        warning = self.undo_expecting_warning()
-        self.assert_hotlink_restore_refused(warning, before)
+        self.undo_and_sync()
+        self.assert_hotlink_restore_refused(before)
         self.assertEqual(self.named_views(), [9])
 
     def test_hotlink_undo_with_live_named_view_restores_target(self):
@@ -1406,4 +1401,4 @@ class HotlinkUndoAgainstPersistenceValidationTests(unittest.TestCase):
         self.assertEqual(self.failed_mutations, [])
         self.assertEqual(self.hotlinks(), [(1, 5)])
         self.assertIn(("hotlink", "1", "5"), self.model())
-        self.warning.assert_not_called()
+        self.assertEqual(self.refusals, [])

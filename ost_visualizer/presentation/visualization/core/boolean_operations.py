@@ -3,6 +3,7 @@ import logging
 from ....domain.dtos.mesh_metadata_dto import MeshMetadata
 from ...errors import boolean_operations_need_condition_type
 from ...texts import (
+    BOOLEAN_OPERATIONS_LOG_A_NEGATIVE_TAKEOFF_COULD_NOT_BE_CUT,
     BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES,
 )
 from . import ost_geometry
@@ -71,6 +72,14 @@ def _log_boolean_operations_failure(error: Exception) -> None:
     )
 
 
+def _log_cut_refused(metadata: MeshMetadata) -> None:
+    logger.warning(
+        BOOLEAN_OPERATIONS_LOG_A_NEGATIVE_TAKEOFF_COULD_NOT_BE_CUT.format(
+            uid=metadata.get("takeoff_uid", "")
+        )
+    )
+
+
 def _log_boolean_union_failure(error: Exception) -> None:
     logger.error("boolean_union failed: %s", error)
 
@@ -104,6 +113,8 @@ def apply_boolean_operations(
             if not may_be_cut:
                 results.append((original, metadata))
                 continue
+            if args.get("cut_refused", False):
+                _log_cut_refused(metadata)
             mesh = _dict_to_meshdata(args)
             results.append((mesh, metadata))
     except Exception as e:

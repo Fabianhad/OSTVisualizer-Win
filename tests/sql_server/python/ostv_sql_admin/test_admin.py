@@ -4,11 +4,13 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 import uuid
 from datetime import date, datetime, time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
 
@@ -17,6 +19,7 @@ from tests.sql_server.python.ostv_sql_admin.environment_support import (
     windows_safe_replace,
 )
 
+_NEW_CREDENTIAL = "new"
 _FIXTURE_FOREIGN_CREDENTIAL = "foreign-password"
 
 ADMIN_CREDENTIAL = "unique-admin-secret"
@@ -24,6 +27,14 @@ ADMIN_CREDENTIAL = "unique-admin-secret"
 
 def _connection_failed(admin_credential) -> RuntimeError:
     return RuntimeError(f"connection failed with {admin_credential}")
+
+
+def _login_exists() -> Exception:
+    return admin.pyodbc.ProgrammingError("42000", "The login already exists.")
+
+
+def _file_in_use() -> PermissionError:
+    return PermissionError("file in use")
 
 
 def _config(root: Path) -> common.DeploymentConfig:
@@ -940,6 +951,7 @@ class _JournalConnection:
 
 
 _LABEL_LIMIT = 40
+_QUOTENAME_LIMIT = 128
 
 _JOURNAL_RESULTS = {
     "validate_environment": {
@@ -958,8 +970,18 @@ _JOURNAL_RESULTS = {
 
 
 class _Journal:
-    def __init__(self, failures=None, results=None, scalars=None):
+    def __init__(
+        self,
+        failures=None,
+        results=None,
+        scalars=None,
+        *,
+        creates=True,
+        creates_login=True,
+    ):
         self.events = []
+        self.creates = creates
+        self.creates_login = creates_login
         self.failures = dict(failures or {})
         self.results = {**_JOURNAL_RESULTS, **(results or {})}
         self.scalars = dict(scalars or {})
@@ -1005,12 +1027,19 @@ class _Journal:
         self.record("scalar", connection, sql, *parameters)
         return self.scalars.get((sql, *parameters))
 
+    def configure_client(self, *args, login_created=None, **kwargs):
+        if self.creates_login and login_created is not None:
+            login_created()
+        return self.record("_configure_client", *args, **kwargs)
+
     def creator(self, manager):
         self.record("SqlDatabaseCreator", manager)
         journal = self
 
         class _Creator:
-            def create_database(self, *args, **kwargs):
+            def create_database(self, *args, progress=None, **kwargs):
+                if journal.creates and progress is not None:
+                    progress("container created")
                 return journal.record("create_database", *args, **kwargs)
 
         return _Creator()
@@ -1044,7 +1073,6 @@ _JOURNALED = (
     "database_marker",
     "_backup",
     "set_extended_property",
-    "_configure_client",
     "validate_environment",
     "_drop_created_database",
     "_drop_created_client_login",
@@ -1086,6 +1114,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             stack.enter_context(patch.object(admin, "connect", journal.connect))
             stack.enter_context(patch.object(admin, "scalar", journal.scalar))
             stack.enter_context(
+                patch.object(admin, "_configure_client", journal.configure_client)
+            )
+            stack.enter_context(
                 patch.object(admin, "SqlDatabaseCreator", journal.creator)
             )
             stack.enter_context(
@@ -1119,11 +1150,12 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         *,
         fingerprint_text='{"database_sha256": "abc"}',
         opt_in="restore-migration-OSTVisualizer",
+        marker_text=f" {MARKER}\n",
     ):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             marker_path = root / "marker.txt"
-            marker_path.write_text(f" {self.MARKER}\n", encoding="utf-8")
+            marker_path.write_text(marker_text, encoding="utf-8")
             fingerprint_path = root / "fingerprint.json"
             fingerprint_path.write_text(fingerprint_text, encoding="utf-8")
             with patch.dict(
@@ -1167,12 +1199,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             "connection:master",
             "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
             "OSTVisualizer",
-        ),
-        (
-            "scalar",
-            "connection:master",
-            "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-            "OSTV_CLIENT",
         ),
         ("disconnect", "master"),
         ("SqlConnectionManager",),
@@ -1269,7 +1295,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             "OSTV_MIGRATE_20260102_030405_0badf00d",
             "The unique migration staging database al...",
         ),
-        ("scalar", "connection:master", "SELECT SUSER_ID(?)", "OSTV_CLIENT"),
         (
             "_restore_database_files",
             "connection:master",
@@ -1435,12 +1460,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
                     "OSTVisualizer",
                 ),
-                (
-                    "scalar",
-                    "connection:master",
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-                    "OSTV_CLIENT",
-                ),
                 ("disconnect", "master"),
                 ("SqlConnectionManager",),
                 ("SqlDatabaseCreator", "manager"),
@@ -1523,10 +1542,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
                     "OSTVisualizer",
                 ): 1,
-                (
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
-                    "OSTV_CLIENT",
-                ): 1,
             }
         )
         self.assertEqual(
@@ -1574,12 +1589,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "connection:master",
                     "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
                     "OSTVisualizer",
-                ),
-                (
-                    "scalar",
-                    "connection:master",
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-                    "OSTV_CLIENT",
                 ),
                 (
                     "connect",
@@ -1642,12 +1651,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             journal.events[8:],
             [
                 (
-                    "scalar",
-                    "connection:master",
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-                    "OSTV_CLIENT",
-                ),
-                (
                     "connect",
                     "secret:OSTV_PROVISIONER@OSTVisualizer",
                     "app=None",
@@ -1666,7 +1669,7 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             ],
         )
 
-    def test_provision_drops_a_half_created_database_and_the_new_client_login(self):
+    def test_provision_drops_a_half_created_database_and_no_client_login(self):
         journal = _Journal(
             scalars={("SELECT DB_ID(?)", "OSTVisualizer"): 5},
             failures={"create_database": RuntimeError("create")},
@@ -1674,9 +1677,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             self.provision(journal)
         self.assertEqual(str(raised.exception), "create")
-        self.assertEqual(journal.events[:13], self.P_NEW_EVENTS[:13])
+        self.assertEqual(journal.events[:12], self.P_NEW_EVENTS[:12])
         self.assertEqual(
-            journal.events[13:],
+            journal.events[12:],
             [
                 (
                     "create_database",
@@ -1708,24 +1711,21 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "allow_configured_name=True",
                     "disposable_marker=None",
                 ),
-                (
-                    "_drop_created_client_login",
-                    "config",
-                    "secret:OSTV_PROVISIONER@OSTVisualizer",
-                ),
             ],
         )
 
-    def test_provision_failure_before_any_database_exists_drops_only_the_new_login(
+    def test_provision_failure_before_any_database_exists_drops_nothing(
         self,
     ):
-        journal = _Journal(failures={"create_database": RuntimeError("create")})
+        journal = _Journal(
+            failures={"create_database": RuntimeError("create")}, creates=False
+        )
         with self.assertRaises(RuntimeError) as raised:
             self.provision(journal)
         self.assertEqual(str(raised.exception), "create")
-        self.assertEqual(journal.events[:13], self.P_NEW_EVENTS[:13])
+        self.assertEqual(journal.events[:12], self.P_NEW_EVENTS[:12])
         self.assertEqual(
-            journal.events[13:],
+            journal.events[12:],
             [
                 (
                     "create_database",
@@ -1749,13 +1749,37 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                 ),
                 ("scalar", "connection:master", "SELECT DB_ID(?)", "OSTVisualizer"),
                 ("disconnect", "master"),
-                (
-                    "_drop_created_client_login",
-                    "config",
-                    "secret:OSTV_PROVISIONER@OSTVisualizer",
-                ),
             ],
         )
+
+    def test_provision_never_drops_a_database_that_somebody_else_created_meanwhile(
+        self,
+    ):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTVisualizer"): 5},
+            failures={"create_database": RuntimeError("the name already exists")},
+            creates=False,
+        )
+        with self.assertRaises(RuntimeError) as raised:
+            self.provision(journal)
+        self.assertEqual(str(raised.exception), "the name already exists")
+        names = [event[0] for event in journal.events]
+        self.assertIn("create_database", names)
+        self.assertNotIn("_drop_created_database", names)
+        self.assertNotIn("set_extended_property", names)
+
+    def test_a_login_that_somebody_else_created_meanwhile_is_never_dropped(self):
+        for operation in (self.provision, self.migrate):
+            with self.subTest(operation=operation.__name__):
+                journal = _Journal(
+                    failures={"_configure_client": RuntimeError("the login exists")},
+                    creates_login=False,
+                )
+                with self.assertRaisesRegex(RuntimeError, "^the login exists$"):
+                    operation(journal)
+                names = [event[0] for event in journal.events]
+                self.assertIn("_configure_client", names)
+                self.assertNotIn("_drop_created_client_login", names)
 
     def test_provision_validation_failure_drops_the_marked_database_and_reports_both_errors(
         self,
@@ -1779,9 +1803,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         self.assertEqual(
             [str(error) for error in raised.exception.exceptions], ["validate", "login"]
         )
-        self.assertEqual(journal.events[:24], self.P_NEW_EVENTS[:24])
+        self.assertEqual(journal.events[:23], self.P_NEW_EVENTS[:23])
         self.assertEqual(
-            journal.events[24:],
+            journal.events[23:],
             [
                 ("validate_environment", "config", "run_backup=False"),
                 (
@@ -1800,6 +1824,21 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             ],
         )
 
+    def test_provision_reports_a_database_it_could_not_drop_and_drops_its_login(self):
+        journal = _Journal(
+            scalars={("SELECT DB_ID(?)", "OSTVisualizer"): 5},
+            failures={
+                "validate_environment": RuntimeError("validate"),
+                "_drop_created_database": RuntimeError("drop"),
+            },
+        )
+        with self.assertRaises(ExceptionGroup) as raised:
+            self.provision(journal)
+        self.assertEqual(
+            [str(error) for error in raised.exception.exceptions], ["validate", "drop"]
+        )
+        self.assertEqual(journal.events[-1][0], "_drop_created_client_login")
+
     def test_provision_failure_on_an_existing_database_keeps_the_database_and_login(
         self,
     ):
@@ -1809,12 +1848,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
                     "OSTVisualizer",
                 ): 1,
-                (
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
-                    "OSTV_CLIENT",
-                ): 1,
             },
             failures={"_configure_client": RuntimeError("client")},
+            creates_login=False,
         )
         with self.assertRaises(RuntimeError) as raised:
             self.provision(journal)
@@ -1854,12 +1890,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "connection:master",
                     "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0...",
                     "OSTVisualizer",
-                ),
-                (
-                    "scalar",
-                    "connection:master",
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-                    "OSTV_CLIENT",
                 ),
                 (
                     "connect",
@@ -1903,10 +1933,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
                     "OSTVisualizer",
                 ): 1,
-                (
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
-                    "OSTV_CLIENT",
-                ): 1,
             },
             results={"validate_environment": None},
         )
@@ -1920,12 +1946,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         self.assertEqual(
             journal.events[8:],
             [
-                (
-                    "scalar",
-                    "connection:master",
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-                    "OSTV_CLIENT",
-                ),
                 (
                     "connect",
                     "secret:OSTV_PROVISIONER@OSTVisualizer",
@@ -2014,7 +2034,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "OSTV_MIGRATE_20260102_030405_0badf00d",
                     "The unique migration staging database al...",
                 ),
-                ("scalar", "connection:master", "SELECT SUSER_ID(?)", "OSTV_CLIENT"),
                 (
                     "_restore_database_files",
                     "connection:master",
@@ -2143,9 +2162,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             self.migrate(journal)
         self.assertEqual(str(raised.exception), "restore")
-        self.assertEqual(journal.events[:9], self.M_SUCCESS_EVENTS[:9])
+        self.assertEqual(journal.events[:8], self.M_SUCCESS_EVENTS[:8])
         self.assertEqual(
-            journal.events[9:],
+            journal.events[8:],
             [
                 (
                     "_restore_database_files",
@@ -2169,11 +2188,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "OSTV_MIGRATE_20260102_030405_0badf00d",
                     "disposable_marker=None",
                 ),
-                (
-                    "_drop_created_client_login",
-                    "config",
-                    "secret:OSTV_PROVISIONER@OSTVisualizer",
-                ),
             ],
         )
 
@@ -2181,15 +2195,14 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         self,
     ):
         journal = _Journal(
-            scalars={("SELECT SUSER_ID(?)", "OSTV_CLIENT"): 3},
             failures={"_restore_database_files": RuntimeError("restore")},
         )
         with self.assertRaises(RuntimeError) as raised:
             self.migrate(journal)
         self.assertEqual(str(raised.exception), "restore")
-        self.assertEqual(journal.events[:9], self.M_SUCCESS_EVENTS[:9])
+        self.assertEqual(journal.events[:8], self.M_SUCCESS_EVENTS[:8])
         self.assertEqual(
-            journal.events[9:],
+            journal.events[8:],
             [
                 (
                     "_restore_database_files",
@@ -2226,9 +2239,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         self.assertEqual(
             [str(error) for error in raised.exception.exceptions], ["mismatch", "drop"]
         )
-        self.assertEqual(journal.events[:18], self.M_SUCCESS_EVENTS[:18])
+        self.assertEqual(journal.events[:17], self.M_SUCCESS_EVENTS[:17])
         self.assertEqual(
-            journal.events[18:],
+            journal.events[17:],
             [
                 (
                     "_require_matching_fingerprint",
@@ -2243,11 +2256,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "OSTV_MIGRATE_20260102_030405_0badf00d",
                     "disposable_marker=migration-aaaaaaaa-bbb...",
                 ),
-                (
-                    "_drop_created_client_login",
-                    "config",
-                    "secret:OSTV_PROVISIONER@OSTVisualizer",
-                ),
             ],
         )
 
@@ -2259,9 +2267,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             self.migrate(journal)
         self.assertEqual(str(raised.exception), "mark")
-        self.assertEqual(journal.events[:13], self.M_SUCCESS_EVENTS[:13])
+        self.assertEqual(journal.events[:12], self.M_SUCCESS_EVENTS[:12])
         self.assertEqual(
-            journal.events[13:],
+            journal.events[12:],
             [
                 (
                     "set_extended_property",
@@ -2278,11 +2286,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "OSTV_MIGRATE_20260102_030405_0badf00d",
                     "disposable_marker=None",
                 ),
-                (
-                    "_drop_created_client_login",
-                    "config",
-                    "secret:OSTV_PROVISIONER@OSTVisualizer",
-                ),
             ],
         )
 
@@ -2292,16 +2295,16 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         journal = _Journal(
             scalars={
                 ("SELECT DB_ID(?)", "OSTV_MIGRATE_20260102_030405_0badf00d"): 9,
-                ("SELECT SUSER_ID(?)", "OSTV_CLIENT"): 3,
             },
             failures={"validate_environment": RuntimeError("validate")},
+            creates_login=False,
         )
         with self.assertRaises(RuntimeError) as raised:
             self.migrate(journal)
         self.assertEqual(str(raised.exception), "validate")
-        self.assertEqual(journal.events[:37], self.M_SUCCESS_EVENTS[:37])
+        self.assertEqual(journal.events[:36], self.M_SUCCESS_EVENTS[:36])
         self.assertEqual(
-            journal.events[37:],
+            journal.events[36:],
             [
                 ("validate_environment", "config", "run_backup=False"),
                 (
@@ -2333,9 +2336,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             [str(error) for error in raised.exception.exceptions],
             ["client", "drop", "login"],
         )
-        self.assertEqual(journal.events[:36], self.M_SUCCESS_EVENTS[:36])
+        self.assertEqual(journal.events[:35], self.M_SUCCESS_EVENTS[:35])
         self.assertEqual(
-            journal.events[36:],
+            journal.events[35:],
             [
                 (
                     "_configure_client",
@@ -2370,9 +2373,9 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         self.assertEqual(
             str(raised.exception), "Migration ended without a validated fingerprint."
         )
-        self.assertEqual(journal.events[:17], self.M_SUCCESS_EVENTS[:17])
+        self.assertEqual(journal.events[:16], self.M_SUCCESS_EVENTS[:16])
         self.assertEqual(
-            journal.events[17:],
+            journal.events[16:],
             [
                 (
                     "_fingerprint_connection",
@@ -2480,6 +2483,12 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
         )
         self.assertEqual(journal.events, [])
 
+    def test_migration_refuses_a_source_marker_that_is_no_identifier(self):
+        journal = _Journal()
+        with self.assertRaises(ValueError):
+            self.migrate(journal, marker_text="not an identifier")
+        self.assertNotIn("connect", [event[0] for event in journal.events])
+
     def test_migration_refuses_an_unreadable_expected_fingerprint(self):
         journal = _Journal()
         with self.assertRaises(RuntimeError) as raised:
@@ -2549,12 +2558,6 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "OSTVisualizer",
                 ),
                 (
-                    "scalar",
-                    "connection:master",
-                    "SELECT CASE WHEN SUSER_ID(?) IS NULL THE...",
-                    "OSTV_CLIENT",
-                ),
-                (
                     "connect",
                     "secret:OSTV_PROVISIONER@OSTVisualizer",
                     "app=None",
@@ -2593,3 +2596,712 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                 ),
             ],
         )
+
+
+class _CreatorCursor:
+    def __init__(self, exists, create_error):
+        self._exists = exists
+        self._create_error = create_error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def execute(self, sql, *_parameters):
+        if sql.startswith("CREATE DATABASE") and self._create_error is not None:
+            raise self._create_error
+
+    def fetchone(self):
+        return (self._exists,)
+
+
+class SqlAdminCreatedDatabaseOwnershipTests(unittest.TestCase):
+    """The real database creator tells the tool that its own CREATE DATABASE
+    worked; a database that is merely there afterwards is not the tool's."""
+
+    def owned_after_a_failed_creation(self, *, exists=0, create_error=None):
+        @contextlib.contextmanager
+        def connection(_request, *, autocommit):
+            del autocommit
+            cursor = _CreatorCursor(exists, create_error)
+            yield type("Lease", (), {"cursor": lambda _self: cursor})()
+
+        @contextlib.contextmanager
+        def connect(_secret_used, *, database):
+            yield database
+
+        manager = type("Manager", (), {"connection": staticmethod(connection)})
+        progress = admin._ProvisionProgress()
+        secret = _secret()
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(admin, "SqlConnectionManager", manager),
+            patch.object(
+                admin.SqlDatabaseCreator,
+                "initialize_blank_database",
+                side_effect=ValueError("schema"),
+            ),
+            patch.object(admin, "connect", connect),
+            patch.object(admin, "_require_owned_server"),
+            patch.object(admin, "scalar", return_value=5),
+            self.assertRaises((RuntimeError, OSError)),
+        ):
+            admin._create_provisioned_database(
+                _config(Path(folder)), secret, secret, progress
+            )
+        return progress.created
+
+    def test_only_a_database_the_tool_created_is_its_own(self):
+        self.assertIs(self.owned_after_a_failed_creation(exists=1), False)
+        self.assertIs(
+            self.owned_after_a_failed_creation(create_error=OSError("taken")), False
+        )
+        self.assertIs(self.owned_after_a_failed_creation(), True)
+
+
+class _LoginServer:
+    """The logins of one server; CREATE LOGIN fails for a name that exists."""
+
+    def __init__(self, *, exists=False, appears_after_the_check=False):
+        self.exists = exists
+        self.appears = appears_after_the_check
+        self.password = "somebody-else" if exists or self.appears else None
+        self.statements = []
+
+    def login_exists(self, _connection, _sql, _login):
+        seen, self.exists = self.exists, self.exists or self.appears
+        return int(seen)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def cursor(self):
+        return self
+
+    def close(self):
+        pass
+
+    def execute(self, sql, *parameters):
+        self.statements.append(sql)
+        creates = "CREATE LOGIN" in sql
+        if creates and "ALTER LOGIN" in sql:
+            creates = not self.exists
+        if creates and self.exists:
+            raise _login_exists()
+        if "LOGIN" in sql and "USER" not in sql.replace("SUSER", ""):
+            self.exists, self.password = True, parameters[0]
+
+
+class SqlAdminConfigureClientLoginTests(unittest.TestCase):
+    def configure(self, server, *, rotate=False):
+        created = []
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(admin, "connect", lambda *_a, **_k: server),
+            patch.object(admin, "scalar", server.login_exists),
+            patch.object(admin, "_require_owned_server"),
+            patch.object(admin, "apply_sql_client_permissions"),
+            patch.object(admin, "require_sql_client_editability"),
+        ):
+            try:
+                admin._configure_client(
+                    _config(Path(folder)),
+                    _secret(),
+                    _secret(),
+                    _secret(password=_NEW_CREDENTIAL),
+                    rotate=rotate,
+                    login_created=lambda: created.append(True),
+                )
+            except admin.pyodbc.Error:
+                created.append("refused")
+        return created
+
+    def test_only_a_login_the_tool_created_is_reported_as_created(self):
+        for rotate in (False, True):
+            with self.subTest(rotate=rotate):
+                server = _LoginServer()
+                self.assertEqual(self.configure(server, rotate=rotate), [True])
+                self.assertEqual(server.password, "new")
+
+    def test_an_existing_login_is_not_reported_as_created(self):
+        for rotate, password in ((False, "somebody-else"), (True, "new")):
+            with self.subTest(rotate=rotate):
+                server = _LoginServer(exists=True)
+                self.assertEqual(self.configure(server, rotate=rotate), [])
+                self.assertEqual(server.password, password)
+
+    def test_a_login_created_meanwhile_keeps_its_password_and_is_not_ours(self):
+        for rotate in (False, True):
+            with self.subTest(rotate=rotate):
+                server = _LoginServer(appears_after_the_check=True)
+                self.assertEqual(self.configure(server, rotate=rotate), ["refused"])
+                self.assertEqual(server.password, "somebody-else")
+
+
+class _StepConnection:
+    def __init__(self, steps):
+        self.steps = steps
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, *parameters):
+        action = next(
+            name
+            for name in ("CREATE LOGIN", "ALTER LOGIN", "CREATE USER")
+            if name in sql
+        )
+        self.steps.append((action, *parameters))
+
+    def close(self):
+        self.steps.append(("close",))
+
+
+class SqlAdminConfigureClientStepTests(unittest.TestCase):
+    """Which server, database and login every step of the client setup uses."""
+
+    VERIFY = ("connect", "OSTV_CLIENT", "OSTVisualizer", "OSTV Client Credential Ver")
+    START: ClassVar[list] = [
+        ("connect", "OSTV_PROVISIONER", "master", None),
+        ("owned", "OSTV_PROVISIONER"),
+        ("lookup", "SELECT CASE WHEN SUSER_ID(?)", "OSTV_CLIENT"),
+    ]
+    USER_AND_PERMISSIONS: ClassVar[list] = [
+        ("connect", "OSTV_PROVISIONER", "OSTVisualizer", None),
+        ("CREATE USER", *["OSTV_CLIENT"] * 5),
+        ("permissions", "OSTV_CLIENT"),
+        ("close",),
+        ("connect", "OSTV_CLIENT", "OSTVisualizer", "OST Visualizer Permission "),
+        ("editability",),
+        ("close",),
+    ]
+
+    def setUp(self):
+        self.steps = []
+        self.refused = None
+
+    @contextlib.contextmanager
+    def connect(self, secret, *, database, app=None):
+        self.steps.append(("connect", secret.username, database, app and app[:26]))
+        if app is not None and "Credential" in app and self.refused is not None:
+            raise self.refused
+        yield _StepConnection(self.steps)
+
+    def configure(self, *, exists, rotate):
+        def lookup(_connection, sql, login):
+            self.steps.append(("lookup", sql[:28], login))
+            return int(exists)
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(admin, "connect", self.connect),
+            patch.object(admin, "scalar", lookup),
+            patch.object(
+                admin,
+                "_require_owned_server",
+                lambda _connection, secret, _config: self.steps.append(
+                    ("owned", secret.username)
+                ),
+            ),
+            patch.object(
+                admin,
+                "apply_sql_client_permissions",
+                lambda _cursor, login: self.steps.append(("permissions", login)),
+            ),
+            patch.object(
+                admin,
+                "require_sql_client_editability",
+                lambda _cursor: self.steps.append(("editability",)),
+            ),
+        ):
+            admin._configure_client(
+                _config(Path(folder)),
+                _secret(database="master"),
+                _secret(),
+                _secret(username="OSTV_CLIENT", password=_NEW_CREDENTIAL),
+                rotate=rotate,
+            )
+
+    def test_a_missing_login_is_created_and_then_gets_its_user_and_permissions(self):
+        for rotate in (False, True):
+            with self.subTest(rotate=rotate):
+                self.steps.clear()
+                self.configure(exists=False, rotate=rotate)
+                self.assertEqual(
+                    self.steps,
+                    [
+                        *self.START,
+                        ("CREATE LOGIN", "new", "OSTV_CLIENT", "OSTVisualizer"),
+                        ("close",),
+                        *self.USER_AND_PERMISSIONS,
+                    ],
+                )
+
+    def test_a_known_login_is_only_tried_with_the_stored_password(self):
+        self.configure(exists=True, rotate=False)
+        self.assertEqual(
+            self.steps, [*self.START, self.VERIFY, *self.USER_AND_PERMISSIONS]
+        )
+
+    def test_a_rotation_changes_the_login_without_trying_the_new_password_first(self):
+        self.configure(exists=True, rotate=True)
+        self.assertEqual(
+            self.steps,
+            [
+                *self.START,
+                ("ALTER LOGIN", "new", "OSTV_CLIENT", "OSTV_CLIENT"),
+                ("close",),
+                *self.USER_AND_PERMISSIONS,
+            ],
+        )
+
+    def test_a_stored_password_that_no_longer_works_stops_before_any_change(self):
+        self.refused = admin.pyodbc.InterfaceError("28000", "login failed")
+        with self.assertRaises(RuntimeError) as raised:
+            self.configure(exists=True, rotate=False)
+        self.assertIs(raised.exception.__cause__, self.refused)
+        self.assertEqual(
+            str(raised.exception),
+            str(admin.stored_client_credential_no_longer_authenticates()),
+        )
+        self.assertEqual(self.steps, [*self.START, self.VERIFY])
+
+
+class SqlAdminPasswordRotationTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        self.config = _config(root)
+        self.client_path = self.config.secrets_directory / "client.json"
+        self.on_server = "old-password"
+        self.server_failures = []
+        self.config.secrets_directory.mkdir(parents=True)
+        for patcher in (
+            patch.object(common, "PRIVATE_STATE_ROOT", root),
+            patch.object(common, "require_private_file", lambda *_a, **_k: None),
+            windows_safe_replace(),
+            patch.object(admin, "_configure_client", self.configure),
+            patch.object(admin, "_password", lambda: "new-password"),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        common.write_secret(self.config.secrets_directory / "admin.json", _secret())
+        common.write_secret(
+            self.client_path,
+            _secret(username="OSTV_CLIENT", password=self.on_server),
+        )
+
+    def configure(self, _config, admin_master, _admin, client, *, rotate):
+        self.assertTrue(rotate)
+        self.assertEqual(admin_master.database, "master")
+        self.on_server = client.password
+        if self.server_failures:
+            raise self.server_failures.pop(0)
+
+    def assert_both_sides_have(self, password):
+        stored = json.loads(self.client_path.read_text(encoding="utf-8"))
+        self.assertEqual((self.on_server, stored["password"]), (password,) * 2)
+        self.assertEqual(
+            sorted(path.name for path in self.config.secrets_directory.iterdir()),
+            ["admin.json", "client.json"],
+        )
+
+    def test_a_rotation_gives_the_server_and_the_file_the_new_password(self):
+        result = admin.rotate_client_password(self.config)
+        self.assertEqual(result["status"], "client-password-rotated")
+        self.assertIs(result["client_verified"], True)
+        self.assertIs(result["secret_printed"], False)
+        self.assertNotIn("new-password", json.dumps(result))
+        self.assert_both_sides_have("new-password")
+
+    def test_a_refused_rotation_leaves_the_old_password_on_both_sides(self):
+        self.server_failures = [RuntimeError("server")]
+        with self.assertRaisesRegex(RuntimeError, "^server$"):
+            admin.rotate_client_password(self.config)
+        self.assert_both_sides_have("old-password")
+
+    def test_a_file_that_cannot_be_replaced_puts_the_old_password_back(self):
+        replace = os.replace
+
+        def refuse_the_new_file(source, target):
+            if Path(target) == self.client_path:
+                raise _file_in_use()
+            replace(source, target)
+
+        with (
+            patch.object(admin.os, "replace", refuse_the_new_file),
+            self.assertRaisesRegex(PermissionError, "in use"),
+        ):
+            admin.rotate_client_password(self.config)
+        self.assert_both_sides_have("old-password")
+
+    def test_a_permission_change_refused_on_the_new_file_leaves_both_sides_alike(self):
+        restrict = os.chmod
+
+        def chmod(path, mode, **kwargs):
+            if Path(path) == self.client_path:
+                raise _file_in_use()
+            restrict(path, mode, **kwargs)
+
+        with patch.object(admin.os, "chmod", chmod):
+            admin.rotate_client_password(self.config)
+        self.assert_both_sides_have("new-password")
+
+    def test_a_failed_rollback_reports_both_failures(self):
+        self.server_failures = [RuntimeError("rotate"), RuntimeError("rollback")]
+        with self.assertRaises(ExceptionGroup) as raised:
+            admin.rotate_client_password(self.config)
+        self.assertEqual(
+            [str(error) for error in raised.exception.exceptions],
+            ["rotate", "rollback"],
+        )
+
+
+_CLIENT_ROLES = sorted(admin.SQL_CLIENT_DATABASE_ROLES)
+_VALID_SERVER = ("17.0.4035", "Express Edition (64-bit)", 17, 1, "TRUE", "SQL")
+
+
+class _RowCursor:
+    def __init__(self, rows, used):
+        self._rows = rows
+        self._used = used
+
+    def execute(self, sql, *_parameters):
+        self._used.append(sql)
+
+    def fetchone(self):
+        return self._rows[self._used[-1].split("(", 1)[0]]
+
+    def close(self):
+        self._used.append("closed")
+
+
+class SqlAdminValidateEnvironmentTests(unittest.TestCase):
+    """Everything validate_environment refuses and reports, over fake rows."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.config = _config(Path(folder.name))
+        self.server = _VALID_SERVER
+        self.feed = (41, 7)
+        self.permissions = {
+            "server_roles": [],
+            "database_roles": list(_CLIENT_ROLES),
+            "elevated": (0, 0, 0, 0),
+        }
+        self.valid_schema = True
+        self.used = []
+        self.connected = []
+        self.checks = []
+
+    @contextlib.contextmanager
+    def connect(self, secret, *, database, app):
+        self.connected.append((secret.username, secret.database, database, app))
+        rows = {
+            "SELECT CONVERT": self.server,
+            "SELECT CHANGE_TRACKING_CURRENT_VERSION": (self.feed),
+        }
+        yield type("C", (), {"cursor": lambda _self: _RowCursor(rows, self.used)})()
+
+    def validate(self, **options):
+        inventory = SimpleNamespace(
+            schema_version=1,
+            schema_checksum="schema",
+            snapshot_isolation_enabled=True,
+            change_tracking_enabled=True,
+            change_tracking_retention_days=14,
+            change_tracking_auto_cleanup=True,
+            change_tracking_tables={("ostv", "Pages"), ("dbo", "Bids")},
+        )
+        report = SimpleNamespace(is_valid=self.valid_schema, user_message="no table")
+
+        def check(name):
+            return lambda *args, **kwargs: self.checks.append((name, args, kwargs))
+
+        def secret(path):
+            users = {"client": "OSTV_CLIENT", "admin": "OSTV_PROVISIONER"}
+            return _secret(username=users[path.stem])
+
+        with contextlib.ExitStack() as stack:
+            for name in (
+                "verify_secret_matches",
+                "require_marker",
+                "_require_owned_server",
+                "require_sql_client_editability",
+            ):
+                stack.enter_context(patch.object(admin, name, check(name)))
+            for name, value in (
+                ("database_marker", lambda _connection: "database-marker"),
+                ("_permission_inventory", lambda _cursor: self.permissions),
+                ("read_secret", secret),
+                ("connect", self.connect),
+                ("SqlConnectionManager", object),
+                ("backup_database", lambda _config: Path("full.bak")),
+                (
+                    "restore_verify",
+                    lambda _config, path: {"restore_verified": path.name},
+                ),
+            ):
+                stack.enter_context(patch.object(admin, name, value))
+            inspector = stack.enter_context(patch.object(admin, "SqlSchemaInspector"))
+            inspector.return_value.inspect.return_value = inventory
+            validator = stack.enter_context(patch.object(admin, "SqlSchemaValidator"))
+            validator.return_value.validate.return_value = report
+            return admin.validate_environment(self.config, **options)
+
+    def assert_refused(self, message):
+        with self.assertRaises(RuntimeError) as raised:
+            self.validate()
+        self.assertEqual(str(raised.exception), message)
+
+    def test_a_valid_server_is_reported_with_every_field(self):
+        self.assertEqual(
+            self.validate(),
+            {
+                "status": "valid",
+                "server_version": "17.0.4035",
+                "edition": "Express Edition (64-bit)",
+                "schema_version": 1,
+                "schema_checksum": "schema",
+                "canonical_checksum": admin.SQL_SCHEMA_V1.checksum,
+                "schema_valid": True,
+                "snapshot_isolation": True,
+                "change_tracking": True,
+                "change_tracking_retention_days": 14,
+                "change_tracking_auto_cleanup": True,
+                "tracked_tables": ["dbo.Bids", "ostv.Pages"],
+                "client_editability": True,
+                "client_server_roles": [],
+                "client_database_roles": _CLIENT_ROLES,
+                "connection_encrypted": True,
+                "certificate_validated": True,
+                "feed_current_version": 41,
+                "feed_min_valid_version": 7,
+                "backup_restore": {"performed": False},
+            },
+        )
+        self.assertEqual(self.used[1], "closed")
+        self.assertEqual(self.used[-1], "closed")
+
+    def test_each_part_is_read_with_the_login_it_is_about(self):
+        self.validate()
+        self.assertEqual(
+            self.connected,
+            [
+                ("OSTV_PROVISIONER", "master", "master", "OSTV SQL Validator"),
+                (
+                    "OSTV_PROVISIONER",
+                    "OSTVisualizer",
+                    "OSTVisualizer",
+                    "OSTV SQL Schema Validator",
+                ),
+                (
+                    "OSTV_CLIENT",
+                    "OSTVisualizer",
+                    "OSTVisualizer",
+                    "OST Visualizer Client Validator",
+                ),
+            ],
+        )
+        self.assertEqual(
+            [
+                (args[0].username, kwargs)
+                for name, args, kwargs in self.checks
+                if name == "verify_secret_matches"
+            ],
+            [
+                ("OSTV_PROVISIONER", {"role": "admin"}),
+                ("OSTV_CLIENT", {"role": "client"}),
+            ],
+        )
+        self.assertEqual(
+            [args for name, args, _kwargs in self.checks if name == "require_marker"],
+            [
+                ("marker", "marker", "credential"),
+                ("database-marker", "marker", "database"),
+            ],
+        )
+        names = [name for name, _args, _kwargs in self.checks]
+        self.assertIn("_require_owned_server", names)
+        self.assertIn("require_sql_client_editability", names)
+
+    def test_a_requested_backup_is_made_and_its_restore_reported(self):
+        self.assertEqual(
+            self.validate(run_backup=True)["backup_restore"],
+            {"performed": True, "path": "full.bak", "restore_verified": "full.bak"},
+        )
+
+    def test_a_server_that_is_not_the_expected_one_is_refused(self):
+        for index, value, message in (
+            (
+                2,
+                16,
+                "This deployment requires supported SQL Server 2025 (major version 17).",
+            ),
+            (
+                2,
+                18,
+                "This deployment requires supported SQL Server 2025 (major version 17).",
+            ),
+            (3, 0, "Dedicated administrator access is not available."),
+            (
+                1,
+                "Developer Edition (64-bit)",
+                (
+                    "The installed SQL Server edition does not match the private "
+                    "configuration."
+                ),
+            ),
+            (4, "FALSE", "The validated administrator connection is not encrypted."),
+        ):
+            with self.subTest(value=value):
+                row = list(_VALID_SERVER)
+                row[index] = value
+                self.server = tuple(row)
+                self.assert_refused(message)
+
+    def test_an_invalid_schema_is_refused_with_its_reason(self):
+        self.valid_schema = False
+        self.assert_refused("Canonical schema validation failed: no table")
+
+    def test_a_missing_change_feed_version_is_refused(self):
+        for feed in ((None, 7), (41, None)):
+            with self.subTest(feed=feed):
+                self.feed = feed
+                self.assert_refused(
+                    "Change Tracking collaboration feed versions are unavailable."
+                )
+
+    def test_a_client_login_with_the_wrong_rights_is_refused(self):
+        for name, value, message in (
+            (
+                "server_roles",
+                ["sysadmin"],
+                "The application login has a forbidden server role.",
+            ),
+            (
+                "database_roles",
+                [*_CLIENT_ROLES, "db_owner"],
+                "The application login has a forbidden database role.",
+            ),
+            (
+                "database_roles",
+                [],
+                "The application database-role membership is not canonical.",
+            ),
+            (
+                "elevated",
+                (0, 0, 1, 0),
+                "The application login has forbidden elevated permissions.",
+            ),
+        ):
+            with self.subTest(message):
+                allowed = self.permissions
+                self.permissions = {**allowed, name: value}
+                self.assert_refused(message)
+                self.permissions = allowed
+
+
+class _RestoreCursor:
+    """Builds the dynamic RESTORE text as SQL Server does: QUOTENAME gives NULL
+    above 128 characters and NULL makes the whole text NULL."""
+
+    def __init__(self, files):
+        self.files = files
+        self.unread_results = 2
+        self.statements = []
+        self.restored = []
+
+    def execute(self, sql, *parameters):
+        self.statements.append((sql.split("; ", 1)[-1], *parameters))
+        if "RESTORE DATABASE" not in sql or not sql.endswith("; EXEC(@sql);"):
+            return
+        head, rest = sql.split("DECLARE @sql nvarchar(max)=")
+        names = [part.split()[0] for part in head.removeprefix("DECLARE ").split(", @")]
+        names = [name.lstrip("@") for name in names]
+        expression = rest.removesuffix("; EXEC(@sql);")
+        for old, new in (
+            (" + ", " || "),
+            ("(N'", "('"),
+            (",N'", ",'"),
+            ("NCHAR(39)+NCHAR(39)", "NCHAR(39)||NCHAR(39)"),
+        ):
+            expression = expression.replace(old, new)
+        expression = expression.replace("|| N'", "|| '").removeprefix("N")
+        with contextlib.closing(sqlite3.connect(":memory:")) as database:
+            database.create_function("NCHAR", 1, chr)
+            database.create_function("QUOTENAME", 2, self.quotename)
+            [text] = database.execute(
+                f"SELECT {expression}", dict(zip(names, parameters, strict=True))
+            ).fetchone()
+        self.restored.append(text)
+
+    @staticmethod
+    def quotename(value, quote):
+        if value is None or len(value) > _QUOTENAME_LIMIT:
+            return None
+        return quote + value.replace(quote, quote * 2) + quote
+
+    def fetchall(self):
+        return self.files
+
+    def nextset(self):
+        self.unread_results -= 1
+        return self.unread_results > 0
+
+    def close(self):
+        pass
+
+
+class SqlAdminRestoreTextTests(unittest.TestCase):
+    def restore(self, backup, data, log, files=(("data", "", "D"), ("log", "", "L"))):
+        self.cursor = cursor = _RestoreCursor(files)
+        connection = type("C", (), {"cursor": lambda _self: cursor})()
+        self.connection = connection
+        admin._restore_database_files(connection, backup, "OSTV_RESTORE_X", data, log)
+        return cursor.restored
+
+    def test_the_backup_is_checked_before_it_is_restored(self):
+        self.restore("backup", "data", "log")
+        self.assertEqual(
+            self.cursor.statements[:2],
+            [
+                ("RESTORE VERIFYONLY FROM DISK=@path WITH CHECKSUM", "backup"),
+                ("RESTORE FILELISTONLY FROM DISK=@path", "backup"),
+            ],
+        )
+        self.assertEqual(len(self.cursor.statements), 3)
+        self.assertEqual(self.cursor.unread_results, 0)
+        self.assertEqual(self.connection.timeout, 600)
+
+    def test_a_backup_without_exactly_one_data_and_one_log_file_is_refused(self):
+        data, log = ("data", "", "D"), ("log", "", "L")
+        for files in ((data,), (log,), (data, data, log), (data, log, log)):
+            with (
+                self.subTest(files=files),
+                self.assertRaisesRegex(RuntimeError, "exactly one data"),
+            ):
+                self.restore("backup", "data", "log", files)
+            self.assertEqual(self.cursor.restored, [])
+
+    def test_paths_of_any_length_and_with_quotes_reach_the_restore(self):
+        for name in ("short", "x" * 128, "y" * 300, "o'neil" * 40):
+            with self.subTest(length=len(name)):
+                quoted = name.replace("'", "''")
+                self.assertEqual(
+                    self.restore(f"b{name}", f"d{name}", f"l{name}"),
+                    [
+                        (
+                            "RESTORE DATABASE [OSTV_RESTORE_X] FROM "
+                            f"DISK='b{quoted}' WITH CHECKSUM, RECOVERY, MOVE 'data' "
+                            f"TO 'd{quoted}', MOVE 'log' TO 'l{quoted}'"
+                        )
+                    ],
+                )

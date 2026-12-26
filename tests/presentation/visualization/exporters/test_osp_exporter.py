@@ -38,6 +38,7 @@ from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
     FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
 )
+from tests.helpers.denied_folder import no_new_files
 
 
 class OspExporterProgressTests(unittest.TestCase):
@@ -889,6 +890,28 @@ class OspExporterProgressTests(unittest.TestCase):
                     lambda _uom_service: self._OkOstExporter()
                 ).export(RawBidData(), str(output))
             self.assertEqual(os.listdir(tmp), [])
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ExportErrorCode.WRITE_FAILED)
+        self.assertEqual(
+            result.error_message,
+            EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON.format(
+                reason=FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED
+            ),
+        )
+
+    def test_a_folder_that_takes_no_new_files_is_refused_and_the_old_file_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out.osp"
+            output.write_bytes(b"existing archive")
+            with (
+                no_new_files(self, tmp),
+                self.assertLogs(osp_exporter.logger.name, "ERROR"),
+            ):
+                result = self._make_osp_exporter(
+                    lambda _uom_service: self._OkOstExporter()
+                ).export(RawBidData(), str(output))
+            self.assertEqual(output.read_bytes(), b"existing archive")
+            self.assertEqual(os.listdir(tmp), ["out.osp"])
         self.assertFalse(result.success)
         self.assertEqual(result.error_code, ExportErrorCode.WRITE_FAILED)
         self.assertEqual(

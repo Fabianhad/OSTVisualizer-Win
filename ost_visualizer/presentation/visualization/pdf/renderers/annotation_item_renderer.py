@@ -71,6 +71,19 @@ DIMENSION_FONT_SIZE_ADJUSTMENT = 0.75
 NAMED_VIEW_FONT_SIZE_ADJUSTMENT = 0.75
 
 
+def _outline_order(
+    corners: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    center_x = sum(x for x, _y in corners) / len(corners)
+    center_y = sum(y for _x, y in corners) / len(corners)
+
+    def angle(corner: tuple[float, float]) -> float:
+        return math.atan2(corner[1] - center_y, corner[0] - center_x)
+
+    start = angle(corners[0])
+    return sorted(corners, key=lambda corner: (angle(corner) - start) % math.tau)
+
+
 def build_highlight_path(points: list[tuple[float, float]]) -> QPainterPath:
     path = QPainterPath()
     for top_left, top_right, bottom_left, bottom_right in canonical_highlight_quads(
@@ -358,8 +371,7 @@ class AnnotationItemRenderer:
     def _render_rotated_shape(
         self, anno_type: str, shape: dict, color: str, width: float
     ) -> list[AnnotationItemResult]:
-        corners = shape["corners"]
-        ordered = [corners[0], corners[3], corners[1], corners[2]]
+        ordered = _outline_order(shape["corners"])
         path = QPainterPath()
         path.moveTo(ordered[0][0], ordered[0][1])
         for c in ordered[1:]:

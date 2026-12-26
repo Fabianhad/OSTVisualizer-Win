@@ -117,11 +117,11 @@ class _ReadService:
         return []
 
     @staticmethod
-    def get_cdn_types(_database_id):
+    def read_cdn_types(_database_id):
         return {}
 
     @staticmethod
-    def get_merged_bid_layers(_database_id, _bid_uid):
+    def read_bid_layers(_database_id, _bid_uid):
         return []
 
     @staticmethod
@@ -1910,8 +1910,8 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     get_layer_uids_in_use=set,
                 )
                 read = FakeReadService()
-                read.get_cdn_types = lambda _db: {}
-                read.get_merged_bid_layers = lambda _db, _bid: []
+                read.read_cdn_types = lambda _db: {}
+                read.read_bid_layers = lambda _db, _bid: []
 
                 def update(
                     _database, _bid, uid, dto, *, conditions=conditions, saves=saves

@@ -92,8 +92,12 @@ class SettingsReaderMixin:
         with connection.cursor() as cursor:
             return _used_by_bids(cursor, schema, role_columns)
 
-    def _parse_job_statuses(self, connection) -> list[JobStatus]:
-        rows = self._select_all_unfiltered(connection, "JobStatuses")
+    def _parse_job_statuses(
+        self, connection, *, require_complete: bool = False
+    ) -> list[JobStatus]:
+        rows = self._select_all_unfiltered(
+            connection, "JobStatuses", require_complete=require_complete
+        )
         require_unique_master_data_uids((row.get("UID") for row in rows), "JobStatuses")
         return sorted(
             [
@@ -109,10 +113,14 @@ class SettingsReaderMixin:
         )
 
     def _parse_employees_and_pay_classes(
-        self, connection
+        self, connection, *, require_complete: bool = False
     ) -> tuple[list[Employee], list[PayClass]]:
-        employee_rows = self._select_all_unfiltered(connection, "Employees")
-        pay_class_rows = self._select_all_unfiltered(connection, "PayClasses")
+        employee_rows = self._select_all_unfiltered(
+            connection, "Employees", require_complete=require_complete
+        )
+        pay_class_rows = self._select_all_unfiltered(
+            connection, "PayClasses", require_complete=require_complete
+        )
         require_unique_master_data_uids(
             (row.get("UID") for row in employee_rows), "Employees"
         )
@@ -158,10 +166,34 @@ class SettingsReaderMixin:
         bid_row = self._select_all_single(connection, "Bids", "UID", bid_uid)
         if not bid_row:
             return None
-        job_statuses = self._parse_job_statuses(connection)
-        employees, pay_classes = self._parse_employees_and_pay_classes(connection)
-        folders, pages_without_folder = self._query_cover_sheet_pages(
-            connection, bid_uid
+        unread_families: set[str] = set()
+
+        def read(family, read_family, unread):
+            try:
+                return read_family()
+            except pyodbc.Error as exc:
+                if self._record_caught_read_error(exc):
+                    raise
+                self.logger.warning("Failed to read %s", family, exc_info=True)
+                unread_families.add(family)
+                return unread
+
+        job_statuses = read(
+            "job_statuses",
+            lambda: self._parse_job_statuses(connection, require_complete=True),
+            [],
+        )
+        employees, pay_classes = read(
+            "employees",
+            lambda: self._parse_employees_and_pay_classes(
+                connection, require_complete=True
+            ),
+            ([], []),
+        )
+        folders, pages_without_folder = read(
+            "pages",
+            lambda: self._query_cover_sheet_pages(connection, bid_uid),
+            ({}, []),
         )
 
         def safe_int(value, default):
@@ -192,6 +224,7 @@ class SettingsReaderMixin:
             employees=employees,
             pay_classes=pay_classes,
             used_job_status_uids=self._parse_used_job_status_uids(connection),
+            unread_families=frozenset(unread_families),
         )
 
     def _query_cover_sheet_pages(
@@ -200,122 +233,105 @@ class SettingsReaderMixin:
         all_folders: dict[str, CoverSheetFolder] = {}
         folder_parent_map: dict[str, str | None] = {}
         pages_without_folder: list[CoverSheetPage] = []
-        try:
-            schema = self._schema(connection)
-            schema.require_column("BidPages", "UID")
-            schema.require_column("BidPages", "BidUID")
-            with connection.cursor() as cursor:
-                if not schema.optional_table_missing("BidPageFolders"):
-                    schema.require_column("BidPageFolders", "UID")
-                    schema.require_column("BidPageFolders", "BidUID")
-                    schema.require_column("BidPageFolders", "Name")
-                    parent_uid_col = schema.optional_column(
-                        "BidPageFolders", "ParentUID", "NULL"
-                    )
-                    cursor.execute(
-                        _QUERY_COVER_SHEET_PAGES_SELECT_SQL.format(
-                            parent_uid_col=parent_uid_col
-                        ),
-                        bid_uid,
-                    )
-                    folder_rows = cursor.fetchall()
-                    require_valid_unique_bid_owned_uids(
-                        (row.UID for row in folder_rows), "BidPageFolders"
-                    )
-                    for row in folder_rows:
-                        folder_uid = str(row.UID)
-                        parent_uid = (
-                            str(row.ParentUID)
-                            if (row.ParentUID and row.ParentUID != 0)
-                            else None
-                        )
-                        all_folders[folder_uid] = CoverSheetFolder(
-                            uid=folder_uid, name=decode_value(row.Name) or ""
-                        )
-                        folder_parent_map[folder_uid] = parent_uid
-                    require_acyclic_bid_owned_parent_graph(
-                        folder_parent_map,
-                        "BidPageFolders",
-                    )
-            root_folders: dict[str, CoverSheetFolder] = {}
-            for folder_uid, folder in all_folders.items():
-                parent_uid = folder_parent_map.get(folder_uid)
-                if parent_uid and parent_uid in all_folders:
-                    all_folders[parent_uid].subfolders[folder_uid] = folder
-                else:
-                    root_folders[folder_uid] = folder
-            with connection.cursor() as cursor:
-                page_select = ", ".join(
-                    [
-                        "[UID]",
-                        schema.optional_column("BidPages", "Name", "NULL"),
-                        schema.optional_column("BidPages", "SheetNo", "NULL"),
-                        schema.optional_column("BidPages", "Width", "0"),
-                        schema.optional_column("BidPages", "Height", "0"),
-                        schema.optional_column("BidPages", "ScaleFactor1", "1"),
-                        schema.optional_column("BidPages", "ScaleFactor2", "1"),
-                        schema.optional_column("BidPages", "ImagePath", "NULL"),
-                        schema.optional_column("BidPages", "OverlayImagePath", "NULL"),
-                        schema.optional_column("BidPages", "Index1", "1"),
-                        schema.optional_column("BidPages", "MultiPageCount", "0"),
-                        schema.optional_column("BidPages", "Show", "0"),
-                        schema.optional_column("BidPages", "BidPageFolderUID", "NULL"),
-                    ]
-                )
-                order_clause = schema.order_by_existing(
-                    "BidPages", ("Sequence",), "[UID]"
+        schema = self._schema(connection)
+        schema.require_column("BidPages", "UID")
+        schema.require_column("BidPages", "BidUID")
+        with connection.cursor() as cursor:
+            if not schema.optional_table_missing("BidPageFolders"):
+                schema.require_column("BidPageFolders", "UID")
+                schema.require_column("BidPageFolders", "BidUID")
+                schema.require_column("BidPageFolders", "Name")
+                parent_uid_col = schema.optional_column(
+                    "BidPageFolders", "ParentUID", "NULL"
                 )
                 cursor.execute(
-                    _QUERY_COVER_SHEET_PAGES_SELECT_2_SQL.format(
-                        page_select=page_select, order_clause=order_clause
+                    _QUERY_COVER_SHEET_PAGES_SELECT_SQL.format(
+                        parent_uid_col=parent_uid_col
                     ),
                     bid_uid,
                 )
-                page_rows = cursor.fetchall()
+                folder_rows = cursor.fetchall()
                 require_valid_unique_bid_owned_uids(
-                    (row.UID for row in page_rows), "BidPages"
+                    (row.UID for row in folder_rows), "BidPageFolders"
                 )
-                for row in page_rows:
-                    page = CoverSheetPage(
-                        uid=str(row.UID) if row.UID is not None else "",
-                        sheet_no=decode_value(row.SheetNo) or "",
-                        name=decode_value(row.Name) or "",
-                        width=parse_float(row.Width),
-                        height=parse_float(row.Height),
-                        scale_factor1=parse_float(row.ScaleFactor1, 1.0),
-                        scale_factor2=parse_float(row.ScaleFactor2, 1.0),
-                        image_path=decode_value(row.ImagePath) or "",
-                        overlay_image_path=decode_value(row.OverlayImagePath) or "",
-                        index=int(row.Index1) if row.Index1 is not None else 1,
-                        show_mode=int(row.Show) if row.Show is not None else 0,
-                        multi_page_count=(
-                            int(row.MultiPageCount)
-                            if row.MultiPageCount is not None
-                            else 0
-                        ),
+                for row in folder_rows:
+                    folder_uid = str(row.UID)
+                    parent_uid = (
+                        str(row.ParentUID)
+                        if (row.ParentUID and row.ParentUID != 0)
+                        else None
                     )
-                    folder_uid = (
-                        str(row.BidPageFolderUID) if row.BidPageFolderUID else None
+                    all_folders[folder_uid] = CoverSheetFolder(
+                        uid=folder_uid, name=decode_value(row.Name) or ""
                     )
-                    if folder_uid and folder_uid in all_folders:
-                        all_folders[folder_uid].pages.append(page)
-                    else:
-                        pages_without_folder.append(page)
-        except pyodbc.Error as exc:
-            if self._record_caught_read_error(exc):
-                raise
-            return {}, []
-        else:
-            return root_folders, pages_without_folder
+                    folder_parent_map[folder_uid] = parent_uid
+                require_acyclic_bid_owned_parent_graph(
+                    folder_parent_map,
+                    "BidPageFolders",
+                )
+        root_folders: dict[str, CoverSheetFolder] = {}
+        for folder_uid, folder in all_folders.items():
+            parent_uid = folder_parent_map.get(folder_uid)
+            if parent_uid and parent_uid in all_folders:
+                all_folders[parent_uid].subfolders[folder_uid] = folder
+            else:
+                root_folders[folder_uid] = folder
+        with connection.cursor() as cursor:
+            page_select = ", ".join(
+                [
+                    "[UID]",
+                    schema.optional_column("BidPages", "Name", "NULL"),
+                    schema.optional_column("BidPages", "SheetNo", "NULL"),
+                    schema.optional_column("BidPages", "Width", "0"),
+                    schema.optional_column("BidPages", "Height", "0"),
+                    schema.optional_column("BidPages", "ScaleFactor1", "1"),
+                    schema.optional_column("BidPages", "ScaleFactor2", "1"),
+                    schema.optional_column("BidPages", "ImagePath", "NULL"),
+                    schema.optional_column("BidPages", "OverlayImagePath", "NULL"),
+                    schema.optional_column("BidPages", "Index1", "1"),
+                    schema.optional_column("BidPages", "MultiPageCount", "0"),
+                    schema.optional_column("BidPages", "Show", "0"),
+                    schema.optional_column("BidPages", "BidPageFolderUID", "NULL"),
+                ]
+            )
+            order_clause = schema.order_by_existing("BidPages", ("Sequence",), "[UID]")
+            cursor.execute(
+                _QUERY_COVER_SHEET_PAGES_SELECT_2_SQL.format(
+                    page_select=page_select, order_clause=order_clause
+                ),
+                bid_uid,
+            )
+            page_rows = cursor.fetchall()
+            require_valid_unique_bid_owned_uids(
+                (row.UID for row in page_rows), "BidPages"
+            )
+            for row in page_rows:
+                page = CoverSheetPage(
+                    uid=str(row.UID) if row.UID is not None else "",
+                    sheet_no=decode_value(row.SheetNo) or "",
+                    name=decode_value(row.Name) or "",
+                    width=parse_float(row.Width),
+                    height=parse_float(row.Height),
+                    scale_factor1=parse_float(row.ScaleFactor1, 1.0),
+                    scale_factor2=parse_float(row.ScaleFactor2, 1.0),
+                    image_path=decode_value(row.ImagePath) or "",
+                    overlay_image_path=decode_value(row.OverlayImagePath) or "",
+                    index=int(row.Index1) if row.Index1 is not None else 1,
+                    show_mode=int(row.Show) if row.Show is not None else 0,
+                    multi_page_count=(
+                        int(row.MultiPageCount) if row.MultiPageCount is not None else 0
+                    ),
+                )
+                folder_uid = str(row.BidPageFolderUID) if row.BidPageFolderUID else None
+                if folder_uid and folder_uid in all_folders:
+                    all_folders[folder_uid].pages.append(page)
+                else:
+                    pages_without_folder.append(page)
+        return root_folders, pages_without_folder
 
     def get_settings_defaults(self, file_path: str) -> dict:
-        try:
-            with self._connection(file_path) as connection:
-                return self._parse_settings_defaults(connection)
-        except (pyodbc.Error, TypeError, ValueError) as exc:
-            if self._record_caught_read_error(exc, file_path):
-                raise
-            return self._settings_defaults()
+        with self._connection(file_path) as connection:
+            return self._parse_settings_defaults(connection)
 
     @staticmethod
     def _settings_defaults() -> dict:
@@ -390,43 +406,22 @@ class SettingsReaderMixin:
             return default
 
     def get_job_statuses(self, file_path: str) -> list[JobStatus]:
-        try:
-            with self._connection(file_path) as conn:
-                return self._parse_job_statuses(conn)
-        except Exception as exc:
-            if self._record_caught_read_error(exc, file_path):
-                raise
-            self.logger.warning("Could not load job statuses from %s", file_path)
-            return []
+        with self._connection(file_path) as conn:
+            return self._parse_job_statuses(conn, require_complete=True)
 
     def get_employees_and_pay_classes(
         self, file_path: str
     ) -> tuple[list[Employee], list[PayClass]]:
-        try:
-            with self._connection(file_path) as conn:
-                return self._parse_employees_and_pay_classes(conn)
-        except Exception as exc:
-            if self._record_caught_read_error(exc, file_path):
-                raise
-            self.logger.warning(
-                "Could not load employees/pay classes from %s", file_path
-            )
-            return [], []
+        with self._connection(file_path) as conn:
+            return self._parse_employees_and_pay_classes(conn, require_complete=True)
 
     def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea]:
-        try:
-            with self._connection(file_path) as conn:
-                schema = self._schema(conn)
-                return list(
-                    self._parse_bid_areas_for_bid(conn, bid_uid, schema).values()
-                )
-        except Exception as exc:
-            if self._record_caught_read_error(exc, file_path):
-                raise
-            self.logger.warning(
-                "Could not load bid areas for bid %s from %s", bid_uid, file_path
+        with self._connection(file_path) as conn:
+            return list(
+                self._parse_bid_areas_for_bid(
+                    conn, bid_uid, self._schema(conn), require_complete=True
+                ).values()
             )
-            return []
 
     def get_master_data_uids_in_use(self, file_path: str, kind: str) -> set[str]:
         if kind not in {"employees", "job_statuses", "pay_classes"}:

@@ -22,7 +22,6 @@ from ost_visualizer.presentation.services.ai_takeoff_bridge import (
 )
 from ost_visualizer.presentation.services.selection_commands import (
     PasteAnnotationsCommand,
-    PasteTakeoffsCommand,
 )
 from ost_visualizer.presentation.utils.dialog import BasePickerDialog
 from ost_visualizer.presentation.utils.keyword_options import reject_unknown_options
@@ -74,9 +73,6 @@ class UnknownKeywordOptionTests(unittest.TestCase):
             "TakeoffCommandBridge.__init__": lambda: TakeoffCommandBridge(
                 untouched, untouched, untouched, Path("session"), server_nme="x"
             ),
-            "PasteTakeoffsCommand.__init__": lambda: PasteTakeoffsCommand(
-                [], untouched, untouched, untouched, [], [], source_bid=None
-            ),
             "PasteAnnotationsCommand.__init__": lambda: PasteAnnotationsCommand(
                 [],
                 [],
@@ -84,7 +80,7 @@ class UnknownKeywordOptionTests(unittest.TestCase):
                 untouched,
                 untouched,
                 history=untouched,
-                sibling_cmd=None,
+                prepare_specs=None,
             ),
             "BasePickerDialog.__init__": lambda: BasePickerDialog(
                 untouched, None, accept_text="OK"
@@ -106,8 +102,7 @@ class UnknownKeywordOptionTests(unittest.TestCase):
             "DetachedPageViewManager.__init__": "parent_windw",
             "AiChangesetApplier.__init__": "audt",
             "TakeoffCommandBridge.__init__": "server_nme",
-            "PasteTakeoffsCommand.__init__": "source_bid",
-            "PasteAnnotationsCommand.__init__": "sibling_cmd",
+            "PasteAnnotationsCommand.__init__": "prepare_specs",
             "BasePickerDialog.__init__": "accept_text",
             "process_takeoffs_2d_for_threejs": "display_mod",
         }

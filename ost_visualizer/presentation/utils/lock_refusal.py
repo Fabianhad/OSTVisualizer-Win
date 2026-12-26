@@ -1,19 +1,28 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+import uuid
+from typing import TYPE_CHECKING, Protocol
 
 from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     MutationRejectionReason,
+    QueuedMutationResult,
     ResourceRef,
     SynchronizationConflictKind,
 )
+from ...application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.events.app_events import AppEvents
-from ...shared.texts import PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
+from ...domain.entities.annotation import ANNOTATION_TYPE_RECT
+from ...domain.entities.overlay import overlay_units_per_sheet_inch
+from ...shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+)
 from ..texts import (
     LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED,
+    LOCK_REFUSAL_MESSAGE_THE_PAGE_SCALE_CANNOT_BE_USED,
     LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED,
     LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
@@ -22,11 +31,10 @@ from ..texts import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from ...application.dtos.collaboration_dtos import (
-        EditLeaseResult,
-        QueuedMutationResult,
-    )
+    from ...application.dtos.collaboration_dtos import EditLeaseResult
     from ...application.interfaces.i_event_bus import IEventBus
+    from ...domain.entities.identity_refs import BidRef
+    from ...domain.entities.page import Page
     from ..managers.ui_access_manager import UIAccessManager
 
 logger = logging.getLogger(__name__)
@@ -41,6 +49,19 @@ _NOT_LOST_OUTCOMES = frozenset(
 )
 
 
+class IRefusalReasonSource(Protocol):
+    def locked_bid_refusal(
+        self, db_path: str, bid_uid: str | None = None
+    ) -> QueuedMutationResult | None: ...
+
+    def annotation_specs_at_stored_scale(
+        self,
+        database_id: str,
+        bid_uid: str | int | None,
+        specs: list[InsertAnnotationSpec],
+    ) -> Callable[[], list[InsertAnnotationSpec]]: ...
+
+
 def locked_bid_save_message() -> str:
     return LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
         reason=PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
@@ -53,6 +74,58 @@ def locked_bid_save_result(access: UIAccessManager) -> WriteReloadResult | None:
     return WriteReloadResult(
         user_message=PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
     )
+
+
+def refused_local_save_result(
+    database_id: str, message: str = ""
+) -> QueuedMutationResult:
+    return QueuedMutationResult(
+        database_id=database_id,
+        runtime_generation=0,
+        operation_id=str(uuid.uuid4()),
+        outcome_status=MutationOutcomeStatus.REJECTED,
+        message=message,
+    )
+
+
+def local_refusal_result(
+    write_service: IRefusalReasonSource | None,
+    bid_ref: BidRef,
+    pages: Iterable[Page | None] = (),
+) -> QueuedMutationResult:
+    if write_service is None:
+        return refused_local_save_result(bid_ref.file_path)
+    locked = write_service.locked_bid_refusal(bid_ref.file_path, bid_ref.bid_uid)
+    if locked is not None:
+        return locked
+    scale_refused = any(
+        _scale_refuses_positions(write_service, bid_ref, page)
+        for page in pages
+        if page is not None
+    )
+    return refused_local_save_result(
+        bid_ref.file_path,
+        LOCK_REFUSAL_MESSAGE_THE_PAGE_SCALE_CANNOT_BE_USED if scale_refused else "",
+    )
+
+
+def _scale_refuses_positions(
+    write_service: IRefusalReasonSource, bid_ref: BidRef, page: Page
+) -> bool:
+    if overlay_units_per_sheet_inch(page.scale_factor1, page.scale_factor2) is not None:
+        return False
+    probe = InsertAnnotationSpec(str(page.uid), ANNOTATION_TYPE_RECT, [], "", 0.0)
+    convert = write_service.annotation_specs_at_stored_scale(
+        bid_ref.file_path, bid_ref.bid_uid, [probe]
+    )
+    try:
+        convert()
+    except Exception as error:
+        return (
+            str(error)
+            == PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT
+        )
+    return False
 
 
 def lock_holder_refusal_message(result: QueuedMutationResult) -> str:
@@ -96,11 +169,14 @@ def report_lost_edit(
     result: QueuedMutationResult,
     resources: Iterable[object],
     show: Callable[[str], None],
+    wording: str = "",
 ) -> None:
     message = lost_edit_message(result)
     if not message:
         return
-    if lock_holder_refusal_message(result):
+    held = bool(lock_holder_refusal_message(result))
+    own_wording = held or is_bid_locked_refusal(result)
+    if held:
         log_lock_refusal(message, result.outcome_status.value, resources)
     else:
         logger.info(
@@ -108,7 +184,7 @@ def report_lost_edit(
             result.operation_id,
             result.outcome_status.value,
         )
-    show(message)
+    show(message if own_wording else wording or message)
 
 
 def publish_lost_edit(
@@ -118,16 +194,16 @@ def publish_lost_edit(
     wording: str = "",
 ) -> None:
     held = bool(lock_holder_refusal_message(result))
-    own_wording = held or is_bid_locked_refusal(result)
     event = AppEvents.LOCK_REFUSAL_NOTICE if held else AppEvents.STATUS_NOTICE
     report_lost_edit(
         result,
         resources,
         lambda message: event_bus.publish(
             event,
-            message=message if own_wording else wording or message,
+            message=message,
             unsaved_change=True,
         ),
+        wording,
     )
 
 

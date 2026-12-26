@@ -104,6 +104,13 @@ class DamagedConfigFileTests(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "config.json"
+        budget = patch.object(
+            json_repository_base,
+            "_SAVED_FILE_WAITS",
+            json_repository_base._SharedWaits(),
+        )
+        budget.start()
+        self.addCleanup(budget.stop)
 
     def start(self, level="WARNING"):
         logger = logging.getLogger(self.LOGGER)
@@ -214,6 +221,7 @@ class DamagedConfigFileTests(unittest.TestCase):
             "a list": b"[1, 2]\r\n",
             "nothing": b"null",
             "too deep": b"[" * 100_000,
+            "another encoding": '{"theme": "dark", "x": "Caf\xe9"}'.encode("cp1252"),
         }.items():
             with self.subTest(name):
                 self.path.write_bytes(damaged)
@@ -226,6 +234,25 @@ class DamagedConfigFileTests(unittest.TestCase):
                 (kept,) = self.copies()
                 self.assertEqual(kept.read_bytes(), damaged)
                 self.assertIn(kept.name, messages[0])
+                kept.unlink()
+
+    def test_the_log_names_the_file_and_never_its_content(self):
+        for damaged in (b'{"theme": "secret-value", broken', b'{"theme": "\xe9"}'):
+            with self.subTest(damaged):
+                self.path.write_bytes(damaged)
+                _aggregate, messages = self.start()
+                (kept,) = self.copies()
+                reason = f"Invalid JSON in {self.path}"
+                self.assertEqual(
+                    messages,
+                    [
+                        (
+                            f"Unreadable settings are replaced by their defaults ({reason});"
+                            f" the saved file is kept as {kept.name}"
+                        ),
+                        f"{reason}; resetting to defaults",
+                    ],
+                )
                 kept.unlink()
 
     def test_the_copy_outlives_later_starts_and_saves(self):

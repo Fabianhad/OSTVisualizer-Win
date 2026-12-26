@@ -514,8 +514,7 @@ namespace ost_pdf
             {
                 ++i;
             }
-            const bool is_control = decoded.value < 0x20 || decoded.value == 0x7F;
-            append_utf8(result, is_control ? '?' : decoded.value);
+            append_utf8(result, decoded.value);
         }
         return result;
     }
@@ -644,6 +643,10 @@ namespace ost_pdf
                     continue;
                 }
                 auto [mapped_x, mapped_y] = map_point(x, y);
+                if (!std::isfinite(mapped_x) || !std::isfinite(mapped_y))
+                {
+                    continue;
+                }
                 const int type = FPDFPathSegment_GetType(segment);
                 if (type == FPDF_SEGMENT_MOVETO)
                 {

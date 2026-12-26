@@ -5,6 +5,8 @@ from statistics import median
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from dataclasses import replace
+
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import delete
 
@@ -14,8 +16,10 @@ from ost_visualizer.presentation.managers.icon_manager import (
     IconManager,
 )
 from ost_visualizer.presentation.texts import (
+    ANNOTATION_STYLE_CONTROLS_ACTION_BOLD,
     ANNOTATION_STYLE_CONTROLS_ACTION_PX,
     ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR,
+    ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_FONT_COLOR,
     ANNOTATION_STYLE_CONTROLS_MENU_ALIGNMENT,
 )
 from ost_visualizer.presentation.utils.annotation_defaults import (
@@ -39,6 +43,11 @@ from ost_visualizer.presentation.utils.theme import (
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
     _submenu_by_title as _preferences_support__submenu_by_title,
+)
+
+FONT_MENUS = (
+    ("text", ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_FONT_COLOR),
+    ("dimension", ANNOTATION_STYLE_CONTROLS_ACTION_SELECT_COLOR),
 )
 
 _INITIAL_LINE_WIDTH = 4
@@ -779,3 +788,115 @@ class AnnotationStyleDropdownThemeTests(unittest.TestCase):
                 self.assertEqual(background < _HALF_LIGHTNESS, dark)
                 self.assertEqual(arrow > background, dark)
                 self.assertGreater(abs(arrow - background), _ARROW_LIGHTNESS_GAP)
+
+
+class FontStyleMenuStateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        font_directory = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        for filename in ("arial.ttf", "verdana.ttf"):
+            QtGui.QFontDatabase.addApplicationFont(str(font_directory / filename))
+
+    def setUp(self):
+        self.style = AnnotationStyle()
+        self.updates = []
+
+    def _set_style(self, **updates):
+        self.updates.append(updates)
+        self.style = replace(self.style, **updates)
+        return self.style
+
+    def _menu(self, annotation_type):
+        self.parent = QtWidgets.QWidget()
+        return create_annotation_style_menu(
+            self.parent,
+            lambda: self.style,
+            self._set_style,
+            annotation_type=annotation_type,
+        )
+
+    @staticmethod
+    def _action(menu, text):
+        return next(action for action in menu.actions() if action.text() == text)
+
+    def _pick_color(self, menu, label, **get_color):
+        with mock.patch.object(QtWidgets.QColorDialog, "getColor", **get_color):
+            self._action(menu, label).trigger()
+
+    def test_cancelled_font_color_keeps_the_color(self):
+        for annotation_type, label in FONT_MENUS:
+            with self.subTest(annotation_type=annotation_type):
+                menu = self._menu(annotation_type)
+                self.addCleanup(self.parent.deleteLater)
+                self._pick_color(menu, label, return_value=QtGui.QColor())
+                self.assertEqual(self.updates, [])
+
+    def test_font_color_chosen_after_the_owner_is_gone_is_dropped(self):
+        for annotation_type, label in FONT_MENUS:
+            with self.subTest(annotation_type=annotation_type):
+                menu = self._menu(annotation_type)
+
+                def destroy_owner(*_args):
+                    delete(self.parent)
+                    return QtGui.QColor("#445566")
+
+                self._pick_color(menu, label, side_effect=destroy_owner)
+                self.assertEqual(self.updates, [])
+
+    def test_opening_the_menu_shows_the_present_style_without_changing_it(self):
+        self.style = AnnotationStyle(font_name="Arial", font_bold=True)
+        menu = self._menu("text")
+        self.addCleanup(self.parent.deleteLater)
+        bold = self._action(menu, ANNOTATION_STYLE_CONTROLS_ACTION_BOLD)
+        combo = menu.findChild(QtWidgets.QFontComboBox)
+        self.assertTrue(bold.isChecked())
+        self.assertEqual(combo.currentFont().family(), "Arial")
+        self.style = AnnotationStyle(font_name="Verdana", font_bold=False)
+        menu.aboutToShow.emit()
+        self.assertFalse(bold.isChecked())
+        self.assertEqual(combo.currentFont().family(), "Verdana")
+        self.assertEqual(self.updates, [])
+        combo.setCurrentFont(QtGui.QFont("Arial"))
+        self.assertEqual(self.updates, [{"font_name": "Arial"}])
+
+    def test_opening_the_width_menu_checks_the_present_width(self):
+        menu = self._menu("rect")
+        self.addCleanup(self.parent.deleteLater)
+        self.style = AnnotationStyle(line_width=7.0)
+        menu.aboutToShow.emit()
+        self.assertEqual(
+            [action.data() for action in menu.actions() if action.isChecked()], [7]
+        )
+
+
+class AnnotationToolButtonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_each_tool_can_be_recolored_alone(self):
+        targets = {spec.action_key: object() for spec in PLAN_ANNOTATION_TOOL_SPECS}
+        for spec in PLAN_ANNOTATION_TOOL_SPECS:
+            with (
+                self.subTest(annotation_type=spec.annotation_type),
+                mock.patch.object(IconManager, "apply_colored") as apply_colored,
+            ):
+                apply_annotation_tool_icon_color(targets, spec.annotation_type)
+                self.assertIn(
+                    targets[spec.action_key],
+                    [call.args[0] for call in apply_colored.call_args_list],
+                )
+
+    def test_split_button_lays_out_the_tool_before_its_dropdown(self):
+        parent = QtWidgets.QWidget()
+        self.addCleanup(parent.deleteLater)
+        tool_button = QtWidgets.QToolButton()
+        container, dropdown = create_annotation_tool_split_button(
+            parent, tool_button, AnnotationStyle, lambda **_updates: None
+        )
+        layout = container.layout()
+        self.assertEqual(
+            [layout.itemAt(index).widget() for index in range(layout.count())],
+            [tool_button, dropdown],
+        )

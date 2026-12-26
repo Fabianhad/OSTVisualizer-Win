@@ -1,10 +1,15 @@
+import logging
 import math
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.services.imported_page_names import imported_page_name
+from ost_visualizer.infrastructure.providers import InfrastructureServiceProvider
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from tests.helpers import native_build
@@ -131,9 +136,9 @@ class PdfRendererPageTests(unittest.TestCase):
                 "\u0080\u07ff\u0800\uffff".encode("utf-16-be"),
                 "\u0080\u07ff\u0800\uffff",
             ),
-            ("control character", b"\x00A\x00\x01\x00B", "A?B"),
-            ("last control character", b"\x00A\x00\x1f\x00B", "A?B"),
-            ("delete character", b"\x00A\x00\x7f\x00B", "A?B"),
+            ("control character", b"\x00A\x00\x01\x00B", "A\x01B"),
+            ("last control character", b"\x00A\x00\x1f\x00B", "A\x1fB"),
+            ("delete character", b"\x00A\x00\x7f\x00B", "A\x7fB"),
             ("space", b"\x00A\x00\x20\x00B", "A B"),
         ):
             with self.subTest(name=name):
@@ -148,6 +153,35 @@ class PdfRendererPageTests(unittest.TestCase):
                 finally:
                     renderer.close()
         self.assertEqual(self.renderer.page_label(0), "")
+
+    def test_control_characters_of_a_real_label_do_not_reach_the_imported_page_name(
+        self,
+    ):
+        provider = InfrastructureServiceProvider(
+            logging.getLogger("test.pdf_labels"),
+            mock.Mock(),
+            mock.Mock(),
+            credential_store=mock.Mock(),
+        )
+        for label, expected in (
+            ("S-1\r\nFloor plan", "S-1 Floor plan"),
+            ("\x01\x02", "label.pdf"),
+            ("S\x07-1\x7f", "S-1"),
+            ("What? 1", "What? 1"),
+        ):
+            with self.subTest(label=label):
+                path = str(
+                    _write_labelled_pdf(
+                        self.directory / "label.pdf", label.encode("utf-16-be")
+                    )
+                )
+                ((_width, _height, read),) = provider.get_pdf_page_sizes(path)
+                self.assertEqual(
+                    imported_page_name(
+                        path, read, 1, 1, Config.PDF_PAGE_NAMING_EXTRACTED
+                    ),
+                    expected,
+                )
 
     def _text_run(self, first_utf16: bytes, second_utf16: bytes, glyphs: str = "AB"):
         path = _write_mapped_text_pdf(
@@ -314,6 +348,25 @@ class PdfRendererPageTests(unittest.TestCase):
                 )
         clipped = self.renderer.render_page_frame(0, 1.5, 90.0, 45.5, 50.0, 50.0, 0)
         self.assertEqual((clipped.width, clipped.height, clipped.stride), (15, 7, 60))
+
+    def test_a_page_that_cannot_be_read_has_no_size_and_the_others_keep_theirs(self):
+        path = _write_objects(
+            self.directory / "damaged.pdf",
+            (
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] >>",
+                "null",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>",
+            ),
+        )
+        renderer = ost_pdf.PDFRenderer()
+        self.assertTrue(renderer.open(str(path)))
+        self.addCleanup(renderer.close)
+        self.assertEqual(
+            [renderer.page_size(index) for index in range(renderer.page_count())],
+            [(100.0, 200.0), (0.0, 0.0), (300.0, 400.0)],
+        )
 
     def test_a_page_index_outside_the_file_gives_empty_results(self):
         for index in (-1, 1):

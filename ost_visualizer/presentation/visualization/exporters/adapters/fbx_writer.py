@@ -2,6 +2,9 @@ from datetime import datetime
 from typing import Any
 
 from .....application.interfaces.i_color_service import IColorService
+from ...utils.replaced_files import files_replaced_on_success
+
+_CENTIMETERS_PER_INCH = 2.54
 
 
 class FBXMeshWriter:
@@ -40,7 +43,10 @@ class FBXMeshWriter:
                     "mesh_type": mesh_data.metadata.get("type", ""),
                 }
             )
-        with open(output_path, "w", encoding="utf-8") as f:
+        with (
+            files_replaced_on_success(output_path) as (written_path,),
+            open(written_path, "w", encoding="utf-8") as f,
+        ):
             self._write_header(
                 f, display_mode, len(geometry_models), len(materials_info)
             )
@@ -85,8 +91,8 @@ GlobalSettings: {{
 \t\tP: "CoordAxisSign", "int", "Integer", "",1
 \t\tP: "OriginalUpAxis", "int", "Integer", "",2
 \t\tP: "OriginalUpAxisSign", "int", "Integer", "",1
-\t\tP: "UnitScaleFactor", "double", "Number", "",1
-\t\tP: "OriginalUnitScaleFactor", "double", "Number", "",1
+\t\tP: "UnitScaleFactor", "double", "Number", "",{_CENTIMETERS_PER_INCH}
+\t\tP: "OriginalUnitScaleFactor", "double", "Number", "",{_CENTIMETERS_PER_INCH}
 \t}}
 }}
 Documents: {{

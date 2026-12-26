@@ -296,17 +296,25 @@ class DetachedWindowDoesNotWriteIntoTheSharedPageTests(ViewportHarness):
         self.assertAlmostEqual(returned[1], own[1], delta=1.0)
         self.assertAlmostEqual(returned[2], own[2], delta=1.0)
 
-    def test_detached_window_keeps_its_camera_across_a_geometry_changing_refresh(
+    def test_detached_window_keeps_showing_its_detail_when_the_page_is_mirrored(
         self,
     ):
         self.zoom_detached_to_a_section()
         before = self.viewport_of(self.side)
+        page = self.side._page_scene_rect()
         saved = self.stored()
         self.data.page.flip_x = True
         self.manager.refresh_active_view()
         self._wait_for_pages_loaded()
         self.assertEqual(self.stored(), saved)
-        self.assert_same_viewport(before, self.viewport_of(self.side), "detached")
+        after = self.viewport_of(self.side)
+        self.assertAlmostEqual(before["m11"], after["m11"], places=6)
+        self.assertAlmostEqual(
+            page.left() + page.right() - before["x"],
+            after["x"],
+            delta=CENTER_TOLERANCE,
+        )
+        self.assertAlmostEqual(before["y"], after["y"], delta=CENTER_TOLERANCE)
 
     def test_main_view_state_is_still_stored_on_the_page_when_the_main_view_moves(
         self,

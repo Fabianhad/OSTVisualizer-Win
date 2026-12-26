@@ -2,9 +2,11 @@ import io
 import os
 import re
 import subprocess
+import tempfile
 import tokenize
 import tomllib
 import unittest
+from pathlib import Path
 
 from tests.helpers import skips
 from tests.helpers.child_environment import isolated_child_environment
@@ -31,9 +33,30 @@ SKIPPED_DIRECTORIES = frozenset(
     }
 )
 SUPPRESSION_PATTERN = re.compile(
-    r"#\s*(?:noqa\b|type\s*:|fmt\s*:|ruff\s*:\s*noqa|isort\s*:)", re.IGNORECASE
+    r"#\s*(?:noqa\b|type\s*:|(?:fmt|yapf|ruff|isort)\s*:)", re.IGNORECASE
 )
 PER_FILE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
+EXCLUSION_KEYS = ("exclude", "extend-exclude")
+CONFIGURATION_FILES = frozenset({"ruff.toml", ".ruff.toml", "pyproject.toml"})
+KNOWN_EXCLUSIONS = {
+    "extend-exclude": [
+        "./build",
+        "dist_visualizer",
+        "dist_mcp",
+        "dist_takeoff_mcp",
+        "cpp_extensions/build",
+        "cpp_extensions/vendor",
+        "cpp_extensions/pdfium",
+        "cpp_extensions/qpdf*",
+        "venv",
+        ".venv",
+        "__pycache__",
+        ".claude",
+        "ostv_corpus",
+        "scratch",
+        "scratchpad",
+    ]
+}
 
 
 def suppression_comments(source: str, label: str) -> list[str]:
@@ -71,6 +94,29 @@ def per_file_rule_tables(configuration: dict) -> list[str]:
     ]
 
 
+def exclusion_tables(configuration: dict) -> dict[str, list[str]]:
+    sections = ("", "lint", "format")
+    return {
+        f"{name}.{key}".lstrip("."): section[key]
+        for name in sections
+        for section in [configuration.get(name, {}) if name else configuration]
+        for key in EXCLUSION_KEYS
+        if key in section
+    }
+
+
+def configuration_files(root: Path) -> list[str]:
+    found = []
+    for folder, directories, files in os.walk(root):
+        directories[:] = [name for name in directories if not _skipped(name)]
+        found.extend(
+            (Path(folder) / name).relative_to(root).as_posix()
+            for name in files
+            if name in CONFIGURATION_FILES
+        )
+    return sorted(found)
+
+
 @skips.requires_ruff
 class RuffGuardTests(unittest.TestCase):
     def run_ruff(self, *arguments):
@@ -104,6 +150,12 @@ class RuffConfigurationTests(unittest.TestCase):
     def test_every_file_follows_the_same_rules(self):
         self.assertEqual(per_file_rule_tables(self.configuration()), [])
 
+    def test_only_the_known_folders_are_left_out(self):
+        self.assertEqual(exclusion_tables(self.configuration()), KNOWN_EXCLUSIONS)
+
+    def test_the_root_file_is_the_only_configuration(self):
+        self.assertEqual(configuration_files(REPO_ROOT), ["ruff.toml"])
+
     def test_no_python_file_silences_a_rule_with_a_comment(self):
         findings = []
         for path in python_files():
@@ -125,6 +177,13 @@ class SuppressionScannerSelfTests(unittest.TestCase):
             "y = []  # type: list[int]\n"
             "# the record type is read once\n"
             "z = 3  # fmt: skip\n"
+            "import re  # ruff: ignore[F401]\n"
+            "# ruff: file-ignore[F401]\n"
+            "# ruff: disable[F401]\n"
+            "# ruff: enable[F401]\n"
+            "# yapf: disable\n"
+            "# ruff: noqa\n"
+            "# ruff is the only linter\n"
         )
         self.assertEqual(
             suppression_comments(source, "x.py"),
@@ -135,7 +194,54 @@ class SuppressionScannerSelfTests(unittest.TestCase):
                 "x.py:5: # NOQA: E402",
                 "x.py:6: # type: list[int]",
                 "x.py:8: # fmt: skip",
+                "x.py:9: # ruff: ignore[F401]",
+                "x.py:10: # ruff: file-ignore[F401]",
+                "x.py:11: # ruff: disable[F401]",
+                "x.py:12: # ruff: enable[F401]",
+                "x.py:13: # yapf: disable",
+                "x.py:14: # ruff: noqa",
             ],
+        )
+
+    def test_every_configuration_file_outside_the_skipped_folders_is_found(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in (
+                "ruff.toml",
+                "ost_visualizer/ruff.toml",
+                "ost_visualizer/domain/.ruff.toml",
+                "tools/pyproject.toml",
+                "tools/other.toml",
+                "venv/pyproject.toml",
+            ):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("", encoding="utf-8")
+            self.assertEqual(
+                configuration_files(root),
+                [
+                    "ost_visualizer/domain/.ruff.toml",
+                    "ost_visualizer/ruff.toml",
+                    "ruff.toml",
+                    "tools/pyproject.toml",
+                ],
+            )
+
+    def test_every_way_to_leave_files_out_is_found(self):
+        self.assertEqual(
+            exclusion_tables(
+                {
+                    "exclude": ["a"],
+                    "extend-exclude": ["b"],
+                    "lint": {"exclude": ["c"], "select": ["F"]},
+                    "format": {"exclude": ["d"]},
+                }
+            ),
+            {
+                "exclude": ["a"],
+                "extend-exclude": ["b"],
+                "lint.exclude": ["c"],
+                "format.exclude": ["d"],
+            },
         )
 
     def test_the_scan_covers_production_tests_tools_and_entry_scripts(self):

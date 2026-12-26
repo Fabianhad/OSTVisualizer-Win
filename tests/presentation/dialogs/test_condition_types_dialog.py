@@ -4,15 +4,19 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+from shiboken6 import delete
 
 from ost_visualizer.application.services.project_write_service import (
     WriteReloadResult,
 )
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.presentation.dialogs.condition_types_dialog import (
+    ConditionTypesDialog,
     ConditionTypesDialogCallbacks,
 )
 from ost_visualizer.presentation.texts import (
+    CONDITION_TYPES_DIALOG_HEADER_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_CONDITION_TYPE_ALREADY_EXISTS,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE,
     CONDITION_TYPES_DIALOG_MESSAGE_FAILED_TO_DELETE_CONDITION_TYPE,
@@ -25,6 +29,10 @@ from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_FAILED_TO_VALIDATE_CONDITION_TYPE_DELETION,
 )
 from tests.helpers.raised import Raised
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
+)
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
     MasterConditionTypesDialog as _master_data_support_MasterConditionTypesDialog,
@@ -1005,3 +1013,232 @@ class ConditionTypeDialogEditingTests(unittest.TestCase):
             dialog.close()
             dialog.cleanup()
             dialog.deleteLater()
+
+
+class ConditionTypeListTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def setUp(self):
+        patcher = patch(f"{_MODULE}.show_warning")
+        self.warning = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.rows = [
+            CdnType(uid="type-1", name="Wood"),
+            CdnType(uid="type-2", name="asphalt"),
+            CdnType(uid="type-3", name="Concrete"),
+        ]
+        self.calls = []
+        self.answers = []
+
+    def _change(self, changes):
+        gone = set(changes["deleted_uids"])
+        self.rows = [row for row in self.rows if row.uid not in gone]
+        self.rows += [CdnType(uid="type-9", name=row["name"]) for row in changes["new"]]
+        return {row["uid"]: "type-9" for row in changes["new"]}
+
+    def _save(self, changes):
+        self.calls.append(changes)
+        return self._change(changes)
+
+    def _save_async(self, changes, completed):
+        self.calls.append(changes)
+
+        def answer(accepted):
+            completed(accepted, self._change(changes) if accepted else None)
+
+        self.answers.append(answer)
+        return True
+
+    def _dialog(self, *, queued=False, **options):
+        dialog = _master_data_support_MasterConditionTypesDialog(
+            _master_data_support_FakeIconProvider(),
+            condition_types=list(self.rows),
+            callbacks=ConditionTypesDialogCallbacks(
+                save_fn=self._save,
+                save_async_fn=self._save_async if queued else None,
+                reload_fn=lambda: list(self.rows),
+            ),
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        return dialog
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _names(self, dialog):
+        items = map(dialog.tree.topLevelItem, range(dialog.tree.topLevelItemCount()))
+        return [item.text(0) for item in items if not item.isHidden()]
+
+    def _type_new(self, dialog, name, key=QtCore.Qt.Key.Key_Return):
+        self._click(dialog.btn_new)
+        editor = dialog.tree.viewport().findChild(QtWidgets.QLineEdit)
+        editor.setText(name)
+        QTest.keyClick(editor, key)
+        self.app.processEvents()
+
+    def test_the_list_is_sorted_filtered_and_returns_the_selected_type(self):
+        dialog = self._dialog()
+        self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+        dialog.edit_find.setText(" CO ")
+        self.assertEqual(self._names(dialog), ["Concrete"])
+        dialog.edit_find.setText("")
+        self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(2))
+        self._click(dialog.btn_select)
+        self.assertEqual(
+            (dialog.selected_uid(), dialog.selected_name()), ("type-1", "Wood")
+        )
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_cancel_returns_no_type(self):
+        dialog = self._dialog()
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(2))
+        self._click(dialog.btn_cancel)
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual((dialog.selected_uid(), dialog.selected_name()), ("", ""))
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+    def test_a_typed_new_type_is_saved_and_selected(self):
+        dialog = self._dialog()
+        dialog.edit_find.setText("wood")
+        self._type_new(dialog, "  Brick ")
+        self.assertEqual(
+            self.calls,
+            [
+                {
+                    "new": [{"uid": "new_condition_type", "name": "Brick"}],
+                    "updated": [],
+                    "deleted_uids": [],
+                }
+            ],
+        )
+        self.assertEqual(self._names(dialog), ["asphalt", "Brick", "Concrete", "Wood"])
+        self.assertEqual(dialog.tree.currentItem().text(0), "Brick")
+
+    def test_a_new_type_that_is_not_wanted_leaves_the_list_as_it_was(self):
+        key = QtCore.Qt.Key
+        for name, pressed, warned in (
+            ("Brick", key.Key_Escape, False),
+            ("  ", key.Key_Return, False),
+            (" WOOD", key.Key_Return, True),
+        ):
+            with self.subTest(name=name):
+                self.warning.reset_mock()
+                dialog = self._dialog()
+                dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+                self._type_new(dialog, name, pressed)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+                self.assertEqual(dialog.tree.currentItem().text(0), "Concrete")
+                if warned:
+                    self.warning.assert_called_once_with(
+                        dialog,
+                        CONDITION_TYPES_DIALOG_TITLE_DUPLICATE_CONDITION_TYPE,
+                        CONDITION_TYPES_DIALOG_MESSAGE_CONDITION_TYPE_ALREADY_EXISTS.format(
+                            name="WOOD"
+                        ),
+                        validation=True,
+                    )
+                else:
+                    self.warning.assert_not_called()
+
+    def test_a_queued_new_type_that_is_refused_returns_to_the_former_selection(self):
+        dialog = self._dialog(queued=True)
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+        self._type_new(dialog, "Brick")
+        self.answers.pop()(False)
+        self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+        self.assertEqual(dialog.tree.currentItem().text(0), "Concrete")
+        self.assertTrue(dialog.btn_select.isEnabled())
+
+    def test_a_queued_delete_locks_the_dialog_and_shows_the_answer(self):
+        for accepted in (False, True):
+            with self.subTest(accepted=accepted):
+                dialog = self._dialog(queued=True)
+                dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+                with patch(
+                    f"{_MODULE}.confirm_multi_delete",
+                    return_value=[("Concrete", "type-3")],
+                ):
+                    self._click(dialog.btn_delete)
+                self.assertEqual(
+                    self.calls.pop(),
+                    {"new": [], "updated": [], "deleted_uids": ["type-3"]},
+                )
+                for button in (dialog.btn_select, dialog.btn_new, dialog.btn_delete):
+                    self.assertFalse(button.isEnabled())
+                self._click(dialog.btn_cancel)
+                self.assertFalse(dialog.close())
+                self.assertTrue(dialog.isVisible())
+                self.answers.pop()(accepted)
+                self.assertTrue(dialog.btn_new.isEnabled())
+                self.assertEqual(
+                    self._names(dialog),
+                    ["asphalt", "Wood"]
+                    if accepted
+                    else ["asphalt", "Concrete", "Wood"],
+                )
+
+    def test_locking_takes_away_a_new_row_that_is_being_typed(self):
+        dialog = self._dialog()
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+        self._click(dialog.btn_new)
+        self.assertEqual(dialog.tree.topLevelItemCount(), 4)
+        dialog.set_interactive(False)
+        self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+        self.assertFalse(dialog.btn_new.isEnabled())
+        self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        dialog.set_interactive(True)
+        self.assertTrue(dialog.btn_new.isEnabled())
+        self._type_new(dialog, "Steel")
+        self.assertEqual([row["name"] for row in self.calls[0]["new"]], ["Steel"])
+
+    def test_a_queued_new_type_that_cannot_be_sent_leaves_the_dialog_usable(self):
+        dialog = self._dialog(queued=True)
+        with patch.object(self, "_save_async", side_effect=OSError) as failing:
+            dialog._save_async_fn = failing
+            self._type_new(dialog, "Steel")
+        self.warning.assert_called_once()
+        self.assertEqual(self._names(dialog), ["asphalt", "Concrete", "Wood"])
+        self.assertTrue(dialog.btn_new.isEnabled())
+        dialog.close()
+        self.assertFalse(dialog.isVisible())
+
+    def test_the_dialog_opens_on_the_current_type_by_id_or_by_name(self):
+        for options, name in (
+            ({"current_uid": "type-3"}, "Concrete"),
+            ({"current_name": " ASPHALT "}, "asphalt"),
+            ({"current_uid": "type-1", "current_name": "asphalt"}, "Wood"),
+        ):
+            with self.subTest(options=options):
+                dialog = self._dialog(**options)
+                self.assertEqual(dialog.tree.currentItem().text(0), name)
+                self.assertTrue(dialog.btn_select.isEnabled())
+                self.assertEqual(
+                    dialog.tree.headerItem().text(0),
+                    CONDITION_TYPES_DIALOG_HEADER_CONDITION_TYPE,
+                )
+
+
+class ConditionTypesDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = ConditionTypesDialog(
+            Mock(),
+            make_workspace_state_model(),
+            condition_types=[],
+            callbacks=ConditionTypesDialogCallbacks(save_fn=Mock(), reload_fn=list),
+        )
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self, dialog, "Condition Types", ["Find:"]
+        )

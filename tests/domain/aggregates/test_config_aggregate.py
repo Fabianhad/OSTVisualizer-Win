@@ -5,6 +5,9 @@ from pathlib import Path
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.font_definition import FontDefinition
+from ost_visualizer.domain.repositories.i_config_repository import (
+    DamagedSettingsNotCopiedError,
+)
 from tests.domain.entities.test_config import custom_config
 
 
@@ -917,6 +920,17 @@ class ConfigAggregateLoadFailureTests(unittest.TestCase):
         self.assertEqual(
             logger.records, [("error", "Error reading configuration: locked")]
         )
+
+    def test_a_damaged_file_without_a_copy_is_known_right_after_the_start(self):
+        readable = replace(Config(), theme=Config.THEME_DARK)
+        for error, damaged in (
+            (DamagedSettingsNotCopiedError("no copy", readable), True),
+            (OSError("locked"), False),
+            (ValueError("bad value"), False),
+        ):
+            with self.subTest(error=type(error).__name__):
+                aggregate, _repository = _loaded(error, _RecordingLogger())
+                self.assertIs(aggregate.damaged_file_has_no_copy, damaged)
 
     def test_failing_to_write_the_defaults_is_logged_with_the_path_and_does_not_raise(
         self,

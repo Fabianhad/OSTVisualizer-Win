@@ -8,6 +8,8 @@ from PySide6 import QtGui, QtWidgets
 
 from ost_visualizer.presentation.utils import themed_icon
 
+SVG = "pan_tool_24dp_E3E3E3_FILL0_wght400_GRAD0_opsz24.svg"
+
 _OPAQUE_ALPHA = 255
 
 
@@ -118,6 +120,62 @@ class ThemedIconLifecycleTests(unittest.TestCase):
             self.assertFalse(item.icon(1).isNull())
         finally:
             tree.deleteLater()
+
+    def test_theme_color_is_the_window_text_color_of_the_application(self):
+        previous = self.app.palette()
+        palette = QtGui.QPalette(previous)
+        palette.setColor(QtGui.QPalette.ColorRole.WindowText, QtGui.QColor("#123456"))
+        self.app.setPalette(palette)
+        try:
+            self.assertEqual(themed_icon.current_text_hex(), "#123456")
+            icon = themed_icon.themed_icon(SVG)
+        finally:
+            self.app.setPalette(previous)
+        self.assertEqual(self._opaque_pixel_name(icon), "#123456")
+
+    def test_colored_icon_is_built_in_the_given_color(self):
+        icon = themed_icon.build_colored_icon(SVG, "#00aa00")
+        self.assertEqual(self._opaque_pixel_name(icon), "#00aa00")
+
+    def test_item_without_a_tree_gets_its_icon(self):
+        item = QtWidgets.QTreeWidgetItem(["a"])
+        themed_icon.apply_themed_item_icon(item, 0, SVG)
+        self.assertFalse(item.icon(0).isNull())
+
+    def test_item_icon_change_is_not_reported_as_an_edit(self):
+        tree = QtWidgets.QTreeWidget()
+        item = QtWidgets.QTreeWidgetItem(tree, ["a"])
+        changes = []
+        tree.itemChanged.connect(lambda *_args: changes.append("changed"))
+        try:
+            themed_icon.apply_themed_item_icon(item, 0, SVG)
+            themed_icon.rebuild_all_icons()
+            self.assertFalse(item.icon(0).isNull())
+            self.assertEqual(changes, [])
+        finally:
+            shiboken6.delete(tree)
+
+    def test_rebuild_skips_destroyed_targets_and_recolors_the_later_ones(self):
+        destroyed = QtWidgets.QToolButton()
+        live = QtWidgets.QToolButton()
+        try:
+            with mock.patch.object(
+                themed_icon, "current_text_hex", return_value="#112233"
+            ):
+                themed_icon.apply_themed_icon(destroyed, SVG)
+                themed_icon.apply_themed_icon(live, SVG)
+            shiboken6.delete(destroyed)
+            with mock.patch.object(
+                themed_icon, "current_text_hex", return_value="#aa0000"
+            ):
+                themed_icon.rebuild_all_icons()
+            self.assertEqual(self._opaque_pixel_name(live.icon()), "#aa0000")
+            self.assertEqual(
+                [entry.target_ref() for entry in themed_icon._REGISTRY.values()],
+                [live],
+            )
+        finally:
+            shiboken6.delete(live)
 
 
 if __name__ == "__main__":

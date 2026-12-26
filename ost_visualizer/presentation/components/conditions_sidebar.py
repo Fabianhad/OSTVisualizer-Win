@@ -41,6 +41,7 @@ from ..texts import (
     CONDITIONS_SIDEBAR_MENU_NEW,
     CONDITIONS_SIDEBAR_MESSAGE_CONDITION_ALREADY_EXISTS,
     CONDITIONS_SIDEBAR_MESSAGE_FOLDER_ALREADY_EXISTS,
+    CONDITIONS_SIDEBAR_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ,
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION,
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER,
     CONDITIONS_SIDEBAR_TITLE_SET_LAYER,
@@ -56,6 +57,7 @@ from ..utils.condition_tree_style import (
 from ..utils.messagebox import show_warning
 from ..utils.qt_lifecycle import exec_transient_menu
 from ..utils.theme import get_app_disabled_text_color
+from .readable_panel import ReadablePanel
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -184,7 +186,7 @@ class _SortableItem(QtWidgets.QTreeWidgetItem):
         return self.text(col) < other.text(col)
 
 
-class ConditionsSidebar(QtWidgets.QWidget):
+class ConditionsSidebar(ReadablePanel):
     condition_selected = Signal(str)
     create_requested = Signal(str)
     condition_folder_move_requested = Signal(str, str)
@@ -201,7 +203,9 @@ class ConditionsSidebar(QtWidgets.QWidget):
     group_by_type_changed = Signal(bool)
 
     def __init__(self, parent: QtWidgets.QWidget, uom_label_fn=None):
-        super().__init__(parent)
+        super().__init__(
+            parent, CONDITIONS_SIDEBAR_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ
+        )
         self._uom_label_fn = uom_label_fn or (lambda _: "")
         self._condition_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
         self._conditions: dict[str, Condition] = {}
@@ -244,7 +248,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
         self._connect_signals()
 
     def _build_ui(self) -> None:
-        layout = QtWidgets.QVBoxLayout(self)
+        layout = QtWidgets.QVBoxLayout(self._content)
         layout.setContentsMargins(*NO_MARGINS)
         layout.setSpacing(COMPACT_SPACING)
         self.tree = _ConditionsTree(self)
@@ -1868,6 +1872,7 @@ class ConditionsSidebar(QtWidgets.QWidget):
             self.condition_folder_move_requested.emit(condition_uid, folder_uid)
 
     def clear(self) -> None:
+        self.set_unread(False)
         self._tree_revision += 1
         self.tree.cancel_drag()
         self._cancel_folder_edit()

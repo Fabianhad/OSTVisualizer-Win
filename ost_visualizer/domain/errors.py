@@ -158,6 +158,10 @@ def page_dimensions_must_be_finite() -> ValueError:
     return ValueError("Page dimensions must be finite")
 
 
+def page_dimensions_must_be_numeric() -> ValueError:
+    return ValueError("Page dimensions must be numeric")
+
+
 def page_dimensions_must_be_positive() -> ValueError:
     return ValueError("Page dimensions must be positive")
 

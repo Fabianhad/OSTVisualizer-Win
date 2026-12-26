@@ -92,10 +92,6 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
     UIAccessManager,
 )
 from ost_visualizer.presentation.managers.ui_state_manager import UIStateManager
-from ost_visualizer.presentation.services.annotation_history import (
-    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
-    AnnotationHistoryDependencyError,
-)
 from ost_visualizer.presentation.services.undo_redo_service import (
     AnnotationHistoryTarget,
     HistoryTargetUnavailableError,
@@ -108,7 +104,6 @@ from ost_visualizer.presentation.texts import (
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE,
     UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
@@ -127,7 +122,10 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
 )
 from ost_visualizer.presentation.utils.annotation_paste import annotation_paste_anchor
 from ost_visualizer.presentation.utils.font_catalog import resolve_font_definition
-from ost_visualizer.presentation.utils.plan_edit_saves import PlanChangeRestore
+from ost_visualizer.presentation.utils.plan_edit_saves import (
+    _LOADED_VALUES,
+    PlanChangeRestore,
+)
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
@@ -138,7 +136,7 @@ from tests.application.services.write_permission_support import (
     _ProjectData,
     _TransactionMonitor,
 )
-from tests.helpers.raised import Raised
+from tests.helpers.raised import fail_with
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -212,6 +210,14 @@ def forbid_message_boxes(test: unittest.TestCase) -> None:
         message_box = patcher.start()
         test.addCleanup(patcher.stop)
         test.addCleanup(message_box.assert_not_called)
+
+
+def recorded_refusals(undo: UndoRedoService) -> list[str]:
+    told = []
+    undo.set_lost_edit_notice(
+        lambda result, _resources, _wording: told.append(result.message) or True
+    )
+    return told
 
 
 def _named_view_annotation(uid: str, name: str) -> BidAnnotation:
@@ -480,10 +486,11 @@ class FakeProjectData:
             ),
         }
 
-    def add_takeoffs(self, takeoffs):
+    def add_takeoffs(self, takeoffs, extras=None):
         self.added_takeoffs.extend(takeoffs)
         for takeoff in takeoffs:
             self.takeoffs[takeoff.uid] = takeoff
+        self.extras.update(extras or {})
 
     def add_transient_takeoffs(self, takeoffs):
         self.add_takeoffs(takeoffs)
@@ -758,6 +765,9 @@ class FakeWriteService:
 
     def uses_sql_collaboration_mutations(self, _database_id):
         return self.sql_collaboration_mutations
+
+    def locked_bid_refusal(self, _database_id, _bid_uid):
+        return None
 
     def queue_takeoff_placement(
         self,
@@ -1690,6 +1700,7 @@ class _PlanViewActionHandlerFixture(unittest.TestCase):
                 raise _font_not_loaded(filename)
 
     def setUp(self):
+        _LOADED_VALUES.clear()
         apply_config_owned_annotation_defaults(Config())
         forbid_message_boxes(self)
 
@@ -2681,7 +2692,7 @@ class PlanViewActionHandlerTests(_PlanViewActionHandlerFixture):
         handler.on_rotations_flushed(changes)
         self.assertEqual(plan_view.restored_rotations, [changes])
         self.assertEqual(undo.count, 0)
-        self.assertEqual(handler._event_bus.events, [])
+        self.assertEqual(handler._event_bus.events, [_REFUSED_SAVE_NOTICE])
 
     def test_group_move_payload_matches_mdb_sql_and_mdb_undo_redo(self):
         first_old = [3.0, 3.0, 13.0, 3.0]
@@ -4718,7 +4729,12 @@ class PlanViewActionHandlerOnElementsDeletedTests(_PlanViewActionHandlerFixture)
     def test_count_takeoff_delete_with_known_extras_uses_targeted_path(self):
         data = FakeProjectData()
         data.takeoffs["t1"] = Takeoff(
-            uid="t1", condition_uid="count", page_uid="p1", position=[4.0, 5.0]
+            uid="t1",
+            condition_uid="count",
+            page_uid="p1",
+            position=[4.0, 5.0],
+            name_font_name="Arial",
+            name_font_size=12,
         )
         data.extras["t1"] = {
             "Count": 0.0,
@@ -5038,7 +5054,7 @@ class PlanViewActionHandlerOnElementsDeletedTests(_PlanViewActionHandlerFixture)
         self.assertEqual(write.delete_calls, [("bid.mdb", ["t1"], False)])
         self.assertIn("t1", data.takeoffs)
         self.assertEqual(handler._undo_svc.count, 0)
-        self.assertEqual(handler._event_bus.events, [])
+        self.assertEqual(handler._event_bus.events, [_REFUSED_SAVE_NOTICE])
 
     def test_takeoff_delete_undo_redo_uses_targeted_path(self):
         data = FakeProjectData()
@@ -5327,7 +5343,7 @@ class PlanViewActionHandlerOnElementsDeletedTests(_PlanViewActionHandlerFixture)
         self.assertIn("t1", data.takeoffs)
         self.assertEqual([item.uid for item in data.annotations], ["a1"])
         self.assertEqual(undo.count, 0)
-        self.assertEqual(handler._event_bus.events, [])
+        self.assertEqual(handler._event_bus.events, [_REFUSED_SAVE_NOTICE])
 
     def test_named_view_delete_with_linked_hotlink_no_or_close_cancels_delete(self):
         for response in (False, None):
@@ -6038,7 +6054,7 @@ class PlanViewActionHandlerOnAnnotationStylesFlushedTests(
             ann_write.style_calls,
             [("bid.mdb", [("missing", "rect", {"Color": "#ffffff"})], False)],
         )
-        self.assertEqual(event_bus.events, [])
+        self.assertEqual(event_bus.events, [_REFUSED_SAVE_NOTICE])
         self.assertEqual(data.annotations[0].color, "#FF0000")
 
     def test_annotation_style_change_writes_only_target_annotation(self):
@@ -7145,7 +7161,7 @@ class PlanViewActionHandlerOnAnnotationTextPropertiesFlushedTests(
         handler.on_annotation_text_properties_flushed(changes)
         self.assertEqual(plan_view.restored_text_properties, [changes])
         self.assertEqual(undo.count, 0)
-        self.assertEqual(handler._event_bus.events, [])
+        self.assertEqual(handler._event_bus.events, [_REFUSED_SAVE_NOTICE])
 
     def test_named_view_rename_publishes_combo_refresh_event(self):
         data = FakeProjectData()
@@ -9260,7 +9276,7 @@ class PlanViewActionHandlerOnPositionsFlushedTests(_PlanViewActionHandlerFixture
         handler.on_positions_flushed(changes, [])
         self.assertEqual(plan_view.restored_positions, [(changes, [])])
         self.assertEqual(undo.count, 0)
-        self.assertEqual(handler._event_bus.events, [])
+        self.assertEqual(handler._event_bus.events, [_REFUSED_SAVE_NOTICE])
 
     def test_mixed_takeoff_annotation_position_uses_page_scoped_events(self):
         data = FakeProjectData()
@@ -10112,7 +10128,7 @@ class PlanViewActionHandlerOnGroupRotationFlushedTests(_PlanViewActionHandlerFix
         self.assertEqual(plan_view.restored_rotations, [rotation_changes])
         self.assertEqual(data.takeoffs["t1"].position, [0.0, 0.0])
         self.assertEqual(data.takeoffs["t1"].rotation, 0.0)
-        self.assertEqual(event_bus.events, [])
+        self.assertEqual(event_bus.events, [_REFUSED_SAVE_NOTICE])
         self.assertEqual(undo.count, 0)
         self.assertEqual(
             write.position_calls, [("bid.mdb", [("t1", [3.0, 4.0])], False)]
@@ -11834,6 +11850,13 @@ class _LockedBidWriteService(FakeWriteService):
         return super().queue_plan_items_paste(*args, **kwargs)
 
 
+_REFUSED_SAVE_NOTICE = (
+    AppEvents.STATUS_NOTICE,
+    {
+        "message": ("Your change was not saved. The operation could not be completed."),
+        "unsaved_change": True,
+    },
+)
 _BID_LOCKED_NOTICE = {
     "message": "Your change was not saved. The bid is locked.",
     "unsaved_change": True,
@@ -15520,8 +15543,121 @@ class PlanViewActionHandlerLocalGeometryRoutingTests(_PlanViewActionHandlerFixtu
         handler, _plan_view, write, _ann_write, _undo, data = self._handler()
         write.save_takeoff_positions = lambda *args, **options: False
         handler.on_positions_flushed([("t1", [0.0, 0.0], [5.0, 6.0])], [])
-        self.assertEqual(handler._event_bus.events, [])
+        self.assertEqual(handler._event_bus.events, [_REFUSED_SAVE_NOTICE])
         self.assertEqual(data.takeoffs["t1"].position, [0.0, 0.0])
+
+
+class PlanViewActionHandlerRefusedAccessSaveTests(_PlanViewActionHandlerFixture):
+    """A refused Access save puts the items back and says so once."""
+
+    SECRET = 98765.0
+    CASES = (
+        (
+            "takeoff move",
+            lambda handler, value: handler.on_positions_flushed(
+                [("t1", [0.0, 0.0], [value, 1.0])], []
+            ),
+        ),
+        (
+            "annotation move",
+            lambda handler, value: handler.on_positions_flushed(
+                [], [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [value, 1.0, 2.0, 2.0])]
+            ),
+        ),
+        (
+            "move of both",
+            lambda handler, value: handler.on_positions_flushed(
+                [("t1", [0.0, 0.0], [value, 1.0])],
+                [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [value, 1.0, 2.0, 2.0])],
+            ),
+        ),
+        (
+            "rotation",
+            lambda handler, value: handler.on_rotations_flushed([("t1", 0.0, value)]),
+        ),
+        (
+            "group rotation",
+            lambda handler, value: handler.on_group_rotation_flushed(
+                [("t1", [0.0, 0.0], [value, 1.0])], [], [("t1", 0.0, 45.0)]
+            ),
+        ),
+        (
+            "text",
+            lambda handler, value: handler.on_annotation_text_properties_flushed(
+                [("a1", "rect", {"Text": "old"}, {"Text": str(value)})]
+            ),
+        ),
+        (
+            "style",
+            lambda handler, value: handler.on_annotation_styles_flushed(
+                [("a1", "rect", {"Width": 1.0}, {"Width": value})]
+            ),
+        ),
+        (
+            "label",
+            lambda handler, value: handler.on_condition_text_properties_flushed(
+                [
+                    (
+                        "t1",
+                        "display_name",
+                        {"name_font_size": 8},
+                        {"name_font_size": value},
+                    )
+                ]
+            ),
+        ),
+    )
+
+    def _handler(self, saved):
+        handler, _view, write, ann_write, undo, _data = (
+            PlanViewActionHandlerLocalGeometryRoutingTests._handler(self)
+        )
+        if not saved:
+            for service, names in (
+                (write, ("save_takeoff_positions", "save_takeoff_rotations")),
+                (
+                    write,
+                    ("execute_plan_geometry_local", "execute_plan_properties_local"),
+                ),
+                (
+                    ann_write,
+                    (
+                        "save_annotation_positions",
+                        "save_annotation_text_properties",
+                        "save_annotation_styles",
+                    ),
+                ),
+            ):
+                for name in names:
+                    refused = _failed() if name.startswith("execute") else False
+                    setattr(service, name, lambda *_a, r=refused, **_k: r)
+        return handler, undo
+
+    def _notices(self, handler):
+        return [
+            event
+            for event in handler._event_bus.events
+            if event[0] in (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE)
+        ]
+
+    def test_every_refused_edit_is_told_once_and_logged_without_its_values(self):
+        for name, edit in self.CASES:
+            with self.subTest(name):
+                handler, undo = self._handler(saved=False)
+                with self.assertLogs("ost_visualizer", "INFO") as logs:
+                    edit(handler, self.SECRET)
+                self.assertEqual(self._notices(handler), [_REFUSED_SAVE_NOTICE])
+                self.assertEqual(undo.count, 0)
+                self.assertEqual(len(logs.output), 1, logs.output)
+                self.assertNotIn("98765", logs.output[0])
+
+    def test_a_saved_edit_tells_nothing(self):
+        for name, edit in self.CASES:
+            with self.subTest(name):
+                handler, undo = self._handler(saved=True)
+                edit(handler, self.SECRET)
+                self.assertEqual(self._notices(handler), [])
+                self.assertEqual(undo.count, 1)
 
 
 class PlanViewActionHandlerLocalPropertyScopeTests(_PlanViewActionHandlerFixture):
@@ -19132,6 +19268,13 @@ class PlanViewActionHandlerBackoutPasteTests(_PlanViewActionHandlerFixture):
         self.assertEqual(plan_view.resolution_requests[0][2], {"foreign": "condition"})
 
 
+_HOTLINK_REFUSAL = (
+    "Your change was not saved. A hotlink cannot be restored because the Named View "
+    "it points to is no longer the same Named View: it was deleted without being "
+    "restored, or another Named View took its place."
+)
+
+
 class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
     """Hot Link history follows the Named View it points to and refuses to replay
     against a different Named View (decision A: a Hot Link follows the restored view).
@@ -19174,35 +19317,63 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
         targets = {(t.annotation_type, t.uid) for t in undo.annotation_targets}
         self.assertEqual(targets, {("hotlink", "ann-1"), ("namedview", "nv1")})
 
-    def test_redoing_a_hot_link_whose_named_view_is_gone_warns_and_inserts_nothing(
+    def _history_session(self, sql):
+        handler, plan_view, ann_write, data, _undo, view = self._handler()
+        handler._write_svc.annotation_write_service = ann_write
+        handler._write_svc.sql_collaboration_mutations = sql
+        undo = handler._undo_svc = UndoRedoService(event_bus=handler._event_bus)
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        return handler, plan_view, ann_write, data, undo, view
+
+    def _assert_refused_in_the_status_bar_only(self, handler, step):
+        handler._event_bus.events.clear()
+        with self.assertLogs("ost_visualizer", "INFO") as logs:
+            step()
+        self.assertEqual(
+            handler._event_bus.events,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {"message": _HOTLINK_REFUSAL, "unsaved_change": True},
+                )
+            ],
+        )
+        self.assertEqual(len(logs.output), 1, logs.output)
+
+    def test_a_refused_redo_of_a_hot_link_without_its_view_is_told_without_a_dialog(
         self,
     ):
-        handler, plan_view, ann_write, _data, undo, _view = self._handler()
-        self._place_hotlink(handler)
-        undo.undo()
-        for target in undo.annotation_targets:
-            if target.annotation_type == "namedview":
-                target.available = False
-        inserts = len(ann_write.insert_calls)
-        with (
-            patch.object(handler_module, "show_warning") as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            undo.redo()
-        warning.assert_called_once_with(
-            plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
-            HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
-            Raised(
-                "AnnotationHistoryDependencyError",
-                (
-                    "A hotlink cannot be restored because the Named View it points "
-                    "to is no longer the same Named View: it was deleted without "
-                    "being restored, or another Named View took its place."
-                ),
-            ),
-        )
-        self.assertEqual(len(ann_write.insert_calls), inserts)
+        forbid_message_boxes(self)
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                handler, _plan_view, ann_write, data, undo, view = (
+                    self._history_session(sql)
+                )
+                write = handler._write_svc
+                self._place_hotlink(handler)
+                if sql:
+                    source = write.queued_pastes[0][1].annotation_source_uids[0]
+                    data.annotations.append(_hotlink_annotation("ann-1", "nv1"))
+                    write.queued_pastes[0][-1](
+                        _committed(maps=(("annotations", ((source, "ann-1"),)),))
+                    )
+                self.assertIs(undo.undo(), True)
+                if sql:
+                    write.queued_deletes[0][-1](_committed())
+                data.annotations.remove(view)
+                before = (len(ann_write.insert_calls), len(write.queued_pastes))
+                self.assertIs(undo.can_redo(), True)
+                self._assert_refused_in_the_status_bar_only(handler, undo.redo)
+                self.assertEqual(
+                    (len(ann_write.insert_calls), len(write.queued_pastes)), before
+                )
+                self.assertIs(undo.can_redo(), True)
+                data.annotations.append(view)
+                ann_write.next_uids = ["ann-2"]
+                self.assertIs(undo.redo(), True)
+                self.assertNotEqual(
+                    (len(ann_write.insert_calls), len(write.queued_pastes)), before
+                )
 
     def test_redoing_a_hot_link_whose_named_view_is_intact_points_it_at_the_view(self):
         handler, _plan_view, ann_write, _data, undo, _view = self._handler()
@@ -19213,36 +19384,33 @@ class PlanViewActionHandlerHotlinkHistoryTests(_PlanViewActionHandlerFixture):
         redone = ann_write.insert_calls[-1][2][0]
         self.assertEqual(redone.properties, {"BidPageViewUID": "nv1"})
 
-    def test_undoing_a_hot_link_delete_after_its_view_was_replaced_refuses_the_restore(
-        self,
-    ):
-        handler, plan_view, ann_write, data, undo, view = self._handler()
-        hotlink = _hotlink_annotation("hl1", "nv1")
-        data.annotations = [view, hotlink]
-        plan_view.annotations = {"hl1": hotlink, "nv1": view}
-        handler._write_svc.annotation_write_service = ann_write
-        handler.on_elements_deleted(["hl1"])
-        data.annotations = [_named_view_annotation("nv1", "Other")]
-        data.annotations[0].page_uid = "9"
-        with (
-            patch.object(handler_module, "show_warning") as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            undo.undo()
-        warning.assert_called_once_with(
-            plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY,
-            HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
-            Raised(
-                "AnnotationHistoryDependencyError",
-                (
-                    "A hotlink cannot be restored because the Named View it points "
-                    "to is no longer the same Named View: it was deleted without "
-                    "being restored, or another Named View took its place."
-                ),
-            ),
-        )
-        self.assertEqual(ann_write.insert_calls, [])
+    def test_a_refused_undo_of_a_hot_link_delete_is_told_without_a_dialog(self):
+        forbid_message_boxes(self)
+        for sql, with_takeoff in ((False, False), (False, True), (True, False)):
+            with self.subTest(sql=sql, with_takeoff=with_takeoff):
+                handler, plan_view, ann_write, data, undo, view = self._history_session(
+                    sql
+                )
+                write = handler._write_svc
+                hotlink = _hotlink_annotation("hl1", "nv1")
+                data.annotations = [view, hotlink]
+                plan_view.annotations = {"hl1": hotlink, "nv1": view}
+                deleted = ["hl1"]
+                if with_takeoff:
+                    data.takeoffs["t1"] = Takeoff("t1", "c1", "p1", position=[1.0, 2.0])
+                    deleted.append("t1")
+                handler.on_elements_deleted(deleted)
+                if sql:
+                    write.queued_deletes[0][-1](_committed())
+                data.annotations = [_named_view_annotation("nv1", "Other")]
+                data.annotations[0].page_uid = "9"
+                self.assertIs(undo.can_undo(), True)
+                self._assert_refused_in_the_status_bar_only(handler, undo.undo)
+                self.assertEqual(
+                    (ann_write.insert_calls, write.local_pastes, write.queued_pastes),
+                    ([], [], []),
+                )
+                self.assertIs(undo.can_undo(), True)
 
     def test_undoing_a_hot_link_delete_with_its_view_in_place_restores_the_link(self):
         handler, plan_view, ann_write, data, undo, view = self._handler()
@@ -19436,9 +19604,9 @@ class _TransientRecordingData(FakeProjectData):
         for takeoff in takeoffs:
             self.takeoffs[takeoff.uid] = takeoff
 
-    def add_takeoffs(self, takeoffs):
+    def add_takeoffs(self, takeoffs, extras=None):
         self.authoritative_batches.append([t.uid for t in takeoffs])
-        super().add_takeoffs(takeoffs)
+        super().add_takeoffs(takeoffs, extras)
 
 
 class PlanViewActionHandlerPlacementPreviewTests(_PlanViewActionHandlerFixture):
@@ -21792,11 +21960,7 @@ class PlanViewActionHandlerLocalInsertHistoryGapTests(_PlanViewActionHandlerFixt
         handler.on_annotation_created("rect", self.ANNOTATION, "p1")
         self.assertIs(undo.undo(), True)
         ann_write.next_uids = []
-        with (
-            patch.object(QtWidgets.QMessageBox, "warning"),
-            self.assertLogs(handler_module.logger, "WARNING"),
-        ):
-            self.assertIs(undo.redo(), False)
+        self.assertIs(undo.redo(), False)
         self.assertEqual(plan_view.selected, set())
         self.assertEqual([t.available for t in undo.annotation_targets], [False])
         ann_write.next_uids = ["ann-2"]
@@ -25598,6 +25762,226 @@ class PlanViewActionHandlerReloadedEditTests(_PlanViewActionHandlerFixture):
                     stored = kind[1](*numbered_plan_items(count - 2))[-1]
                     self.assertEqual(self.replayed(kind, count), stored)
 
+    def undo_service(self):
+        undo = self.handler._undo_svc = UndoRedoService()
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        return undo
+
+    def style(self, old, new):
+        change = ("a1", self.shown()[1].annotation_type)
+        self.view.restore_annotation_styles([(*change, new, old)])
+        self.handler.on_annotation_styles_flushed([(*change, old, new)])
+
+    def text(self, old, new):
+        change = ("a1", self.shown()[1].annotation_type)
+        self.view.restore_annotation_text_properties([(*change, new, old)])
+        self.handler.on_annotation_text_properties_flushed([(*change, old, new)])
+
+    def answer_properties(self, *answers):
+        for queued, answer in zip(self.write.queued_properties, answers, strict=True):
+            queued[-1](answer())
+
+    def test_a_refused_property_never_returns_after_a_reload_and_another_change(self):
+        for last in (_failed, _committed):
+            with self.subTest(last.__name__):
+                self.session()
+                undo = self.undo_service()
+                self.style({"Width": 1.0}, {"Width": 3.0})
+                self.load(*numbered_plan_items(0))
+                self.style({"Color": "#0000ff"}, {"Color": "#00ff00"})
+                self.style({"Width": 3.0}, {"Width": 5.0})
+                self.answer_properties(_failed, _failed, last)
+                if last is _failed:
+                    self.assertEqual(self.shown(), numbered_plan_items(0))
+                    self.assertIs(undo.can_undo(), False)
+                    continue
+                self.assertIs(undo.undo(), True)
+                self.assertEqual(
+                    self.write.queued_properties[3][3], [("a1", "rect", {"Width": 1.0})]
+                )
+
+    def test_a_change_there_and_back_over_a_reload_is_refused_to_the_loaded_value(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                self.edit(kind, 0, 1)
+                self.load(*numbered_plan_items(0))
+                self.edit(kind, 1, 0)
+                self.answer(kind, 0, _failed())
+                self.answer(kind, 1, _failed())
+                self.assertEqual(self.shown(), numbered_plan_items(0))
+
+    def test_undo_of_a_change_back_over_a_refused_one_never_sends_the_refused(self):
+        for kind in self.KINDS:
+            with self.subTest(kind[0]):
+                self.session()
+                undo = self.undo_service()
+                self.edit(kind, 0, 1)
+                self.load(*numbered_plan_items(0))
+                self.edit(kind, 1, 0)
+                self.answer(kind, 0, _failed())
+                self.answer(kind, 1, _committed())
+                self.assertIs(undo.undo(), True)
+                self.assertEqual(
+                    self.replayed(kind, 2), kind[1](*numbered_plan_items(0))[-1]
+                )
+
+    def note(self, color="#0000ff", size=8):
+        takeoff, annotation = numbered_plan_items(0, color)
+        annotation.annotation_type = "text"
+        annotation.properties = {
+            "Text": "Note 0",
+            "FontSize": size,
+            "FontColor": hex_color_to_int(color),
+        }
+        return takeoff, annotation
+
+    def colour_from(self, control, old, new):
+        if control == "style":
+            self.style({"Color": old}, {"Color": new})
+        else:
+            self.text(
+                {"FontColor": hex_color_to_int(old)},
+                {"FontColor": hex_color_to_int(new)},
+            )
+
+    def test_a_note_colour_refused_from_both_controls_returns_to_the_stored_one(self):
+        for controls in (("style", "text"), ("text", "style")):
+            for reload in (False, True):
+                with self.subTest(controls=controls, reload=reload):
+                    self.session()
+                    self.load(*self.note())
+                    self.colour_from(controls[0], "#0000ff", "#00ff00")
+                    if reload:
+                        self.load(*self.note())
+                    self.colour_from(controls[1], "#00ff00", "#ff0000")
+                    self.answer_properties(_failed, _failed)
+                    self.assertEqual(self.shown(), self.note())
+
+    def test_undo_of_a_note_colour_never_sends_the_refused_one_of_the_other_control(
+        self,
+    ):
+        blue = hex_color_to_int("#0000ff")
+        for controls, sent in (
+            (("style", "text"), {"FontColor": blue}),
+            (("text", "style"), {"Color": "#0000ff"}),
+        ):
+            with self.subTest(controls=controls):
+                self.session()
+                self.load(*self.note())
+                undo = self.undo_service()
+                self.colour_from(controls[0], "#0000ff", "#00ff00")
+                self.colour_from(controls[1], "#00ff00", "#ff0000")
+                self.answer_properties(_failed, _committed)
+                self.assertIs(undo.undo(), True)
+                self.assertEqual(
+                    self.write.queued_properties[2][3], [("a1", "text", sent)]
+                )
+
+    def test_a_refused_note_colour_leaves_a_text_size_saved_beside_it(self):
+        self.session()
+        self.load(*self.note())
+        self.text({"FontSize": 8}, {"FontSize": 20})
+        self.colour_from("style", "#0000ff", "#00ff00")
+        self.answer_properties(_committed, _failed)
+        self.assertEqual(self.shown(), self.note(size=20))
+
+    def delete_items(self):
+        (key,) = self.view._current_annotations
+        self.handler.on_elements_deleted(["1", key])
+
+    def test_undo_of_a_delete_puts_the_items_back_as_the_database_had_them(self):
+        for answer, number in ((_failed, 0), (_committed, 1)):
+            with self.subTest(answer.__name__):
+                self.session()
+                undo = self.undo_service()
+                for kind in self.KINDS:
+                    self.edit(kind, 0, 1)
+                self.delete_items()
+                for queued in (
+                    *self.write.queued_geometry,
+                    *self.write.queued_properties,
+                ):
+                    queued[-1](answer())
+                self.write.queued_deletes[0][-1](_committed())
+                self.assertIs(undo.undo(), True)
+                payload = self.write.queued_pastes[0][1]
+                ((takeoff,), (note,)) = payload.takeoff_specs, payload.annotation_specs
+                stored = numbered_plan_items(number)
+                self.assertEqual(takeoff.position, stored[0].position)
+                self.assertEqual(takeoff.rotation, stored[0].rotation)
+                self.assertEqual(
+                    takeoff.raw_extras["NameFontSize"], stored[0].name_font_size
+                )
+                self.assertEqual(note.position, stored[1].position)
+                self.assertEqual(note.width, stored[1].width)
+                self.assertEqual(note.properties, stored[1].properties)
+
+    def test_undo_of_a_change_made_while_an_undo_waited_returns_to_the_undone_value(
+        self,
+    ):
+        for kind in self.KINDS:
+            for answer, number in ((_committed, 0), (_failed, 1)):
+                with self.subTest(kind[0], undo=answer.__name__):
+                    self.session()
+                    undo = self.undo_service()
+                    self.edit(kind, 0, 1)
+                    self.refresh(*numbered_plan_items(1))
+                    self.answer(kind, 0, _committed())
+                    self.assertIs(undo.undo(), True)
+                    self.edit(kind, 1, 2)
+                    if answer is _committed:
+                        self.refresh(*numbered_plan_items(0))
+                    self.answer(kind, 1, answer())
+                    self.refresh(*numbered_plan_items(2))
+                    self.answer(kind, 2, _committed())
+                    self.assertIs(undo.undo(), True)
+                    self.assertEqual(
+                        self.replayed(kind, 3),
+                        kind[1](*numbered_plan_items(number))[-1],
+                    )
+
+    def test_undo_of_a_delete_made_while_an_undo_waits_returns_what_was_stored(self):
+        for kind in self.KINDS:
+            for answer, number, orders in (
+                (_committed, 0, ("undo first",)),
+                (_failed, 1, ("undo first", "delete first")),
+            ):
+                for order in orders:
+                    with self.subTest(kind[0], undo=answer.__name__, order=order):
+                        self.session()
+                        undo = self.undo_service()
+                        self.edit(kind, 0, 1)
+                        self.refresh(*numbered_plan_items(1))
+                        self.answer(kind, 0, _committed())
+                        self.assertIs(undo.undo(), True)
+                        self.delete_items()
+                        deleted = self.write.queued_deletes[0][-1]
+                        if order == "delete first":
+                            deleted(_committed())
+                        self.answer(kind, 1, answer())
+                        if order == "undo first":
+                            deleted(_committed())
+                        self.assertIs(undo.undo(), True)
+                        payload = self.write.queued_pastes[0][1]
+                        ((takeoff,), (note,)) = (
+                            payload.takeoff_specs,
+                            payload.annotation_specs,
+                        )
+                        sent = {
+                            "takeoff position": takeoff.position,
+                            "takeoff rotation": takeoff.rotation,
+                            "takeoff text": {
+                                "name_font_size": takeoff.raw_extras.get("NameFontSize")
+                            },
+                            "annotation position": note.position,
+                            "annotation text": note.properties,
+                            "annotation style": {"Width": note.width},
+                        }
+                        self.assertEqual(
+                            sent[kind[0]], kind[1](*numbered_plan_items(number))[-1]
+                        )
+
     def test_a_refused_unsent_move_is_gone_from_the_model_after_a_refresh(self):
         for sql, allowed in ((True, True), (True, False), (False, True)):
             with self.subTest(sql=sql, editing_allowed=allowed):
@@ -25870,3 +26254,627 @@ class MainPlanRestoreHuntTests(unittest.TestCase):
         for seed in range(200):
             with self.subTest(seed=seed):
                 self.assertEqual(main_plan_restore_hunt(seed), [])
+
+
+def _refuse_every_write(*services):
+    """Makes the fakes answer like a database that stores nothing."""
+    for service in services:
+        for name in dir(service):
+            if not callable(getattr(service, name)):
+                continue
+            if name.startswith("execute_"):
+                answer = _failed()
+            elif name.startswith("insert_"):
+                answer = []
+            elif name.startswith(("save_", "delete_", "set_")):
+                answer = False
+            else:
+                continue
+            setattr(service, name, lambda *_args, a=answer, **_options: a)
+
+
+def _scale_refused(_db_path, _bid_uid, _specs):
+    return lambda: fail_with(
+        RuntimeError(PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT)
+    )
+
+
+_GENERIC_REFUSAL = "Your change was not saved. The operation could not be completed."
+_LOCKED_REFUSAL = "Your change was not saved. The bid is locked."
+_SCALE_REFUSAL = "Your change was not saved. The page scale cannot be used."
+
+
+class PlanViewActionHandlerRefusedAccessHistoryTests(_PlanViewActionHandlerFixture):
+    """A refused delete, Undo or Redo on Access is told once in the status bar."""
+
+    SECRET = 98765.0
+    DELETES = (("takeoff", ["t1"]), ("annotation", ["a1_rect"]), ("both", None))
+    STEPS = (
+        (
+            "takeoff move",
+            True,
+            lambda handler, value: handler.on_positions_flushed(
+                [("t1", [0.0, 0.0], [value, 1.0])], []
+            ),
+        ),
+        (
+            "annotation move",
+            True,
+            lambda handler, value: handler.on_positions_flushed(
+                [], [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [value, 1.0, 2.0, 2.0])]
+            ),
+        ),
+        (
+            "rotation",
+            False,
+            lambda handler, value: handler.on_rotations_flushed([("t1", 0.0, value)]),
+        ),
+        (
+            "text",
+            False,
+            lambda handler, value: handler.on_annotation_text_properties_flushed(
+                [("a1", "rect", {"Text": "old"}, {"Text": str(value)})]
+            ),
+        ),
+        (
+            "style",
+            False,
+            lambda handler, value: handler.on_annotation_styles_flushed(
+                [("a1", "rect", {"Width": 1.0}, {"Width": value})]
+            ),
+        ),
+        (
+            "negative flag",
+            False,
+            lambda handler, _value: handler.on_set_negative(["t1"], True),
+        ),
+        (
+            "delete of a takeoff",
+            True,
+            lambda handler, _value: handler.on_elements_deleted(["t1"]),
+        ),
+        (
+            "delete of an annotation",
+            True,
+            lambda handler, _value: handler.on_elements_deleted(["a1_rect"]),
+        ),
+        (
+            "delete of both",
+            True,
+            lambda handler, _value: handler.on_elements_deleted(["t1", "a1_rect"]),
+        ),
+        (
+            "placed annotation",
+            True,
+            lambda handler, value: handler.on_annotation_created(
+                "rect", [value, 1.0, 5.0, 6.0], "p1"
+            ),
+        ),
+    )
+
+    def _session(self):
+        handler, view, write, ann_write, _undo, data = (
+            PlanViewActionHandlerLocalGeometryRoutingTests._handler(self)
+        )
+        data.annotations[0].page_uid = "p1"
+        write.next_uids = ["t8"]
+        ann_write.next_uids = ["a8"]
+        view.annotation_key_map[("a8", "rect")] = "a8_rect"
+        undo = handler._undo_svc = UndoRedoService(event_bus=handler._event_bus)
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        self.asked = []
+        return handler, undo, data, (write, ann_write)
+
+    def _notices(self, handler):
+        return [
+            event
+            for event in handler._event_bus.events
+            if event[0] in (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE)
+        ]
+
+    def _assert_told_once(self, handler, message, act):
+        with self.assertLogs("ost_visualizer", "INFO") as logs:
+            act()
+        self.assertEqual(
+            self._notices(handler),
+            [(AppEvents.STATUS_NOTICE, {"message": message, "unsaved_change": True})],
+        )
+        self.assertEqual(len(logs.output), 1, logs.output)
+        self.assertNotIn("98765", logs.output[0])
+
+    def _lock(self, write):
+        def refusal(db_path, bid_uid):
+            self.asked.append((db_path, bid_uid))
+            return locked_bid_refusal_result(db_path)
+
+        write.locked_bid_refusal = refusal
+
+    def test_a_refused_delete_is_told_with_its_reason_and_keeps_the_items(self):
+        for name, uids in self.DELETES:
+            for locked, message in (
+                (False, _GENERIC_REFUSAL),
+                (True, _LOCKED_REFUSAL),
+            ):
+                with self.subTest(name, locked=locked):
+                    handler, undo, data, services = self._session()
+                    _refuse_every_write(*services)
+                    if locked:
+                        self._lock(services[0])
+                    chosen = uids or ["t1", "a1_rect"]
+                    self._assert_told_once(
+                        handler,
+                        message,
+                        lambda h=handler, c=chosen: h.on_elements_deleted(c),
+                    )
+                    self.assertEqual(self.asked, [("bid.mdb", "7")] * locked)
+                    self.assertEqual(handler._plan_view.selected, set(chosen))
+                    self.assertIn("t1", data.takeoffs)
+                    self.assertEqual([item.uid for item in data.annotations], ["a1"])
+                    self.assertIs(undo.can_undo(), False)
+
+    def test_a_delete_stored_but_not_shown_is_not_told_as_unsaved(self):
+        handler, undo, _data, (write, _ann_write) = self._session()
+        write.execute_plan_items_delete_local = lambda *_args, **_options: _failed(
+            MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
+        )
+        handler.on_elements_deleted(["t1", "a1_rect"])
+        self.assertEqual(self._notices(handler), [])
+        self.assertIs(undo.can_undo(), False)
+
+    def _refused_step(self, step, *, redo, reason):
+        handler, undo, data, services = self._session()
+        step(handler, self.SECRET)
+        if redo:
+            self.assertIs(undo.undo(), True)
+        self.assertEqual((undo.can_undo(), undo.can_redo()), (not redo, redo))
+        self.assertEqual(self._notices(handler), [])
+        _refuse_every_write(*services)
+        if reason == "locked":
+            self._lock(services[0])
+        elif reason == "scale":
+            data.pages["p1"].scale_factor2 = 0.0
+            services[0].annotation_specs_at_stored_scale = _scale_refused
+        return handler, undo
+
+    def test_a_refused_undo_or_redo_is_told_once_with_its_reason(self):
+        forbid_message_boxes(self)
+        for name, moves, step in self.STEPS:
+            for redo in (False, True):
+                for reason, message in (
+                    ("", _GENERIC_REFUSAL),
+                    ("locked", _LOCKED_REFUSAL),
+                    ("scale", _SCALE_REFUSAL if moves else _GENERIC_REFUSAL),
+                ):
+                    with self.subTest(name, redo=redo, reason=reason):
+                        handler, undo = self._refused_step(
+                            step, redo=redo, reason=reason
+                        )
+                        self._assert_told_once(
+                            handler, message, undo.redo if redo else undo.undo
+                        )
+                        self.assertEqual(
+                            (undo.can_undo(), undo.can_redo()), (not redo, redo)
+                        )
+
+    def test_a_stored_undo_and_redo_tell_nothing(self):
+        for name, _moves, step in self.STEPS:
+            with self.subTest(name):
+                handler, undo, _data, _services = self._session()
+                step(handler, self.SECRET)
+                self.assertIs(undo.undo(), True)
+                self.assertIs(undo.redo(), True)
+                self.assertEqual(self._notices(handler), [])
+                self.assertIs(undo.can_undo(), True)
+
+    def test_a_refused_sql_delete_and_undo_keep_their_own_words(self):
+        for refused in ("delete", "undo", "redo"):
+            with self.subTest(refused):
+                handler, undo, _data, (write, _ann_write) = self._session()
+                write.sql_collaboration_mutations = True
+                handler.on_elements_deleted(["t1"])
+                message = _GENERIC_REFUSAL
+                if refused == "delete":
+                    write.queued_deletes[0][-1](_failed())
+                else:
+                    write.queued_deletes[0][-1](_committed())
+                    self.assertIs(undo.undo(), True)
+                    message = UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE
+                    if refused == "undo":
+                        write.queued_pastes[0][-1](_failed())
+                    else:
+                        write.queued_pastes[0][-1](
+                            _committed(maps=(("takeoffs", (("t1", "t8"),)),))
+                        )
+                        self.assertIs(undo.redo(), True)
+                        write.queued_deletes[1][-1](_failed())
+                        message = (
+                            UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE
+                        )
+                self.assertEqual(
+                    self._notices(handler),
+                    [
+                        (
+                            AppEvents.STATUS_NOTICE,
+                            {"message": message, "unsaved_change": True},
+                        )
+                    ],
+                )
+
+
+class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):
+    """An Undo of a delete returns the label style that was stored last."""
+
+    EXTRAS: ClassVar = {
+        "GUID": "{G}",
+        "FontName": "Arial",
+        "FontColor": 255,
+        "FontSize": 8,
+        "FontBold": False,
+        "NameFontName": "Arial",
+        "NameFontSize": -8,
+        "NameFontItalic": True,
+    }
+
+    def _restored(self, extras, **label):
+        data = FakeProjectData()
+        data.takeoffs["t1"] = Takeoff(
+            uid="t1",
+            condition_uid="count",
+            page_uid="p1",
+            position=[4.0, 5.0],
+            **label,
+        )
+        stored = data.extras["t1"] = dict(extras)
+        write = FakeWriteService()
+        write.next_uids = ["t2"]
+        undo = FakeUndoService()
+        handler = self._paste_handler(
+            plan_view=FakePlanView(data), write=write, data=data, undo=undo
+        )
+        handler.on_elements_deleted(["t1"])
+        undo.undo()
+        self.assertEqual(stored, extras)
+        return write.calls[0][2][0].raw_extras
+
+    def _loaded_label(self):
+        loaded = Takeoff("t1", "count")
+        self._paste_handler()._apply_takeoff_raw_extras(loaded, self.EXTRAS)
+        return {
+            name: value
+            for name, value in vars(loaded).items()
+            if name.startswith(("name_font_", "dimension_font_"))
+        }
+
+    def test_an_unchanged_label_returns_exactly_as_stored(self):
+        self.assertEqual(
+            self._restored(self.EXTRAS, **self._loaded_label()), self.EXTRAS
+        )
+
+    def test_a_changed_label_replaces_only_its_own_columns(self):
+        for name, column, value in (
+            ("dimension_font_name", "FontName", "Verdana"),
+            ("dimension_font_color", "FontColor", 77),
+            ("dimension_font_size", "FontSize", 20),
+            ("dimension_font_bold", "FontBold", True),
+            ("dimension_font_italic", "FontItalic", True),
+            ("dimension_font_underline", "FontUnderline", True),
+            ("name_font_name", "NameFontName", "Verdana"),
+            ("name_font_color", "NameFontColor", 77),
+            ("name_font_size", "NameFontSize", 20),
+            ("name_font_bold", "NameFontBold", True),
+            ("name_font_italic", "NameFontItalic", False),
+            ("name_font_underline", "NameFontUnderline", True),
+        ):
+            with self.subTest(name):
+                label = {**self._loaded_label(), name: value}
+                self.assertEqual(
+                    self._restored(self.EXTRAS, **label),
+                    {**self.EXTRAS, column: value},
+                )
+
+    STORED: ClassVar = {
+        **EXTRAS,
+        "BidZoneUID": 5,
+        "TypGroupUID": 6,
+        "No": 7,
+        "Quantity": 3.0,
+        "Count": 4.0,
+        "FlipX": True,
+        "GridRotation": 30.0,
+    }
+
+    def _undo_twice(self, spec_fields=None, *, with_annotation=False):
+        data = FakeProjectData()
+        write = FakeWriteService()
+        undo = FakeUndoService()
+        view = FakePlanView(data)
+        handler = self._paste_handler(plan_view=view, write=write, data=data, undo=undo)
+        spec = InsertTakeoffSpec(
+            condition_uid="c1",
+            page_uid="p1",
+            area_uid=None,
+            position=[4.0, 5.0],
+            raw_extras=dict(self.STORED),
+            **(spec_fields or {}),
+        )
+        handler._add_inserted_takeoffs_to_model(["t0"], [spec])
+        note = _rect_annotation("a1")
+        restored = []
+        for step in (1, 2):
+            (uid,) = data.takeoffs
+            deleted = [uid]
+            if with_annotation:
+                note.uid = f"a{step}"
+                data.annotations = [note]
+                view.annotations = {"note": note}
+                deleted.append("note")
+            write.next_uids = [f"t{step}"]
+            handler.on_elements_deleted(deleted)
+            undo.undo()
+            restored.append(
+                write.local_pastes[-1][1].takeoff_specs[0].raw_extras
+                if with_annotation
+                else write.calls[-1][2][0].raw_extras
+            )
+        return restored
+
+    def test_every_undo_of_a_delete_returns_all_stored_columns(self):
+        for with_annotation in (False, True):
+            with self.subTest(with_annotation=with_annotation):
+                self.assertEqual(
+                    self._undo_twice(with_annotation=with_annotation),
+                    [self.STORED, self.STORED],
+                )
+
+    def test_a_takeoff_pasted_from_another_bid_keeps_no_number_of_that_bid(self):
+        for source_bid_uid, zone, group in (
+            (None, 5, 6),
+            ("7", 5, 6),
+            (7, 5, 6),
+            ("8", None, None),
+        ):
+            with self.subTest(source_bid_uid=source_bid_uid):
+                first, second = self._undo_twice({"source_bid_uid": source_bid_uid})
+                self.assertEqual(
+                    first, {**self.STORED, "BidZoneUID": zone, "TypGroupUID": group}
+                )
+                self.assertEqual(second, first)
+
+    def test_a_label_changed_on_a_takeoff_without_known_columns_is_kept(self):
+        restored = self._restored({}, name_font_size=20, name_font_bold=True)
+        self.assertEqual(restored, {"NameFontSize": 20, "NameFontBold": True})
+
+
+class PlanViewActionHandlerAccessPlacementScaleTests(_PlanViewActionHandlerFixture):
+    """An item placed on Access before the plan is redrawn after a scale change is
+    stored and shown at the new page scale, and so is its Redo."""
+
+    PLACEMENTS = (
+        (
+            "takeoff",
+            lambda handler: handler.on_takeoff_created(
+                "c1", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "p1"
+            ),
+        ),
+        (
+            "hole",
+            lambda handler: handler.on_hole_created(
+                "c1", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "p1", "parent"
+            ),
+        ),
+        (
+            "rect",
+            lambda handler: handler.on_annotation_created(
+                "rect", [1.0, 2.0, 3.0, 4.0], "p1"
+            ),
+        ),
+    )
+
+    def _stored_positions(self, place, drawn_factor):
+        data = FakeProjectData()
+        data.takeoffs["parent"] = Takeoff("parent", "c1", "p1")
+        data.pages["p1"].scale_factor2 = 2.0
+        view = FakePlanView(data)
+        view._current_page = Page(
+            uid="p1", name="p1", scale_factor1=1.0, scale_factor2=drawn_factor
+        )
+        write, ann_write, undo = (
+            FakeWriteService(),
+            FakeAnnotationWriteService(),
+            FakeUndoService(),
+        )
+        write.next_uids = ["t8"]
+        handler = self._paste_handler(
+            plan_view=view, write=write, ann_write=ann_write, data=data, undo=undo
+        )
+        place(handler)
+        shown = [
+            *(item.position for uid, item in data.takeoffs.items() if uid != "parent"),
+            *(item.position for item in data.annotations),
+        ]
+        self.assertIs(undo.undo(), True)
+        self.assertIs(undo.redo(), True)
+        inserts = [call for call in write.calls if call[0] == "bid.mdb"]
+        inserts.extend(ann_write.insert_calls)
+        return [shown[-1], *(call[2][0].position for call in inserts)]
+
+    def test_a_placement_before_the_plan_is_redrawn_is_stored_at_the_page_scale(self):
+        for name, place in self.PLACEMENTS:
+            with self.subTest(name):
+                stale = self._stored_positions(place, 1.0)
+                current = self._stored_positions(place, 2.0)
+                self.assertEqual(current, [current[0]] * 3)
+                self.assertEqual(stale, [[2 * value for value in current[0]]] * 3)
+
+    CHANGES = (
+        (
+            "takeoff move",
+            lambda handler: handler.on_positions_flushed(
+                [("t1", [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])], []
+            ),
+            lambda write, _ann_write: [
+                position for call in write.position_calls for _uid, position in call[1]
+            ],
+        ),
+        (
+            "annotation move",
+            lambda handler: handler.on_positions_flushed(
+                [], [("a1", "rect", [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])]
+            ),
+            lambda _write, ann_write: [
+                position
+                for call in ann_write.position_calls
+                for _uid, _type, position in call[1]
+            ],
+        ),
+        (
+            "group rotation",
+            lambda handler: handler.on_group_rotation_flushed(
+                [("t1", [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])], [], []
+            ),
+            lambda write, _ann_write: [
+                position for call in write.position_calls for _uid, position in call[1]
+            ],
+        ),
+        (
+            "curve",
+            lambda handler: handler.on_set_curved(["t1"], True),
+            lambda write, _ann_write: [call[2][:6] for call in write.curve_calls],
+        ),
+    )
+
+    def _changed_positions(self, change, stored, drawn_factor):
+        data = FakeProjectData()
+        data.takeoffs["t1"] = Takeoff("t1", "c1", "p1", position=[1.0, 2.0, 3.0, 4.0])
+        data.annotations = [
+            BidAnnotation(
+                uid="a1",
+                annotation_type="rect",
+                page_uid="p1",
+                position=[1.0, 2.0, 3.0, 4.0],
+            )
+        ]
+        data.pages["p1"].scale_factor2 = 2.0
+        view = FakePlanView(data)
+        view._current_page = Page(
+            uid="p1", name="p1", scale_factor1=1.0, scale_factor2=drawn_factor
+        )
+        write, ann_write, undo = (
+            FakeWriteService(),
+            FakeAnnotationWriteService(),
+            FakeUndoService(),
+        )
+        change(
+            self._paste_handler(
+                plan_view=view, write=write, ann_write=ann_write, data=data, undo=undo
+            )
+        )
+        undo.undo()
+        undo.redo()
+        return stored(write, ann_write)
+
+    def test_a_change_before_the_plan_is_redrawn_is_stored_at_the_page_scale(self):
+        for name, change, stored in self.CHANGES:
+            with self.subTest(name):
+                stale = self._changed_positions(change, stored, 1.0)
+                current = self._changed_positions(change, stored, 2.0)
+                self.assertEqual(len(current), 3)
+                self.assertEqual(current[0], current[2])
+                self.assertNotEqual(current[0], current[1])
+                self.assertEqual(
+                    stale, [[2 * value for value in position] for position in current]
+                )
+
+
+class PlanViewActionHandlerUnusablePageScaleClipboardTests(
+    _PlanViewActionHandlerFixture
+):
+    """Copied items keep their positions when either page scale cannot be used."""
+
+    USABLE = (0.25, 12.0)
+    POSITION = (100.0, 100.0, 140.0, 180.0)
+
+    def _pasted(
+        self, copied_at, pasted_at, *, repaired=None, drawn_at=None, shown_at=None
+    ):
+        data = FakeProjectData()
+        source = data.pages["source-page"] = SimpleNamespace(
+            uid="source-page",
+            overlay_rect=None,
+            scale_factor1=copied_at[0],
+            scale_factor2=copied_at[1],
+        )
+        target = data.pages["p1"]
+        target.scale_factor1, target.scale_factor2 = pasted_at
+        data.takeoffs["source"] = self._copied_takeoff(self.POSITION)
+        note = self._copied_annotation(position=self.POSITION)
+        data.annotations = [note]
+        view = FakePlanView(data)
+        view.annotations = {"note": note}
+        view._current_page = source
+        if drawn_at:
+            view._current_page = SimpleNamespace(
+                uid="source-page", scale_factor1=drawn_at[0], scale_factor2=drawn_at[1]
+            )
+        view.current_page_uid = "source-page"
+        view.intelligent_paste_enabled = False
+        write = FakeWriteService()
+        handler = self._paste_handler(plan_view=view, write=write, data=data)
+        handler.on_copy_requested(["source", "note"])
+        if repaired:
+            source.scale_factor1, source.scale_factor2 = repaired
+        view._current_page = target
+        if shown_at:
+            view._current_page = Page(
+                uid="p1",
+                name="p1",
+                scale_factor1=shown_at[0],
+                scale_factor2=shown_at[1],
+            )
+        view.current_page_uid = "p1"
+        handler.on_paste_requested()
+        payload = write.local_pastes[0][1]
+        return [
+            [value - 1.0 for value in spec.position]
+            for spec in (*payload.takeoff_specs, *payload.annotation_specs)
+        ]
+
+    def test_a_paste_to_or_from_an_unusable_scale_converts_nothing(self):
+        kept = [list(self.POSITION)] * 2
+        for unusable in ((1.0, 0.0), (0.0, 12.0), (None, None)):
+            for name, copied_at, pasted_at, repaired in (
+                ("to", self.USABLE, unusable, None),
+                ("from", unusable, self.USABLE, None),
+                ("both", unusable, unusable, None),
+                ("repaired after the copy", unusable, self.USABLE, self.USABLE),
+                ("damaged after the copy", self.USABLE, self.USABLE, unusable),
+            ):
+                with self.subTest(name, unusable=unusable):
+                    self.assertEqual(
+                        self._pasted(copied_at, pasted_at, repaired=repaired), kept
+                    )
+
+    def test_a_copy_from_a_plan_still_drawn_at_an_unusable_scale_converts_nothing(self):
+        self.assertEqual(
+            self._pasted(self.USABLE, self.USABLE, drawn_at=(1.0, 0.0)),
+            [list(self.POSITION)] * 2,
+        )
+
+    def test_a_paste_to_a_plan_not_redrawn_since_its_scale_changed_keeps_its_size(self):
+        unusable = (1.0, 0.0)
+        for stored, shown in (
+            (self.USABLE, unusable),
+            (unusable, self.USABLE),
+            (self.USABLE, (0.25, 24.0)),
+        ):
+            with self.subTest(stored=stored, shown=shown):
+                pasted = self._pasted(self.USABLE, stored, shown_at=shown)
+                for left, top, right, bottom in pasted:
+                    self.assertAlmostEqual(right - left, 40.0)
+                    self.assertAlmostEqual(bottom - top, 80.0)
+
+    def test_a_scale_changed_after_the_copy_still_converts(self):
+        doubled = [[2 * value for value in self.POSITION]] * 2
+        self.assertEqual(
+            self._pasted(self.USABLE, self.USABLE, repaired=(0.25, 24.0)), doubled
+        )

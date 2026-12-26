@@ -3,7 +3,7 @@ import datetime as dt
 import itertools
 import logging
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -70,6 +70,7 @@ from ...texts import (
     COVER_SHEET_DIALOG_LABEL_JOB_NO,
     COVER_SHEET_DIALOG_LABEL_JOB_STATUS,
     COVER_SHEET_DIALOG_LABEL_MILLIMETERS,
+    COVER_SHEET_DIALOG_LABEL_MISSING_PAGES_OF_FILE,
     COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
     COVER_SHEET_DIALOG_LABEL_NO,
     COVER_SHEET_DIALOG_LABEL_NOTES,
@@ -79,6 +80,7 @@ from ...texts import (
     COVER_SHEET_DIALOG_LABEL_SCALE_STYLE,
     COVER_SHEET_DIALOG_LABEL_TAKEOFF_IN_INCREMENTS_OF,
     COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT,
+    COVER_SHEET_DIALOG_MESSAGE_SOME_PAGES_COULD_NOT_BE_READ,
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     COVER_SHEET_DIALOG_MESSAGE_THE_COVER_SHEET_COULD_NOT_BE,
@@ -92,6 +94,7 @@ from ...texts import (
     COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
     COVER_SHEET_DIALOG_TITLE_DELETE_VERIFICATION,
     COVER_SHEET_DIALOG_TITLE_NEW_PROJECT,
+    COVER_SHEET_DIALOG_TITLE_PAGES_MISSING,
     COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
     COVER_SHEET_DIALOG_TITLE_SELECT_IMAGE,
     COVER_SHEET_DIALOG_TITLE_SELECT_IMAGE_FILES,
@@ -206,6 +209,29 @@ def _changed_values(values: dict, opened: dict, groups) -> dict:
 
 _DIALOG_GENERATIONS = itertools.count(1)
 _DIALOG_WINDOW_STATE_KEY = "cover_sheet"
+
+
+def _is_readable(page_size: PdfPageSize) -> bool:
+    width, height, _label = page_size
+    return width > 0.0 and height > 0.0
+
+
+def _missing_page_numbers(page_sizes: Sequence[PdfPageSize]) -> list[int]:
+    return [
+        number
+        for number, page_size in enumerate(page_sizes, start=1)
+        if not _is_readable(page_size)
+    ]
+
+
+def _format_page_numbers(numbers: list[int]) -> str:
+    ranges: list[list[int]] = []
+    for number in numbers:
+        if ranges and number == ranges[-1][-1] + 1:
+            ranges[-1][1:] = [number]
+        else:
+            ranges.append([number])
+    return ", ".join("-".join(map(str, bounds)) for bounds in ranges)
 
 
 class _PathLineEdit(QtWidgets.QLineEdit):
@@ -459,10 +485,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return
         if {"employees", "pay_classes"}.intersection(
             families
-        ) and self._reload_employees_fn:
-            employees, pay_classes = self._reload_employees_fn()
-            self._all_employees = list(employees)
-            self.data.pay_classes = list(pay_classes)
+        ) and self._read_employees_again():
             if isinstance(self._active_sub_dialog, EmployeesDialog):
                 if "employees" in families:
                     self._active_sub_dialog.refresh_employees(
@@ -474,13 +497,30 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 self.combo_estimator,
                 self._estimator_items(),
             )
-        if "job_statuses" in families and self._reload_job_statuses_fn:
-            self.data.job_statuses = self._reload_job_statuses_fn()
+        if "job_statuses" in families and self._read_job_statuses_again():
             self._refresh_master_combo(
                 self.combo_job_status,
                 self._job_status_items(),
             )
             self._on_job_status_changed()
+
+    def _read_employees_again(self) -> bool:
+        reloaded = self._reload_employees_fn() if self._reload_employees_fn else None
+        if reloaded is None:
+            return False
+        employees, pay_classes = reloaded
+        self._all_employees = list(employees)
+        self.data.pay_classes = list(pay_classes)
+        return True
+
+    def _read_job_statuses_again(self) -> bool:
+        reloaded = (
+            self._reload_job_statuses_fn() if self._reload_job_statuses_fn else None
+        )
+        if reloaded is None:
+            return False
+        self.data.job_statuses = reloaded
+        return True
 
     def _job_status_items(self) -> list[tuple[str, str]]:
         return self._with_stored_item(
@@ -858,7 +898,12 @@ class CoverSheetDialog(QtWidgets.QDialog):
         if not isinstance(value, tuple) or len(value) != _PAGE_SIZE_TUPLE_LENGTH:
             return
         row = self._page_rows[page_uid]
-        row.width, row.height = float(value[0]), float(value[1])
+        short_side, long_side = sorted(float(side) for side in value)
+        row.width, row.height = (
+            (short_side, long_side)
+            if row.height > row.width
+            else (long_side, short_side)
+        )
         self._refresh_page_row(page_uid)
 
     def _scale_options(self, page_uid: str) -> list[ComboOption]:
@@ -1015,7 +1060,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
         if new_index == row.page_index:
             return
         row.page_index = new_index
-        if width is not None and height is not None:
+        if (
+            width is not None
+            and height is not None
+            and _is_readable((width, height, ""))
+        ):
             row.width, row.height = float(width), float(height)
         self._refresh_page_row(page_uid)
 
@@ -1496,6 +1545,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         return item.text(0)
 
     def _open_job_statuses_dialog(self, initial_name: str | None = None) -> None:
+        if self._reload_job_statuses_fn and not self._read_job_statuses_again():
+            return
         current_uid = self.combo_job_status.currentData() or ""
         draft_text = self._combo_draft_text(self.combo_job_status)
         dialog = JobStatusesDialog(
@@ -1521,8 +1572,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             if result == QtWidgets.QDialog.DialogCode.Accepted:
                 res = dialog.get_result()
                 selected_uid = str(res.selected_uid or current_uid)
-            if self._reload_job_statuses_fn:
-                self.data.job_statuses = self._reload_job_statuses_fn()
+            self._read_job_statuses_again()
             self._replace_combo_items(
                 self.combo_job_status,
                 self._job_status_items(),
@@ -1555,6 +1605,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
         self._open_job_statuses_dialog()
 
     def _open_employees_dialog(self, initial_first_name: str | None = None) -> None:
+        if self._reload_employees_fn and not self._read_employees_again():
+            return
         current_uid = self.combo_estimator.currentData() or ""
         draft_text = self._combo_draft_text(self.combo_estimator)
         dialog = EmployeesDialog(
@@ -1584,8 +1636,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             if result == QtWidgets.QDialog.DialogCode.Accepted:
                 res = dialog.get_result()
                 selected_uid = str(res.selected_uid or current_uid)
-            if self._reload_employees_fn:
-                self._all_employees, self.data.pay_classes = self._reload_employees_fn()
+            self._read_employees_again()
             self._replace_combo_items(
                 self.combo_estimator,
                 self._estimator_items(),
@@ -1634,6 +1685,8 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     exc,
                     context="Could not reload bid areas",
                 )
+                return
+            if bid_areas is None:
                 return
 
         def save_bid_areas(changes):
@@ -1849,6 +1902,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         item = self._page_items.get(uid)
         if uid not in self._page_rows or item is None:
             return
+        imported_files = []
         if path_key == "image_path":
             if self._is_existing_file_path(path):
                 signature, page_sizes = self._page_sizes_for_image(path)
@@ -1859,6 +1913,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     signature=signature,
                 )
                 self._add_missing_multipage_rows(item, path, page_sizes)
+                imported_files.append((path, page_sizes))
             else:
                 self._set_page_index_metadata(
                     uid,
@@ -1868,6 +1923,29 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     apply_dimensions=False,
                 )
         self.plan_tree.viewport().update()
+        self._show_missing_pages(imported_files)
+
+    def _show_missing_pages(
+        self, file_sizes: list[tuple[str, list[PdfPageSize]]]
+    ) -> None:
+        files = [
+            COVER_SHEET_DIALOG_LABEL_MISSING_PAGES_OF_FILE.format(
+                file_name=Path(path).name,
+                missing_count=len(missing),
+                page_count=len(page_sizes),
+                pages=_format_page_numbers(missing),
+            )
+            for path, page_sizes in file_sizes
+            if (missing := _missing_page_numbers(page_sizes))
+        ]
+        if files:
+            show_warning(
+                self,
+                COVER_SHEET_DIALOG_TITLE_PAGES_MISSING,
+                COVER_SHEET_DIALOG_MESSAGE_SOME_PAGES_COULD_NOT_BE_READ.format(
+                    files="\n".join(files)
+                ),
+            )
 
     def _page_sizes_for_image(
         self, path: str
@@ -1896,10 +1974,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             path,
         )
         next_sheet_no = int(self._next_sheet_no())
-        for page_number, (width, height, label) in enumerate(
-            page_sizes[1:],
-            start=2,
-        ):
+        for page_number, page_size in enumerate(page_sizes[1:], start=2):
             existing_item = existing_page_items.get(page_number)
             if existing_item is not None:
                 existing_index = (
@@ -1910,6 +1985,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 if existing_index >= insertion_index:
                     insertion_index = existing_index + 1
                 continue
+            if not _is_readable(page_size):
+                continue
+            width, height, label = page_size
             new_uid = f"new_{self._new_page_counter}"
             self._new_page_counter += 1
             new_item = self._create_new_page_item(
@@ -2263,8 +2341,10 @@ class CoverSheetDialog(QtWidgets.QDialog):
         naming = self._pdf_page_naming()
         for file_path, page_sizes in file_sizes:
             num_pages = len(page_sizes)
-            for page_idx, (pg_w, pg_h, label) in enumerate(page_sizes):
-                page_number = page_idx + 1
+            for page_number, page_size in enumerate(page_sizes, start=1):
+                if not _is_readable(page_size):
+                    continue
+                pg_w, pg_h, label = page_size
                 new_uid = f"new_{self._new_page_counter}"
                 self._new_page_counter += 1
                 page_name = imported_page_name(
@@ -2296,6 +2376,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 last_item = item
         if last_item is not None:
             self.plan_tree.scrollToItem(last_item)
+        self._show_missing_pages(file_sizes)
 
     def _on_tree_items_moved(self, items: list) -> None:
         for item in items:
@@ -2620,8 +2701,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
         row.page_index = max(1, int(page_index))
         row.apply_pdf_metadata(signature, tuple(page_sizes))
         if apply_dimensions and 1 <= row.page_index <= len(page_sizes):
-            width, height, _label = page_sizes[row.page_index - 1]
-            row.width, row.height = width, height
+            page_size = page_sizes[row.page_index - 1]
+            if _is_readable(page_size):
+                row.width, row.height, _label = page_size
         self._refresh_page_row(uid)
 
     @QtCore.Slot(object)

@@ -101,8 +101,25 @@ class FakeRegistry:
     def set_value(self, key_path, name, value):
         self.values[(key_path, name)] = value
 
+    def get_value(self, key_path, name):
+        return self.values.get((key_path, name))
+
+    def delete_value(self, key_path, name):
+        del self.values[(key_path, name)]
+
+    def delete_key_if_empty(self, key_path):
+        if not any(self._is_inside(key, key_path) for key, _name in self.values):
+            self.deleted.append(key_path)
+
     def delete_tree(self, key_path):
         self.deleted.append(key_path)
+        for key, name in list(self.values):
+            if self._is_inside(key, key_path):
+                del self.values[(key, name)]
+
+    @staticmethod
+    def _is_inside(key, key_path):
+        return key == key_path or key.startswith(key_path + "\\")
 
 
 class FakeProjectView:
@@ -208,11 +225,7 @@ class FakeStartupProgressDialog:
         self.error = None
         self.cleanup_calls = 0
         self.delete_later_calls = 0
-        self.window_modality = None
         self.instances.append(self)
-
-    def setWindowModality(self, modality):
-        self.window_modality = modality
 
     def exec(self):
         return self.result_code
@@ -241,4 +254,6 @@ def _startup_import_window():
     window._application_shutdown_finalized = False
     window._shutdown_deferred_callbacks = {}
     window._deferred_persistence_manager = SimpleNamespace(abort_shutdown=lambda: None)
+    window._file_state_model = SimpleNamespace(file_is_protected=False)
+    window._saved_files_service = SimpleNamespace(report_files_not_read=lambda: None)
     return window

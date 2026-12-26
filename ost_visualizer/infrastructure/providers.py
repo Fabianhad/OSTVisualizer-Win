@@ -274,16 +274,29 @@ class InfrastructureServiceProvider(IInfrastructureServiceProvider):
             renderer = _ost_pdf.PDFRenderer()
             opened = renderer.open(path)
             if opened:
-                for pi in range(max(1, renderer.page_count())):
-                    pts_w, pts_h = renderer.page_size(pi)
-                    label = renderer.page_label(pi)
-                    sizes.append((pts_w / 72.0, pts_h / 72.0, label))
+                sizes.extend(
+                    self._read_pdf_page_size(renderer, path, page_index)
+                    for page_index in range(max(1, renderer.page_count()))
+                )
         except Exception:
             self.logger.exception("Failed to read PDF page sizes for %s", path)
         finally:
             if opened and renderer is not None:
                 renderer.close()
         return sizes
+
+    def _read_pdf_page_size(
+        self, renderer, path: str, page_index: int
+    ) -> tuple[float, float, str]:
+        try:
+            width_pts, height_pts = renderer.page_size(page_index)
+            label = renderer.page_label(page_index)
+        except Exception:
+            self.logger.exception(
+                "Failed to read page %d of the PDF %s", page_index + 1, path
+            )
+            return 0.0, 0.0, ""
+        return width_pts / 72.0, height_pts / 72.0, label
 
     def create_plan_view_renderers(
         self,

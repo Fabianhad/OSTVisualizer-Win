@@ -37,10 +37,8 @@ class _Data:
         self.annotations = list(annotations)
         self.pages = dict(pages or {})
         self.bid = bid
-        self.scans = 0
 
     def get_all_annotations(self):
-        self.scans += 1
         return list(self.annotations)
 
     def get_page(self, page_uid):
@@ -289,6 +287,14 @@ class HotlinkDependencyTests(unittest.TestCase):
         self.assertEqual(item.properties, {"BidPageViewUID": "5"})
         self.assertEqual(len(resolved), 2)
 
+    def test_a_link_after_an_item_without_a_view_still_follows_its_view(self):
+        data = _Data([_ann("9", "namedview")])
+        items = [_ann("1"), _ann("2", "hotlink", BidPageViewUID="5")]
+        resolved = resolve_hotlink_view_targets(
+            data, items, (None, _target("9", "namedview"))
+        )
+        self.assertEqual(resolved[1].properties, {"BidPageViewUID": "9"})
+
     def test_resolve_refuses_with_the_published_message(self):
         data = _Data([])
         with self.assertRaises(AnnotationHistoryDependencyError) as caught:
@@ -474,6 +480,13 @@ class AnnotationHistoryBindingTests(unittest.TestCase):
         restored = binding.saved_annotations(saved, restoring=True)
         self.assertEqual([a.uid for a in restored], ["a1", "a2"])
 
+    def test_restoring_keeps_the_saved_uid_after_an_earlier_rebind(self):
+        binding, _data, _undo = self.binding(
+            targets={("a1", "rect"): _target("r1")},
+        )
+        (restored,) = binding.saved_annotations([_ann("a1")], restoring=True)
+        self.assertEqual(restored.uid, "a1")
+
     def test_restoring_keeps_saved_uid_and_resolves_hotlink_targets(self):
         view = _target("5", "namedview", "p1")
         link = _ann("l1", "hotlink", "p1", [5, 5], BidPageViewUID="5")
@@ -489,6 +502,18 @@ class AnnotationHistoryBindingTests(unittest.TestCase):
         self.assertEqual(restored.uid, "l1")
         self.assertEqual(restored.properties, {"BidPageViewUID": "9"})
         self.assertEqual(link.properties, {"BidPageViewUID": "5"})
+
+    def test_a_delete_can_be_repeated_when_the_linked_view_is_gone(self):
+        link = _ann("l1", "hotlink", "p1", [5, 5], BidPageViewUID="5")
+        binding, _data, _undo = self.binding(
+            _Data([_ann("r1", "hotlink", "p1", [5, 5])], _pages()),
+            {("l1", "hotlink"): _target("r1", "hotlink")},
+            view_dependencies=(_target("5", "namedview"),),
+        )
+        (repeated,) = binding.saved_annotations([link])
+        self.assertEqual(repeated.uid, "r1")
+        with self.assertRaises(AnnotationHistoryDependencyError):
+            binding.saved_annotations([link], restoring=True)
 
     def test_suspend_and_rebind_use_the_targets_and_their_suspended_set(self):
         binding, _data, undo = self.binding()

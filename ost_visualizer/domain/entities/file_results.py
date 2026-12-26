@@ -35,6 +35,7 @@ class BidLoadResult:
     bid_annotations: list[BidAnnotation] = field(default_factory=list)
     bid_layers: list[BidLayer] = field(default_factory=list)
     bid_condition_folders: dict[str, BidConditionFolder] = field(default_factory=dict)
+    condition_folders_unread: bool = False
     selected_page_uid: str | None = None
     takeoff_extras: dict[str, dict[str, Any]] = field(default_factory=dict)
     cover_sheet_data: CoverSheetData | None = None

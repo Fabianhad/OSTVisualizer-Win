@@ -1,6 +1,7 @@
 #include "boolean_ops.hpp"
 #include "../earcut/earcut.hpp"
 #include <manifold/manifold.h>
+#include <manifold/polygon.h>
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <queue>
 #include <exception>
 #include <functional>
+#include <stdexcept>
 #include <utility>
 namespace ost_geometry
 {
@@ -442,20 +444,17 @@ namespace ost_geometry
             if (new_verts.size() == nv)
                 return;
             mesh.vertices = std::move(new_verts);
+            remap_mesh_indices(mesh, remap);
             std::vector<std::array<uint32_t, 3>> new_faces;
             new_faces.reserve(mesh.faces.size());
-            for (auto &face : mesh.faces)
+            for (const auto &face : mesh.faces)
             {
-                uint32_t a = remap[face[0]];
-                uint32_t b = remap[face[1]];
-                uint32_t c = remap[face[2]];
-                if (a != b && b != c && a != c)
+                if (face[0] != face[1] && face[1] != face[2] && face[0] != face[2])
                 {
-                    new_faces.push_back({a, b, c});
+                    new_faces.push_back(face);
                 }
             }
             mesh.faces = std::move(new_faces);
-            remap_mesh_indices(mesh, remap);
         }
         void retri_coplanar_patches(CppMeshData &mesh)
         {
@@ -679,6 +678,7 @@ namespace ost_geometry
                         outer_idx = i;
                     }
                 }
+                bool patch_is_clockwise = loop_areas[outer_idx] < 0;
                 double normal_sign = (drop_axis == 0) ? ref_n.x : (drop_axis == 1) ? ref_n.y
                                                                                    : ref_n.z;
                 bool need_flip = (loop_areas[outer_idx] * normal_sign) < 0;
@@ -714,7 +714,8 @@ namespace ost_geometry
                 }
                 mapbox::detail::Earcut<uint32_t> ec;
                 ec(polygon);
-                if (ec.indices.empty() || ec.indices.size() % 3 != 0)
+                size_t full_triangle_count = all_indices.size() + 2 * (polygon.size() - 1) - 2;
+                if (ec.indices.size() != full_triangle_count * 3)
                     continue;
                 bool earcut_valid = true;
                 for (uint32_t idx : ec.indices)
@@ -736,6 +737,8 @@ namespace ost_geometry
                     uint32_t c = all_indices[ec.indices[i + 2]];
                     if (a != b && b != c && a != c)
                     {
+                        if (patch_is_clockwise)
+                            std::swap(b, c);
                         new_faces_to_add.push_back({a, b, c});
                     }
                 }
@@ -784,9 +787,50 @@ namespace ost_geometry
             snap_to_input_vertices(mesh, input_verts, kSnapTol);
             collapse_short_edges(mesh, kSnapTol);
             retri_coplanar_patches(mesh);
-            fix_face_winding(mesh);
             return mesh;
         }
+    }
+    std::vector<std::array<uint32_t, 3>> triangulate_polygon(
+        const std::vector<std::vector<std::array<double, 2>>> &rings)
+    {
+        manifold::PolygonsIdx polygons;
+        polygons.reserve(rings.size());
+        int next_index = 0;
+        for (const auto &ring : rings)
+        {
+            if (ring.size() < 3)
+            {
+                throw std::invalid_argument("each polygon ring must contain at least 3 vertices");
+            }
+            manifold::SimplePolygonIdx polygon;
+            polygon.reserve(ring.size());
+            double doubled_area = 0.0;
+            for (size_t i = 0; i < ring.size(); ++i)
+            {
+                const auto &current = ring[i];
+                const auto &following = ring[(i + 1) % ring.size()];
+                doubled_area += current[0] * following[1] - following[0] * current[1];
+                polygon.push_back({{current[0], current[1]}, next_index++});
+            }
+            bool is_outline = polygons.empty();
+            if ((doubled_area > 0) != is_outline)
+            {
+                std::reverse(polygon.begin(), polygon.end());
+            }
+            polygons.push_back(std::move(polygon));
+        }
+        std::vector<std::array<uint32_t, 3>> triangles;
+        if (polygons.empty())
+        {
+            return triangles;
+        }
+        for (const auto &triangle : manifold::TriangulateIdx(polygons))
+        {
+            triangles.push_back({static_cast<uint32_t>(triangle[0]),
+                                 static_cast<uint32_t>(triangle[1]),
+                                 static_cast<uint32_t>(triangle[2])});
+        }
+        return triangles;
     }
     bool aabb_intersects(const CppMeshData &a, const CppMeshData &b)
     {
@@ -850,8 +894,10 @@ namespace ost_geometry
     }
     std::optional<CppMeshData> boolean_difference_batch(
         const CppMeshData &positive,
-        const std::vector<CppMeshData> &negatives)
+        const std::vector<CppMeshData> &negatives,
+        bool &refused)
     {
+        refused = false;
         if (!positive.is_valid())
         {
             return std::nullopt;
@@ -865,6 +911,7 @@ namespace ost_geometry
             manifold::Manifold current = to_manifold(positive);
             if (current.Status() != manifold::Manifold::Error::NoError)
             {
+                refused = true;
                 return positive;
             }
             std::vector<std::array<float, 3>> input_verts = collect_input_verts_f(positive);
@@ -884,6 +931,7 @@ namespace ost_geometry
                 manifold::Manifold neg_manifold = to_manifold(negative);
                 if (neg_manifold.Status() != manifold::Manifold::Error::NoError)
                 {
+                    refused = true;
                     continue;
                 }
                 current = current - neg_manifold;
@@ -901,6 +949,7 @@ namespace ost_geometry
         }
         catch (const std::exception &)
         {
+            refused = true;
             return positive;
         }
     }

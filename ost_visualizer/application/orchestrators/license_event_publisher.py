@@ -18,6 +18,9 @@ class LicenseEventPublisher:
     def publish_license_lost(self) -> None:
         self._event_bus.publish(AppEvents.LICENSE_STATUS_CHANGED, has_license=False)
 
+    def publish_notice(self, message: str) -> None:
+        self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
+
     def publish_invalidated(
         self,
         message: str,

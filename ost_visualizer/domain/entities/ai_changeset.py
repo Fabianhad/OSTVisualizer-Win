@@ -1,3 +1,4 @@
+import itertools
 import math
 import unicodedata
 from collections.abc import Callable
@@ -18,11 +19,13 @@ from ...shared.texts import (
     AI_CHANGESET_MESSAGE_HIGH_IMPACT_ASSUMPTIONS_MUST_BE_ACCEPTED,
     AI_CHANGESET_MESSAGE_POLYGON_COORDINATES_MUST_BE_FINITE,
     AI_CHANGESET_MESSAGE_THE_DATABASE_OF_THIS_AI_TAKEOFF,
+    AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
     AI_CHANGESET_MESSAGE_THE_POLYGON_AREA_IS_TOO_LARGE,
     AI_CHANGESET_MESSAGE_THIS_CHANGESET_HAS_NO_SCALE,
     AI_CHANGESET_MESSAGE_TOP_ELEVATIONS_MUST_BE_WITHIN_IN,
 )
 from ..services.ai_linework import SegmentGrid
+from ..services.ai_planar_regions import point_in_ring
 from ..services.elevation import (
     format_structural_elevation,
     parse_elevation,
@@ -206,6 +209,11 @@ class ProposedTakeoff:
                     ERROR_INVALID_GEOMETRY,
                     AI_CHANGESET_MESSAGE_EVERY_HOLE_MUST_LIE_INSIDE_ITS,
                 )
+        if any(_overlap(*pair) for pair in itertools.combinations(self.holes, 2)):
+            raise ChangesetError(
+                ERROR_INVALID_GEOMETRY,
+                AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
+            )
 
 
 def _ring_points(ring: tuple[float, ...]) -> list[tuple[float, float]]:
@@ -237,14 +245,15 @@ def _inside_or_on(point, points) -> bool:
     return inside
 
 
-def _properly_cross(first_start, first_end, second_start, second_end) -> bool:
-    def side(a, b, c) -> float:
-        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+def _side(a, b, c) -> float:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
-    d1 = side(second_start, second_end, first_start)
-    d2 = side(second_start, second_end, first_end)
-    d3 = side(first_start, first_end, second_start)
-    d4 = side(first_start, first_end, second_end)
+
+def _properly_cross(first_start, first_end, second_start, second_end) -> bool:
+    d1 = _side(second_start, second_end, first_start)
+    d2 = _side(second_start, second_end, first_end)
+    d3 = _side(first_start, first_end, second_start)
+    d4 = _side(first_start, first_end, second_end)
     return d1 * d2 < 0.0 and d3 * d4 < 0.0
 
 
@@ -265,6 +274,75 @@ def ring_within(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
             if _properly_cross(start, end, other_start, other_end):
                 return False
     return True
+
+
+def _distance_to_edge(point, start, end) -> float:
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = dx * dx + dy * dy
+    if length == 0.0:
+        return math.dist(point, start)
+    along = ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / length
+    along = min(1.0, max(0.0, along))
+    return math.dist(point, (start[0] + along * dx, start[1] + along * dy))
+
+
+def _edges(points) -> list[tuple]:
+    return list(zip(points, points[1:] + points[:1], strict=True))
+
+
+def _cuts_on_edge(start, end, others) -> list[float]:
+    cuts = {0.0, 1.0}
+    for other in others:
+        if _properly_cross(start, end, *other):
+            before, after = _side(*other, start), _side(*other, end)
+            cuts.add(before / (before - after))
+    return sorted(cuts)
+
+
+def _enters_or_covers(points, other_points) -> bool:
+    outside = False
+    other_edges = _edges(other_points)
+    grid = SegmentGrid([(*start, *end) for start, end in other_edges])
+    for start, end in _edges(points):
+        near = [
+            other_edges[index]
+            for index in grid.query(
+                min(start[0], end[0]) - _SAME_POINT_IN,
+                min(start[1], end[1]) - _SAME_POINT_IN,
+                max(start[0], end[0]) + _SAME_POINT_IN,
+                max(start[1], end[1]) + _SAME_POINT_IN,
+            )
+        ]
+        if outside and not near:
+            continue
+        length = math.dist(start, end)
+        for before, after in itertools.pairwise(_cuts_on_edge(start, end, near)):
+            if (after - before) * length <= _SAME_POINT_IN:
+                continue
+            middle = (before + after) / 2.0
+            point = (
+                start[0] + middle * (end[0] - start[0]),
+                start[1] + middle * (end[1] - start[1]),
+            )
+            if any(_distance_to_edge(point, *edge) <= _SAME_POINT_IN for edge in near):
+                continue
+            if point_in_ring(point, other_points):
+                return True
+            outside = True
+    return not outside
+
+
+def _overlap(first: tuple[float, ...], second: tuple[float, ...]) -> bool:
+    if any(
+        max(first[axis::2]) <= min(second[axis::2])
+        or max(second[axis::2]) <= min(first[axis::2])
+        for axis in (0, 1)
+    ):
+        return False
+    first_points, second_points = _ring_points(first), _ring_points(second)
+    return _enters_or_covers(first_points, second_points) or _enters_or_covers(
+        second_points, first_points
+    )
 
 
 def _distinct_points(ring: tuple[float, ...]) -> list[tuple[float, float]]:

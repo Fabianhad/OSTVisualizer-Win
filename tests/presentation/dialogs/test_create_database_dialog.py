@@ -12,6 +12,12 @@ from ost_visualizer.application.interfaces.i_window_icon_provider import (
 from ost_visualizer.presentation.dialogs.create_database_dialog import (
     CreateDatabaseDialog,
 )
+from ost_visualizer.presentation.texts import (
+    CREATE_DATABASE_DIALOG_LABEL_CLICK_HERE_IF_YOU_WOULD_LIKE,
+)
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
+)
 
 
 class CreateDatabaseDialogTests(unittest.TestCase):
@@ -33,3 +39,33 @@ class CreateDatabaseDialogTests(unittest.TestCase):
         self.assertEqual(parent.cursor().shape(), QtCore.Qt.CursorShape.ArrowCursor)
         button.click()
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_the_dialog_says_what_the_button_does(self):
+        parent = QtWidgets.QWidget()
+        self.addCleanup(delete, parent)
+        dialog = CreateDatabaseDialog(Mock(), parent)
+        (label,) = dialog.findChildren(QtWidgets.QLabel)
+        self.assertEqual(
+            label.text(), CREATE_DATABASE_DIALOG_LABEL_CLICK_HERE_IF_YOU_WOULD_LIKE
+        )
+
+
+class CreateDatabaseDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = CreateDatabaseDialog(Mock(), None)
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self,
+            dialog,
+            "Create a Database for Me",
+            [
+                (
+                    "Click here if you would like OST Visualizer to create a database for "
+                    "you.\nIt will be stored in the default location."
+                )
+            ],
+        )

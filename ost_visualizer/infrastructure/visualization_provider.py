@@ -13,6 +13,7 @@ from ..application.interfaces.i_takeoff_domain_service import ITakeoffDomainServ
 from ..application.interfaces.i_visualization_provider import IVisualizationProvider
 from ..domain.entities.condition import Condition
 from ..domain.entities.config import Config
+from ..domain.services.file_names import bid_name_for_filename, page_name_for_filename
 from ..presentation.visualization.exporters.dxf_exporter import DXFExporter
 from ..presentation.visualization.exporters.fbx_exporter import FBXExporter
 from ..presentation.visualization.exporters.obj_exporter import OBJExporter
@@ -35,7 +36,6 @@ from ..shared.texts import (
     VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGE_AS,
     VISUALIZATION_PROVIDER_MESSAGE_EXPORT_PAGES_AS,
 )
-from .utils.filename import sanitize_filename
 
 _PAGE_PAIR_COUNT = 2
 _MIN_TRUNCATED_PROJECT_LENGTH = 10
@@ -67,8 +67,8 @@ def _prepare_export_filename(
     bid_name: str,
     page_names: list[str],
 ) -> str:
-    clean_bid_name = sanitize_filename(bid_name)
-    clean_names = [sanitize_filename(name) for name in page_names]
+    clean_bid_name = bid_name_for_filename(bid_name)
+    clean_names = [page_name_for_filename(name) for name in page_names]
     if len(clean_names) == 1:
         filename = VISUALIZATION_PROVIDER_LABEL_ONE_PAGE_FILE_NAME.format(
             bid_name=clean_bid_name,

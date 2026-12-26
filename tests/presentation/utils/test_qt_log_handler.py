@@ -8,6 +8,8 @@ from PySide6 import QtCore
 
 from ost_visualizer.presentation.utils import qt_log_handler
 
+INACTIVE = "QPainter::fillRect: Painter not active"
+
 SCREEN = SimpleNamespace(category="qt.qpa.screen")
 
 
@@ -230,3 +232,29 @@ class EmptyImagePainterBurstTests(unittest.TestCase):
         logger.warning.assert_any_call("QPainter::fillRect: Painter not active")
         logger.warning.assert_any_call("QWidget::repaint: Recursive repaint detected")
         self.assertEqual(logger.warning.call_count, 3)
+
+    def _logged_after_failed_begin(self, *ending):
+        with patch.object(qt_log_handler, "_qt_logger") as logger:
+            self.send(BURST[0])
+            logger.reset_mock()
+            for message, mode in ending:
+                self.send(message, mode)
+        return [call.args[0] for call in logger.warning.call_args_list]
+
+    def test_inactive_painter_warning_after_the_burst_ended_is_logged(self):
+        warning = QtCore.QtMsgType.QtWarningMsg
+        for name, ending in (
+            ("aborted end", (BURST[3], warning)),
+            ("other warning", ("QWidget::repaint: Recursive", warning)),
+            ("other severity", ("debug", QtCore.QtMsgType.QtDebugMsg)),
+        ):
+            with self.subTest(ending=name):
+                logged = self._logged_after_failed_begin(ending, (INACTIVE, warning))
+                self.assertEqual(logged[-1:], [INACTIVE])
+
+    def test_other_warning_directly_after_a_failed_begin_is_logged(self):
+        message = f"{INACTIVE} in a longer text"
+        self.assertEqual(
+            self._logged_after_failed_begin((message, QtCore.QtMsgType.QtWarningMsg)),
+            [message],
+        )

@@ -558,7 +558,11 @@ class BidDataReaderMixin:
         return []
 
     def _select_all_unfiltered(
-        self, connection: "pyodbc.Connection", table: str
+        self,
+        connection: "pyodbc.Connection",
+        table: str,
+        *,
+        require_complete: bool = False,
     ) -> list[dict[str, str]]:
         rows_out: list[dict[str, str]] = []
         schema = self._schema(connection)
@@ -581,7 +585,7 @@ class BidDataReaderMixin:
                     serialize_row(row, desc, table=table) for row in cursor.fetchall()
                 )
         except pyodbc.Error as exc:
-            if self._record_caught_read_error(exc):
+            if require_complete or self._record_caught_read_error(exc):
                 raise
         return rows_out
 
@@ -1094,7 +1098,7 @@ class BidDataReaderMixin:
         schema: IDatabaseSchemaInspector,
         *,
         require_complete: bool = False,
-    ) -> BidConditionFolders:
+    ) -> BidConditionFolders | None:
         folders: BidConditionFolders = {}
         if schema.optional_table_missing("BidConditionFolders"):
             return folders
@@ -1140,6 +1144,8 @@ class BidDataReaderMixin:
         except pyodbc.Error as exc:
             if require_complete or self._record_caught_read_error(exc):
                 raise
+            self.logger.warning("Failed to read condition folders", exc_info=True)
+            return None
         return folders
 
     _TAKEOFF_TYPED_COLUMNS = frozenset(

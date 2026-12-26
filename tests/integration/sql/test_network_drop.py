@@ -75,6 +75,7 @@ from ost_visualizer.infrastructure.sql.errors import (
     SqlInfrastructureError,
     classify_pyodbc_error,
 )
+from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.coordinators.navigation_state_machine import (
     NavigationStateMachine,
@@ -159,6 +160,7 @@ _LEASE_OUTLASTING_SECONDS = 60.0
 _SHORT_DROP_SECONDS = 2.0
 _LONG_DROP_SECONDS = 100_000.0
 _PAST_THE_LIMIT_SECONDS = 601.0
+_JUST_BEFORE_THE_LIMIT_SECONDS = 590.0
 _HELD_SAVE_SECONDS = 10.0
 _PAGE = str(BID) * 2
 _PAGES = (_PAGE, "89")
@@ -995,6 +997,38 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
                 self.assertEqual(self.a.state(), state)
                 self.assert_given_up_once()
                 self.assert_nothing_is_sent_after_the_reconnect()
+
+    def test_a_setting_given_up_while_closing_is_told_and_the_app_stays_open(self):
+        self._refuse_the_next_reconnect()
+        self.drop_and_hold_an_edit(_PAST_THE_LIMIT_SECONDS)
+        closed = []
+        guard = WaitingChangesCloseGuard(self.a.coordinator, self.saves)
+        self.addCleanup(shiboken6.delete, guard)
+        guard.ask(None, guard.waiting_count(), closed.append)
+        box = guard.prompt
+        self.addCleanup(shiboken6.delete, box)
+        self.model.tick(_JUST_BEFORE_THE_LIMIT_SECONDS)
+        guard.refresh()
+        self.assertTrue(self.saves.has_held_settings(self.a.database_id))
+        self.assertIn("waiting to be saved", box.text())
+        self.model.tick(_PAST_THE_LIMIT_SECONDS)
+
+        def given_up():
+            guard.refresh()
+            return not self.saves.has_held_settings(self.a.database_id)
+
+        with self.assertLogs(_GUARD_LOGGER, "INFO") as logged:
+            self.assertTrue(self.rounds(given_up))
+            guard.refresh()
+        self.assertNotIn("came back", "\n".join(logged.output))
+        self.assertIs(guard.prompt, box)
+        self.assertIn("could not be saved", box.text())
+        self.assertEqual(closed, [])
+        self.assert_given_up_once()
+        self.assert_nothing_is_sent_after_the_reconnect()
+        guard.refresh()
+        self.assertIs(guard.prompt, box)
+        self.assertEqual(closed, [])
 
     def _refuse_the_next_reconnect(self):
         store = self.a.store
@@ -2551,9 +2585,7 @@ class UnsavedWritesFailTheDrainTests(_DropBase):
         self.assert_reported(drained, kept)
         self.assertEqual(self.file_drain(), [(True, "")])
 
-    def test_the_question_closing_itself_after_the_writes_were_dropped_reports_them(
-        self,
-    ):
+    def test_the_question_stays_and_tells_that_the_writes_ran_out_of_time(self):
         closing = _ClosingWindow(self, self.a)
         kept = self.kept_writes()
         closing.close()
@@ -2561,26 +2593,25 @@ class UnsavedWritesFailTheDrainTests(_DropBase):
         self.rounds(count=30)
         self.expire(lambda: not self.a.coordinator.databases_waiting_for_reconnect())
         self.assertEqual(self.order.since_expiry(), ["recovered", "delivered"])
-        closing.guard.refresh()
-        self.assertIsNone(closing.prompt())
-        closing.run_scheduled()
-        self.rounds(lambda: bool(closing.stops or closing.errors), count=40)
-        self.assertEqual(len(closing.stops), 0, "closed after changes were dropped")
-        self.assertEqual(closing.calls, ["hide", "abort", "show"])
-        [(title, message)] = closing.errors
-        self.assertEqual(title, MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE)
+        with self.assertLogs(_GUARD_LOGGER, "INFO") as logged:
+            closing.guard.refresh()
+        self.assertNotIn("came back", "\n".join(logged.output))
+        self.assertIn("could not be saved", closing.prompt().text())
+        self.assertEqual((closing.calls, closing.scheduled), ([], []))
+        with self.assertLogs(main_window_module.logger, "WARNING") as logged:
+            closing.answer(WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY)
+            closing.run_scheduled()
+            self.assertTrue(self.rounds(lambda: bool(closing.stops), count=40))
+        self.assertEqual(closing.calls, ["hide"])
+        self.assertEqual(closing.errors, [])
         self.assertIn(
             _not_saved(2, SQL_COLLABORATION_COORDINATOR_LABEL_TAKEOFF_PROPERTIES),
-            message.split("; "),
+            "\n".join(logged.output),
         )
         for operation in kept:
             self.assertEqual(
                 self.outcome(operation), MutationOutcomeStatus.CANCELLED_BEFORE_START
             )
-        closing.close()
-        closing.run_scheduled()
-        self.assertTrue(self.rounds(lambda: bool(closing.stops), count=40))
-        self.assertEqual(len(closing.errors), 1)
 
 
 def _final_answers(operation):
@@ -2947,6 +2978,12 @@ class _ClosingWindow:
             self.cancelled.append(database_id)
             self.held.pop(database_id, None)
 
+        ended_waits = []
+        client.events.subscribe(
+            AppEvents.KEPT_WRITES_EXPIRED,
+            lambda database_id="": ended_waits.append(database_id),
+        )
+
         deferred = SimpleNamespace(
             begin_shutdown=lambda: None,
             prepare_shutdown=lambda: True,
@@ -2954,6 +2991,9 @@ class _ClosingWindow:
             held_count=lambda database_id: self.held.get(database_id, 0),
             cancel_for_file=cancel_for_file,
             hold_file=lambda _database_id: None,
+            ended_waits=ended_waits.count,
+            gave_up_settings=lambda _database_id: False,
+            has_held_settings=lambda _database_id: False,
         )
         self.guard = WaitingChangesCloseGuard(collaboration, deferred)
         test.addCleanup(self._discard_guard)
@@ -3222,7 +3262,7 @@ class ClosingWithWaitingChangesTests(_DropBase):
         self.assertEqual(self.closing.calls, ["hide", "abort", "show"])
         self.assertEqual([op.results for op in kept], [[], []])
 
-    def test_an_aborted_close_anyway_does_not_skip_the_next_question(self):
+    def test_close_anyway_closes_when_the_wait_ends_with_a_save_still_running(self):
         self.waiting_behind_a_drop()
         self.closing.close()
         self.closing.answer(WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY)
@@ -3233,11 +3273,27 @@ class ClosingWithWaitingChangesTests(_DropBase):
         )
         late = self.edit(self.a, self.takeoffs[0], 7)
         self.closing.run_scheduled()
-        self.closing.guard._shutdown_timer.timeout.emit()
+        self.assertEqual((self.closing.stops, late.results), ([], []))
+        with self.assertLogs(main_window_module.logger, "WARNING") as logged:
+            self.closing.guard._shutdown_timer.timeout.emit()
+        self.assertIn(
+            main_window_module.MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
+            "\n".join(logged.output),
+        )
+        self.assertEqual(len(self.closing.stops), 1)
+        self.assertEqual(self.closing.calls, ["hide"])
+        self.assertEqual(self.closing.errors, [])
+
+    def test_a_refused_setting_after_close_anyway_does_not_skip_the_next_question(self):
+        self.waiting_behind_a_drop()
+        self.closing.window._deferred_persistence_manager.prepare_shutdown = lambda: (
+            False
+        )
+        self.closing.close()
+        self.closing.answer(WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY)
+        self.closing.run_scheduled()
         self.assertEqual(self.closing.calls, ["hide", "abort", "show"])
         self.assertEqual(self.closing.stops, [])
-        self.assertTrue(self.rounds(lambda: bool(late.results)))
-        self.waiting_behind_a_drop()
         self.closing.close()
         self.assertIsNotNone(self.closing.prompt(), "closed without asking")
         self.assertEqual(self.closing.calls, ["hide", "abort", "show"])
@@ -4164,12 +4220,14 @@ class _CloseAttempts:
     """Closes A, twice per attempt, and answers each question at random:
     wait, close anyway, or the connection comes back while it is asked."""
 
-    def __init__(self, test, rng):
+    def __init__(self, test, rng, submitted):
         self.test = test
         self.rng = rng
+        self.submitted = submitted
         self.closing = test.closing
         self.asked = []
         self.anyway = False
+        self.told_of_a_loss = False
         self.broken = []
 
     def reconnected(self):
@@ -4201,8 +4259,25 @@ class _CloseAttempts:
             self.reconnected()
             closing.guard.refresh()
             if closing.prompt() is not None:
-                self.broken.append("the question stayed after the reconnect")
+                self.answer_to_a_loss()
         return True
+
+    def answer_to_a_loss(self):
+        closing = self.closing
+        if not self.lost_a_write():
+            self.broken.append("the question stayed after the reconnect")
+        elif "could not be saved" not in closing.prompt().text():
+            self.broken.append("the question hid that a write was lost")
+        else:
+            self.told_of_a_loss = True
+        closing.answer(WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY)
+
+    def lost_a_write(self):
+        return any(
+            operation.results
+            and self.test.outcome(operation) != MutationOutcomeStatus.COMMITTED
+            for operation in self.submitted
+        )
 
     def attempt(self):
         """Returns True once the attempt ended (closed or broken)."""
@@ -4229,6 +4304,13 @@ class _CloseAttempts:
         return False
 
 
+def _ran_out_of_time(operation):
+    return operation.results[-1].message in {
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG,
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
+    }
+
+
 def _hunt_close(test, seed):
     """Random drops and edits, then a close at a random moment answered at
     random. The close may report a write that was not saved (one being sent
@@ -4239,7 +4321,7 @@ def _hunt_close(test, seed):
     invariants."""
     rng = NonCryptographicRandom(seed)
     submitted = _random_steps(test, rng)
-    attempts = _CloseAttempts(test, rng)
+    attempts = _CloseAttempts(test, rng, submitted)
     for _attempt in range(4):
         if attempts.attempt():
             break
@@ -4270,16 +4352,9 @@ def _hunt_close(test, seed):
         for title, _message in closing.errors
     ):
         broken.append(f"a dialog opened without an unsaved write: {closing.errors}")
-    ran_out = [
-        operation
-        for operation in not_saved
-        if operation.results[-1].message
-        in {
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CONNECTION_WAS_LOST_FOR_TOO_LONG,
-            SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
-        }
-    ]
-    if ran_out and not attempts.anyway and not closing.errors:
+    ran_out = [operation for operation in not_saved if _ran_out_of_time(operation)]
+    told = attempts.anyway or attempts.told_of_a_loss or closing.errors
+    if ran_out and not told:
         broken.append(
             f"{len(ran_out)} writes ran out of time and the close said nothing"
         )

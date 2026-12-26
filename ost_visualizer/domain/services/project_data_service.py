@@ -23,7 +23,12 @@ from ...shared.texts import (
     BULK_WRITE_HELPERS_LABEL_CONDITIONS,
     PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
 )
-from ..entities.annotation import ANNOTATION_KIND_LABELS, BidAnnotation
+from ..entities.annotation import (
+    ANNOTATION_KIND_LABELS,
+    BidAnnotation,
+    hex_color_to_int,
+    int_color_to_hex,
+)
 from ..entities.condition_folder import BidConditionFolder
 from ..entities.layer import (
     ANNOTATION_LAYER_NAME,
@@ -343,6 +348,7 @@ class ProjectDataService:
                 normalize_condition_uoms_for_system(condition, metric)
         self.model.bid_conditions = dict(conditions)
         self.model.bid_condition_folders = dict(folders)
+        self.model.condition_folders_unread = False
         return True
 
     def replace_bid_areas(self, bid_ref: BidRef, areas: Iterable[BidArea]) -> bool:
@@ -813,8 +819,15 @@ class ProjectDataService:
         }
         for annotation in self.model.get_all_annotations():
             properties = by_key.get((annotation.uid, annotation.annotation_type))
-            if properties is not None:
-                annotation.properties.update(properties)
+            if properties is None:
+                continue
+            annotation.properties.update(properties)
+            if "FontColor" in properties and (
+                annotation.is_text or annotation.is_dimension
+            ):
+                color = int_color_to_hex(int(properties["FontColor"] or 0))
+                if str(annotation.color).lower() != color:
+                    annotation.color = color
         return page_uids
 
     def update_annotation_styles(
@@ -836,6 +849,10 @@ class ProjectDataService:
                 continue
             if "Color" in style:
                 annotation.color = str(style["Color"])
+                if annotation.is_text or annotation.is_dimension:
+                    annotation.properties["FontColor"] = hex_color_to_int(
+                        annotation.color
+                    )
             if "Width" in style:
                 annotation.width = float(style["Width"] or 0.0)
         return page_uids
@@ -892,9 +909,15 @@ class ProjectDataService:
     def get_all_takeoffs(self) -> list[Takeoff]:
         return self.model.get_all_takeoffs()
 
-    def add_takeoffs(self, takeoffs: list[Takeoff]) -> None:
+    def add_takeoffs(
+        self,
+        takeoffs: list[Takeoff],
+        extras: dict[str, dict[str, object]] | None = None,
+    ) -> None:
         if not takeoffs:
             return
+        for uid, columns in (extras or {}).items():
+            self.model.bid_takeoff_extras[str(uid)] = dict(columns)
         self.model.bid_takeoffs.extend(takeoffs)
         for takeoff in takeoffs:
             page = self.model.get_page(takeoff.page_uid)
@@ -1131,6 +1154,9 @@ class ProjectDataService:
 
     def get_bid_condition_folders(self) -> dict[str, BidConditionFolder]:
         return self.model.bid_condition_folders
+
+    def are_condition_folders_unread(self) -> bool:
+        return self.model.condition_folders_unread
 
     def get_cdn_types(self) -> dict:
         return self.model.cdn_types

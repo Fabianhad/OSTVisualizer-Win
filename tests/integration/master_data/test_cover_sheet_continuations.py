@@ -133,7 +133,7 @@ class NestedParentCompletionTests(unittest.TestCase):
                                         combo.currentText(), "Retired parent draft"
                                     )
                                 self.assertEqual(
-                                    reload_fn.call_count, 0 if closed else 1
+                                    reload_fn.call_count, 1 if closed else 2
                                 )
                                 self.assertEqual(rebuild.call_count, 0 if closed else 1)
                                 self.assertEqual(

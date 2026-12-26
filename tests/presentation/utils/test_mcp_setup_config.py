@@ -2,7 +2,11 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
+    get_app_data_dir,
+)
 from ost_visualizer.presentation.utils.mcp_setup_config import (
     MCP_HELPER_EXE_NAME,
     MCP_SERVER_NAME,
@@ -11,6 +15,7 @@ from ost_visualizer.presentation.utils.mcp_setup_config import (
     build_claude_desktop_config,
     build_codex_config_toml,
     build_codex_mcp_add_command,
+    default_file_state_path,
     default_mcp_helper_path,
     default_takeoff_helper_path,
 )
@@ -170,6 +175,18 @@ class TakeoffMcpSetupConfigTests(unittest.TestCase):
                 "codex mcp add ost-visualizer -- "
             )
         )
+
+
+class DefaultFileStatePathTests(unittest.TestCase):
+    def test_setup_page_looks_at_the_file_state_that_the_application_writes(self):
+        self.assertEqual(
+            default_file_state_path(), get_app_data_dir() / "file_state.json"
+        )
+        with patch.object(Path, "home", return_value=Path("C:/Users/Example")):
+            self.assertEqual(
+                default_file_state_path(),
+                Path("C:/Users/Example/.ost_visualizer/file_state.json"),
+            )
 
 
 if __name__ == "__main__":

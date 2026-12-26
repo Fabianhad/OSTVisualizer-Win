@@ -113,3 +113,30 @@ class QtCallbackBridgeSqlDialogTests(unittest.TestCase):
         self.assertEqual(results, [(True, "ok")])
         self.assertEqual(bridge._callbacks, {})
         bridge.deleteLater()
+
+    def test_results_waiting_at_the_same_time_each_reach_their_own_callback(self):
+        bridge = QtCallbackBridge()
+        self.addCleanup(bridge.deleteLater)
+        results = []
+
+        def request():
+            for name in ("first", "second", "third"):
+                bridge.request_callback(
+                    lambda ok, message, name=name: results.append((name, ok, message)),
+                    name != "second",
+                    f"{name} done",
+                )
+
+        worker = threading.Thread(target=request)
+        worker.start()
+        worker.join()
+        self.assertEqual(results, [])
+        self.app.sendPostedEvents(bridge)
+        self.assertEqual(
+            results,
+            [
+                ("first", True, "first done"),
+                ("second", False, "second done"),
+                ("third", True, "third done"),
+            ],
+        )

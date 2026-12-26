@@ -1,6 +1,7 @@
 import math
 
 from ...utils.mesh import get_slope_factor
+from .. import ost_geometry
 from . import ost_earcut as earcut
 
 _MIN_POLYGON_VERTICES = 3
@@ -68,6 +69,26 @@ def calc_area_mesh_verts(
     return bot_verts, top_verts, bot_holes, top_holes, has_slope
 
 
+def _triangulate_rings(rings: list[list[list[float]]]) -> list[int]:
+    flat = [value for ring in rings for vertex in ring for value in vertex[:2]]
+    hole_starts = []
+    start = 0
+    for ring in rings[:-1]:
+        start += len(ring)
+        hole_starts.append(start)
+    triangles = earcut.earcut(flat, hole_starts, 2)
+    vertex_count = len(flat) // 2
+    if len(triangles) == 3 * (vertex_count + 2 * len(hole_starts) - 2):
+        return triangles
+    return [
+        index
+        for triangle in ost_geometry.triangulate_polygon(
+            [[(vertex[0], vertex[1]) for vertex in ring] for ring in rings]
+        )
+        for index in triangle
+    ]
+
+
 def calc_area_faces(
     bot_verts: list[list[float]],
     top_verts: list[list[float]],
@@ -88,13 +109,7 @@ def calc_area_faces(
     def triangulate(verts, holes, start_idx, reverse=False):
         if len(verts) < _MIN_POLYGON_VERTICES:
             return
-        flat = [c for v in verts for c in [v[0], v[1]]]
-        h_idx = []
-        if holes:
-            for h in holes:
-                h_idx.append(len(flat) // 2)
-                flat.extend([c for v in h for c in [v[0], v[1]]])
-        tris = earcut.earcut(flat, h_idx, 2)
+        tris = _triangulate_rings([verts, *(holes or [])])
 
         def map_idx(vid):
             if vid < len(verts):

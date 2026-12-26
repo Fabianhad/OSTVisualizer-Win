@@ -271,5 +271,34 @@ class AiTopViewSourceTests(unittest.TestCase):
         self.assertEqual(self.source.render(self.source.snapshot()), NO_IMAGE)
 
 
+class AiTopViewSourceInputTests(unittest.TestCase):
+    def test_the_generator_gets_every_part_of_the_snapshot(self):
+        calls = []
+
+        class Generator:
+            def generate_meshes(self, conditions, takeoffs, **options):
+                calls.append((conditions, takeoffs, options))
+                return [_slab(0, 0, 10, 5, 2.0)], None, None
+
+        source = AiTopViewSource(None, Generator(), None)
+        page_infos = {"p1": {"scale_factor1": 0.25, "rotation": 90}}
+        snapshot = (["t1"], {"c1": "condition"}, {"p1": "a1"}, page_infos, "#808080")
+        self.assertEqual(source.render(snapshot)["mesh_count"], 1)
+        self.assertEqual(
+            calls,
+            [
+                (
+                    {"c1": "condition"},
+                    ["t1"],
+                    {
+                        "page_area_selections": {"p1": "a1"},
+                        "inactive_object_color": "#808080",
+                        "page_infos": page_infos,
+                    },
+                )
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

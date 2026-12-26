@@ -162,8 +162,10 @@ class SettingsReaderPersistenceTests(unittest.TestCase):
 
     def test_cover_sheet_reader_rejects_duplicate_employee_and_pay_class_uids(self):
         class Reader(SettingsReaderMixin, _SqliteMdbOps):
-            def _select_all_unfiltered(self, connection, table):
-                return MdbReader._select_all_unfiltered(self, connection, table)
+            def _select_all_unfiltered(self, connection, table, **options):
+                return MdbReader._select_all_unfiltered(
+                    self, connection, table, **options
+                )
 
             def _select_all_columns(self, schema, table):
                 return MdbReader._select_all_columns(self, schema, table)
@@ -201,8 +203,10 @@ class SettingsReaderPersistenceTests(unittest.TestCase):
 
     def test_cover_sheet_reader_accepts_same_uid_in_distinct_master_tables(self):
         class Reader(SettingsReaderMixin, _SqliteMdbOps):
-            def _select_all_unfiltered(self, connection, table):
-                return MdbReader._select_all_unfiltered(self, connection, table)
+            def _select_all_unfiltered(self, connection, table, **options):
+                return MdbReader._select_all_unfiltered(
+                    self, connection, table, **options
+                )
 
             def _select_all_columns(self, schema, table):
                 return MdbReader._select_all_columns(self, schema, table)
@@ -728,6 +732,24 @@ class _FailingConnection(_SqliteConnectionWrapper):
         return _FailingCursor(self._connection)
 
 
+class _FailingTables(_SqliteConnectionWrapper):
+    def __init__(self, connection, *tables):
+        super().__init__(connection)
+        self._tables = tables
+
+    def cursor(self):
+        cursor = super().cursor()
+        execute = cursor.execute
+
+        def fail_for_the_table(query, *params):
+            if any(f"[{table}]" in query for table in self._tables):
+                return _FailingCursor(self._connection).execute(query, *params)
+            return execute(query, *params)
+
+        cursor.execute = fail_for_the_table
+        return cursor
+
+
 class SettingsReaderRealSchemaTests(unittest.TestCase):
     def database(self, *statements):
         connection = sqlite3.connect(":memory:")
@@ -983,23 +1005,20 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
             [JobStatus("2", "Lost", False, 0), JobStatus("1", "Open", False, 1)],
         )
 
-    def test_job_status_read_failures_warn_or_propagate(self):
+    def test_job_statuses_that_cannot_be_read_never_look_like_an_empty_list(self):
         connection = self.database(
             "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
             "INSERT INTO JobStatuses VALUES (7, 'A')",
             "INSERT INTO JobStatuses VALUES (7, 'B')",
         )
-        with self.assertLogs("test", level="WARNING") as logs:
-            self.assertEqual(
-                _SqliteSettingsReader(connection).get_job_statuses("x.mdb"), []
-            )
-        self.assertEqual(
-            logs.records[0].getMessage(), "Could not load job statuses from x.mdb"
-        )
-        with self.assertRaisesRegex(
-            RuntimeError, "JobStatuses contains duplicate UID 7"
-        ):
-            _FatalReadErrors(connection).get_job_statuses("x.mdb")
+        for reader_class in (_SqliteSettingsReader, _FatalReadErrors):
+            with (
+                self.subTest(reader_class.__name__),
+                self.assertRaisesRegex(
+                    RuntimeError, "JobStatuses contains duplicate UID 7"
+                ),
+            ):
+                reader_class(connection).get_job_statuses("x.mdb")
 
     def test_employees_and_pay_classes_map_every_column(self):
         connection = self.database(
@@ -1040,27 +1059,49 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         )
         self.assertEqual(pay_classes, [PayClass("4", "Journeyman"), PayClass("5", "")])
 
-    def test_employee_read_failures_warn_with_empty_results_or_propagate(self):
+    def test_employees_that_cannot_be_read_never_look_like_an_empty_list(self):
         connection = self.database(
             "CREATE TABLE Employees (UID INTEGER)",
             "INSERT INTO Employees VALUES (7)",
             "INSERT INTO Employees VALUES (7)",
         )
-        with self.assertLogs("test", level="WARNING") as logs:
-            self.assertEqual(
-                _SqliteSettingsReader(connection).get_employees_and_pay_classes(
-                    "x.mdb"
+        for reader_class in (_SqliteSettingsReader, _FatalReadErrors):
+            with (
+                self.subTest(reader_class.__name__),
+                self.assertRaisesRegex(
+                    RuntimeError, "Employees contains duplicate UID 7"
                 ),
-                ([], []),
-            )
-        self.assertEqual(
-            logs.records[0].getMessage(),
-            "Could not load employees/pay classes from x.mdb",
-        )
-        with self.assertRaisesRegex(RuntimeError, "Employees contains duplicate UID 7"):
-            _FatalReadErrors(connection).get_employees_and_pay_classes("x.mdb")
+            ):
+                reader_class(connection).get_employees_and_pay_classes("x.mdb")
 
-    def test_bid_areas_are_listed_for_the_bid_and_failures_warn_or_propagate(self):
+    def test_a_table_the_driver_cannot_read_fails_the_lists_but_not_the_cover_sheet(
+        self,
+    ):
+        connection = self.database(
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
+            "CREATE TABLE Employees (UID INTEGER)",
+            "CREATE TABLE PayClasses (UID INTEGER, Name TEXT)",
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER)",
+        )
+        for table, method, arguments in (
+            ("JobStatuses", "get_job_statuses", ("x.mdb",)),
+            ("Employees", "get_employees_and_pay_classes", ("x.mdb",)),
+            ("PayClasses", "get_employees_and_pay_classes", ("x.mdb",)),
+            ("BidAreas", "get_bid_areas", ("x.mdb", "7")),
+        ):
+            with self.subTest(table=table):
+                reader = _SqliteSettingsReader(connection)
+                reader._connection = lambda _path, table=table: _FailingTables(
+                    connection, table
+                )
+                with self.assertRaises(pyodbc.Error):
+                    getattr(reader, method)(*arguments)
+        failing = _FailingConnection(connection)
+        reader = _SqliteSettingsReader(connection)
+        self.assertEqual(reader._parse_job_statuses(failing), [])
+        self.assertEqual(reader._parse_employees_and_pay_classes(failing), ([], []))
+
+    def test_bid_areas_are_listed_for_the_bid_and_failures_reach_the_caller(self):
         connection = self.database(
             "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER, ParentUID INTEGER, "
             "Name TEXT, Sequence INTEGER, GUID TEXT)",
@@ -1086,14 +1127,14 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
         connection.execute(
             "INSERT INTO BidAreas VALUES (13, 7, 999, 'Dangling', 3, NULL)"
         )
-        with self.assertLogs("test", level="WARNING") as logs:
-            self.assertEqual(reader.get_bid_areas("x.mdb", "7"), [])
-        self.assertEqual(
-            logs.records[0].getMessage(),
-            "Could not load bid areas for bid 7 from x.mdb",
-        )
-        with self.assertRaisesRegex(RuntimeError, "BidAreas.UID=13 references missing"):
-            _FatalReadErrors(connection).get_bid_areas("x.mdb", "7")
+        for failing in (reader, _FatalReadErrors(connection)):
+            with (
+                self.subTest(type(failing).__name__),
+                self.assertRaisesRegex(
+                    RuntimeError, "BidAreas.UID=13 references missing"
+                ),
+            ):
+                failing.get_bid_areas("x.mdb", "7")
 
     def test_settings_defaults_come_from_the_single_settings_row(self):
         connection = self.database(
@@ -1152,26 +1193,14 @@ class SettingsReaderRealSchemaTests(unittest.TestCase):
             },
         )
 
-    def test_settings_defaults_survive_data_errors_but_not_fatal_ones(self):
-        expected = {
-            "scale_style": 1,
-            "scale_factor1": 0.125,
-            "scale_factor2": 12.0,
-            "page_width": 42.0,
-            "page_height": 30.0,
-            "measure_base": 0,
-            "takeoff_increments": 1.0,
-            "next_bid_no": 1,
-        }
+    def test_settings_that_cannot_be_read_are_not_replaced_by_defaults(self):
         for error in (pyodbc.Error("HY000", "p"), TypeError("t"), ValueError("v")):
-            with self.subTest(error=type(error).__name__):
-                failing = type("R", (_FailingOpen,), {"error": error})
-                self.assertEqual(failing(None).get_settings_defaults("x.mdb"), expected)
-                fatal = type("F", (_FailingOpenFatal,), {"error": error})
-                with self.assertRaises(type(error)):
-                    fatal(None).get_settings_defaults("x.mdb")
-        with self.assertRaisesRegex(RuntimeError, "boom"):
-            _FailingOpen(None).get_settings_defaults("x.mdb")
+            for base in (_FailingOpen, _FailingOpenFatal):
+                with self.subTest(error=type(error).__name__, base=base.__name__):
+                    failing = type("R", (base,), {"error": error})
+                    with self.assertRaises(type(error)) as raised:
+                        failing(None).get_settings_defaults("x.mdb")
+                    self.assertIs(raised.exception, error)
 
     _STORED_SETTINGS: ClassVar[dict] = {
         "ScaleStyle": 3,
@@ -1621,17 +1650,69 @@ class CoverSheetRealSchemaTests(unittest.TestCase):
                 _SqliteConnectionWrapper(connection), "7"
             )
 
-    def test_cover_sheet_driver_errors_return_empty_trees_unless_fatal(self):
+    def test_cover_sheet_data_names_every_list_that_cannot_be_read(self):
+        class Reader(_SqliteSettingsReader):
+            unreadable = ()
+
+            @contextmanager
+            def _connection(self, _path):
+                yield _FailingTables(connection, *self.unreadable)
+
+        class FatalReader(Reader, _FatalReadErrors):
+            pass
+
         connection = self.database(
-            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)"
+            f"CREATE TABLE Bids ({self._BID_COLUMNS})",
+            "INSERT INTO Bids (UID) VALUES (7)",
+            "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
+            "INSERT INTO BidPages VALUES (1, 7)",
+            "CREATE TABLE BidPageFolders (UID INTEGER, BidUID INTEGER, Name TEXT)",
+            "INSERT INTO BidPageFolders VALUES (2, 7, 'Arch')",
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
+            "INSERT INTO JobStatuses VALUES (3, 'Open')",
+            "CREATE TABLE Employees (UID INTEGER, FirstName TEXT)",
+            "INSERT INTO Employees VALUES (4, 'Bob')",
+            "CREATE TABLE PayClasses (UID INTEGER, Name TEXT)",
+            "INSERT INTO PayClasses VALUES (5, 'Foreman')",
         )
-        failing = _FailingConnection(connection)
-        self.assertEqual(
-            _SqliteSettingsReader(connection)._query_cover_sheet_pages(failing, "7"),
-            ({}, []),
-        )
-        with self.assertRaises(pyodbc.Error):
-            _FatalReadErrors(connection)._query_cover_sheet_pages(failing, "7")
+        for unreadable, named in (
+            ((), set()),
+            (("BidPages",), {"pages"}),
+            (("BidPageFolders",), {"pages"}),
+            (("JobStatuses",), {"job_statuses"}),
+            (("Employees",), {"employees"}),
+            (("PayClasses",), {"employees"}),
+            (
+                ("BidPages", "JobStatuses", "Employees"),
+                {"pages", "job_statuses", "employees"},
+            ),
+        ):
+            with self.subTest(unreadable):
+                reader = Reader(connection)
+                reader.unreadable = unreadable
+                data = reader.get_cover_sheet_data("x.mdb", "7")
+                self.assertEqual(data.unread_families, named)
+                self.assertEqual(
+                    (
+                        len(data.folders),
+                        len(data.pages_without_folder),
+                        len(data.job_statuses),
+                        len(data.employees),
+                        len(data.pay_classes),
+                    ),
+                    (
+                        "pages" not in named,
+                        "pages" not in named,
+                        "job_statuses" not in named,
+                        "employees" not in named,
+                        "employees" not in named,
+                    ),
+                )
+                fatal = FatalReader(connection)
+                fatal.unreadable = unreadable
+                if unreadable:
+                    with self.assertRaises(pyodbc.Error):
+                        fatal.get_cover_sheet_data("x.mdb", "7")
 
 
 class SettingsReaderSparseSchemaTests(unittest.TestCase):
@@ -1904,16 +1985,14 @@ class JobStatusSequenceBoundaryTests(unittest.TestCase):
                 (status,) = _SqliteSettingsReader(connection).get_job_statuses("x.mdb")
                 self.assertIs(status.locked, expected)
 
-    def test_a_malformed_sequence_degrades_the_status_list_but_fails_the_cover_sheet(
+    def test_a_malformed_sequence_fails_the_status_list_and_the_cover_sheet(
         self,
     ):
         # Characterisation of the current policy for non-numeric Sequence data (only
-        # NULL/blank/"NULL" are tolerated), not an endorsement. The standalone status read
-        # warns and returns [] (the generic degrade-to-empty policy of the tolerant
-        # readers), the cover sheet read surfaces the ValueError. Note the consequence:
-        # The status list that ProjectReadService.is_bid_locked searches is then empty;
-        # since the lock read fails closed, that bid reads as locked (see
-        # test_a_degraded_status_list_makes_the_bid_read_as_locked below).
+        # NULL/blank/"NULL" are tolerated), not an endorsement. Both reads surface the
+        # ValueError. Note the consequence: ProjectReadService.is_bid_locked has no
+        # status list then; since the lock read fails closed, that bid reads as locked
+        # (see test_an_unreadable_status_list_makes_the_bid_read_as_locked below).
         connection = self.database(
             self._DDL,
             "INSERT INTO JobStatuses VALUES (1, 'Open', 0, 1)",
@@ -1922,21 +2001,14 @@ class JobStatusSequenceBoundaryTests(unittest.TestCase):
             "INSERT INTO Bids VALUES (7, 2)",
             "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)",
         )
-        with self.assertLogs("test", level="WARNING") as logs:
-            self.assertEqual(
-                _SqliteSettingsReader(connection).get_job_statuses("x.mdb"), []
-            )
-        self.assertEqual(
-            logs.records[0].getMessage(), "Could not load job statuses from x.mdb"
-        )
         with self.assertRaises(ValueError):
-            _FatalReadErrors(connection).get_job_statuses("x.mdb")
+            _SqliteSettingsReader(connection).get_job_statuses("x.mdb")
         with self.assertRaises(ValueError):
             _SqliteSettingsReader(connection).get_cover_sheet_data("x.mdb", "7")
 
-    def test_a_degraded_status_list_makes_the_bid_read_as_locked(self):
-        # End to end through the real status reader: one malformed Sequence degrades
-        # the whole list to [], and the lock read must then fail closed.
+    def test_an_unreadable_status_list_makes_the_bid_read_as_locked(self):
+        # End to end through the real status reader: one malformed Sequence makes
+        # the whole list unreadable, and the lock read must then fail closed.
 
         connection = self.database(
             self._DDL,
@@ -1944,7 +2016,7 @@ class JobStatusSequenceBoundaryTests(unittest.TestCase):
             "INSERT INTO JobStatuses VALUES (2, 'Locked', 1, 'abc')",
         )
         service = ProjectReadService(_SqliteSettingsReader(connection))
-        with self.assertLogs("test", level="WARNING"):
+        with self.assertLogs(service.logger, level="WARNING"):
             self.assertIs(service.is_bid_locked("x.mdb", "1"), True)
             self.assertIs(service.is_bid_locked("x.mdb", "2"), True)
         healthy = self.database(
@@ -2097,10 +2169,6 @@ class ReadErrorLocatorTests(unittest.TestCase):
 
     def test_every_tolerant_read_records_its_error_against_the_database_path(self):
         calls = (
-            ("get_job_statuses", ("a.mdb",)),
-            ("get_employees_and_pay_classes", ("a.mdb",)),
-            ("get_bid_areas", ("a.mdb", "7")),
-            ("get_settings_defaults", ("a.mdb",)),
             ("get_employee_uids_in_use", ("a.mdb",)),
             ("get_condition_type_uids_in_use", ("a.mdb",)),
             ("get_layer_uids_in_use", ("a.mdb", "7")),
@@ -2250,21 +2318,18 @@ class SettingsReaderScopeOfTolerantReadsTests(unittest.TestCase):
                     getattr(reader_type(None), method)(*args)
                 self.assertEqual(reader_type.policy_calls, 0)
 
-    def test_a_non_data_failure_is_not_recorded_as_a_tolerated_read_error(self):
-        # RuntimeError (the stand-in for a defect or an environment failure) must still
-        # reach the read policy; a data error stays tolerated.
+    def test_a_failure_of_a_list_read_reaches_the_caller_unchanged(self):
         for method, args in (
             ("get_job_statuses", ("x.mdb",)),
             ("get_employees_and_pay_classes", ("x.mdb",)),
             ("get_bid_areas", ("x.mdb", "1")),
         ):
             with self.subTest(method=method):
-                failing = type("R", (_FailingOpen,), {"error": RuntimeError("boom")})
-                with self.assertLogs("test", level="WARNING"):
+                error = RuntimeError("boom")
+                failing = type("R", (_FailingOpen,), {"error": error})
+                with self.assertRaises(RuntimeError) as raised:
                     getattr(failing(None), method)(*args)
-                fatal = type("F", (_FailingOpenFatal,), {"error": RuntimeError("boom")})
-                with self.assertRaisesRegex(RuntimeError, "^boom$"):
-                    getattr(fatal(None), method)(*args)
+                self.assertIs(raised.exception, error)
 
     def test_a_settings_field_conversion_failure_other_than_bad_data_propagates(self):
         class Raising:

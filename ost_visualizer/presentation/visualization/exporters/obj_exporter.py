@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from ....application.interfaces.i_color_service import IColorService
+from ..utils.replaced_files import files_replaced_on_success
 from .adapters.obj_writer import OBJMeshWriter
 from .base_exporter import BaseExporter
 
@@ -31,10 +32,11 @@ class OBJExporter(BaseExporter):
         output_dir = os.path.dirname(output_path) or "."
         mtl_filename = base_name + ".mtl"
         mtl_path = os.path.join(output_dir, mtl_filename)
-        self._write_mtl_file(mtl_path, materials_info, display_mode)
-        self._write_obj_file(
-            output_path, takeoffs_by_group, materials_info, bid_conditions, mtl_filename
-        )
+        with files_replaced_on_success(mtl_path, output_path) as (new_mtl, new_obj):
+            self._write_mtl_file(new_mtl, materials_info, display_mode)
+            self._write_obj_file(
+                new_obj, takeoffs_by_group, materials_info, bid_conditions, mtl_filename
+            )
 
     def _write_mtl_file(self, mtl_path: str, materials_info: dict, display_mode: str):
         with open(mtl_path, "w", encoding="utf-8") as mtl:

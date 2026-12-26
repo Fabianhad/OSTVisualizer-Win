@@ -1,0 +1,848 @@
+import logging
+import os
+import sqlite3
+import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pyodbc
+from PySide6 import QtWidgets
+from shiboken6 import delete
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    EditLeaseHandle,
+    EditLeaseResult,
+)
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.project_read_service import ProjectReadService
+from ost_visualizer.application.services.project_write_service import WriteReloadResult
+from ost_visualizer.application.services.summary_csv_export_service import (
+    SummaryCsvExportService,
+)
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
+from ost_visualizer.domain.entities.employee import Employee
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyData,
+    HierarchyFileEntry,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from ost_visualizer.presentation.components import settings_bar
+from ost_visualizer.presentation.coordinators import ui_event_coordinator
+from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
+    SidebarCoordinator,
+)
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
+from ost_visualizer.presentation.dialogs import edit_condition_dialog
+from ost_visualizer.presentation.dialogs.areas_dialog import (
+    BidAreaPickerDialog,
+    BidAreasDialog,
+)
+from ost_visualizer.presentation.dialogs.condition_types_dialog import (
+    ConditionTypesDialog,
+)
+from ost_visualizer.presentation.dialogs.cover_sheet.context import CoverSheetContext
+from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
+    CoverSheetDialog,
+    CoverSheetDialogSources,
+)
+from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
+from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
+from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialog
+from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
+    PayrollClassListDialog,
+)
+from ost_visualizer.presentation.handlers import condition_action_handler
+from ost_visualizer.presentation.handlers.condition_action_handler import (
+    ConditionActionHandler,
+)
+from ost_visualizer.presentation.main_window import MainWindow
+from tests.helpers.mdb.import_export_support import (
+    _SqliteConnection,
+    _SqliteCursor,
+)
+from tests.helpers.mdb.operations import _SqliteSchema
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider,
+    MasterSettingsBar,
+)
+
+FILE = "a.mdb"
+BID = BidRef(FILE, "7")
+AREAS_UNREAD = "The bid areas could not be read."
+EMPLOYEES_UNREAD = "The employees could not be read."
+STATUSES_UNREAD = "The job statuses could not be read."
+TYPES_UNREAD = ("Condition Types", "The condition types could not be read.")
+LAYERS_UNREAD = ("Layers", "The layers could not be read.")
+DEFAULT_LAYERS_UNREAD = ("Default Layers", "The layers could not be read.")
+EDITOR_UNREAD = {
+    "": "The layers could not be read.\nThe condition types could not be read.",
+    "BidLayers": "The layers could not be read.",
+    "CdnTypes": "The condition types could not be read.",
+}
+EMPTY_THE_TABLE = "DELETE FROM {table}"
+MENU_WINDOWS = {
+    "areas": ("open_areas_dialog", BidAreasDialog, "BidAreas", AREAS_UNREAD),
+    "employees": (
+        "open_employees_dialog",
+        EmployeesDialog,
+        "Employees",
+        EMPLOYEES_UNREAD,
+    ),
+    "job statuses": (
+        "open_job_statuses_dialog",
+        JobStatusesDialog,
+        "JobStatuses",
+        STATUSES_UNREAD,
+    ),
+    "payroll classes": (
+        "open_payroll_classes_dialog",
+        PayrollClassListDialog,
+        "PayClasses",
+        EMPLOYEES_UNREAD,
+    ),
+}
+SHEET_WINDOWS = {
+    "areas": ("btn_bid_areas", BidAreasDialog, "BidAreas", AREAS_UNREAD),
+    "employees": ("_btn_employees", EmployeesDialog, "Employees", EMPLOYEES_UNREAD),
+    "job statuses": (
+        "_btn_job_status_picker",
+        JobStatusesDialog,
+        "JobStatuses",
+        STATUSES_UNREAD,
+    ),
+}
+
+
+def _driver_error() -> pyodbc.Error:
+    return pyodbc.Error("HY000", "driver failure")
+
+
+class _Cursor(_SqliteCursor):
+    unreadable = ""
+
+    def execute(self, query, *params):
+        if self.unreadable and f"[{self.unreadable}]" in query:
+            raise _driver_error()
+        return super().execute(query, *params)
+
+
+class _AccessFile(MdbReader):
+    """The real Access reader over an in-memory file that can become unreadable."""
+
+    def __init__(self, database):
+        super().__init__(Mock(), logging.getLogger("test.unreadable_lists"))
+        self.database = database
+        self.in_use = False
+        self.unreadable_table = ""
+        self.reads_until_failure = None
+
+    @contextmanager
+    def _connection(self, _file_path):
+        if self.reads_until_failure is not None:
+            self.in_use = self.reads_until_failure <= 0
+            self.reads_until_failure -= 1
+        if self.in_use:
+            raise _driver_error()
+        with _SqliteConnection(self.database) as connection:
+            cursor = type("Cursor", (_Cursor,), {"unreadable": self.unreadable_table})
+            connection.cursor = lambda: cursor(self.database)
+            yield connection
+
+    def _schema(self, _connection):
+        return _SqliteSchema(self.database)
+
+
+class UnreadableListTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        self.database = sqlite3.connect(":memory:")
+        self.addCleanup(self.database.close)
+        for statement in (
+            "CREATE TABLE Bids (UID INTEGER, JobStatusUID INTEGER)",
+            "INSERT INTO Bids VALUES (7, 1)",
+            "CREATE TABLE BidAreas (UID INTEGER, BidUID INTEGER, Name TEXT)",
+            "INSERT INTO BidAreas VALUES (1, 7, 'Stored')",
+            "CREATE TABLE Employees (UID INTEGER, FirstName TEXT)",
+            "INSERT INTO Employees VALUES (1, 'Stored')",
+            "CREATE TABLE PayClasses (UID INTEGER, Name TEXT)",
+            "INSERT INTO PayClasses VALUES (1, 'Stored')",
+            "CREATE TABLE JobStatuses (UID INTEGER, Name TEXT)",
+            "INSERT INTO JobStatuses VALUES (1, 'Stored')",
+            "CREATE TABLE CdnTypes (UID INTEGER, Name TEXT)",
+            "INSERT INTO CdnTypes VALUES (1, 'Stored')",
+            (
+                "CREATE TABLE BidLayers (UID INTEGER, BidUID INTEGER, Name TEXT,"
+                " Show INTEGER, IsTemplate INTEGER, IsLocked INTEGER, Sequence INTEGER)"
+            ),
+            "INSERT INTO BidLayers VALUES (3, 7, 'Stored', 0, 0, 0, 1)",
+        ):
+            self.database.execute(statement)
+        self.database.commit()
+        self.file = _AccessFile(self.database)
+        self.bus = EventBus()
+        self.messages = []
+        self.bus.subscribe(
+            AppEvents.STATUS_NOTICE,
+            lambda message, **_options: self.messages.append(message),
+        )
+        self.reads = ProjectReadService(
+            self.file, logging.getLogger("test.unreadable_lists"), self.bus
+        )
+        self.shown = []
+        for name in ("warning", "critical"):
+            box = patch.object(QtWidgets.QMessageBox, name)
+            self.addCleanup(box.start().assert_not_called)
+            self.addCleanup(box.stop)
+        logging.getLogger("test.unreadable_lists").propagate = False
+
+    @contextmanager
+    def fresh(self, **case):
+        with self.subTest(**case):
+            self.messages.clear()
+            self.shown.clear()
+            yield
+
+    @contextmanager
+    def failing(self, table):
+        with patch.multiple(
+            self.file,
+            in_use=not table,
+            unreadable_table=table,
+        ):
+            yield
+
+    @contextmanager
+    def warnings(self):
+        shown = []
+        with patch.object(
+            QtWidgets.QMessageBox,
+            "warning",
+            lambda _parent, title, message, *_options: shown.append((title, message)),
+        ):
+            yield shown
+
+
+class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
+    def setUp(self):
+        super().setUp()
+        self.writes = Mock(name="writes")
+        self.writes.uses_sql_collaboration_mutations.return_value = False
+        coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator.event_bus = self.bus
+        coordinator.main_window = None
+        coordinator.ui_state_manager = SimpleNamespace(get_selected_bid_ref=lambda: BID)
+        coordinator.ui_access_manager = SimpleNamespace(
+            is_allowed=lambda _feature: True
+        )
+        hierarchy = HierarchyData(loaded_files=[HierarchyFileEntry(file_path=FILE)])
+        coordinator.project_data = SimpleNamespace(
+            get_hierarchy=lambda: hierarchy,
+            get_area_uids_with_takeoff=set,
+        )
+        coordinator._project_read_service = self.reads
+        coordinator._project_write_service = self.writes
+        coordinator._icon_provider = FakeIconProvider()
+        coordinator._workspace_state_model = make_workspace_state_model()
+        coordinator._editable_master_data_file_path = lambda: FILE
+        lease = EditLeaseHandle(FILE, "draft", 1, "edit", "main-window-dialog", ())
+        coordinator.request_collaboration_edit = lambda *args, **_options: args[2](
+            EditLeaseResult(True, handle=lease)
+        )
+        coordinator.end_collaboration_edit = lambda _handle: None
+        self.coordinator = coordinator
+
+    def open(self, opener, during=None):
+        def show(dialog, _bus):
+            self.shown.append((type(dialog), dialog.tree.topLevelItemCount()))
+            if during is not None:
+                during(dialog)
+
+        with patch.object(ui_event_coordinator, "exec_with_ost_blocking", show):
+            getattr(self.coordinator, opener)()
+
+    def test_a_window_whose_list_cannot_be_read_does_not_open(self):
+        for name, (opener, _window, table, message) in MENU_WINDOWS.items():
+            for unreadable in ("", table):
+                with self.fresh(window=name, table=unreadable or "file in use"):
+                    with self.failing(unreadable):
+                        self.open(opener)
+                    self.assertEqual(self.shown, [])
+                    self.assertEqual(self.messages, [message])
+
+    def test_a_list_that_becomes_unreadable_before_the_window_is_built(self):
+        for name, (opener, _window, _table, message) in MENU_WINDOWS.items():
+            with self.fresh(window=name):
+                with patch.object(self.file, "reads_until_failure", 1):
+                    self.open(opener)
+                self.file.in_use = False
+                self.assertEqual(self.shown, [])
+                self.assertEqual(self.messages, [message])
+
+    def test_a_window_opens_with_the_stored_list(self):
+        for name, (opener, window, _table, _message) in MENU_WINDOWS.items():
+            with self.fresh(window=name):
+                self.open(opener)
+                self.assertEqual(self.shown, [(window, 1)])
+                self.assertEqual(self.messages, [])
+
+    def test_a_window_opens_when_the_stored_list_is_really_empty(self):
+        for name, (opener, window, table, _message) in MENU_WINDOWS.items():
+            with self.fresh(window=name):
+                self.database.execute(EMPTY_THE_TABLE.format(table=table))
+                self.open(opener)
+                self.assertEqual(self.shown, [(window, 0)])
+                self.assertEqual(self.messages, [])
+
+    def test_an_open_window_keeps_its_rows_when_they_cannot_be_read_again(self):
+        for name in ("employees", "payroll classes"):
+            opener, window, _table, message = MENU_WINDOWS[name]
+            rows = []
+
+            def another_change(dialog, *, rows=rows):
+                with self.failing(""):
+                    self.bus.publish(
+                        AppEvents.REMOTE_MASTER_DATA_CHANGED,
+                        database_id=FILE,
+                        families=("employees", "pay_classes"),
+                    )
+                rows.append(dialog.tree.topLevelItemCount())
+
+            with self.fresh(window=name):
+                self.open(opener, another_change)
+                self.assertEqual(self.shown, [(window, 1)])
+                self.assertEqual(rows, [1])
+                self.assertEqual(self.messages, [message])
+
+    def test_the_condition_types_window_does_not_open_when_they_cannot_be_read(self):
+        for case, options in {
+            "file in use": {"in_use": True},
+            "table unreadable": {"unreadable_table": "CdnTypes"},
+            "unreadable before the window is built": {"reads_until_failure": 1},
+        }.items():
+            with self.fresh(case=case), self.warnings() as warnings:
+                with patch.multiple(self.file, **{"in_use": False, **options}):
+                    self.open("open_condition_types_dialog")
+                self.assertEqual(self.shown, [])
+                self.assertEqual(warnings, [TYPES_UNREAD])
+
+    def test_the_condition_types_window_opens_when_they_can_be_read(self):
+        self.open("open_condition_types_dialog")
+        self.database.execute("DELETE FROM CdnTypes")
+        self.open("open_condition_types_dialog")
+        self.assertEqual(
+            self.shown, [(ConditionTypesDialog, 1), (ConditionTypesDialog, 0)]
+        )
+
+    def test_open_condition_types_keep_their_rows_when_they_cannot_be_read_again(self):
+        self.writes.save_condition_types_result.return_value = WriteReloadResult(
+            {"new_condition_type": "2"}, write_success=True, reload_success=True
+        )
+        seen = []
+
+        def add_two(dialog):
+            self.database.execute("INSERT INTO CdnTypes VALUES (2, 'Later')")
+            for name, in_use in (("Later", False), ("Unseen", True)):
+                with patch.object(self.file, "in_use", in_use):
+                    self.assertTrue(dialog.create_condition_type(name))
+                seen.append(
+                    [
+                        dialog.tree.topLevelItem(row).text(0)
+                        for row in range(dialog.tree.topLevelItemCount())
+                    ]
+                )
+
+        with self.warnings() as warnings:
+            self.open("open_condition_types_dialog", add_two)
+        self.assertEqual(seen, [["Later", "Stored"]] * 2)
+        self.assertEqual(warnings, [TYPES_UNREAD])
+
+    def test_the_default_layers_window_does_not_open_when_they_cannot_be_read(self):
+        for case, options in {
+            "file in use": {"in_use": True},
+            "table unreadable": {"unreadable_table": "BidLayers"},
+        }.items():
+            with self.fresh(case=case), self.warnings() as warnings:
+                with patch.multiple(self.file, **options):
+                    self.open("open_default_layers_dialog")
+                self.assertEqual(self.shown, [])
+                self.assertEqual(warnings, [DEFAULT_LAYERS_UNREAD])
+
+    def test_the_default_layers_window_opens_when_they_can_be_read(self):
+        self.database.execute(
+            "INSERT INTO BidLayers VALUES (4, 0, 'Shared', 1, 1, 0, 2)"
+        )
+        self.open("open_default_layers_dialog")
+        self.database.execute("DELETE FROM BidLayers")
+        self.open("open_default_layers_dialog")
+        self.assertEqual(self.shown, [(LayersDialog, 1), (LayersDialog, 0)])
+
+    def test_open_default_layers_keep_their_rows_when_they_cannot_be_read_again(self):
+        rows = []
+
+        def lose_the_file(window):
+            with self.failing(""):
+                window._reload_items()
+            rows.append(window.tree.topLevelItemCount())
+
+        self.database.execute(
+            "INSERT INTO BidLayers VALUES (4, 0, 'Shared', 1, 1, 0, 2)"
+        )
+        with self.warnings() as warnings:
+            self.open("open_default_layers_dialog", lose_the_file)
+        self.assertEqual(rows, [1])
+        self.assertEqual(warnings, [LAYERS_UNREAD])
+
+
+class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
+    def setUp(self):
+        super().setUp()
+        self.writes = Mock(name="writes")
+        self.writes.uses_sql_collaboration_mutations.return_value = False
+        self.writes.save_condition_types_result.return_value = WriteReloadResult(
+            {"new_condition_type": "2"}, write_success=True, reload_success=True
+        )
+        bid = SimpleNamespace(measure_base=0)
+        lease = EditLeaseHandle(FILE, "draft", 1, "edit", "condition-sidebar", ())
+        self.condition = Condition(
+            uid="5", name="Wall", cdn_type_uid="1", layer_uid="3"
+        )
+        conditions = {"5": self.condition}
+        sidebar = QtWidgets.QWidget()
+        sidebar.collect_ordered_condition_uids = lambda: ["5"]
+        self.addCleanup(delete, sidebar)
+        self.handler = ConditionActionHandler(
+            coordinator=SimpleNamespace(
+                ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+                conditions_sidebar=sidebar,
+                main_window=SimpleNamespace(icon_provider=FakeIconProvider()),
+                event_bus=self.bus,
+                flush_deferred_for_file=lambda _file_path: True,
+                request_collaboration_edit=lambda _file, _resources, resolved, **_options: (
+                    resolved(EditLeaseResult(True, handle=lease))
+                ),
+            ),
+            project_write_service=self.writes,
+            project_read_service=self.reads,
+            project_data=SimpleNamespace(
+                get_bid=lambda _bid_ref: bid,
+                get_current_bid=lambda: bid,
+                get_bid_conditions=lambda: conditions,
+                get_bid_condition_folders=dict,
+                get_all_takeoffs=list,
+                is_current_bid_locked=lambda: False,
+            ),
+            ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: BID),
+            workspace_state_model=make_workspace_state_model(),
+        )
+
+        self.openers = {
+            "Create Condition": self.handler.on_create_requested,
+            "Edit Condition Properties": lambda: self.handler.on_edit_requested(["5"]),
+        }
+
+    def edit(self, use, opener="Create Condition"):
+        with patch.object(
+            condition_action_handler,
+            "exec_with_ost_blocking",
+            lambda editor, _bus: use(editor),
+        ):
+            self.openers[opener]()
+
+    def assert_nothing_written(self):
+        writes = [
+            call
+            for call in self.writes.method_calls
+            if call[0] != "uses_sql_collaboration_mutations"
+        ]
+        self.assertEqual(writes, [])
+
+    def open_layers(self, editor, during=lambda _window: None):
+        def show(window):
+            self.shown.append(window.tree.topLevelItemCount())
+            during(window)
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch.object(edit_condition_dialog.LayersDialog, "exec", show):
+            editor._layer_picker_btn.click()
+
+    def test_the_editor_does_not_open_when_one_of_its_lists_cannot_be_read(self):
+        for opener in self.openers:
+            for unreadable, message in EDITOR_UNREAD.items():
+                with self.fresh(opener=opener, table=unreadable or "file in use"):
+                    with self.warnings() as warnings, self.failing(unreadable):
+                        self.edit(self.shown.append, opener)
+                    self.assertEqual(self.shown, [])
+                    self.assertEqual(warnings, [(opener, message)])
+        self.assert_nothing_written()
+
+    def test_the_editor_opens_with_the_stored_lists(self):
+        fields = []
+        self.edit(
+            lambda editor: fields.append(
+                (editor._type_edit.text(), editor._layer_edit.text())
+            ),
+            "Edit Condition Properties",
+        )
+        self.assertEqual(fields, [("Stored", "Stored")])
+        self.assert_nothing_written()
+
+    def test_the_editor_opens_when_its_lists_are_really_empty(self):
+        for table in ("CdnTypes", "BidLayers"):
+            self.database.execute(EMPTY_THE_TABLE.format(table=table))
+        for opener in self.openers:
+            with self.fresh(opener=opener):
+                self.edit(self.shown.append, opener)
+                self.assertEqual(len(self.shown), 1)
+
+    def test_the_layers_window_does_not_open_when_they_cannot_be_read(self):
+        def use(editor):
+            for unreadable in ("", "BidLayers"):
+                with self.fresh(table=unreadable or "file in use"):
+                    with self.warnings() as warnings, self.failing(unreadable):
+                        self.open_layers(editor)
+                    self.assertEqual(self.shown, [])
+                    self.assertEqual(warnings, [LAYERS_UNREAD])
+
+        self.edit(use)
+        self.assert_nothing_written()
+
+    def test_the_layers_window_opens_when_they_can_be_read_or_are_really_empty(self):
+        def use(editor):
+            self.open_layers(editor)
+            self.database.execute("DELETE FROM BidLayers")
+            self.open_layers(editor)
+
+        self.edit(use)
+        self.assertEqual(self.shown, [1, 0])
+
+    def test_the_open_layers_window_keeps_its_rows_when_they_cannot_be_read_again(self):
+        rows = []
+
+        def lose_the_file(window):
+            with self.failing(""):
+                window._reload_items()
+            rows.append(window.tree.topLevelItemCount())
+
+        with self.warnings() as warnings:
+            self.edit(lambda editor: self.open_layers(editor, lose_the_file))
+        self.assertEqual(rows, [1])
+        self.assertEqual(warnings, [LAYERS_UNREAD])
+
+    def test_a_typed_layer_is_not_looked_for_in_a_list_that_cannot_be_read(self):
+        def use(editor):
+            editor._layer_edit.setText("Later")
+            with self.failing("BidLayers"):
+                self.assertIs(editor._resolve_layer_uid(), False)
+            self.assertEqual(editor._layer_edit.text(), "Later")
+            self.database.execute(
+                "INSERT INTO BidLayers VALUES (4, 7, 'Later', -1, 0, 0, 2)"
+            )
+            self.assertEqual(editor._resolve_layer_uid(), "4")
+            with self.failing("BidLayers"):
+                self.assertEqual(editor._resolve_layer_uid(), "4")
+
+        with self.warnings() as warnings:
+            self.edit(use)
+        self.assertEqual(warnings, [LAYERS_UNREAD])
+
+    def test_a_typed_layer_that_does_not_exist_is_refused(self):
+        def use(editor):
+            editor._layer_edit.setText("Missing")
+            self.assertIs(editor._resolve_layer_uid(), False)
+
+        with self.warnings() as warnings:
+            self.edit(use)
+        ((title, message),) = warnings
+        self.assertEqual(title, "Layer Not Found")
+        self.assertIn("Missing", message)
+
+    def open_types(self, editor, during=lambda _window: None):
+        def show(window):
+            self.shown.append(window.tree.topLevelItemCount())
+            during(window)
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch.object(edit_condition_dialog.ConditionTypesDialog, "exec", show):
+            editor._type_picker_btn.click()
+
+    def test_the_window_does_not_open_when_they_cannot_be_read(self):
+        def use(editor):
+            for unreadable in ("", "CdnTypes"):
+                with self.fresh(table=unreadable or "file in use"):
+                    with self.warnings() as warnings, self.failing(unreadable):
+                        self.open_types(editor)
+                    self.assertEqual(self.shown, [])
+                    self.assertEqual(warnings, [TYPES_UNREAD])
+
+        self.edit(use)
+        self.writes.save_condition_types_result.assert_not_called()
+
+    def test_the_window_opens_when_they_can_be_read_or_are_really_empty(self):
+        def use(editor):
+            self.open_types(editor)
+            self.database.execute("DELETE FROM CdnTypes")
+            self.open_types(editor)
+
+        self.edit(use)
+        self.assertEqual(self.shown, [1, 0])
+
+    def test_the_open_window_keeps_its_rows_when_they_cannot_be_read_again(self):
+        rows = []
+
+        def lose_the_file(window):
+            self.file.in_use = True
+            self.assertTrue(window.create_condition_type("Unseen"))
+            self.file.in_use = False
+            rows.append(window.tree.topLevelItemCount())
+
+        with self.warnings() as warnings:
+            self.edit(lambda editor: self.open_types(editor, lose_the_file))
+        self.assertEqual(self.shown, [1])
+        self.assertEqual(rows, [1])
+        self.assertEqual(warnings, [TYPES_UNREAD])
+
+
+class UnreadableListsFromTheCoverSheetTests(UnreadableListTestCase):
+    def sheet(self, *, new_project=False, **data):
+        sheet = CoverSheetDialog(
+            FakeIconProvider(),
+            None,
+            CoverSheetData("7", "1", "Job", "1", "", "", "1", "", **data),
+            make_workspace_state_model(),
+            context=None
+            if new_project
+            else CoverSheetContext(self.reads, Mock(name="writes"), BID, Mock()),
+            create_mode=new_project,
+            sources=CoverSheetDialogSources(
+                event_bus=self.bus,
+                database_id=FILE,
+                reload_job_statuses_fn=lambda: self.reads.get_job_statuses(FILE),
+                reload_employees_fn=lambda: self.reads.get_employees_and_pay_classes(
+                    FILE
+                ),
+            )
+            if new_project
+            else CoverSheetDialogSources(event_bus=self.bus, database_id=FILE),
+        )
+        self.addCleanup(delete, sheet)
+        self.addCleanup(sheet.reject)
+        return sheet
+
+    def stored_sheet(self, **options):
+        return self.sheet(
+            job_statuses=[JobStatus("1", "Stored")],
+            employees=[Employee("1", first_name="Stored")],
+            **options,
+        )
+
+    def open(self, sheet, button, window, during=None):
+        def show(child):
+            self.shown.append((type(child), child.tree.topLevelItemCount()))
+            if during is not None:
+                during(child)
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch.object(window, "exec", show):
+            getattr(sheet, button).click()
+
+    def test_a_window_whose_list_cannot_be_read_does_not_open(self):
+        sheet = self.stored_sheet()
+        for name, (button, window, table, message) in SHEET_WINDOWS.items():
+            for unreadable in ("", table):
+                with self.fresh(window=name, table=unreadable or "file in use"):
+                    with self.failing(unreadable):
+                        self.open(sheet, button, window)
+                    self.assertEqual(self.shown, [])
+                    self.assertEqual(self.messages, [message])
+        self.assertEqual(sheet.combo_job_status.currentText(), "Stored")
+        self.assertEqual(sheet.combo_estimator.currentText(), "Stored")
+
+    def test_a_new_project_started_without_its_lists_opens_them_when_readable(self):
+        sheet = self.sheet(new_project=True)
+        for name in ("employees", "job statuses"):
+            button, window, _table, message = SHEET_WINDOWS[name]
+            with self.subTest(name):
+                self.messages.clear()
+                self.shown.clear()
+                self.file.in_use = True
+                self.open(sheet, button, window)
+                self.assertEqual(self.shown, [])
+                self.assertEqual(self.messages, [message])
+                self.file.in_use = False
+                self.open(sheet, button, window)
+                self.assertEqual(self.shown, [(window, 1)])
+
+    def test_a_window_opens_with_the_stored_list(self):
+        sheet = self.stored_sheet()
+        for name, (button, window, _table, _message) in SHEET_WINDOWS.items():
+            with self.fresh(window=name):
+                self.open(sheet, button, window)
+                self.assertEqual(self.shown, [(window, 1)])
+                self.assertEqual(self.messages, [])
+
+    def test_a_window_opens_when_the_stored_list_is_really_empty(self):
+        sheet = self.stored_sheet()
+        for name, (button, window, table, _message) in SHEET_WINDOWS.items():
+            with self.fresh(window=name):
+                self.database.execute(EMPTY_THE_TABLE.format(table=table))
+                self.open(sheet, button, window)
+                self.assertEqual(self.shown, [(window, 0)])
+                self.assertEqual(self.messages, [])
+
+    def test_the_sheet_keeps_its_lists_when_they_cannot_be_read_again(self):
+        def lose_the_file(_child):
+            self.file.in_use = True
+
+        for name, combo in (
+            ("employees", "combo_estimator"),
+            ("job statuses", "combo_job_status"),
+        ):
+            button, window, _table, message = SHEET_WINDOWS[name]
+            with self.subTest(name):
+                self.file.in_use = False
+                sheet = self.stored_sheet()
+                self.messages.clear()
+                self.shown.clear()
+                self.open(sheet, button, window, lose_the_file)
+                self.assertEqual(self.shown, [(window, 1)])
+                self.assertEqual(self.messages, [message])
+                field = getattr(sheet, combo)
+                self.assertEqual(field.currentText(), "Stored")
+                self.assertEqual(field.count(), 1)
+
+    def test_an_open_window_keeps_its_rows_when_they_cannot_be_read_again(self):
+        for name in ("employees", "job statuses"):
+            button, window, _table, _message = SHEET_WINDOWS[name]
+            sheet = self.stored_sheet()
+            rows = []
+
+            def another_change(child, *, rows=rows):
+                self.file.in_use = True
+                self.bus.publish(
+                    AppEvents.REMOTE_MASTER_DATA_CHANGED,
+                    database_id=FILE,
+                    families=("employees", "pay_classes", "job_statuses"),
+                )
+                self.file.in_use = False
+                rows.append(child.tree.topLevelItemCount())
+
+            with self.subTest(name):
+                self.open(sheet, button, window, another_change)
+                self.assertEqual(rows, [1])
+                self.assertEqual(sheet.combo_estimator.currentText(), "Stored")
+                self.assertEqual(sheet.combo_job_status.currentText(), "Stored")
+
+
+class UnreadableAreasOfTheSettingsBarTests(UnreadableListTestCase):
+    def setUp(self):
+        super().setUp()
+        page = SimpleNamespace()
+        self.bar = MasterSettingsBar(
+            FakeIconProvider(),
+            event_bus=self.bus,
+            area_callbacks=settings_bar.SettingsBarAreaCallbacks(
+                load_areas_fn=self.reads.get_bid_areas,
+                save_areas_fn=lambda *_args, **_options: None,
+            ),
+            refresh_areas_fn=lambda *_args: None,
+            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+            get_page_fn=lambda _uid: page,
+        )
+        self.addCleanup(delete, self.bar)
+        self.bar.load_bid_areas(BID)
+        self.bar.load_page("page-1", 1.0, 1.0, "")
+        self.bar.set_interactive(True)
+        self.messages.clear()
+
+    def open(self):
+        with patch.object(
+            settings_bar,
+            "exec_with_ost_blocking",
+            lambda dialog, *_args: (
+                self.shown.append((type(dialog), dialog.tree.topLevelItemCount()))
+                or QtWidgets.QDialog.DialogCode.Rejected
+            ),
+        ):
+            self.bar._on_area_browse()
+
+    def test_the_area_window_does_not_open_when_the_areas_cannot_be_read(self):
+        for unreadable in ("", "BidAreas"):
+            with self.fresh(table=unreadable or "file in use"):
+                with self.failing(unreadable):
+                    self.open()
+                self.assertEqual(self.shown, [])
+                self.assertEqual(self.messages, [AREAS_UNREAD])
+
+    def test_the_area_window_opens_with_the_stored_areas(self):
+        self.open()
+        self.assertEqual(self.shown, [(BidAreaPickerDialog, 1)])
+        self.assertEqual(self.messages, [])
+
+    def test_the_area_window_opens_when_there_are_really_no_areas(self):
+        self.database.execute("DELETE FROM BidAreas")
+        self.open()
+        self.assertEqual(self.shown, [(BidAreaPickerDialog, 0)])
+        self.assertEqual(self.messages, [])
+
+    def test_the_bar_shows_no_areas_when_a_bid_is_loaded_without_them(self):
+        self.file.in_use = True
+        self.bar.load_bid_areas(BID)
+        self.assertEqual(self.messages, [AREAS_UNREAD])
+        areas = {
+            self.bar.area_combo.itemText(index)
+            for index in range(self.bar.area_combo.count())
+        }
+        self.assertNotIn("Stored", areas)
+
+
+class ListsThatAreOnlyShownTests(UnreadableListTestCase):
+    def setUp(self):
+        super().setUp()
+        self.file.in_use = True
+
+    def test_the_status_menu_of_the_project_tree_is_empty(self):
+        window = SimpleNamespace(
+            _project_write_service=SimpleNamespace(
+                uses_sql_collaboration_mutations=lambda _file_path: False
+            ),
+            _project_read_service=self.reads,
+        )
+        self.assertEqual(MainWindow._get_project_tree_job_statuses(window, FILE), [])
+        self.assertEqual(self.messages, [STATUSES_UNREAD])
+
+    def test_the_summary_and_its_csv_file_are_made_without_area_names(self):
+        project = SimpleNamespace(
+            get_current_bid_ref=lambda: BID,
+            get_bid=lambda _bid_ref: None,
+            get_bid_conditions=dict,
+            get_bid_condition_folders=dict,
+            get_all_takeoffs=list,
+            get_all_pages=list,
+        )
+        summary = Mock()
+        coordinator = SidebarCoordinator(
+            self.reads,
+            SimpleNamespace(
+                get_selected_bid_ref=lambda: BID,
+                state=SimpleNamespace(grayscale_enabled=False),
+            ),
+            project,
+        )
+        coordinator.condition_summary_tab = Mock()
+        coordinator._condition_summary_service = summary
+        coordinator.load_condition_summary()
+        self.assertEqual(summary.build_summary.call_args.kwargs["areas"], [])
+        export = SummaryCsvExportService(project, self.reads, summary)
+        self.assertEqual(export._current_areas(), [])
+        self.assertEqual(self.messages, [AREAS_UNREAD] * 2)

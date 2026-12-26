@@ -60,10 +60,6 @@ EXPECTED = {
         (),
         Raised(ValueError, "Cannot encode an empty image"),
     ),
-    "cannot_recreate_takeoffs_with_cyclic_parent": (
-        (),
-        Raised(ValueError, "Cannot recreate takeoffs with cyclic parent references"),
-    ),
     "committed_paste_is_missing_authoritative_uid": (
         (),
         Raised(RuntimeError, "Committed paste is missing authoritative UID maps"),

@@ -1577,12 +1577,13 @@ class BidFamilyReaderTests(unittest.TestCase):
         conn = self._family_db()
         schema = _SqliteSchema(conn)
         tolerant = _SqliteFullReader(conn, fail_tables=("BidConditionFolders",))
-        self.assertEqual(
-            tolerant._parse_bid_condition_folders_for_bid(
-                _FailingTableConnection(conn, ("BidConditionFolders",)), "1", schema
-            ),
-            {},
-        )
+        with self.assertLogs("test.full_reader", level="WARNING") as logs:
+            self.assertIsNone(
+                tolerant._parse_bid_condition_folders_for_bid(
+                    _FailingTableConnection(conn, ("BidConditionFolders",)), "1", schema
+                )
+            )
+        self.assertEqual(len(logs.records), 1)
         strict = _SqliteFullReader(
             conn, strict=True, fail_tables=("BidConditionFolders",)
         )
@@ -6344,7 +6345,7 @@ class RealAccessReaderScenarios:
                         tolerant._parse_bid_condition_folders_for_bid(
                             connection, "101", stale
                         ),
-                        {},
+                        None,
                         "tolerant folders",
                     )
                     expect_access_error(

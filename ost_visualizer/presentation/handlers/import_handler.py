@@ -196,6 +196,7 @@ class ImportHandler:
                     context=f"Error queueing {format_name} import",
                 )
             return
+        worker_result = None
         try:
             dialog = ProgressDialog(
                 filename,
@@ -252,6 +253,17 @@ class ImportHandler:
                         context=f"{format_name} import worker raised: {worker_error}",
                     )
         except Exception as exc:
+            if worker_result:
+                show_warning(
+                    self.window,
+                    IMPORT_HANDLER_TITLE_REFRESH_ERROR,
+                    IMPORT_HANDLER_MESSAGE_SUCCESSFULLY_IMPORTED_BUT_THE_DATABASE_VIEW.format(
+                        filename=filename
+                    ),
+                    exc,
+                    context=f"Error refreshing after {format_name} import",
+                )
+                return
             show_error(
                 self.window,
                 IMPORT_HANDLER_TITLE_IMPORT_ERROR,

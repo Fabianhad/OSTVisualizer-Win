@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ from unittest.mock import MagicMock, call, patch
 from tools import manage_sql_development, provision_sql_integration as provision
 
 EXECUTOR_CREDENTIAL = "stored-executor-password"
+_QUOTENAME_LIMIT = 128
 PROCEDURES = {
     "CreateDatabase": provision._create_database_procedure,
     "DropDatabase": provision._drop_database_procedure,
@@ -49,6 +51,13 @@ HARNESS_PARAMETERS = {
 
 def _thrown_codes(text):
     return [int(code) for code in re.findall(r"THROW (\d+),", text)]
+
+
+def _quotename(value, quote):
+    """SQL Server's QUOTENAME: NULL above 128 characters."""
+    if len(value) > _QUOTENAME_LIMIT:
+        return None
+    return quote + value.replace(quote, quote * 2) + quote
 
 
 class _Cursor:
@@ -166,9 +175,26 @@ class ProcedureGuardTextTests(unittest.TestCase):
                 self.assertNotRegex(text, r"\+\s*@BackupPath\b")
                 self.assertNotRegex(text, r"@Sql\s*=\s*@")
                 for statement in re.findall(r"QUOTENAME\(([^)]*)\)", text):
-                    self.assertIn(
-                        statement, {"@DatabaseName", "@BackupPath, ''''"}, statement
-                    )
+                    self.assertEqual(statement, "@DatabaseName")
+
+    def test_a_backup_path_of_any_length_or_with_quotes_is_verified(self):
+        text = provision._restore_database_procedure()
+        [expression] = re.findall(r"@Sql nvarchar\(max\) = (N'RESTORE[^;]*);", text)
+        expression = expression.replace("N'", "'").replace("+", "||")
+        for path in ("C" * 20, "x" * 129, "y" * 400, "o'neil" * 40):
+            with (
+                self.subTest(length=len(path)),
+                contextlib.closing(sqlite3.connect(":memory:")) as database,
+            ):
+                database.create_function("QUOTENAME", 2, _quotename)
+                [statement] = database.execute(
+                    f"SELECT {expression}", {"BackupPath": path}
+                ).fetchone()
+                quoted = path.replace("'", "''")
+                self.assertEqual(
+                    statement,
+                    f"RESTORE VERIFYONLY FROM DISK='{quoted}' WITH CHECKSUM",
+                )
 
     def test_a_database_is_dropped_only_after_its_run_marker_is_proven(self):
         text = provision._drop_database_procedure()

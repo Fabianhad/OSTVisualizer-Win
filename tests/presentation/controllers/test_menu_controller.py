@@ -307,8 +307,8 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         )
         controller._project_read_service = SimpleNamespace(
             get_settings_defaults=lambda _file_path: {},
-            get_job_statuses=lambda _file_path: [],
-            get_employees_and_pay_classes=lambda _file_path: ([], []),
+            read_job_statuses=lambda _file_path: [],
+            read_employees_and_pay_classes=lambda _file_path: ([], []),
         )
         controller.icon_provider = object()
         controller.window = object()
@@ -371,8 +371,8 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         )
         controller._project_read_service = SimpleNamespace(
             get_settings_defaults=lambda _file_path: {},
-            get_job_statuses=lambda _file_path: [],
-            get_employees_and_pay_classes=lambda _file_path: ([], []),
+            read_job_statuses=lambda _file_path: [],
+            read_employees_and_pay_classes=lambda _file_path: ([], []),
         )
         controller.icon_provider = None
         controller.window = window
@@ -445,8 +445,8 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         )
         controller._project_read_service = SimpleNamespace(
             get_settings_defaults=lambda _file_path: {},
-            get_job_statuses=lambda _file_path: [],
-            get_employees_and_pay_classes=lambda _file_path: ([], []),
+            read_job_statuses=lambda _file_path: [],
+            read_employees_and_pay_classes=lambda _file_path: ([], []),
         )
         controller.icon_provider = None
         controller.window = window
@@ -2414,7 +2414,7 @@ class _RealMenuHarness:
         self.menu_bar = self.controller.create_menu()
         self.window.setMenuBar(self.menu_bar)
 
-    def _update_app_options(self, update):
+    def _update_app_options(self, update, *, keep_unsaved=False):
         self.config_updates.append(update)
         if isinstance(update, Config):
             self.env.config = update
@@ -4296,11 +4296,17 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
             get_settings_defaults=lambda path: (
                 log.append(("read_defaults", path)) or dict(defaults or {})
             ),
-            get_job_statuses=lambda path: (
+            read_job_statuses=lambda path: (
                 log.append(("read_job_statuses", path)) or job_statuses
             ),
-            get_employees_and_pay_classes=lambda path: (
+            read_employees_and_pay_classes=lambda path: (
                 log.append(("read_employees", path)) or (employees, pay_classes)
+            ),
+            get_job_statuses=lambda path: (
+                log.append(("read_job_statuses_again", path)) or job_statuses
+            ),
+            get_employees_and_pay_classes=lambda path: (
+                log.append(("read_employees_again", path)) or (employees, pay_classes)
             ),
             get_master_data_uids_in_use=lambda path, family: (
                 log.append(("read_usage", path, family)) or {"read-usage"}
@@ -4823,7 +4829,10 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
         access_run.dialogs[0].kwargs["sources"].reload_employees_fn()
         self.assertEqual(
             access_run.log,
-            [("read_job_statuses", "db.mdb"), ("read_employees", "db.mdb")],
+            [
+                ("read_job_statuses_again", "db.mdb"),
+                ("read_employees_again", "db.mdb"),
+            ],
         )
         sql_run = self._launch(sql=True, lease_session=Session())
         sql_run.log.clear()

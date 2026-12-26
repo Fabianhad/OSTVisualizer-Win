@@ -1,4 +1,6 @@
+import math
 import unittest
+from collections import Counter
 from unittest.mock import patch
 
 from ost_visualizer.domain.entities import shape as shapes
@@ -348,3 +350,238 @@ class UncutPositiveWindingTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertIs(results[0][0], uncut)
         self.assertIs(results[0][1], uncut_meta)
+
+
+def _open_edges(mesh):
+    edges = Counter(
+        (face[index], face[(index + 1) % 3])
+        for face in mesh.faces
+        for index in range(3)
+    )
+    return [edge for edge in edges if edges[edge] != edges[edge[::-1]]]
+
+
+def _square(x, y, side):
+    return [(x, y), (x + side, y), (x + side, y + side), (x, y + side)]
+
+
+_SLAB = [(0, 0), (100, 0), (100, 60), (0, 60)]
+_L_SLAB = [(0, 0), (100, 0), (100, 60), (50, 60), (50, 40), (0, 40)]
+_T_SLAB = [
+    (0, 0),
+    (100, 0),
+    (100, 20),
+    (65, 20),
+    (65, 60),
+    (30, 60),
+    (30, 20),
+    (0, 20),
+]
+_OPENING = _square(70, 20, 20)
+
+
+class SlabCutVolumeTests(unittest.TestCase):
+    CASES = (
+        ("no hole", _SLAB, [], _OPENING, [], 33600),
+        ("one hole", _SLAB, [_square(10, 10, 10)], _OPENING, [], 33000),
+        (
+            "two holes in line",
+            _SLAB,
+            [_square(10, 10, 10), _square(40, 10, 10)],
+            _OPENING,
+            [],
+            32400,
+        ),
+        (
+            "hole in line with an outline corner",
+            _L_SLAB,
+            [_square(20, 30, 10)],
+            _OPENING,
+            [],
+            27000,
+        ),
+        (
+            "outline that repeats its first point",
+            [*_SLAB, _SLAB[0]],
+            [],
+            _OPENING,
+            [],
+            33600,
+        ),
+        (
+            "holes that share an edge",
+            _SLAB,
+            [_square(10, 10, 10), _square(20, 10, 10)],
+            _OPENING,
+            [],
+            32400,
+        ),
+        (
+            "hole on the outline",
+            _SLAB,
+            [_square(0, 10, 10)],
+            _OPENING,
+            [],
+            33000,
+        ),
+        (
+            "negative that touches the hole",
+            _SLAB,
+            [_square(60, 20, 10)],
+            _OPENING,
+            [],
+            33000,
+        ),
+        (
+            "negative with two holes in line",
+            _SLAB,
+            [],
+            [(60, 10), (95, 10), (95, 50), (60, 50)],
+            [_square(65, 20, 5), _square(80, 20, 5)],
+            27900,
+        ),
+        (
+            "negative over a corner and part of a hole",
+            _T_SLAB,
+            [
+                [(45, 30), (55, 30), (55, 25), (45, 25)],
+                [(75, 5), (95, 5), (95, 10), (75, 10)],
+            ],
+            [(50, 20), (80, 20), (80, 30), (50, 30)],
+            [],
+            18750,
+        ),
+        (
+            "negative along the outline",
+            _SLAB[::-1],
+            [[(15, 25), (25, 25), (25, 10), (15, 10)]],
+            [(70, 50), (95, 50), (95, 60), (70, 60)],
+            [],
+            33600,
+        ),
+        (
+            "negative that starts in line with a hole and leaves the slab",
+            [(0, 0), (0, 60), (100, 60), (100, 0), (100, 0)],
+            [[(65, 30), (85, 30), (85, 35), (65, 35)]],
+            [(90, 30), (120, 30), (120, 70), (90, 70)],
+            [],
+            33600,
+        ),
+    )
+
+    def _slab(self, outline, holes, angle, offset, depth=None):
+        cosine, sine = math.cos(angle), math.sin(angle)
+
+        def placed(points):
+            return [
+                (x * cosine - y * sine + offset[0], x * sine + y * cosine + offset[1])
+                for x, y in points
+            ]
+
+        return MeshFactory(OSTCoordinateSystem()).create_mesh_for_takeoff(
+            Takeoff(
+                uid="p" if depth is None else "n",
+                condition_uid="slab",
+                position=[value for point in placed(outline) for value in point],
+                is_negative=depth is not None,
+            ),
+            Condition(
+                uid="slab",
+                condition_type=Condition.TYPE_AREA,
+                thickness=6.0 if depth is None else depth,
+                z_value=0.0 if depth is None else (6.0 - depth) / 2.0,
+            ),
+            [placed(hole) for hole in holes] or None,
+        )
+
+    def test_a_negative_is_cut_from_a_slab_wherever_its_holes_lie(self):
+        for name, outline, holes, opening, opening_holes, volume in self.CASES:
+            for angle, offset, depth in (
+                (0.0, (0, 0), 6.0),
+                (0.0, (-250, 730), 8.0),
+                (math.pi / 2, (0, 0), 6.0),
+                (math.pi, (120, 60), 8.0),
+                (0.3, (0, 0), 6.0),
+                (0.3, (0, 0), 8.0),
+            ):
+                with self.subTest(slab=name, angle=angle, offset=offset, depth=depth):
+                    slab = self._slab(outline, holes, angle, offset)
+                    negative = self._slab(opening, opening_holes, angle, offset, depth)
+                    ((cut, _),) = apply_boolean_operations(
+                        [
+                            (
+                                slab,
+                                {
+                                    "IsNegativeQuantity": False,
+                                    "condition_type": Condition.TYPE_AREA,
+                                },
+                            ),
+                            (
+                                negative,
+                                {
+                                    "IsNegativeQuantity": True,
+                                    "condition_type": Condition.TYPE_AREA,
+                                },
+                            ),
+                        ]
+                    )
+                    self.assertAlmostEqual(_signed_volume(cut), volume, delta=1.0)
+                    self.assertEqual(_open_edges(cut), [])
+
+    def test_a_cut_that_is_not_possible_is_logged_with_the_takeoff(self):
+        slab = self._slab(_SLAB, [], 0.0, (0, 0))
+        opening = self._slab(_OPENING, [], 0.0, (0, 0), 8.0)
+        for name, open_slab, open_negative in (
+            ("slab", True, False),
+            ("negative", False, True),
+        ):
+            with self.subTest(open_mesh=name):
+                meshes = [
+                    MeshData(mesh.vertices, mesh.faces[1:] if is_open else mesh.faces)
+                    for mesh, is_open in (
+                        (slab, open_slab),
+                        (opening, open_negative),
+                    )
+                ]
+                with self.assertLogs(
+                    "ost_visualizer.presentation.visualization.core.boolean_operations",
+                    level="WARNING",
+                ) as logs:
+                    ((result, _),) = apply_boolean_operations(
+                        [
+                            (
+                                meshes[0],
+                                {
+                                    "IsNegativeQuantity": False,
+                                    "condition_type": Condition.TYPE_AREA,
+                                    "takeoff_uid": "slab-7",
+                                },
+                            ),
+                            (
+                                meshes[1],
+                                {
+                                    "IsNegativeQuantity": True,
+                                    "condition_type": Condition.TYPE_AREA,
+                                    "takeoff_uid": "n",
+                                },
+                            ),
+                        ]
+                    )
+                self.assertEqual(len(logs.records), 1)
+                self.assertEqual(logs.records[0].levelname, "WARNING")
+                self.assertIn("slab-7", logs.output[0])
+                self.assertEqual(len(result.faces), len(meshes[0].faces))
+                self.assertNotIn("cut_refused", result.metadata)
+
+    def test_a_slab_is_a_closed_outward_mesh_whichever_way_its_rings_run(self):
+        for name, outline, holes, opening, opening_holes, _volume in self.CASES:
+            for part, ring, part_holes in (
+                ("slab", outline, holes),
+                ("slab, outline reversed", outline[::-1], holes),
+                ("slab, holes reversed", outline, [hole[::-1] for hole in holes]),
+                ("negative", opening, opening_holes),
+            ):
+                with self.subTest(slab=name, part=part):
+                    mesh = self._slab(ring, part_holes, 0.0, (0, 0))
+                    self.assertEqual(_open_edges(mesh), [])
+                    self.assertGreater(_signed_volume(mesh), 0.0)

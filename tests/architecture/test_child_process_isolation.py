@@ -19,6 +19,9 @@ FORBIDDEN_CALLS = frozenset(
     {
         ("os", "system"),
         ("os", "popen"),
+        ("os", "startfile"),
+        ("subprocess", "getoutput"),
+        ("subprocess", "getstatusoutput"),
         ("asyncio", "create_subprocess_exec"),
         ("asyncio", "create_subprocess_shell"),
     }
@@ -44,6 +47,36 @@ def _name(node):
     if isinstance(node, ast.Attribute):
         return node.attr
     return None
+
+
+def _imported_names(tree):
+    """Local name -> (module, name) of `from m import n`, or (None, module)."""
+
+    names = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(
+                {
+                    alias.asname: (None, alias.name)
+                    for alias in node.names
+                    if alias.asname
+                }
+            )
+        elif isinstance(node, ast.ImportFrom):
+            names.update(
+                {
+                    alias.asname or alias.name: (node.module, alias.name)
+                    for alias in node.names
+                }
+            )
+    return names
+
+
+def _called_function(node, imported):
+    if isinstance(node.func, ast.Attribute):
+        owner = _name(node.func.value)
+        return imported.get(owner, (None, owner))[1], node.func.attr
+    return imported.get(_name(node.func), (None, None))
 
 
 def _is_helper_call(node):
@@ -90,14 +123,19 @@ def violations_in(source, label="<source>"):
         for parent in ast.walk(tree)
         for child in ast.iter_child_nodes(parent)
     }
+    imported = _imported_names(tree)
     found = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id == "QProcess":
+        if (
+            isinstance(node, (ast.Name, ast.Attribute))
+            and imported.get(_name(node), (None, _name(node)))[1] == "QProcess"
+        ):
             found.append((node.lineno, f"{label}:{node.lineno}: QProcess"))
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        if not isinstance(node, ast.Call):
             continue
-        owner = _name(node.func.value)
-        function = node.func.attr
+        owner, function = _called_function(node, imported)
+        if function is None:
+            continue
         if (owner, function) in FORBIDDEN_CALLS or any(
             owner == module and function.startswith(prefix)
             for module, prefix in FORBIDDEN_PREFIXES
@@ -127,23 +165,16 @@ def uses_worker_pool(source):
 
 
 # Only a module that names one of these can start a process.
-_SPAWN_MARKERS = (
-    "subprocess",
-    "QProcess",
-    "os.system",
-    "os.popen",
-    "os.exec",
-    "os.spawn",
-    "create_subprocess",
-    "multiprocessing",
-    "ProcessPoolExecutor",
+_SPAWN_MARKERS = re.compile(
+    r"subprocess|QProcess|multiprocessing|ProcessPoolExecutor"
+    r"|\b(?:system|popen|startfile|(?:exec|spawn)[lv]\w*)\b"
 )
 
 
 def iter_test_sources():
     for path in sorted(TESTS_ROOT.rglob("*.py")):
         source = path.read_text(encoding="utf-8")
-        if any(marker in source for marker in _SPAWN_MARKERS):
+        if _SPAWN_MARKERS.search(source):
             yield path.relative_to(TESTS_ROOT).as_posix(), source
 
 
@@ -182,6 +213,59 @@ def borrowed(self):
                 "<source>:18: QProcess",
                 f"<source>:21: subprocess.run without env={HELPER}(...)",
             ],
+        )
+
+    def test_every_way_to_start_a_child_is_found_under_any_name(self):
+        inheriting = f"without env={HELPER}(...)"
+        for source, finding in (
+            (
+                'from subprocess import run\nrun(["x"])\n',
+                f"subprocess.run {inheriting}",
+            ),
+            (
+                'from subprocess import Popen as start\nstart(["x"])\n',
+                f"subprocess.Popen {inheriting}",
+            ),
+            (
+                'import subprocess as sp\nsp.run(["x"])\n',
+                f"subprocess.run {inheriting}",
+            ),
+            ('import subprocess\nsubprocess.getoutput("x")\n', "subprocess.getoutput"),
+            (
+                'import subprocess\nsubprocess.getstatusoutput("x")\n',
+                "subprocess.getstatusoutput",
+            ),
+            (
+                'from PySide6 import QtCore\nQtCore.QProcess().start("x")\n',
+                "QProcess",
+            ),
+            (
+                'from PySide6 import QtCore\nQtCore.QProcess.startDetached("x")\n',
+                "QProcess",
+            ),
+            (
+                'from PySide6.QtCore import QProcess as P\nP.startDetached("x")\n',
+                "QProcess",
+            ),
+            ('from os import system\nsystem("x")\n', "os.system"),
+            ('import os\nos.startfile("x")\n', "os.startfile"),
+            ('from os import execv\nexecv("x", [])\n', "os.execv"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(violations_in(source), [f"<source>:2: {finding}"])
+                self.assertRegex(source, _SPAWN_MARKERS)
+
+    def test_a_child_started_under_another_name_may_be_isolated(self):
+        self.assertEqual(
+            violations_in(
+                "from subprocess import run\n"
+                "import subprocess as sp\n"
+                f'run(["x"], env={HELPER}(self))\n'
+                f'sp.run(["x"], env={HELPER}(self))\n'
+                'other.run(["x"])\n'
+                "system()\n"
+            ),
+            [],
         )
 
     def test_every_child_process_of_the_tests_gets_the_isolated_environment(self):

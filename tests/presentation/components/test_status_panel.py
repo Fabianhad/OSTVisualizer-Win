@@ -144,6 +144,9 @@ class StatusPanelTests(unittest.TestCase):
         panel.set_collaboration_mutation_state("executing", 1)
         self.assertEqual(panel.collaboration_label.text(), "SQL: SAVING")
         self.assertEqual(panel.collaboration_label.toolTip(), "Connected")
+        panel.set_collaboration_mutation_state("uncertain", 1)
+        self.assertEqual(panel.collaboration_label.text(), "SQL: COMMIT UNKNOWN")
+        self.assertEqual(panel.collaboration_label.toolTip(), "Connected")
         panel.set_collaboration_mutation_state("uncertain", -3, "Ignored")
         self.assertEqual(panel.collaboration_label.text(), "SQL: CONNECTED")
         panel.deleteLater()
@@ -227,7 +230,45 @@ class StatusPanelTests(unittest.TestCase):
         )
         self.assertFalse(panel.collaboration_label.isHidden())
         self.assertTrue(panel.reload_offered())
+        QtTest.QTest.mouseClick(
+            panel.collaboration_label, QtCore.Qt.MouseButton.LeftButton
+        )
+        self.assertEqual(requested, [True])
         panel.deleteLater()
+
+    def test_a_click_reloads_only_while_a_reload_is_offered(self):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        requested = []
+        panel.reload_requested.connect(lambda: requested.append(True))
+        label = panel.collaboration_label
+        left = QtCore.Qt.MouseButton.LeftButton
+        hand = QtCore.Qt.CursorShape.PointingHandCursor
+        offered = "reconciliation_required"
+        for state in (
+            "connecting",
+            "catching_up",
+            "healthy",
+            "disconnected",
+            "credential_required",
+            "read_only",
+            "conflicted",
+        ):
+            with self.subTest(state=state):
+                requested.clear()
+                panel.set_collaboration_state(offered, "Reload")
+                self.assertEqual(label.cursor().shape(), hand)
+                QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.RightButton)
+                self.assertEqual(requested, [])
+                panel.set_collaboration_state(state, "Status")
+                self.assertFalse(label.isHidden())
+                self.assertFalse(panel.reload_offered())
+                self.assertNotEqual(label.cursor().shape(), hand)
+                QtTest.QTest.mouseClick(label, left)
+                self.assertEqual(requested, [])
+                panel.set_collaboration_state(offered, "Reload")
+                QtTest.QTest.mouseClick(label, left)
+                self.assertEqual(requested, [True])
 
     def test_a_plan_edit_refusal_shows_until_it_is_cleared(self):
         panel = StatusPanel()
@@ -807,6 +848,16 @@ class StatusPanelLabelTests(unittest.TestCase):
                 label = getattr(self.panel, name)
                 self.assertGreaterEqual(self.panel.layout().indexOf(label), 0)
                 self.assertIs(label.parentWidget(), self.panel)
+
+    def test_a_new_bar_shows_no_page_connection_or_notice(self):
+        self.panel.set_waiting_saves(1)
+        self.assertEqual(self.panel.page_info_label.text(), "")
+        self.assertEqual(self.panel.collaboration_label.text(), "")
+        self.assertTrue(self.panel.collaboration_label.isHidden())
+        self.panel.show_lock_refusal_notice("Held")
+        self.panel._lock_refusal_notice_timer.timeout.emit()
+        self.assertTrue(self.panel.plan_edit_notice_label.isHidden())
+        self.assertEqual(self.panel.plan_edit_notice_label.text(), "")
 
     def test_the_bar_shows_the_date_of_today(self):
         before = datetime.now().date()

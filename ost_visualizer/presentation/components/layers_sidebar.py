@@ -8,6 +8,7 @@ from ...domain.entities.layer import BidLayer, is_comments_layer_name
 from ..config import COMPACT_SPACING, NO_MARGINS
 from ..managers.icon_manager import IconId, IconManager
 from ..texts import (
+    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
     LAYERS_SIDEBAR_HEADER_LAYER,
     LAYERS_SIDEBAR_HEADER_SHOW,
     LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS,
@@ -17,6 +18,7 @@ from ..texts import (
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.tree_widget import set_tree_item_row_height
+from .readable_panel import ReadablePanel
 
 
 class _LayerVisibilityCheckBox(QtWidgets.QCheckBox):
@@ -32,7 +34,7 @@ class _LayerVisibilityCheckBox(QtWidgets.QCheckBox):
             )
 
 
-class BidLayersSidebar(QtWidgets.QWidget):
+class BidLayersSidebar(ReadablePanel):
     layer_added = Signal(str, int)
     layer_deleted = Signal(str)
     layers_deleted = Signal(list)
@@ -42,7 +44,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
     layer_renamed = Signal(str, str)
 
     def __init__(self, parent: QtWidgets.QWidget):
-        super().__init__(parent)
+        super().__init__(parent, LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ)
         self._layers: list[BidLayer] = []
         self._checkboxes: list[QtWidgets.QCheckBox] = []
         self._on_toggle: Callable[[str, bool], None] | None = None
@@ -67,7 +69,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
         return btn
 
     def _build_ui(self) -> None:
-        layout = QtWidgets.QVBoxLayout(self)
+        layout = QtWidgets.QVBoxLayout(self._content)
         layout.setContentsMargins(*NO_MARGINS)
         layout.setSpacing(COMPACT_SPACING)
         button_bar = QtWidgets.QHBoxLayout()
@@ -209,6 +211,7 @@ class BidLayersSidebar(QtWidgets.QWidget):
     def load_layers(
         self, layers: list[BidLayer], used_uids: set[str] | None = None
     ) -> None:
+        self.set_unread(False)
         self._used_uids = used_uids or set()
         pending_new_prev_uid = self._pending_new_prev_uid
         if self._pending_new_item is not None:
@@ -562,7 +565,12 @@ class BidLayersSidebar(QtWidgets.QWidget):
             return 0
         return max(layer.sequence for layer in self._layers)
 
+    def show_unread(self) -> None:
+        self.load_layers([])
+        self.set_unread(True)
+
     def clear(self) -> None:
+        self.set_unread(False)
         self._table.clear()
         self._table.setHeaderLabels(
             [LAYERS_SIDEBAR_HEADER_SHOW, LAYERS_SIDEBAR_HEADER_LAYER]

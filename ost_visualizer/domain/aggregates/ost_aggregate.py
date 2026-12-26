@@ -38,6 +38,7 @@ class OstAggregate:
         self.bid_takeoff_extras: dict[str, dict[str, Any]] = {}
         self.cdn_types: dict[str, CdnType] = {}
         self.bid_condition_folders: dict[str, BidConditionFolder] = {}
+        self.condition_folders_unread: bool = False
         self.page_area_selections: dict[str, str | None] = {}
         self.bid_layers: list[BidLayer] = []
         self.bid_layer_visibility: dict[str, bool] = {}
@@ -134,6 +135,7 @@ class OstAggregate:
         self.bid_areas = {}
         self.bid_takeoff_extras = {}
         self.bid_condition_folders = {}
+        self.condition_folders_unread = False
         self.page_area_selections = {}
         self.bid_layers = []
         self.bid_layer_visibility = {}

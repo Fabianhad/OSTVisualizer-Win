@@ -2,7 +2,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.exporters.adapters.fbx_writer import (
@@ -120,3 +120,34 @@ class FBXMeshWriterTests(unittest.TestCase):
         self.assertIn(
             "a: " + ",".join(["0.000000,0.000000,1.000000"] * 3), stream.getvalue()
         )
+
+
+class FBXMeshWriterSaveFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.folder / "\u00c1rea.fbx"
+        self.path.write_bytes(b"old")
+        self.writer = FBXMeshWriter(Mock())
+
+    def _write(self):
+        self.writer.write_fbx_file(str(self.path), [], {}, "solid")
+
+    def test_a_write_that_stops_half_way_keeps_the_old_file(self):
+        with (
+            patch.object(self.writer, "_write_connections", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self._write()
+        self.assertEqual(self.path.read_bytes(), b"old")
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+    def test_a_chosen_file_that_another_program_holds_is_kept(self):
+        with open(self.path, "rb"), self.assertRaises(PermissionError):
+            self._write()
+        self.assertEqual(self.path.read_bytes(), b"old")
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+    def test_a_finished_export_replaces_the_old_file(self):
+        self._write()
+        self.assertTrue(self.path.read_bytes().startswith(b"; FBX 7.4.0"))
+        self.assertEqual(list(self.folder.iterdir()), [self.path])

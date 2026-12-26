@@ -2,6 +2,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import create_autospec
 
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_mdb_reader import IMdbReader
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.domain.entities.area import BidArea
@@ -19,6 +20,7 @@ from ost_visualizer.domain.services.uom_service import (
     UOM_M,
     UOM_MM,
 )
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 
 
 def _layer(uid: str, name: str, sequence: int, *, is_template: bool = True) -> BidLayer:
@@ -59,6 +61,57 @@ class ProjectReadServiceTests(unittest.TestCase):
         self.assertEqual(source, before)
         self.reader.get_bid_layers_for_sidebar.assert_called_once_with("a.mdb", "bid-1")
         self.assertEqual(len(self.reader.mock_calls), 1)
+
+    def test_a_list_that_cannot_be_read_is_reported_to_the_user(self):
+        for read, method, empty, message in (
+            (
+                lambda service: service.get_bid_areas("a.mdb", "7"),
+                "get_bid_areas",
+                [],
+                "The bid areas could not be read.",
+            ),
+            (
+                lambda service: service.get_employees_and_pay_classes("a.mdb"),
+                "get_employees_and_pay_classes",
+                ([], []),
+                "The employees could not be read.",
+            ),
+            (
+                lambda service: service.get_job_statuses("a.mdb"),
+                "get_job_statuses",
+                [],
+                "The job statuses could not be read.",
+            ),
+        ):
+            with self.subTest(method=method):
+                notices = []
+                bus = EventBus()
+                bus.subscribe(
+                    AppEvents.STATUS_NOTICE,
+                    lambda message, notices=notices, **_options: notices.append(
+                        message
+                    ),
+                )
+                service = ProjectReadService(self.reader, event_bus=bus)
+                reader_method = getattr(self.reader, method)
+                reader_method.return_value = empty
+                self.assertEqual(read(service), empty)
+                self.assertEqual(notices, [])
+                reader_method.side_effect = OSError("a.mdb is in use")
+                with self.assertLogs(service.logger, "WARNING") as log:
+                    self.assertIsNone(read(service))
+                (record,) = log.records
+                self.assertTrue(record.getMessage().startswith("Failed to load "))
+                self.assertIs(record.exc_info[1], reader_method.side_effect)
+                self.assertEqual(notices, [message])
+
+    def test_the_lock_check_of_a_bid_reports_no_unreadable_list(self):
+        bus = create_autospec(EventBus, instance=True)
+        self.reader.get_job_statuses.side_effect = OSError("in use")
+        service = ProjectReadService(self.reader, event_bus=bus)
+        with self.assertLogs(service.logger, "WARNING"):
+            self.assertTrue(service.is_bid_locked("a.mdb", "status"))
+        bus.publish.assert_not_called()
 
     def test_default_layers_keep_comments_layer(self):
         expected = [_layer("image", "Image", 0), _layer("comments", "Comments", 3)]
@@ -161,11 +214,18 @@ class ProjectReadServiceTests(unittest.TestCase):
                 {},
             ),
             (
+                self.service.read_cdn_types,
+                self.reader.get_cdn_types,
+                ("db",),
+                {"1": CdnType("1", "Type")},
+                None,
+            ),
+            (
                 self.service.get_job_statuses,
                 self.reader.get_job_statuses,
                 ("db",),
                 [JobStatus("1", "Open")],
-                [],
+                None,
             ),
             (
                 self.service.get_cover_sheet_data,
@@ -186,21 +246,21 @@ class ProjectReadServiceTests(unittest.TestCase):
                 self.reader.get_employees_and_pay_classes,
                 ("db",),
                 ([Employee("2")], [PayClass("4", "Worker")]),
-                ([], []),
+                None,
             ),
             (
                 self.service.get_bid_areas,
                 self.reader.get_bid_areas,
                 ("db", "7"),
                 [BidArea("5", "7", "", "Area", 0)],
-                [],
+                None,
             ),
             (
                 self.service.get_settings_defaults,
                 self.reader.get_settings_defaults,
                 ("db",),
                 {"MeasureBase": 1},
-                {},
+                None,
             ),
             (
                 self.service.get_pages_with_takeoffs,
@@ -247,7 +307,28 @@ class ProjectReadServiceTests(unittest.TestCase):
                 self.reader.get_default_layers,
                 ("db",),
                 [],
+                None,
+            ),
+            (
+                self.service.read_bid_layers,
+                self.reader.get_bid_layers_for_sidebar,
+                ("db", "7"),
                 [],
+                None,
+            ),
+            (
+                self.service.read_job_statuses,
+                self.reader.get_job_statuses,
+                ("db",),
+                [],
+                None,
+            ),
+            (
+                self.service.read_employees_and_pay_classes,
+                self.reader.get_employees_and_pay_classes,
+                ("db",),
+                ([], []),
+                None,
             ),
             (
                 self.service.get_merged_bid_layers,

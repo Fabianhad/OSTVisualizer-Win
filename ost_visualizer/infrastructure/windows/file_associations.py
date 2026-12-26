@@ -33,6 +33,9 @@ class FileAssociationRegistryError(RuntimeError):
 
 class IRegistry(Protocol):
     def set_value(self, key_path: str, name: str, value: str) -> None: ...
+    def get_value(self, key_path: str, name: str) -> object: ...
+    def delete_value(self, key_path: str, name: str) -> None: ...
+    def delete_key_if_empty(self, key_path: str) -> None: ...
     def delete_tree(self, key_path: str) -> None: ...
 
 
@@ -55,6 +58,42 @@ class WinRegRegistry:
             self._winreg.SetValueEx(key, name, 0, self._winreg.REG_SZ, value)
         finally:
             self._winreg.CloseKey(key)
+
+    def get_value(self, key_path: str, name: str) -> object:
+        try:
+            key = self._winreg.OpenKey(self._root, key_path, 0, self._winreg.KEY_READ)
+        except FileNotFoundError:
+            return None
+        try:
+            return self._winreg.QueryValueEx(key, name)[0]
+        except FileNotFoundError:
+            return None
+        finally:
+            self._winreg.CloseKey(key)
+
+    def delete_value(self, key_path: str, name: str) -> None:
+        try:
+            key = self._winreg.OpenKey(self._root, key_path, 0, self._winreg.KEY_WRITE)
+        except FileNotFoundError:
+            return
+        try:
+            with contextlib.suppress(FileNotFoundError):
+                self._winreg.DeleteValue(key, name)
+        finally:
+            self._winreg.CloseKey(key)
+
+    def delete_key_if_empty(self, key_path: str) -> None:
+        try:
+            key = self._winreg.OpenKey(self._root, key_path, 0, self._winreg.KEY_READ)
+        except FileNotFoundError:
+            return
+        try:
+            subkey_count, value_count, _ = self._winreg.QueryInfoKey(key)
+        finally:
+            self._winreg.CloseKey(key)
+        if subkey_count == 0 and value_count == 0:
+            with contextlib.suppress(FileNotFoundError):
+                self._winreg.DeleteKey(self._root, key_path)
 
     def delete_tree(self, key_path: str) -> None:
         self._delete_tree(key_path)
@@ -110,7 +149,10 @@ class FileAssociationRegistrar:
     def unregister(self) -> None:
         registry = self.registry or WinRegRegistry()
         for extension, (prog_id, _) in ASSOCIATIONS.items():
-            registry.delete_tree(_class_key(extension))
+            extension_key = _class_key(extension)
+            if registry.get_value(extension_key, DEFAULT_VALUE) == prog_id:
+                registry.delete_value(extension_key, DEFAULT_VALUE)
+                registry.delete_key_if_empty(extension_key)
             registry.delete_tree(_class_key(prog_id))
 
 

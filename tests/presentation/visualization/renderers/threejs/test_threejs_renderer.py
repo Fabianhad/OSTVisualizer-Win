@@ -1008,6 +1008,40 @@ _RENDERER_MODULE = (
 )
 
 
+class HtmlExportSaveFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.folder / "\u00c1rea.html"
+        self.path.write_bytes(b"old")
+
+    def test_the_page_is_written_as_utf8(self):
+        with patch(f"{_RENDERER_MODULE}._generate_html", return_value="\u56fe \u2265"):
+            export_html(same_type_negative_takeoffs(), self.path)
+        self.assertEqual(self.path.read_bytes().decode("utf-8"), "\u56fe \u2265")
+
+    def test_a_write_that_stops_keeps_the_old_file(self):
+        with (
+            patch(f"{_RENDERER_MODULE}._generate_html", return_value="<html>\ud800"),
+            self.assertRaises(UnicodeEncodeError),
+        ):
+            export_html(same_type_negative_takeoffs(), self.path)
+        self.assertEqual(self.path.read_bytes(), b"old")
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+    def test_a_chosen_file_that_another_program_holds_is_kept(self):
+        with open(self.path, "rb"), self.assertRaises(PermissionError):
+            export_html(same_type_negative_takeoffs(), self.path)
+        self.assertEqual(self.path.read_bytes(), b"old")
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+    def test_a_finished_export_replaces_the_old_file(self):
+        self.assertEqual(
+            export_html(same_type_negative_takeoffs(), self.path), str(self.path)
+        )
+        self.assertIn(SAME_TYPE_CUT_SPAN, html_x_spans(self.path).values())
+        self.assertEqual(list(self.folder.iterdir()), [self.path])
+
+
 class VisualizeWithThreejsPipelineTests(unittest.TestCase):
     """Orchestration of visualize_with_threejs with its stages replaced.
     Mesh processing, the scene adapter, page assembly and HTML rendering are

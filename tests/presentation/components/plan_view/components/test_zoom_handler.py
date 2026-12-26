@@ -615,20 +615,30 @@ class ZoomAndViewStateTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
-    def _view(self, scene_scale=2.0, *, rotation=0, applied=True, **page_fields):
+    def _view(
+        self,
+        scene_scale=2.0,
+        *,
+        rotation=0,
+        applied=True,
+        size=(612.0, 792.0),
+        **page_fields,
+    ):
         view = self._make_plan_view()
         page = Page(
             uid="p1",
             name="P1",
-            width_pts=612.0,
-            height_pts=792.0,
+            width_pts=size[0],
+            height_pts=size[1],
             rotation=rotation,
             **page_fields,
         )
         canvas = self._install_page_canvas(view, page, scene_scale)
-        canvas.setRect(0.0, 0.0, 612.0 * scene_scale, 792.0 * scene_scale)
+        canvas.setRect(0.0, 0.0, size[0] * scene_scale, size[1] * scene_scale)
         canvas.setPen(QtGui.QPen(QtCore.Qt.PenStyle.NoPen))
         view._current_rotation = rotation
+        view._current_flip_x = page.flip_x
+        view._current_flip_y = page.flip_y
         view._apply_page_transform_to_items()
         view._scene.setSceneRect(-20000.0, -20000.0, 42000.0, 42000.0)
         view._load_view_applied = True
@@ -751,23 +761,142 @@ class ZoomAndViewStateTests(unittest.TestCase):
                     )
 
     def test_the_center_of_a_page_is_saved_and_restored_in_page_pixels(self):
-        for rotation in (0, 90, 180, 270):
-            with self.subTest(rotation=rotation):
-                view = self._view(rotation=rotation)
-                self.assertIs(view.restore_view_state(1.332, 200.0, 400.0), True)
-                center = view.get_precise_viewport_scene_center()
-                self.assertAlmostEqual(center.x(), 300.0, delta=0.5)
-                self.assertAlmostEqual(center.y(), 600.0, delta=0.5)
-                self.assertEqual(self.scales[-1], view.transform().m11())
-                self.assertEqual(self.zooms, [1.332])
-                zoom, x, y = view.get_view_state()
-                self.assertAlmostEqual(zoom, 1.332, places=9)
-                self.assertAlmostEqual(x, 200.0, delta=0.4)
-                self.assertAlmostEqual(y, 400.0, delta=0.4)
-                self.assertEqual(
-                    view._scene_center_to_persisted_coords(QtCore.QPointF(300, 600)),
-                    (200.0, 400.0),
+        view = self._view()
+        self.assertIs(view.restore_view_state(1.332, 200.0, 400.0), True)
+        center = view.get_precise_viewport_scene_center()
+        self.assertAlmostEqual(center.x(), 300.0, delta=0.5)
+        self.assertAlmostEqual(center.y(), 600.0, delta=0.5)
+        self.assertEqual(self.scales[-1], view.transform().m11())
+        self.assertEqual(self.zooms, [1.332])
+        zoom, x, y = view.get_view_state()
+        self.assertAlmostEqual(zoom, 1.332, places=9)
+        self.assertAlmostEqual(x, 200.0, delta=0.4)
+        self.assertAlmostEqual(y, 400.0, delta=0.4)
+        self.assertEqual(
+            view._scene_center_to_persisted_coords(QtCore.QPointF(300, 600)),
+            (200.0, 400.0),
+        )
+
+    def _shown_inches(self, view, point):
+        page = view._page_scene_rect()
+        inch = 72.0 * view._scene_scale
+        return (point.x() - page.left()) / inch, (point.y() - page.top()) / inch
+
+    def _scene_point(self, view, shown_x, shown_y):
+        page = view._page_scene_rect()
+        inch = 72.0 * view._scene_scale
+        return QtCore.QPointF(page.left() + shown_x * inch, page.top() + shown_y * inch)
+
+    def test_a_turned_view_stored_by_on_screen_takeoff_opens_in_the_same_place(self):
+        stored = (0.972227531128379, 906.509335639207, 999.765969260185)
+        for scene_scale in (1.0, 2.0, 3.0):
+            with self.subTest(scene_scale=scene_scale):
+                view = self._view(scene_scale, rotation=90, size=(42 * 72.0, 30 * 72.0))
+                self.assertIs(view.restore_view_state(*stored), True)
+                x, y = self._shown_inches(
+                    view, view.get_precise_viewport_scene_center()
                 )
+                self.assertAlmostEqual(x / 30.0 * 100.0, 34.7, delta=0.05)
+                self.assertAlmostEqual(y / 42.0 * 100.0, 77.5, delta=0.05)
+                zoom, saved_x, saved_y = view.get_view_state()
+                self.assertAlmostEqual(zoom, stored[0], places=9)
+                self.assertAlmostEqual(saved_x, stored[1], delta=0.3)
+                self.assertAlmostEqual(saved_y, stored[2], delta=0.3)
+
+    # Only the page turned by 90 without a mirror is confirmed with On-Screen
+    # Takeoff; 180, 270 and the mirrored pages follow the same rule.
+    TURNED_VIEWS = (
+        (0, False, False, (2.0, 3.0)),
+        (0, True, False, (6.5, 3.0)),
+        (0, False, True, (2.0, 8.0)),
+        (0, True, True, (6.5, 8.0)),
+        (90, False, False, (3.0, 6.5)),
+        (90, True, False, (3.0, 2.0)),
+        (90, False, True, (8.0, 6.5)),
+        (90, True, True, (8.0, 2.0)),
+        (180, False, False, (6.5, 8.0)),
+        (180, True, False, (2.0, 8.0)),
+        (180, False, True, (6.5, 3.0)),
+        (180, True, True, (2.0, 3.0)),
+        (270, False, False, (8.0, 2.0)),
+        (270, True, False, (8.0, 6.5)),
+        (270, False, True, (3.0, 2.0)),
+        (270, True, True, (3.0, 6.5)),
+    )
+
+    def test_a_view_is_stored_along_the_unturned_unmirrored_page(self):
+        for rotation, flip_x, flip_y, shown in self.TURNED_VIEWS:
+            with self.subTest(rotation=rotation, flip_x=flip_x, flip_y=flip_y):
+                view = self._view(rotation=rotation, flip_x=flip_x, flip_y=flip_y)
+                saved = view._scene_center_to_persisted_coords(
+                    self._scene_point(view, *shown)
+                )
+                self.assertAlmostEqual(saved[0], 192.0, places=6)
+                self.assertAlmostEqual(saved[1], 288.0, places=6)
+                self.assertIs(view.restore_view_state(1.332, 192.0, 288.0), True)
+                for _ in range(3):
+                    x, y = self._shown_inches(
+                        view, view.get_precise_viewport_scene_center()
+                    )
+                    self.assertAlmostEqual(x, shown[0], delta=0.01)
+                    self.assertAlmostEqual(y, shown[1], delta=0.01)
+                    state = view.get_view_state()
+                    self.assertAlmostEqual(state[1], 192.0, delta=0.6)
+                    self.assertAlmostEqual(state[2], 288.0, delta=0.6)
+                    self.assertIs(view.restore_view_state(*state), True)
+
+    def test_a_turned_view_is_predicted_where_it_opens(self):
+        for rotation, flip_x, flip_y, shown in self.TURNED_VIEWS:
+            with self.subTest(rotation=rotation, flip_x=flip_x, flip_y=flip_y):
+                view = self._view(
+                    rotation=rotation,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                    applied=False,
+                    zoom_fac=1.332,
+                    current_x=192.0,
+                    current_y=288.0,
+                )
+                view._load_geometry_ready = True
+                view._load_initial_view_mode = "restore"
+                x, y = self._shown_inches(
+                    view, view.predicted_visible_scene_rect().center()
+                )
+                self.assertAlmostEqual(x, shown[0], places=6)
+                self.assertAlmostEqual(y, shown[1], places=6)
+
+    def test_a_view_center_on_the_page_edge_opens_and_one_beyond_it_does_not(self):
+        for rotation, flip_x, flip_y, _shown in self.TURNED_VIEWS:
+            for size in ((612.0, 792.0), (611.3, 791.7)):
+                view = self._view(
+                    3.0, rotation=rotation, flip_x=flip_x, flip_y=flip_y, size=size
+                )
+                right, bottom = (value / 72.0 * 96.0 for value in size)
+                for x, y, opens in (
+                    (0.0, 0.0, True),
+                    (right, 0.0, True),
+                    (0.0, bottom, True),
+                    (right, bottom, True),
+                    (right / 3.0, 0.0, True),
+                    (right, bottom / 3.0, True),
+                    (-1.0, bottom / 2.0, False),
+                    (right + 1.0, bottom / 2.0, False),
+                    (right / 2.0, -1.0, False),
+                    (right / 2.0, bottom + 1.0, False),
+                ):
+                    with self.subTest(
+                        rotation=rotation, flips=(flip_x, flip_y), size=size, at=(x, y)
+                    ):
+                        self.assertIs(view.restore_view_state(1.332, x, y), opens)
+
+    # Expected to fail until the owner confirms On-Screen Takeoff's zoom on a PDF
+    # page: when the zoom changes, keep only the assertion inside assertRaises.
+    def test_97_percent_does_not_show_70_pixels_per_inch_yet(self):
+        view = self._view(3.0, rotation=90, size=(42 * 72.0, 30 * 72.0))
+        view.set_zoom_percent(97.2227531128379)
+        pixels_per_inch = view.transform().m11() * view._scene_scale * 72.0
+        with self.assertRaisesRegex(AssertionError, "^210.2"):
+            self.assertAlmostEqual(pixels_per_inch, 70.0, delta=0.01)
 
     def test_a_page_without_a_usable_size_keeps_scene_coordinates(self):
         point = QtCore.QPointF(300.0, 600.0)

@@ -16,6 +16,7 @@ from ..services.import_service import ImportService
 from ..services.page_visualization_metadata_service import (
     PageVisualizationMetadataService,
 )
+from ..services.saved_files_service import SavedFilesService
 from ..services.summary_csv_export_service import SummaryCsvExportService
 from ..services.update_check_service import UpdateCheckService
 from ..services.visualization_service import VisualizationService
@@ -83,6 +84,15 @@ class ServiceBuilder:
         self.container.register_singleton(
             "config_service",
             lambda: ConfigService(config_model, event_bus),
+        )
+        self.container.register_singleton(
+            "saved_files_service",
+            lambda: SavedFilesService(
+                self.container.get("config_service"),
+                self.container.get("file_state_model"),
+                self.container.get("workspace_state_model"),
+                event_bus,
+            ),
         )
         self.container.register_singleton(
             "database_maintenance_service",

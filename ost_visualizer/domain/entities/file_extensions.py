@@ -14,9 +14,7 @@ def normalized_suffix(path) -> str:
 
 def _suffix_from_value(value) -> str:
     text = str(value or "").lower()
-    if text.startswith(".") and "/" not in text and "\\" not in text:
-        return text
-    return normalized_suffix(text)
+    return normalized_suffix(text) or text
 
 
 def is_pdf_suffix(value) -> bool:

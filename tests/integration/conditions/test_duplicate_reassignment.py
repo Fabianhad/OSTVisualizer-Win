@@ -1183,10 +1183,12 @@ class ConditionDuplicateReassignmentGenericFailureTests(unittest.TestCase):
                 self.assert_nothing_left_behind()
                 self.assert_the_callback_is_inert()
 
-    def test_a_locked_bid_still_refuses_silently_and_leaves_nothing_behind(self):
+    def test_a_locked_bid_refuses_with_one_message_and_leaves_nothing_behind(self):
+        self.coordinator.tell_bid_locked_before_the_save = Mock()
         outcome = self.start(ActiveBidLockedError())
         self.assertEqual(outcome, [])
         self.warning.assert_not_called()
+        self.coordinator.tell_bid_locked_before_the_save.assert_called_once_with()
         self.assert_nothing_left_behind()
         self.assert_the_callback_is_inert()
 

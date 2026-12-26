@@ -4,7 +4,40 @@ The audit is **not finished**. This file says where it stands and where the next
 
 Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
 
-## Continuous round of 2026-12-23 and 2026-12-24: resume here
+## Continuation of 2026-12-24 and 2026-12-25: resume here
+
+The round ended in the night of 2026-12-25 to 2026-12-26 with one commit that holds all the work since `bd4629c3`. Nothing runs. This section replaces the order in the next one.
+
+- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24.queue_after_the_commit` (the next work), `resume_2026-12-24.checker_results_entered_2026-12-25` (what was entered as Verified on 2026-12-25, what was refused and why), `owner_answers_2026-12-24` (answers word for word and the table of states) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
+- **Official figure.** 311 modules with 9,735 tests are `Verified` with matching hashes; 99 modules await an independent check, 80 are In Progress.
+- **Last validation.** Full suite forward and reversed, 25,450 tests each, no failure; ten real-window modules OK. The first reversed run crashed because a test left widgets to be deleted by a worker thread; fixed in the test. Other tests have the same weakness: `queue_after_the_commit.widgets_left_to_a_worker_collection_2026-12-26`. Details: `latest_validation.checkpoint_commit_2026-12-26`.
+- **Order.**
+  0. First items: the main window tells a page scale refused by a bid lock; the file of pending SQL operations waits for a short lock (answer 67); a failed SQL read of the layers must not give an empty editable list; a late refusal of an old license check.
+  1. Closing: the two defects and the test checks in `queue_after_the_commit.closing_checks_2026-12-25`.
+  2. Answers 188 and 195 to 202, then 174 with the addition to 153.
+  3. Independent checks of everything marked Awaiting Verification. Undo and Redo: include delete, undo, delete, undo, redo on an Access file.
+  4. Ready tests: `saved_files_missing_tests` and `zoom_handler_missing_tests` of the queue; the guard gaps; the export defects.
+  5. The remaining groups B2 to B12, the KEEP pins and the second passes. Answer 134 last.
+- **Waiting for the owner.** 80 and 175, and the zoom part of 79 and 189 (tests in On-Screen Takeoff); question 203 (`owner_questions_2026-12-24`).
+- **Not seen in the real window.** Set Scale and Adjust Images staying locked while On-Screen Takeoff runs.
+- **Native modules.** The C++ sources of `ost_geometry`, `ost_dxf` and `ost_pdf` changed; rebuild after pulling.
+- **Working folder and runner.** One folder for everything outside the repository, `OSTV-quality-review` in the session scratch folder, at most 3 GB, used by its real path; no drive mapping (Q: is gone, do not recreate it). Use the runner in its `run` folder, not the old one in `q1/run`: `SystemDrive` points into the sandbox and every write outside it is refused. Fixed there: leftovers whose names end in a dot or a space are deleted, and a refused temp file is no longer retried almost without end. Limit: native code and child programs are not covered by the block. Details: `working_folder_rules`.
+- **Repo copies.** The copies named in the notes ("copy s1" and so on) were deleted; `copies-record` in the working folder holds their changed files.
+- **OSP importer.** The test sweep of 2026-12-25 (434 mutants, 417 killed, 1 timeout) left 16 survivors, recorded as unclassified in the module's entry. Earlier sweeps ran on a mapped drive and are not strictly comparable.
+
+## Answers 54 to 202 and C1 to C6: state on 2026-12-25, before the commit
+
+Ledger: `owner_answers_2026-12-24.state_table_2026-12-25` (task, note and place of the exact words for each). Queued means not built, or a named part not built. T = 170, W = 162, X = 175, Y = 176, Z = 177. Question 203 is open.
+
+| State | Count | Answers |
+| --- | --- | --- |
+| built and checked | 37 | 56, 57, 59, 61, 62, 71, 89, 90, 92, 98, 103, 114, 115, 116, 118, 122, 123, 124, 125, 126, 127, 128, 132, 133, 135, 139, 146, 147, 148, 149, 151, 157, 161, 166, 170, 180, 185 |
+| built, not checked | 79 | 54, 55, 58, 60, 63, 64, 65, 67, 70, 72, 73, 74, 75, 76, 77, 78, 81, 82, 85, 86, 87, 88, 96, 97, 101, 102, 104, 107, 110, 117, 119, 120, 129, 130, 131, 136, 137, 138, 140, 141, 142, 143, 144, 145, 150, 152, 153, 154, 155, 156, 158, 159, 160, 162, 163, 164, 165, 167, 168, 169, 171, 172, 173, 176, 177, 178, 179, 181, 182, 183, 184, 186, 187, 190, 191, 192, 193, 194, C5 |
+| queued | 30 | 66, 68, 69, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 174, 188, 195, 196, 197, 198, 199, 200, 201, 202 |
+| blocked | 4 | 79, 80, 175, 189 |
+| decision only, nothing to build | 5 | C1, C2, C3, C4, C6 |
+
+## Continuous round of 2026-12-23 and 2026-12-24 (older)
 
 The owner stopped the round on 2026-12-24 for one commit. Nothing runs. The sections below are older.
 
@@ -96,8 +129,8 @@ Decisions already taken (ledger `owner_decisions_taken`): the planar tie rule, O
 
 All three folders that appeared under `C:\` (`T`, `outside`, `OSTVTemp`) were side effects of in-memory mutants of `osp_importer` exercised by `test_osp_importer` with the real working folder and TEMP and literal `C:\` fixtures; there is no production defect. An empty `C:\OSTVTemp` from 11-08 12:05 is still on the owner's disk (the stray tool does not fail on an old untouched copy). Rules (also in `AGENTS.md`, "Stray-folder check" and "Mutation sweeps and probes"):
 
-1. Never run a sweep or a probe with the repository as working folder or with the real TEMP. Use a throw-away folder outside the repository and off `C:\` for the working folder and `TEMP`/`TMP`, with `PYTHONDONTWRITEBYTECODE=1` and `QT_QPA_PLATFORM=offscreen`. The audit used a shared runner kept outside the repository (the coordinator's scratch folder, `w7/runner/sandbox_run.py`; it is **not** in the repo, recreate it from these rules): it sets cwd and TEMP in a sandbox, maps the sandbox to a free drive letter with `subst` by default (`--no-subst` to disable), points `SystemDrive` at it, snapshots the top level of `C:\` and the number of `ostv_osp_*` folders in the real temp before and after and prints a STRAY report (exit 97).
-2. Use the subst drive for the OSP importer sweeps. `Path.resolve()` maps a subst drive to its real folder, so path-equality tests can fail only under subst: the three OSP tests were rewritten to compare resolved paths; 13 tests of `tests/mcp_server/test_registry.py` fail under subst, so run `tests/mcp_server` with `--no-subst`.
+1. Never run a sweep or a probe with the repository as working folder or with the real TEMP. Since 2026-12-25 every sweep runs in the working folder `OSTV-quality-review` without a drive mapping, with the runner described under "Working folder and runner" above; the rule is in `AGENTS.md`, "Mutation sweeps and probes". The older runner of this audit (`w7/runner/sandbox_run.py`) mapped its sandbox with `subst`; do not rebuild it.
+2. Older sweeps of the OSP importer ran on a `subst` drive, where path-equality tests can fail: three OSP tests were rewritten to compare resolved paths, and 13 tests of `tests/mcp_server/test_registry.py` failed only there. This no longer applies without a mapping.
 3. Tests never use literal `C:\` names for hostile paths: derive them from the test's own folder with `hostile_cab_member_names(outside_dir, extract_root)`; `FakeOspCab` raises `AssertionError` instead of writing outside its output folder.
 4. Before and after every full suite run or sweep: `python tools\check_stray_folders.py snapshot --state <file>` and `python tools\check_stray_folders.py compare --state <same file>` (the file outside the repo and outside any drive root; exit 1 = findings, exit 2 = tool error; one stderr warning past 20,000 entries).
 5. A harness that imports the repo package must still chdir to a sandbox; `ost_visualizer/**/__pycache__` folders are git-ignored but must not be created by agents (`PYTHONDONTWRITEBYTECODE=1`).

@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import threading
 import uuid
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ....application.dtos.collaboration_dtos import ConcurrencyToken, ResourceRef
@@ -19,11 +20,13 @@ from ...errors import waiting_sql_change_journal_data
 from .json_repository_base import JsonSqlJournalBase
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
 _FORMAT_VERSION = 1
 _RESOURCE_PARTS = 3
 _VERSION_PARTS = 2
+_MAX_PAYLOAD_NESTING = 64
 _CHANGE_FIELDS = frozenset(
     {
         "operation_id",
@@ -52,18 +55,60 @@ class JsonWaitingSqlChangeJournal(IWaitingSqlChangeJournal):
                 data = self._repository(database_id)._load_json_when_free()
             except FileNotFoundError:
                 return None
-            return _journal_from_dict(data)
+            journal = _journal_from_dict(data)
+            forgotten = self._forgotten_ids(database_id)
+            return replace(
+                journal,
+                changes=tuple(
+                    change
+                    for change in journal.changes
+                    if change.operation_id not in forgotten
+                ),
+            )
 
     def save(self, journal: WaitingSqlChangeJournal) -> None:
         with self._lock:
-            if not journal.changes:
+            if journal.changes:
+                self._repository(journal.database_id)._save_json(
+                    _journal_to_dict(journal)
+                )
+            else:
                 self._repository(journal.database_id)._remove_file()
-                return
-            self._repository(journal.database_id)._save_json(_journal_to_dict(journal))
+            self._remove_forgotten_ids(journal.database_id)
+
+    def mark_forgotten(self, database_id: str, operation_ids: Iterable[str]) -> None:
+        with self._lock:
+            forgotten = self._forgotten_ids(database_id).union(operation_ids)
+            self._forgotten_repository(database_id)._save_json(
+                {"version": _FORMAT_VERSION, "operation_ids": sorted(forgotten)}
+            )
+
+    def _forgotten_ids(self, database_id: str) -> frozenset[str]:
+        try:
+            data = self._forgotten_repository(database_id)._load_json_when_free()
+        except (FileNotFoundError, ValueError):
+            return frozenset()
+        ids = data.get("operation_ids") if isinstance(data, dict) else None
+        if not isinstance(ids, list):
+            return frozenset()
+        return frozenset(item for item in ids if isinstance(item, str))
+
+    def _remove_forgotten_ids(self, database_id: str) -> None:
+        with contextlib.suppress(OSError):
+            self._forgotten_repository(database_id)._remove_file()
+
+    def _forgotten_repository(self, database_id: str) -> JsonSqlJournalBase:
+        path = self._path(database_id)
+        return JsonSqlJournalBase(
+            path.with_name(f"{path.stem}.forgotten{path.suffix}"),
+            "forgotten waiting SQL changes",
+            self._logger,
+        )
 
     def remove(self, database_id: str) -> None:
         with self._lock:
             self._repository(database_id)._remove_file()
+            self._remove_forgotten_ids(database_id)
 
     def keep_aside(self, database_id: str) -> str:
         with self._lock:
@@ -146,6 +191,20 @@ def _journal_from_dict(data) -> WaitingSqlChangeJournal:
     )
 
 
+def _is_nested_too_deeply(value) -> bool:
+    level = [value]
+    for _depth in range(_MAX_PAYLOAD_NESTING):
+        level = [
+            inner
+            for outer in level
+            if isinstance(outer, (dict, list))
+            for inner in (outer.values() if isinstance(outer, dict) else outer)
+        ]
+        if not level:
+            return False
+    return True
+
+
 def _change_from_dict(item) -> WaitingSqlChange:
     if not isinstance(item, dict) or set(item) != _CHANGE_FIELDS:
         raise waiting_sql_change_journal_data()
@@ -166,6 +225,8 @@ def _change_from_dict(item) -> WaitingSqlChange:
         raise waiting_sql_change_journal_data() from exc
     lists = ("resources", "dependency_resources", "base_versions")
     if not all(isinstance(item[name], list) for name in lists):
+        raise waiting_sql_change_journal_data()
+    if _is_nested_too_deeply(item["payload"]):
         raise waiting_sql_change_journal_data()
     base_versions = []
     for entry in item["base_versions"]:

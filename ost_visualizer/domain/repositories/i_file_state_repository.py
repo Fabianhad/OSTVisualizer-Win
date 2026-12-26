@@ -1,6 +1,11 @@
 from typing import Protocol
 
 from ..entities.file_state import FileState
+from .damaged_file import DamagedFileNotCopiedError
+
+
+class DamagedFileListNotCopiedError(DamagedFileNotCopiedError):
+    readable: FileState | None
 
 
 class IFileStateRepository(Protocol):

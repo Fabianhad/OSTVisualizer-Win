@@ -75,3 +75,4 @@ class CoverSheetData:
     employees: list[Employee] = field(default_factory=list)
     pay_classes: list[PayClass] = field(default_factory=list)
     used_job_status_uids: set[str] = field(default_factory=set)
+    unread_families: frozenset[str] = frozenset()

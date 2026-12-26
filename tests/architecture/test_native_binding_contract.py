@@ -28,8 +28,8 @@ _MODULE_RE = re.compile(r"NB_MODULE\(\s*(\w+)")
 # The names a binding source gives Python: functions, methods, fields,
 # properties and enum values, module constants, and bound classes and enums.
 _BOUND_NAME_RE = re.compile(
-    r'\.(?:def|def_rw|def_ro|def_prop_ro|def_prop_rw|def_static|value)\("(\w+)"'
-    r'|\bm\.attr\("(\w+)"'
+    r'\.(?:def|def_rw|def_ro|def_prop_ro|def_prop_rw|def_static|value)\(\s*"(\w+)"'
+    r'|\bm\.attr\(\s*"(\w+)"'
     r'|nb::(?:class_|enum_)<[^;]*?>\(\s*m\s*,\s*"(\w+)"'
 )
 AGENTS_MD = REPO_ROOT / "AGENTS.md"
@@ -111,6 +111,8 @@ class NativeBindingContractTests(unittest.TestCase):
                 .def_prop_ro("size", &Size::get);
             nb::enum_<Kind>(m, "Kind").value("LINE", Kind::Line);
             m.def("merge_pages", &merge, nb::arg("pages"));
+            m.def(
+                "wrapped", &f);
             m.attr("__version__") = "1.0";
             if (nb::hasattr(item, "metadata")) { item.attr("metadata"); }
         """
@@ -123,6 +125,7 @@ class NativeBindingContractTests(unittest.TestCase):
                 "Kind",
                 "LINE",
                 "merge_pages",
+                "wrapped",
                 "__version__",
             },
         )

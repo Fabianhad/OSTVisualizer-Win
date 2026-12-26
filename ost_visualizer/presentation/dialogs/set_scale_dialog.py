@@ -78,6 +78,7 @@ class SetScaleDialog(QtWidgets.QDialog):
         self._accept_after_save = False
         self._building = False
         self._dirty = False
+        self._interactive_requested = True
         self._interactive_enabled = True
         self._saved_form_state = ()
         self._setup_ui()
@@ -331,7 +332,7 @@ class SetScaleDialog(QtWidgets.QDialog):
             return False
         if self._save_async_fn is not None:
             self._save_pending = True
-            self.set_interactive(False)
+            self._apply_interactivity()
 
             def completed(success: bool) -> None:
                 if not isValid(self):
@@ -340,7 +341,7 @@ class SetScaleDialog(QtWidgets.QDialog):
                 if success:
                     self._saved_form_state = self._current_form_state()
                     self._dirty = False
-                self.set_interactive(True)
+                self._apply_interactivity()
                 if not success:
                     self._accept_after_save = False
                     show_warning(
@@ -358,12 +359,12 @@ class SetScaleDialog(QtWidgets.QDialog):
             except Exception:
                 self._save_pending = False
                 self._accept_after_save = False
-                self.set_interactive(True)
+                self._apply_interactivity()
                 raise
             if not started:
                 self._save_pending = False
                 self._accept_after_save = False
-                self.set_interactive(True)
+                self._apply_interactivity()
             return bool(started)
         try:
             saved = self._save_fn(settings)
@@ -392,14 +393,23 @@ class SetScaleDialog(QtWidgets.QDialog):
             self._accept_after_save = True
             if not self._apply_changes():
                 self._accept_after_save = False
-            return
+                return
+            if self._save_pending or not self._accept_after_save:
+                return
+            self._accept_after_save = False
         self.accept()
 
     def _on_apply(self) -> None:
         self._apply_changes()
 
     def set_interactive(self, enabled: bool) -> None:
-        self._interactive_enabled = bool(enabled) and not self._save_pending
+        self._interactive_requested = enabled
+        self._apply_interactivity()
+
+    def _apply_interactivity(self) -> None:
+        self._interactive_enabled = (
+            self._interactive_requested and not self._save_pending
+        )
         for widget in (
             self._style_combo,
             self._predefined_radio,

@@ -92,6 +92,10 @@ EXPECTED = {
         (),
         Raised(ValueError, "Page dimensions must be finite"),
     ),
+    "page_dimensions_must_be_numeric": (
+        (),
+        Raised(ValueError, "Page dimensions must be numeric"),
+    ),
     "page_dimensions_must_be_positive": (
         (),
         Raised(ValueError, "Page dimensions must be positive"),

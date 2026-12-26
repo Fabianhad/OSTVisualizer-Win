@@ -119,7 +119,9 @@ class CoverSheetContentReadFailureTests(unittest.TestCase):
     def test_cover_sheet_stops_when_content_verification_is_unavailable(self):
         window = object()
         read_service = SimpleNamespace(
-            get_cover_sheet_data=lambda _file_path, _bid_uid: object(),
+            get_cover_sheet_data=lambda _file_path, _bid_uid: (
+                _path_support__cover_sheet_data()
+            ),
             get_employee_uids_in_use=lambda _file_path: set(),
             get_pages_with_takeoffs=lambda _file_path, _bid_uid: set(),
             get_pages_with_delete_content=lambda _file_path, _bid_uid: None,
@@ -170,6 +172,39 @@ class CoverSheetContentReadFailureTests(unittest.TestCase):
             f"Failed to load cover sheet data. {DB_LOCKED_HINT}",
         )
         dialog_class.assert_not_called()
+
+    def test_one_message_names_every_list_the_cover_sheet_could_not_read(self):
+        pages = "The pages could not be read."
+        statuses = "The job statuses could not be read."
+        employees = "The employees could not be read."
+        module = "ost_visualizer.presentation.handlers.cover_sheet_handler."
+        for families, message in (
+            ({"pages"}, pages),
+            ({"job_statuses"}, statuses),
+            ({"employees"}, employees),
+            (
+                {"employees", "pages", "job_statuses"},
+                f"{pages}\n{statuses}\n{employees}",
+            ),
+        ):
+            with self.subTest(families):
+                window = object()
+                data = replace(
+                    _path_support__cover_sheet_data(),
+                    unread_families=frozenset(families),
+                )
+                handler = self._handler(
+                    window,
+                    SimpleNamespace(get_cover_sheet_data=lambda *_ids, data=data: data),
+                    BidRef("project.mdb", "bid-1"),
+                )
+                with (
+                    patch(module + "show_error") as critical,
+                    patch(module + "CoverSheetDialog") as dialog_class,
+                ):
+                    handler.open_cover_sheet()
+                critical.assert_called_once_with(window, "Cover Sheet", message)
+                dialog_class.assert_not_called()
 
     def test_cover_sheet_does_nothing_when_denied_or_without_selected_bid(self):
         read_service = SimpleNamespace(
@@ -1526,7 +1561,7 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
         )
         self.assertEqual(errors, [])
 
-    def test_add_blank_page_refused_by_the_lock_is_silent(self):
+    def test_add_blank_page_refused_by_the_lock_is_told_once(self):
 
         data = _path_support__cover_sheet_data()
         queued = []
@@ -1558,12 +1593,17 @@ class CoverSheetSaveLockedBidTests(unittest.TestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        told = []
+        handler.set_ui_event_coordinator(
+            SimpleNamespace(tell_bid_locked_before_the_save=lambda: told.append(True))
+        )
         with (
             patch(f"{self.MODULE}.confirm", return_value=True),
             patch(f"{self.MODULE}.show_error") as critical,
             self.assertLogs(self.MODULE, "WARNING") as logs,
         ):
             self.assertIs(handler.add_blank_page_from_takeoff_tab(), False)
+        self.assertEqual(told, [True])
         self.assertEqual(len(queued), 1)
         critical.assert_not_called()
         self.assertEqual(len(logs.output), 1)
@@ -1859,12 +1899,17 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
                 workspace_state_model=object(),
             ),
         )
-        prepared = []
+        prepared, self.told = [], []
         if with_coordinator:
             presenter = UIEventCoordinator.__new__(UIEventCoordinator)
             presenter._is_cleaning_up = False
             presenter.main_window = "main-window"
             presenter._prepare_for_modal_mutation_error = prepared.append
+            presenter._status_panel = SimpleNamespace(
+                show_unsaved_change_notice=lambda message, **_options: self.told.append(
+                    message
+                )
+            )
             handler.set_ui_event_coordinator(presenter)
         return handler, prepared
 
@@ -1881,7 +1926,7 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
             )
         critical.assert_called_once_with("window", "Cover Sheet", "busy")
 
-    def test_every_refused_save_completes_false_once_and_only_bid_areas_tells(self):
+    def test_every_refused_save_completes_false_once_and_is_told_once(self):
         saves = {}
 
         def queued(name):
@@ -1928,6 +1973,7 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
         coordinator_critical.assert_not_called()
         coordinator_warning.assert_not_called()
         self.assertEqual(prepared, [])
+        self.assertEqual(self.told, [_BID_LOCKED_WARNING[2]] * 3)
         self.assertEqual(
             sorted(completed),
             sorted(
@@ -2037,7 +2083,7 @@ class CoverSheetBidLockedRejectionTests(unittest.TestCase):
             warning.assert_called_with("window", *_BID_LOCKED_WARNING[1:])
             coordinator_critical.assert_not_called()
             coordinator_warning.assert_not_called()
-            self.assertEqual(prepared, [])
+            self.assertEqual((prepared, self.told), ([], []))
             # still open, interactive and holding its draft
             self.assertFalse(dialog._operation_pending)
             self.assertFalse(dialog._save_done)
@@ -2862,7 +2908,7 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
                         harness.queued[-1][2](refused)
                     self.assertEqual(warning.call_count, told)
                     self.assertEqual(results, [False])
-                    self.assertEqual(len(harness.presented), 1)
+                    self.assertEqual(len(harness.presented), 1 - told)
 
     def test_bid_areas_queue_refusal_with_a_lease_opens_the_critical_dialog(self):
         harness = _SecondPassCoverSheetHarness(self, sql=True)
@@ -3859,6 +3905,11 @@ class CoverSheetLockLossTests(unittest.TestCase):
 
         for key, name in names[1:]:
             self.assertEqual(told({key: 1}), name)
+        for keys, name in (
+            (("page_width", "page_height"), "Page size"),
+            (("scale_factor1", "scale_factor2"), "Scale"),
+        ):
+            self.assertEqual(told(dict.fromkeys(keys, 1)), name)
         for key in ("new_folders", "folders", "deleted_page_uids"):
             self.assertEqual(told({key: [1]}), "Plan Organizer")
         self.assertEqual(

@@ -27,6 +27,7 @@ from ...domain.services.elevation import (
     elevation_name_collisions,
     strip_raw_condition_elevations,
 )
+from ...domain.services.file_names import bid_name_for_filename, page_name_for_filename
 from ...shared.texts import (
     EXPORT_SERVICE_MESSAGE_NO_TAKEOFFS_FOUND_FOR_ANY_OF,
     SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO,
@@ -37,12 +38,12 @@ from ..texts import (
     EXPORT_HANDLER_FILE_FILTER_CSV_FILES_CSV_ALL_FILES,
     EXPORT_HANDLER_FILE_FILTER_FILES_ALL_FILES,
     EXPORT_HANDLER_FILE_FILTER_PDF_FILES_PDF_ALL_FILES,
-    EXPORT_HANDLER_ITEM_PAGE,
     EXPORT_HANDLER_LABEL_BID_AND_PAGE,
     EXPORT_HANDLER_LABEL_PAGES_PDF,
     EXPORT_HANDLER_MESSAGE_A_SELECTED_PAGE_CHANGED_BEFORE_THE,
     EXPORT_HANDLER_MESSAGE_AFTER_DROPPING_ELEVATIONS_CONDITION_NAME_BECAME_IDENTICAL,
     EXPORT_HANDLER_MESSAGE_AFTER_DROPPING_ELEVATIONS_CONDITION_NAMES_BECAME_IDENTICAL,
+    EXPORT_HANDLER_MESSAGE_ALREADY_EXISTS_DO_YOU_WANT_TO,
     EXPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT_OF,
     EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE,
     EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
@@ -66,9 +67,10 @@ from ..texts import (
     EXPORT_HANDLER_TITLE_NO_BID_SELECTED,
     EXPORT_HANDLER_TITLE_NO_DATA,
     EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
+    EXPORT_HANDLER_TITLE_REPLACE_FILE,
     PROGRESS_DIALOG_LABEL_EXPORTING,
 )
-from ..utils.messagebox import show_error, show_info, show_warning
+from ..utils.messagebox import confirm, show_error, show_info, show_warning
 from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
@@ -286,7 +288,7 @@ class ExportHandler:
                 label_text=PROGRESS_DIALOG_LABEL_EXPORTING,
             )
             try:
-                rc = dialog.exec()
+                dialog.exec()
                 result = dialog.result
                 worker_error = dialog.error
             finally:
@@ -294,11 +296,7 @@ class ExportHandler:
                 delete_later_if_valid(dialog)
             if not isValid(self.window):
                 return
-            if (
-                rc == QtWidgets.QDialog.DialogCode.Accepted
-                and result
-                and result.success
-            ):
+            if result and result.success:
                 if len(pages_data) == 1:
                     msg = EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_PAGE_TO.format(
                         filename=filename
@@ -325,13 +323,10 @@ class ExportHandler:
 
     def _select_pdf_export_filename(self, bid_ref, bid, page_uids: list[str]):
         valid_pages = []
-        first_page_name = ""
         for page_uid in page_uids:
             page = self.project_data.get_page(page_uid)
             if not page or page.width_pts <= 0 or page.height_pts <= 0:
                 continue
-            if not first_page_name:
-                first_page_name = page.name or EXPORT_HANDLER_ITEM_PAGE
             valid_pages.append(page)
         if not valid_pages:
             show_warning(
@@ -340,10 +335,11 @@ class ExportHandler:
                 EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
             )
             return None
-        bid_name = bid.name
+        bid_name = bid_name_for_filename(bid.name)
         if len(valid_pages) == 1:
             default_filename = EXPORT_HANDLER_LABEL_BID_AND_PAGE.format(
-                bid_name=bid_name, page_name=first_page_name
+                bid_name=bid_name,
+                page_name=page_name_for_filename(valid_pages[0].name),
             )
             if not is_pdf_suffix(default_filename):
                 default_filename = f"{default_filename}{PDF_EXTENSION}"
@@ -407,6 +403,11 @@ class ExportHandler:
             return
         if not is_csv_suffix(filename):
             filename = f"{filename}{CSV_EXTENSION}"
+            if os.path.isfile(filename) and not (
+                self._confirm_replace(filename)
+                and self._export_context_is_current(bid_ref, bid)
+            ):
+                return
         grouping = self.window.get_summary_grouping()
         result = self.summary_csv_export_service.export_current_summary(
             grouping,
@@ -441,6 +442,15 @@ class ExportHandler:
             result.error_message
             or EXPORT_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT_OF.format(
                 format_name=result.format_name
+            ),
+        )
+
+    def _confirm_replace(self, filename: str) -> bool:
+        return confirm(
+            self.window,
+            EXPORT_HANDLER_TITLE_REPLACE_FILE,
+            EXPORT_HANDLER_MESSAGE_ALREADY_EXISTS_DO_YOU_WANT_TO.format(
+                filename=filename
             ),
         )
 
@@ -505,7 +515,7 @@ class ExportHandler:
             )
             return
         bid_name = bid.name
-        default_filename = f"{bid_name}.{extension}"
+        default_filename = f"{bid_name_for_filename(bid_name)}.{extension}"
         filename, _ = QtWidgets.QFileDialog.getSaveFileName(
             self.window,
             dialog_title,
@@ -541,7 +551,7 @@ class ExportHandler:
                 label_text=PROGRESS_DIALOG_LABEL_EXPORTING,
             )
             try:
-                rc = dialog.exec()
+                dialog.exec()
                 result = dialog.result
                 worker_error = dialog.error
             finally:
@@ -549,11 +559,7 @@ class ExportHandler:
                 delete_later_if_valid(dialog)
             if not isValid(self.window):
                 return
-            if (
-                rc == QtWidgets.QDialog.DialogCode.Accepted
-                and result
-                and result.success
-            ):
+            if result and result.success:
                 msg = EXPORT_HANDLER_MESSAGE_SUCCESSFULLY_EXPORTED_BID_TO.format(
                     filename=filename,
                     elevation_collision_note=_elevation_collision_note(collisions),

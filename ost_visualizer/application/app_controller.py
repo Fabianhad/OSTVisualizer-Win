@@ -134,6 +134,11 @@ class AppController:
     def _auto_discover_databases(self) -> None:
         try:
             self._file_state_model.reload()
+            self._file_state_model.forget_files_read_late(
+                self._file_state_model.database_ids_read_late
+            )
+            if self._file_state_model.file_is_protected:
+                return
             merged = self._working_directory_service.merge_discovered_into_file_state(
                 self._file_state_model.file_entries
             )
@@ -338,7 +343,7 @@ class AppControllerBuilder:
         )
         self.container.register_instance("mdb_reader", mdb_reader)
         project_read_service = ProjectReadService(
-            mdb_reader, self.logger.getChild("ProjectReadService")
+            mdb_reader, self.logger.getChild("ProjectReadService"), event_bus
         )
         self.container.register_instance("project_read_service", project_read_service)
         mdb_writer = self.infrastructure_provider.get_mdb_writer(

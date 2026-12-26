@@ -12,11 +12,14 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
 )
 from ost_visualizer.application.dtos.import_result import ImportResult, ImportStatus
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.base_write_service import BaseWriteService
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyData,
     HierarchyFileEntry,
     HierarchyProjectInfo,
 )
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.handlers import import_handler as import_handler_module
 from ost_visualizer.presentation.handlers.import_handler import ImportHandler
 from ost_visualizer.presentation.texts import (
@@ -27,6 +30,7 @@ from ost_visualizer.presentation.texts import (
     IMPORT_HANDLER_TITLE_NO_DATABASE,
     IMPORT_HANDLER_TITLE_REFRESH_ERROR,
 )
+from ost_visualizer.presentation.utils.messagebox import show_error, show_warning
 from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
@@ -46,6 +50,10 @@ def _source_is_unreadable() -> OSError:
     return OSError("source is unreadable")
 
 
+def _view_is_broken() -> RuntimeError:
+    return RuntimeError("view is broken")
+
+
 def _queue_closed() -> RuntimeError:
     return RuntimeError("queue closed")
 
@@ -61,6 +69,13 @@ class _OspCapableImportService(_import_workflow_FakeImportService):
 
 
 class ImportHandlerRefreshTests(unittest.TestCase):
+    def setUp(self):
+        for name in ("show_info", "show_warning", "show_error"):
+            patcher = patch.object(import_handler_module, name)
+            unexpected = patcher.start()
+            self.addCleanup(unexpected.assert_not_called)
+            self.addCleanup(patcher.stop)
+
     def test_import_handler_runs_import_without_refresh_then_refreshes_on_ui_completion(
         self,
     ):
@@ -668,11 +683,13 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             handler.import_osp()
             handler.import_project_file("osp", "target.mdb", "original-project")
             handler.import_ost()
+            handler.import_project_file("ost", "target.mdb", "original-project")
         self.assertEqual(
             [call.args[1:] for call in picker.call_args_list],
             [
                 ("Import OSP File", "", "OSP Files (*.osp)"),
                 ("Import OSP File", "", "OSP Files (*.osp)"),
+                ("Import OST File", "", "OST Files (*.ost)"),
                 ("Import OST File", "", "OST Files (*.ost)"),
             ],
         )
@@ -684,8 +701,87 @@ class ImportHandlerRefreshTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            service.import_calls, [("package.osp", "target.mdb", None, False)]
+            service.import_calls,
+            [
+                ("package.osp", "target.mdb", None, False),
+                ("package.osp", "target.mdb", "original-project", False),
+            ],
         )
+
+    def _import_after_a_change(self, handler, change):
+        def select_source_file(*_args):
+            change()
+            return "source.ost", ""
+
+        with (
+            patch.object(
+                import_handler_module.QtWidgets.QFileDialog,
+                "getOpenFileName",
+                side_effect=select_source_file,
+            ) as picker,
+            patch.object(
+                import_handler_module,
+                "ProgressDialog",
+                _import_workflow_FakeProgressDialog,
+            ),
+            patch.object(import_handler_module, "show_info"),
+            patch.object(import_handler_module, "show_warning") as warning,
+        ):
+            handler.import_project_file("ost", "target.mdb", None)
+        picker.assert_called_once()
+        return warning
+
+    def test_a_database_closed_or_reloaded_during_the_dialog_cancels_the_import(self):
+        for name, files_after in (
+            ("closed", []),
+            ("reloaded", [HierarchyFileEntry(file_path="target.mdb")]),
+        ):
+            with self.subTest(name):
+                files = [HierarchyFileEntry(file_path="target.mdb")]
+                hierarchy = HierarchyData(files)
+                service = _import_workflow_FakeImportService()
+                handler = self._make_handler(
+                    service,
+                    project_data_service=SimpleNamespace(
+                        get_hierarchy=lambda hierarchy=hierarchy: hierarchy
+                    ),
+                )
+
+                def change(files=files, files_after=files_after):
+                    files[:] = files_after
+
+                warning = self._import_after_a_change(handler, change)
+                self.assertEqual(service.import_calls, [])
+                warning.assert_called_once()
+                self.assertEqual(
+                    warning.call_args.args[1], IMPORT_HANDLER_TITLE_IMPORT_CANCELLED
+                )
+
+    def test_a_permission_lost_during_the_dialog_stops_the_import(self):
+        service = _import_workflow_FakeImportService()
+        deferred = _import_workflow_FakeDeferredPersistence()
+        access = _import_workflow_FakeAccess()
+        handler = self._make_handler(service, deferred, ui_access_manager=access)
+
+        def lose_permission():
+            access.allowed = False
+
+        warning = self._import_after_a_change(handler, lose_permission)
+        warning.assert_not_called()
+        self.assertEqual(deferred.flush_calls, [])
+        self.assertEqual(service.import_calls, [])
+
+    def test_a_denied_menu_import_does_not_ask_for_a_database(self):
+        handler = self._make_handler(
+            project_data_service=SimpleNamespace(
+                get_current_file_path=lambda: None,
+                get_hierarchy=lambda: HierarchyData([]),
+            ),
+            ui_access_manager=_import_workflow_FakeAccess(False),
+        )
+        with patch.object(import_handler_module, "show_warning") as warning:
+            handler.import_ost()
+        warning.assert_not_called()
 
     def test_import_project_file_ignores_unknown_format_and_cancelled_dialog(self):
         service = _OspCapableImportService()
@@ -886,6 +982,7 @@ class ImportHandlerRefreshTests(unittest.TestCase):
                 _import_workflow_FakeProgressDialog,
             ),
             patch.object(import_handler_module, "show_info") as info,
+            patch.object(import_handler_module, "show_error", show_error),
             patch.object(
                 import_handler_module.QtWidgets.QMessageBox, "critical"
             ) as critical,
@@ -1068,6 +1165,7 @@ class ImportHandlerRefreshTests(unittest.TestCase):
                 "ProgressDialog",
                 side_effect=AssertionError("SQL import must not use the modal path"),
             ),
+            patch.object(import_handler_module, "show_error", show_error),
             patch.object(
                 import_handler_module.QtWidgets.QMessageBox, "critical"
             ) as critical,
@@ -1169,9 +1267,137 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
         )
         self.assertEqual(service.reloads, ["target.mdb"])
         info.assert_not_called()
-        warning.assert_called_once()
-        self.assertEqual(warning.call_args.args[1], IMPORT_HANDLER_TITLE_REFRESH_ERROR)
+        warning.assert_called_once_with(
+            None,
+            IMPORT_HANDLER_TITLE_REFRESH_ERROR,
+            'Successfully imported "source.ost", but the database view could not be '
+            "refreshed. Reopen the database to see the imported project.",
+        )
         critical.assert_not_called()
+
+    def _assert_saved_but_not_refreshed(self, outcome, error):
+        info, warning, critical = outcome
+        info.assert_not_called()
+        critical.assert_not_called()
+        warning.assert_called_once()
+        self.assertEqual(
+            warning.call_args.args,
+            (
+                None,
+                IMPORT_HANDLER_TITLE_REFRESH_ERROR,
+                (
+                    'Successfully imported "source.ost", but the database view could '
+                    "not be refreshed. Reopen the database to see the imported "
+                    "project."
+                ),
+                error,
+            ),
+        )
+
+    def test_a_failing_refresh_subscriber_does_not_ask_to_import_again(self):
+        error = _view_is_broken()
+        bus = EventBus()
+
+        def broken_view(**_payload):
+            raise error
+
+        bus.subscribe(AppEvents.DATABASE_REFRESHED, broken_view)
+        writer = BaseWriteService(lambda _path: True, bus)
+        service = _import_workflow_FakeImportService()
+        service.reload_and_notify = writer.reload_and_notify
+        outcome = self._import(
+            self._handler(service), _import_workflow_FakeProgressDialog
+        )
+        self.assertEqual(len(service.import_calls), 1)
+        self._assert_saved_but_not_refreshed(outcome, error)
+
+    def test_a_failing_dialog_cleanup_after_the_commit_does_not_ask_to_import_again(
+        self,
+    ):
+        error = _view_is_broken()
+
+        class BrokenCleanupDialog(_import_workflow_FakeProgressDialog):
+            def cleanup(self):
+                raise error
+
+        service = _import_workflow_FakeImportService()
+        outcome = self._import(self._handler(service), BrokenCleanupDialog)
+        self._assert_saved_but_not_refreshed(outcome, error)
+
+    def test_a_failing_dialog_cleanup_after_a_refused_import_reports_no_success(self):
+        error = _view_is_broken()
+
+        class BrokenCleanupDialog(_import_workflow_FakeProgressDialog):
+            def cleanup(self):
+                raise error
+
+        service = _import_workflow_FakeImportService()
+        service.next_result = _DAMAGED_OST
+        info, warning, critical = self._import(
+            self._handler(service), BrokenCleanupDialog
+        )
+        info.assert_not_called()
+        warning.assert_not_called()
+        critical.assert_called_once_with(
+            None,
+            IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+            _UNEXPECTED_OST_TEXT,
+            error,
+            context="Error importing OST file",
+        )
+
+    def test_a_refresh_failure_after_the_commit_is_logged(self):
+        error = _view_is_broken()
+        service = _import_workflow_FakeImportService()
+
+        def failing_reload(_target_db):
+            raise error
+
+        service.reload_and_notify = failing_reload
+        with (
+            patch.object(
+                import_handler_module.QtWidgets.QFileDialog,
+                "getOpenFileName",
+                return_value=("source.ost", ""),
+            ),
+            patch.object(
+                import_handler_module,
+                "ProgressDialog",
+                _import_workflow_FakeProgressDialog,
+            ),
+            patch.object(import_handler_module, "show_warning", show_warning),
+            patch.object(import_handler_module, "show_error", show_error),
+            patch.object(import_handler_module.QtWidgets.QMessageBox, "critical"),
+            patch.object(
+                import_handler_module.QtWidgets.QMessageBox, "warning"
+            ) as warning,
+            self.assertLogs(import_handler_module.logger, level="ERROR") as logs,
+        ):
+            self._handler(service).import_ost()
+        warning.assert_called_once()
+        (record,) = logs.records
+        self.assertIs(record.exc_info[1], error)
+        self.assertIn("Error refreshing after OST import", record.getMessage())
+
+    def test_an_error_before_the_commit_still_asks_to_try_again(self):
+        error = _view_is_broken()
+
+        class BrokenDialog(_import_workflow_FakeProgressDialog):
+            def __init__(self, _filename, _task_fn, parent=None, label_text=None):
+                raise error
+
+        info, warning, critical = self._import(
+            self._handler(_import_workflow_FakeImportService()), BrokenDialog
+        )
+        info.assert_not_called()
+        warning.assert_not_called()
+        critical.assert_called_once_with(
+            None,
+            IMPORT_HANDLER_TITLE_IMPORT_ERROR,
+            _UNEXPECTED_OST_TEXT,
+            error,
+            context="Error importing OST file",
+        )
 
     def test_an_import_that_did_not_commit_fails_for_every_dialog_code(self):
         for code in (self.ACCEPTED, self.REJECTED):

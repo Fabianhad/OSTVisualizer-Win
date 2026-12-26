@@ -446,6 +446,7 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             "empty": b"",
             "truncated": good[: len(good) // 2].encode("utf-8"),
             "not-utf8": b"\xff\xfe\x00{",
+            "nested too deep": b"[" * 100_000,
             "trailing-garbage": (good + "}").encode("utf-8"),
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -476,6 +477,7 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             "empty": b"",
             "truncated": b'{"version": 1, "operat',
             "not-utf8": b"\xff\xfe\x00{",
+            "nested too deep": b"[" * 100_000,
             "not canonical": json.dumps({"version": 2, "operations": []}).encode(),
             "bad entry": json.dumps(
                 {"version": 1, "operations": [{"operation_id": 5}]}

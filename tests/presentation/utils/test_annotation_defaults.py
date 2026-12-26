@@ -92,6 +92,35 @@ class AnnotationFontColorDefaultsTests(unittest.TestCase):
         self.assertEqual(highlight_spec.width, 0.0)
         self.assertEqual(highlight_spec.properties, {})
 
+    def test_new_dimensions_use_the_configured_dimension_font(self):
+        set_annotation_style_for_tool("dimension", font_name="Legacy", font_size=33)
+        for weight, style_name, slanted in (
+            (700, "Bold Italic", True),
+            (400, "Regular", False),
+        ):
+            with self.subTest(style_name=style_name):
+                apply_config_owned_annotation_defaults(
+                    Config(
+                        default_dimension_annotation_font=FontDefinition(
+                            "Arial", style_name, 24, weight, slanted, slanted
+                        )
+                    )
+                )
+                spec = build_placed_annotation_spec("dimension", "p1", [1.0, 2.0])
+                self.assertEqual(
+                    spec.properties,
+                    {
+                        "BidTakeoffFromUID": "",
+                        "BidTakeoffToUID": "",
+                        "FontName": "Arial",
+                        "FontColor": spec.color,
+                        "FontSize": 24,
+                        "FontBold": slanted,
+                        "FontItalic": slanted,
+                        "FontUnderline": slanted,
+                    },
+                )
+
 
 class AnnotationPlacementDefaultsTests(unittest.TestCase):
     @classmethod
@@ -267,3 +296,51 @@ class AnnotationPlacementDefaultsTests(unittest.TestCase):
         self.assertEqual(
             set_annotation_style_for_tool("rect", line_width=99.0).line_width, 16.0
         )
+
+    def test_new_annotations_carry_their_page_type_and_empty_links(self):
+        position = [1.0, 2.0, 13.0, 14.0]
+        for annotation_type in ("line", "arrow"):
+            with self.subTest(annotation_type=annotation_type):
+                spec = build_placed_annotation_spec(annotation_type, "p1", position)
+                self.assertEqual(
+                    (spec.page_uid, spec.annotation_type, spec.position),
+                    ("p1", annotation_type, position),
+                )
+                self.assertIsNot(spec.position, position)
+                self.assertEqual(
+                    spec.properties, {"BidTakeoffFromUID": "", "BidTakeoffToUID": ""}
+                )
+        text = build_placed_annotation_spec("text", "p1", position)
+        self.assertEqual(text.properties["Text"], "")
+        self.assertEqual(
+            build_placed_annotation_spec("rect", "p1", position).properties, {}
+        )
+
+    def test_changing_one_style_value_keeps_the_others(self):
+        first = set_annotation_style_for_tool(
+            "text",
+            color="#123456",
+            font_name="Segoe UI",
+            font_size=18,
+            font_bold=True,
+            font_italic=True,
+            font_underline=True,
+            text_align=2,
+        )
+        self.assertEqual(set_annotation_style_for_tool("text", font_size=18), first)
+        self.assertEqual(set_annotation_style_for_tool("text", text_align=2), first)
+
+    def test_styles_after_a_retired_tool_are_still_restored(self):
+        styles = set_annotation_styles_by_tool(
+            {
+                "retired-tool": AnnotationStyle(color="#abcdef"),
+                "rect": AnnotationStyle(color="#123456"),
+            },
+            Config(),
+        )
+        self.assertEqual(styles["rect"].color, "#123456")
+
+    def test_unset_named_view_and_hotlink_styles_have_their_own_colors(self):
+        styles = set_annotation_styles_by_tool({}, Config())
+        self.assertEqual(styles["namedview"].color, "#008000")
+        self.assertEqual(styles["hotlink"].color, Config.DEFAULT_HOTLINK_COLOR)

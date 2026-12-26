@@ -1,4 +1,6 @@
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/array.h>
+#include <nanobind/stl/vector.h>
 #include "mesh_data.hpp"
 #include "mesh_converter.hpp"
 #include "boolean_ops.hpp"
@@ -76,7 +78,8 @@ namespace
             auto neg_it = negatives_by_type.find(entry.condition_type);
             if (neg_it != negatives_by_type.end() && !neg_it->second.empty())
             {
-                auto diff_result = boolean_difference_batch(entry.mesh, neg_it->second);
+                bool refused = false;
+                auto diff_result = boolean_difference_batch(entry.mesh, neg_it->second, refused);
                 if (diff_result.has_value() && diff_result->is_valid())
                 {
                     remove_degenerate_faces(*diff_result);
@@ -89,6 +92,7 @@ namespace
                     }
                     result_metadata["boolean_applied"] = true;
                     args["metadata"] = result_metadata;
+                    args["cut_refused"] = refused;
                     result.append(nb::make_tuple(args, entry.metadata));
                 }
             }
@@ -221,6 +225,9 @@ NB_MODULE(ost_geometry, m)
               Returns:
                   Dict with updated edges list.
           )doc");
+    m.def("triangulate_polygon", &triangulate_polygon,
+          nb::arg("rings"),
+          "Triangulate an outline and its holes using every vertex, collinear and repeated ones included.");
     m.def("is_valid", &is_valid_py,
           nb::arg("mesh"),
           "Check if mesh has valid vertices and faces.");

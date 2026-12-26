@@ -1,7 +1,8 @@
 import logging
 import threading
 import unittest
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.license_dto import (
@@ -14,12 +15,23 @@ from ost_visualizer.application.orchestrators.license_orchestrator import (
 from ost_visualizer.application.orchestrators.license_thread_manager import (
     LicenseThreadManager,
 )
+from ost_visualizer.application.use_cases.license.activate_license_use_case import (
+    ActivateLicenseUseCase,
+)
+from ost_visualizer.application.use_cases.license.deactivate_license_use_case import (
+    DeactivateLicenseUseCase,
+)
 from ost_visualizer.application.use_cases.license.utils.license_use_case import (
     ERROR_CONTRACT,
     ERROR_DEVICE_ACTIVATION_INACTIVE,
+    ERROR_LICENSE_REVOKED,
     ERROR_MAX_ACTIVATIONS_REACHED,
 )
-from ost_visualizer.domain.entities.license import LicenseStatus
+from ost_visualizer.application.use_cases.license.validate_license_use_case import (
+    ValidateLicenseUseCase,
+)
+from ost_visualizer.domain.aggregates.license_aggregate import LicenseAggregate
+from ost_visualizer.domain.entities.license import License, LicenseStatus
 from ost_visualizer.domain.services.hardware_identity import (
     HWID_VERSION,
     HardwareIdentityError,
@@ -135,6 +147,7 @@ class FakeEventPublisher:
         self.activated_calls = 0
         self.invalidated = []
         self.lost_calls = 0
+        self.notices = []
 
     def publish_activated(self):
         self.activated_calls += 1
@@ -146,6 +159,9 @@ class FakeEventPublisher:
     def publish_license_lost(self):
         self.lost_calls += 1
 
+    def publish_notice(self, message):
+        self.notices.append(message)
+
 
 class ImmediateThreadManager:
     def spawn_with_bridge(
@@ -155,6 +171,7 @@ class ImmediateThreadManager:
         on_main_thread,
         error_prefix,
         failure_message=None,
+        on_undelivered=None,
     ):
         on_main_thread(*operation())
 
@@ -901,6 +918,7 @@ class _SpyingThreadManager:
         on_main_thread,
         error_prefix,
         failure_message=None,
+        on_undelivered=None,
     ):
         self.prefixes.append(error_prefix)
         on_main_thread(*operation())
@@ -1086,6 +1104,42 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
                     orchestrator._current_license_status, LicenseStatus.NO_LICENSE
                 )
         self.assertEqual(manager.prefixes, ["deactivation", "deactivation"])
+
+    def test_a_kept_license_file_is_told_once_after_the_answer(self):
+        def answer_fails(*_arguments):
+            raise _worker_failed()
+
+        def answer_closes(*_arguments):
+            orchestrator.cleanup()
+
+        for kept, answer, notices in (
+            (False, lambda *_arguments: None, []),
+            (True, lambda *_arguments: None, ["file kept"]),
+            (True, answer_fails, ["file kept"]),
+            (True, answer_closes, []),
+        ):
+            with self.subTest(kept=kept, answer=answer):
+                result = self._result(True, OK, LicenseStatus.NO_LICENSE, "file kept")
+                result.license_file_kept = kept
+                orchestrator, _v, _a, publisher = self.build(
+                    thread_manager=_SpyingThreadManager()
+                )
+                orchestrator._deactivate_use_case = FakeUseCase(result)
+                seen = []
+
+                def on_answer(
+                    *arguments, seen=seen, answer=answer, publisher=publisher
+                ):
+                    seen.append(list(publisher.notices))
+                    answer(*arguments)
+
+                if answer is answer_fails:
+                    with self.assertRaisesRegex(RuntimeError, "worker failed"):
+                        orchestrator.deactivate_license_async(on_answer)
+                else:
+                    orchestrator.deactivate_license_async(on_answer)
+                self.assertEqual(seen, [[]])
+                self.assertEqual(publisher.notices, notices)
 
     def test_a_failed_deactivation_leaves_the_license_state_alone(self):
         manager = _SpyingThreadManager()
@@ -1351,6 +1405,7 @@ class _PendingThreadManager:
         on_main_thread,
         error_prefix,
         failure_message=None,
+        on_undelivered=None,
     ):
         self.prefixes.append(error_prefix)
         self.failure_messages.append(failure_message)
@@ -1620,6 +1675,7 @@ class _ArgumentRecordingThreadManager:
         on_main_thread,
         error_prefix,
         failure_message=None,
+        on_undelivered=None,
     ):
         self.calls.append((error_prefix, callback_bridge))
 
@@ -2005,6 +2061,7 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
             on_main_thread,
             error_prefix,
             failure_message=None,
+            on_undelivered=None,
         ):
             self.spawns += 1
             if self.spawns == 1:
@@ -2205,3 +2262,372 @@ class LicenseOrchestratorInterruptPolicyTests(unittest.TestCase):
             ["stop failed", "workers"],
         )
         self.assertEqual(calls, ["stop", "clear_task", "thread_cleanup"])
+
+
+class _MemoryLicenseCache:
+    def __init__(self, cached):
+        self.stored = cached.to_dict()
+
+    def load(self):
+        return License.from_dict(self.stored)
+
+    def save(self, value):
+        self.stored = replace(value).to_dict()
+
+    def clear(self):
+        self.stored = None
+
+
+class _AcceptingVerifier:
+    def verify_license_payload(self, _payload, signature):
+        return signature == "signed"
+
+
+class _ScriptedLicenseServer:
+    def __init__(self):
+        self.reply = (False, None)
+
+    def validate(self, _license_key, _hwid):
+        return self.reply
+
+    def activate(self, _license_key, _hwid):
+        return self.reply
+
+    def deactivate(self, _license_key, _hwid):
+        return self.reply
+
+
+class LicenseRefusalEndsGraceTests(unittest.TestCase):
+    _build_orchestrator = LicenseActivationContractTests._build_orchestrator
+    OUTAGE = (False, None)
+    BROKEN_ANSWER = (True, {"message": "done"})
+
+    def setUp(self):
+        self.prepare_cache()
+
+    def prepare_cache(self):
+        now = datetime.now(UTC)
+        self.expiry = now + timedelta(days=30)
+        self.cache = _MemoryLicenseCache(
+            License(
+                license_key="LIC-1",
+                expiry_date=self.expiry,
+                signature="signed",
+                hwid=TEST_HWID,
+                hwid_version=HWID_VERSION,
+                last_validated=now - timedelta(hours=1),
+                signed_expiry_date=self.expiry.isoformat(),
+            )
+        )
+        self.server = _ScriptedLicenseServer()
+
+    def start(self):
+        model = LicenseAggregate(self.cache, lambda: TEST_HWID, _AcceptingVerifier())
+        quiet = logging.getLogger("test")
+        self.publisher = FakeEventPublisher()
+        orchestrator = self._build_orchestrator(
+            ValidateLicenseUseCase(model, self.server, quiet),
+            ActivateLicenseUseCase(model, self.server, quiet),
+            self.publisher,
+            model=model,
+            deactivate=DeactivateLicenseUseCase(model, self.server, quiet),
+        )
+        orchestrator.initialize()
+        return orchestrator
+
+    def refuse(self, error_name=ERROR_LICENSE_REVOKED):
+        self.server.reply = (
+            False,
+            {
+                "valid": False,
+                "success": False,
+                "error_name": error_name,
+                "error_code": ERROR_CONTRACT[error_name],
+            },
+        )
+
+    def confirm(self):
+        self.server.reply = (
+            True,
+            {
+                "valid": True,
+                "expiry_date": self.expiry.isoformat(),
+                "signature": "signed",
+            },
+        )
+
+    def test_an_outage_after_a_refusal_does_not_bring_the_grace_back(self):
+        for error_name in ERROR_CONTRACT:
+            for later in (self.OUTAGE, self.BROKEN_ANSWER):
+                with self.subTest(error_name=error_name, later=later):
+                    self.prepare_cache()
+                    orchestrator = self.start()
+                    self.assertIs(orchestrator.has_valid_license(), True)
+                    self.refuse(error_name)
+                    orchestrator._perform_periodic_validation()
+                    self.assertIs(orchestrator.has_valid_license(), False)
+                    self.server.reply = later
+                    orchestrator._perform_periodic_validation()
+                    self.assertIs(orchestrator.has_valid_license(), False)
+                    self.assertEqual(
+                        orchestrator.get_license_info().status, "network_error"
+                    )
+
+    def test_a_refusal_ends_the_grace_from_the_check_activating_and_deactivating(self):
+        requests = {
+            "check": lambda started: started._perform_periodic_validation(),
+            "activate": lambda started: started.activate_license_async(
+                "LIC-1", lambda *_outcome: None
+            ),
+            "deactivate": lambda started: started.deactivate_license_async(
+                lambda *_outcome: None
+            ),
+        }
+        for name, request in requests.items():
+            with self.subTest(request=name):
+                self.prepare_cache()
+                orchestrator = self.start()
+                self.assertIs(orchestrator.has_valid_license(), True)
+                self.refuse()
+                request(orchestrator)
+                self.assertIs(orchestrator.has_valid_license(), False)
+                self.server.reply = self.OUTAGE
+                self.assertIs(self.start().has_valid_license(), False)
+
+    def test_a_restart_during_an_outage_does_not_bring_the_grace_back(self):
+        self.refuse()
+        self.assertIs(self.start().has_valid_license(), False)
+        self.server.reply = self.OUTAGE
+        restarted = self.start()
+        self.assertIs(restarted.has_valid_license(), False)
+        self.assertEqual(self.publisher.activated_calls, 0)
+        self.assertEqual(restarted.get_license_info().license_key, "LIC-1")
+
+    def test_a_confirmation_after_a_refusal_allows_the_grace_again(self):
+        self.refuse()
+        orchestrator = self.start()
+        self.confirm()
+        orchestrator._perform_periodic_validation()
+        self.assertEqual(orchestrator.get_license_info().status, "valid")
+        self.server.reply = self.OUTAGE
+        orchestrator._perform_periodic_validation()
+        self.assertEqual(orchestrator.get_license_info().status, "grace")
+        self.assertIs(orchestrator.has_valid_license(), True)
+
+    def test_a_refused_attempt_with_another_key_keeps_the_grace(self):
+        orchestrator = self.start()
+        self.refuse()
+        outcomes = []
+        orchestrator.activate_license_async(
+            "LIC-typo", lambda success, _message: outcomes.append(success)
+        )
+        self.assertEqual(outcomes, [False])
+        self.assertIs(orchestrator.has_valid_license(), True)
+
+
+class _FailingHandOverBridge:
+    """Keeps the answer it was given and then fails, like a bridge that is going away."""
+
+    def __init__(self):
+        self.error = RuntimeError("bridge gone LIC-SECRET")
+        self.kept = []
+
+    def request_callback(self, callback, success, message):
+        self.kept.append((callback, success, message))
+        if self.error is not None:
+            raise self.error
+
+    def dispatch(self, callback, payload):
+        pass
+
+
+class LicenseAnswerHandOverTests(unittest.TestCase):
+    _build_orchestrator = LicenseActivationContractTests._build_orchestrator
+    _result = staticmethod(LicenseActivationContractTests._result)
+
+    def setUp(self):
+        self.worker_errors = []
+        self.enterContext(patch("threading.excepthook", self.worker_errors.append))
+        self.prepare()
+
+    def prepare(self):
+        self.bridge = _FailingHandOverBridge()
+        self.manager = RecordingThreadManager()
+        self.publisher = FakeEventPublisher()
+        self.use_case = FakeUseCase(self._result(True, OK, LicenseStatus.VALID, "ok"))
+        self.orchestrator = self._build_orchestrator(
+            self.use_case,
+            self.use_case,
+            self.publisher,
+            callback_bridge=self.bridge,
+            thread_manager=self.manager,
+            deactivate=self.use_case,
+        )
+        self.outcomes = []
+
+    def start(self, kind, label="first"):
+        def record(success, message):
+            self.outcomes.append((label, success, message))
+
+        if kind == "validate":
+            self.orchestrator._startup_validate_license_async(record)
+        elif kind == "activate":
+            self.orchestrator.activate_license_async("LIC-SECRET", record)
+        else:
+            self.orchestrator.deactivate_license_async(record)
+
+    def fail_the_hand_over(self, kind):
+        with self.assertLogs("test", "ERROR") as logs:
+            self.start(kind)
+            self.manager.drain(self)
+        self.assertEqual(self.worker_errors, [])
+        self.assertEqual(self.outcomes, [])
+        return logs
+
+    def deliver(self, index):
+        callback, success, message = self.bridge.kept[index]
+        callback(success, message)
+
+    def test_a_failed_hand_over_leaves_the_next_license_operation_free(self):
+        for kind in ("validate", "activate", "deactivate"):
+            for following in ("activate", "deactivate"):
+                with self.subTest(kind=kind, following=following):
+                    self.prepare()
+                    self.fail_the_hand_over(kind)
+                    self.assertEqual(len(self.use_case.calls), 1)
+                    self.bridge.error = None
+                    self.start(following, "second")
+                    self.manager.drain(self)
+                    self.assertEqual(len(self.use_case.calls), 2)
+                    self.deliver(-1)
+                    self.assertEqual(self.outcomes, [("second", True, "ok")])
+
+    def test_a_failed_hand_over_is_logged_without_the_text_of_the_error(self):
+        for kind in ("validate", "activate", "deactivate"):
+            with self.subTest(kind=kind):
+                self.prepare()
+                logs = self.fail_the_hand_over(kind)
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    ["Error dispatching thread callback: RuntimeError"],
+                )
+                self.assertNotIn("SECRET", "".join(logs.output))
+
+    def test_a_late_answer_counts_once_and_keeps_the_mark_of_a_newer_operation(self):
+        for kind in ("validate", "activate", "deactivate"):
+            with self.subTest(kind=kind):
+                self.prepare()
+                self.fail_the_hand_over(kind)
+                self.bridge.error = None
+                self.start("activate", "second")
+                self.manager.drain(self)
+                self.deliver(0)
+                self.deliver(0)
+                self.assertEqual(self.outcomes, [("first", True, "ok")])
+                self.start("deactivate", "third")
+                self.assertEqual(
+                    self.outcomes[1:],
+                    [
+                        (
+                            "third",
+                            False,
+                            LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
+                        )
+                    ],
+                )
+                self.deliver(1)
+                self.deliver(1)
+                self.assertEqual(self.outcomes[2:], [("second", True, "ok")])
+                self.assertEqual(len(self.use_case.calls), 2)
+
+    def test_a_failed_hand_over_keeps_the_mark_of_an_operation_started_by_its_answer(
+        self,
+    ):
+        class AnsweringBridge:
+            def request_callback(self, callback, success, message):
+                callback(success, message)
+                raise _worker_failed()
+
+        for kind in ("validate", "activate", "deactivate"):
+            with self.subTest(kind=kind):
+                self.prepare()
+                self.orchestrator._callback_bridge = AnsweringBridge()
+                original = self.start
+                newer = _PendingThreadManager()
+
+                def answered(_success, _message, newer=newer, original=original):
+                    self.orchestrator._thread_manager = newer
+                    original("activate", "newer")
+
+                with self.assertLogs("test", "ERROR"):
+                    if kind == "validate":
+                        self.orchestrator._startup_validate_license_async(answered)
+                    elif kind == "activate":
+                        self.orchestrator.activate_license_async("LIC-1", answered)
+                    else:
+                        self.orchestrator.deactivate_license_async(answered)
+                    self.manager.drain(self)
+                self.assertEqual(newer.prefixes, ["activation"])
+                self.start("deactivate", "refused")
+                self.assertEqual(
+                    self.outcomes,
+                    [
+                        (
+                            "refused",
+                            False,
+                            LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
+                        )
+                    ],
+                )
+
+    def test_an_interrupted_hand_over_frees_the_next_operation_and_is_not_swallowed(
+        self,
+    ):
+        for kind in ("activate", "deactivate"):
+            with self.subTest(kind=kind):
+                self.prepare()
+                self.worker_errors.clear()
+                self.bridge.error = KeyboardInterrupt()
+                self.start(kind)
+                self.manager.drain(self)
+                self.assertEqual(
+                    [args.exc_type for args in self.worker_errors],
+                    [KeyboardInterrupt],
+                )
+                self.worker_errors.clear()
+                self.bridge.error = None
+                self.start("activate", "second")
+                self.manager.drain(self)
+                self.assertEqual(len(self.use_case.calls), 2)
+
+    def test_a_hand_over_that_fails_while_the_app_closes_tells_nobody(self):
+        for kind in ("validate", "activate", "deactivate"):
+            with self.subTest(kind=kind):
+                self.prepare()
+                entered, release = threading.Event(), threading.Event()
+                self.addCleanup(release.set)
+                failing = self.bridge.request_callback
+
+                def request(*args, entered=entered, release=release, failing=failing):
+                    entered.set()
+                    release.wait(5.0)
+                    failing(*args)
+
+                self.bridge.request_callback = request
+                with self.assertLogs("test", "ERROR") as logs:
+                    self.start(kind)
+                    self.assertTrue(entered.wait(5.0))
+                    closing = threading.Thread(target=self.orchestrator.cleanup)
+                    closing.start()
+                    release.set()
+                    closing.join(5.0)
+                    self.manager.drain(self)
+                self.assertFalse(closing.is_alive())
+                self.assertEqual(len(logs.records), 1)
+                self.deliver(0)
+                self.assertEqual(self.outcomes, [])
+                self.assertEqual(self.worker_errors, [])
+                self.assertEqual(len(self.use_case.calls), 1)
+                self.assertEqual(self.publisher.activated_calls, 0)
+                self.assertEqual(self.publisher.lost_calls, 0)
+                self.assertEqual(self.manager._active_threads, [])

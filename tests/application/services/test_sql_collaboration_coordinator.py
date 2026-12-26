@@ -36,6 +36,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseRequest,
     EditLeaseResult,
     HydratedDatabaseChangeBatch,
+    LockHolder,
     MutationExecutionResult,
     MutationOutcomeStatus,
     MutationRejectionReason,
@@ -50,6 +51,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceLock,
     ResourceRef,
     SynchronizationConflict,
+    SynchronizationConflictKind,
     SynchronizationState,
     queued_takeoff_preview_uid,
 )
@@ -59,6 +61,7 @@ from ost_visualizer.application.dtos.local_draft_dtos import (
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     ProjectionFailureCause,
 )
+from ost_visualizer.application.dtos.waiting_sql_change_dtos import WaitingSqlChange
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
@@ -164,6 +167,7 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_PROJECTION_FAILED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_COMMITTED_BUT_RECORD_NOT_UPDATED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_COLLABORATION_SESSION_EXPIRED_WHILE_THE,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_GEOMETRY_EDIT_LEASE_EXPIRED_BEFORE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_QUEUED_SQL_MUTATION_WAS_CANCELLED,
@@ -5988,16 +5992,21 @@ class SqlCollaborationCoordinatorDispatchMutationResultTests(
         coordinator._waiting_change_replayer = None
         coordinator._report_expired_waiting_changes((change("old"),))
         coordinator._send_waiting_changes(
-            ("db", (SimpleNamespace(change=change("unsent")),), (change("changed"),))
+            (
+                "db",
+                (SimpleNamespace(change=change("unsent")),),
+                (change("changed"),),
+                (change("changed-again"),),
+            )
         )
         self.assertEqual(
             [(event, payload["unsaved_change"]) for event, payload in published],
             [
                 (AppEvents.STATUS_NOTICE, unsaved_change)
-                for unsaved_change in (True, False, True)
+                for unsaved_change in (True, False, False, True)
             ],
         )
-        self.assertEqual(len({payload["message"] for _event, payload in published}), 3)
+        self.assertEqual(len({payload["message"] for _event, payload in published}), 4)
 
     def test_stale_queued_mutation_conflict_cannot_open_dialog_for_new_runtime(self):
         descriptors = DatabaseDescriptorRegistry()
@@ -9394,6 +9403,124 @@ class SqlCollaborationUncertainCommitTests(_SecondPassBase):
         self.assertEqual(coordinator.metrics(descriptor.database_id).reconnect_count, 1)
 
 
+class SqlCollaborationUncertainOperationRecoveryTests(_SecondPassBase):
+    def prepare(self, journal=None):
+        self.store = _RecoverableProjectionStore()
+        self.asked = []
+        query = self.store.query_operation
+
+        def asked(database_id, operation_id):
+            self.asked.append((database_id, operation_id))
+            return query(database_id, operation_id)
+
+        self.store.query_operation = asked
+        return self.ready_coordinator(store=self.store, journal=journal)
+
+    def lose_reply(self, coordinator, runtime, label):
+        results = []
+        request = _placement_request(runtime.database_id, label)
+        coordinator.queue_request(
+            request,
+            lambda: MutationExecutionResult(
+                outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                message="lost while committing",
+                commit_attempted=True,
+            ),
+            results.append,
+        )
+        with self.assertRaises(DatabaseCatalogError):
+            coordinator._process_mutation_requests(runtime)
+        return request.operation_id, results
+
+    def test_without_a_readable_journal_only_this_database_is_asked(self):
+        journal = _UnreadableJournal()
+        coordinator, first = self.prepare(journal)
+        second = self.add_ready_runtime(coordinator, "SECOND", 5)
+        mine, my_results = self.lose_reply(coordinator, first, "first")
+        other, other_results = self.lose_reply(coordinator, second, "second")
+        with self.assertLogs(module.logger, "WARNING"):
+            coordinator._recover_journaled_operations(first)
+        self.assertEqual(self.asked, [(first.database_id, mine)])
+        self.assertEqual(
+            [result.outcome_status for result in my_results],
+            [
+                MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            ],
+        )
+        self.assertEqual(
+            [result.outcome_status for result in other_results],
+            [MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN],
+        )
+        self.assertEqual(set(coordinator._uncertain_callbacks), {other})
+
+    def test_one_operation_never_holds_up_the_recovery_of_the_next(self):
+        coordinator, runtime = self.prepare()
+        waiting = _placement_request(runtime.database_id, "still-queued")
+        lost = [
+            self.lose_reply(coordinator, runtime, label) for label in ("one", "two")
+        ]
+        coordinator.queue_request(
+            waiting, lambda: _committed_execution("501"), lambda _result: None
+        )
+        forgotten = _placement_request(runtime.database_id, "without-a-callback")
+        records = coordinator._operation_journal.records
+        ordered = {
+            request.operation_id: PendingSqlOperationRecord.from_request(request)
+            for request in (waiting, forgotten)
+        }
+        ordered.update(
+            (operation_id, records[operation_id]) for operation_id, _results in lost
+        )
+        records.clear()
+        records.update(ordered)
+        coordinator._recover_journaled_operations(runtime)
+        self.assertEqual(
+            [operation_id for _database_id, operation_id in self.asked],
+            [forgotten.operation_id, *(operation_id for operation_id, _ in lost)],
+        )
+        for _operation_id, results in lost:
+            self.assertEqual(
+                [result.outcome_status for result in results],
+                [
+                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                    MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                ],
+            )
+        self.assertEqual(set(records), {waiting.operation_id})
+
+    def test_the_last_commit_of_an_item_gives_its_own_version(self):
+        coordinator, runtime = self.prepare()
+        item = ResourceRef("takeoff", "41", 8)
+        operations = sorted(str(uuid.uuid4()) for _ in range(2))
+        for versions in ((3, 5), (5, 3)):
+            with self.subTest(versions=versions):
+                saved = dict(zip(operations, versions, strict=True))
+                self.store.hydrate_operation = (
+                    lambda database_id, operation_id, saved=saved: (
+                        HydratedDatabaseChangeBatch(
+                            _batch(
+                                database_id,
+                                "epoch",
+                                0,
+                                5,
+                                (
+                                    _change(
+                                        database_id, item, sequence=saved[operation_id]
+                                    ),
+                                ),
+                            )
+                        )
+                    )
+                )
+                self.assertEqual(
+                    coordinator._own_result_versions(
+                        runtime.database_id, set(operations)
+                    ),
+                    {item.lease_identity: ConcurrencyToken((5).to_bytes(8, "big"))},
+                )
+
+
 class SqlCollaborationControlledRecoveryRequestTests(_SecondPassBase):
     def test_simultaneous_projection_failures_request_recovery_once_and_recover_each_once(
         self,
@@ -10204,6 +10331,164 @@ class SqlCollaborationMutationDrainTests(_SecondPassBase):
         coordinator._process_mutation_requests(runtime)
         self.assertEqual(drained, [(True, "")])
 
+    def queue_write(self, coordinator, runtime, label, execution=None, **options):
+        results = []
+        coordinator.queue_request(
+            _placement_request(runtime.database_id, label, **options),
+            lambda: execution or _committed_execution("501"),
+            results.append,
+        )
+        return results
+
+    def test_giving_up_a_close_keeps_an_ordinary_drain_waiting(self):
+        coordinator, runtime = self.ready_coordinator()
+        database_id = runtime.database_id
+        self.queue_write(coordinator, runtime, "slow")
+        ended = []
+        coordinator.drain_database_mutations_async(
+            database_id, lambda *result: ended.append(("close", *result)), closing=True
+        )
+        coordinator.drain_database_mutations_async(
+            database_id, lambda *result: ended.append(("ordinary", *result))
+        )
+        coordinator.abandon_close_drain()
+        self.assertEqual(ended, [])
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(ended, [("ordinary", True, "")])
+        self.queue_write(coordinator, runtime, "waits-for-the-connection")
+        coordinator._keep_queued_writes(runtime)
+        coordinator.drain_database_mutations_async(
+            database_id, lambda *result: ended.append(("later", *result))
+        )
+        self.assertEqual(ended, [("ordinary", True, "")])
+        coordinator._clear_kept_writes(runtime)
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(ended[1:], [("later", True, "")])
+
+    def test_a_finished_close_leaves_the_next_drain_an_ordinary_one(self):
+        coordinator, runtime = self.ready_coordinator()
+        ended = []
+        coordinator.drain_database_mutations_async(
+            runtime.database_id, lambda *_result: ended.append("close"), closing=True
+        )
+        self.assertEqual(ended, ["close"])
+        self.assert_the_next_drain_waits(coordinator, runtime)
+
+    def test_a_given_up_close_leaves_the_next_drain_an_ordinary_one(self):
+        coordinator, runtime = self.ready_coordinator()
+        self.queue_write(coordinator, runtime, "slow")
+        ended = []
+        coordinator.drain_database_mutations_async(
+            runtime.database_id, lambda *_result: ended.append("close"), closing=True
+        )
+        coordinator.abandon_close_drain()
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(ended, [])
+        self.assert_the_next_drain_waits(coordinator, runtime)
+
+    def assert_the_next_drain_waits(self, coordinator, runtime):
+        self.queue_write(coordinator, runtime, "waits-for-the-connection")
+        coordinator._keep_queued_writes(runtime)
+        self.assertEqual(coordinator.saves_still_running(), 0)
+        ended = []
+        coordinator.drain_database_mutations_async(
+            runtime.database_id, lambda *_result: ended.append("later")
+        )
+        self.assertEqual(ended, [])
+        coordinator._clear_kept_writes(runtime)
+        self.assertEqual(coordinator.saves_still_running(), 1)
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(ended, ["later"])
+
+    def test_a_slow_save_is_shown_until_the_last_critical_one_has_ended(self):
+        coordinator, first = self.ready_coordinator()
+        second = self.add_ready_runtime(coordinator, "SECOND", 5)
+        self.queue_write(coordinator, first, "finished")
+        coordinator._process_mutation_requests(first)
+        self.queue_write(coordinator, first, "running")
+        self.queue_write(coordinator, first, "view-state", lifecycle_critical=False)
+        self.queue_write(coordinator, second, "running-in-the-second")
+        self.assertEqual(coordinator.saves_still_running(), 2)
+
+        def shown():
+            return [
+                payload["running"]
+                for payload in self.published(
+                    coordinator, AppEvents.SLOW_SAVE_STATE_CHANGED
+                )
+            ]
+
+        coordinator.drain_all_mutations_async(lambda *_result: None)
+        coordinator.abandon_close_drain()
+        self.assertEqual(shown(), [True])
+        coordinator._process_mutation_requests(first)
+        self.assertEqual(coordinator.saves_still_running(), 1)
+        self.assertEqual(shown(), [True])
+        coordinator._process_mutation_requests(second)
+        self.assertEqual(coordinator.saves_still_running(), 0)
+        self.assertEqual(shown(), [True, False])
+
+    def test_closing_a_database_ends_its_slow_save_notice(self):
+        coordinator, runtime = self.ready_coordinator()
+        self.queue_write(coordinator, runtime, "slow")
+        coordinator.drain_all_mutations_async(lambda *_result: None)
+        coordinator.abandon_close_drain()
+        del coordinator._runtimes[runtime.database_id]
+        coordinator._complete_mutation_drain_if_ready(runtime.database_id)
+        self.assertEqual(
+            self.published(coordinator, AppEvents.SLOW_SAVE_STATE_CHANGED),
+            [{"running": True}, {"running": False}],
+        )
+        coordinator._runtimes[runtime.database_id] = runtime
+
+    def test_a_closing_drain_with_nothing_waiting_succeeds_without_a_message(self):
+        for ended in (True, False):
+            with self.subTest(runtime_ended=ended):
+                coordinator, runtime = self.ready_coordinator()
+                coordinator._keep_queued_writes(runtime)
+                if ended:
+                    del coordinator._runtimes[runtime.database_id]
+                drained = []
+                coordinator.drain_database_mutations_async(
+                    runtime.database_id,
+                    lambda *result, drained=drained: drained.append(result),
+                    closing=True,
+                )
+                self.assertEqual(drained, [(True, "")])
+                coordinator._runtimes[runtime.database_id] = runtime
+
+    def test_a_save_that_fails_after_a_given_up_close_is_told_once(self):
+        kinds = SynchronizationConflictKind
+        for kind, told in ((kinds.LEASE, True), (kinds.SESSION, False)):
+            with self.subTest(kind=kind):
+                coordinator, runtime = self.ready_coordinator()
+                resource = ResourceRef("takeoffs_collection", "8", 8)
+                results = self.queue_write(
+                    coordinator,
+                    runtime,
+                    "outlasts-the-close",
+                    MutationExecutionResult(
+                        outcome_status=MutationOutcomeStatus.CONFLICT,
+                        message="refused",
+                        conflict=SynchronizationConflict(
+                            runtime.database_id, resource, "refused", kind=kind
+                        ),
+                    ),
+                )
+                coordinator.drain_all_mutations_async(lambda *_result: None)
+                coordinator.abandon_close_drain()
+                coordinator._process_mutation_requests(runtime)
+                (result,) = results
+                self.assertEqual(result.outlasted_a_close, told)
+                self.assertEqual(
+                    self.published(coordinator, AppEvents.SLOW_SAVE_FAILED),
+                    [{"result": result}] if told else [],
+                )
+                coordinator._outlasted_a_close.add(result.operation_id)
+                coordinator._complete_mutation_request((results.append, result))
+                self.assertEqual(len(results), 2)
+                self.assertEqual(coordinator._outlasted_a_close, set())
+
     def test_a_kept_write_found_unsaved_after_an_uncertain_commit_is_reported(self):
         """A write kept through a drop is sent after the reconnect, its commit
         becomes uncertain, and recovery finds it never committed: no drain
@@ -10246,6 +10531,43 @@ class SqlCollaborationMutationDrainTests(_SecondPassBase):
                     _drain_message(
                         SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_SQL_OPERATION_DID_NOT_COMMIT,
                         _ONE_PLACEMENT_NOT_SAVED,
+                    ),
+                )
+            ],
+        )
+
+    def test_several_kinds_of_unsaved_changes_are_listed_once_each(self):
+        coordinator, runtime = self.ready_coordinator()
+        types = CollaborationMutationType
+        refused = MutationExecutionResult(
+            outcome_status=MutationOutcomeStatus.REJECTED, message="no"
+        )
+        order = (types.TAKEOFF_PLACEMENT, types.PAGE_SETTINGS, types.TAKEOFF_PLACEMENT)
+        for index, mutation_type in enumerate(order):
+            self.queue_write(
+                coordinator,
+                runtime,
+                f"kind-{index}",
+                refused,
+                mutation_type=mutation_type,
+            )
+        drained = []
+        coordinator.drain_database_mutations_async(
+            runtime.database_id, lambda *result: drained.append(result)
+        )
+        for _ in order:
+            coordinator._process_mutation_requests(runtime)
+        kinds = ", ".join(module._MUTATION_KINDS[kind] for kind in order[:2])
+        self.assertEqual(
+            drained,
+            [
+                (
+                    False,
+                    _drain_message(
+                        "no",
+                        SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED.format(
+                            count=3, kinds=kinds
+                        ),
                     ),
                 )
             ],
@@ -10307,6 +10629,7 @@ class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
             file_in_use=lambda _database_id: False,
             forget=lambda operation_id, _follow: self.forgotten.append(operation_id),
             follow_own_saves=lambda _database_id, _follow: None,
+            save_again=lambda _database_id: None,
         )
         self.results = []
 
@@ -10365,6 +10688,131 @@ class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
         self.assertEqual(
             self.runtime.kept_resources, {ResourceRef("takeoffs_collection", "8", 8)}
         )
+        self.coordinator._clear_kept_writes(self.runtime)
+        self.assert_saved_once(operation_id)
+
+    def test_a_reload_asked_for_during_a_drop_keeps_the_waiting_change(self):
+        self.coordinator._keep_queued_writes(self.runtime)
+        operation_id = self.queue("waits-through-the-reload")
+        session, self.runtime.session = self.runtime.session, None
+        self.coordinator.enter_conflict(self.runtime.database_id, "reload first")
+        for _ in range(3):
+            self.assertFalse(self.coordinator._settle_recovery_request(self.runtime))
+            self.coordinator._process_mutation_requests(self.runtime)
+        self.assertEqual(self.results, [])
+        self.assertEqual(self.runtime.mutation_requests.qsize(), 1)
+        with self.runtime.lock:
+            self.runtime.recovery_ready = True
+        self.assertTrue(self.coordinator._settle_recovery_request(self.runtime))
+        self.runtime.session = session
+        self.runtime.healthy = True
+        self.coordinator._capabilities.set_collaboration_state(
+            self.runtime.database_id, SynchronizationState.HEALTHY
+        )
+        self.coordinator._clear_kept_writes(self.runtime)
+        self.assert_saved_once(operation_id)
+
+    def test_a_change_made_on_the_newest_version_outlasts_an_older_one_that_is_gone(
+        self,
+    ):
+        item = ResourceRef("takeoffs_collection", "8", 8)
+        tokens = self.coordinator._concurrency_tokens
+        versions = [ConcurrencyToken(bytes(7) + bytes([number])) for number in (1, 2)]
+        tokens._reader.resources[item] = versions[0]
+        tokens.load_bid(self.runtime.database_id, "8")
+        self.coordinator._keep_queued_writes(self.runtime)
+        self.queue("gone")
+        self.runtime.mutation_requests.get_nowait()
+        tokens._reader.resources[item] = versions[1]
+        tokens.adopt_server_tokens(self.runtime.database_id, ((item, versions[1]),))
+        operation_id = self.queue("newest")
+        self.coordinator._process_mutation_requests(self.runtime)
+        self.assertEqual(
+            [(r.operation_id, r.outcome_status) for r in self.results],
+            [(operation_id, MutationOutcomeStatus.COMMITTED)],
+        )
+
+    def test_only_a_change_sent_again_spares_the_next_one_of_its_item_the_check(self):
+        item = ResourceRef("takeoffs_collection", "8", 8)
+        version = ConcurrencyToken(bytes(7) + b"\x01")
+        self.coordinator._concurrency_tokens._reader.resources[item] = version
+        base = ((item, version.value.hex()),)
+        for payload, checked in ((None, base), ({"label": "earlier"}, ())):
+            with self.subTest(payload=payload):
+                changes = tuple(
+                    WaitingSqlChange(
+                        operation_id=str(uuid.uuid4()),
+                        mutation_type=CollaborationMutationType.PROJECT_WRITE.value,
+                        owning_surface="main-plan",
+                        bid_uid=8,
+                        page_uid="",
+                        resources=(item,),
+                        dependency_resources=(),
+                        payload=content,
+                        base_versions=base,
+                        saved_at=0.0,
+                    )
+                    for content in (payload, {"label": "later"})
+                )
+                self.coordinator._store.query_operation = (
+                    lambda database_id, operation_id: DurableOperationResult(
+                        database_id=database_id, operation_id=operation_id, found=False
+                    )
+                )
+                replays, *others = self.coordinator._check_waiting_changes(
+                    self.runtime.database_id, changes, frozenset()
+                )
+                self.assertEqual(others, [(), ()])
+                self.assertEqual(
+                    [replay.expected_versions for replay in replays], [base, checked]
+                )
+
+    def test_a_reload_after_a_save_that_was_not_shown_keeps_the_next_change(self):
+        now = [100.0]
+        self.coordinator._clock = lambda: now[0]
+        operation_id = self.queue("behind-the-reload")
+        with patch.object(self.coordinator, "_on_reconciliation_required"):
+            self.coordinator._request_committed_projection_recovery(
+                self.runtime.database_id, "saved but not shown"
+            )
+        with self.runtime.lock:
+            self.runtime.recovery_requested = True
+        with patch.object(self.coordinator, "_dispatch_due_recovery_retry"):
+            self.assertFalse(self.coordinator._settle_recovery_request(self.runtime))
+            self.assertEqual(self.results, [])
+            self.assertEqual(self.runtime.mutation_requests.qsize(), 1)
+            now[0] += module.KEPT_WRITES_MAX_SECONDS + 1
+            self.assertFalse(self.coordinator._settle_recovery_request(self.runtime))
+        self.assertEqual(
+            [(r.operation_id, r.message, r.connection_lost) for r in self.results],
+            [
+                (
+                    operation_id,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
+                    False,
+                )
+            ],
+        )
+
+    def test_a_failure_that_may_pass_keeps_the_waiting_change(self):
+        operation_id = self.queue("kept-over-the-failure")
+        with patch.object(self.coordinator, "_wait_before_reconnect"):
+            self.assertTrue(
+                self.coordinator._recover_from_catalog_error(
+                    self.runtime,
+                    module._WorkerLoopState(0.0),
+                    DatabaseCatalogError("The server is busy", retryable=True),
+                )
+            )
+        self.assertEqual(self.results, [])
+        self.assertEqual(self.runtime.mutation_requests.qsize(), 1)
+        self.assertEqual(self.kept, [operation_id])
+
+    def test_a_change_is_kept_when_its_database_was_just_removed(self):
+        self.coordinator._keep_queued_writes(self.runtime)
+        with patch.object(self.coordinator._registry, "resolve", return_value=None):
+            operation_id = self.queue("removed-database")
+        self.assertEqual(self.kept, [operation_id])
         self.coordinator._clear_kept_writes(self.runtime)
         self.assert_saved_once(operation_id)
 
@@ -10466,6 +10914,46 @@ class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
         self.assertEqual(self.runtime.drop_started_at, now)
         self.assertEqual(self.kept, [operation_id])
         self.assertIn(operation_id, self.coordinator._kept_write_ids)
+
+    def test_a_refusal_names_a_lost_connection_only_while_it_is_gone(self):
+        def full(runtime):
+            runtime.mutation_requests = queue.Queue(1)
+            runtime.mutation_requests.put(None)
+            self.addCleanup(runtime.mutation_requests.queue.clear)
+
+        def without_session(runtime):
+            runtime.session = None
+
+        def recovering(runtime):
+            runtime.recovery_requested = True
+
+        def stopping(runtime):
+            runtime.stop_event.set()
+
+        for name, dropped, changes, lost in (
+            ("queue full", False, (full,), False),
+            ("queue full in a drop", True, (full,), True),
+            ("no session", False, (without_session,), True),
+            ("no session, stopping", False, (without_session, stopping), False),
+            ("reload requested", False, (recovering,), False),
+            ("reload requested in a drop", True, (recovering,), True),
+        ):
+            with self.subTest(name):
+                coordinator, runtime = self.ready_coordinator()
+                if dropped:
+                    coordinator._keep_queued_writes(runtime)
+                for change in changes:
+                    change(runtime)
+                results = []
+                coordinator.queue_request(
+                    _placement_request(runtime.database_id, name),
+                    lambda: _committed_execution("501"),
+                    results.append,
+                )
+                self.assertEqual(
+                    [(r.outcome_status, r.connection_lost) for r in results],
+                    [(MutationOutcomeStatus.REJECTED, lost)],
+                )
 
     def test_a_change_refused_by_a_full_queue_is_not_recorded(self):
         self.coordinator._keep_queued_writes(self.runtime)
@@ -11348,6 +11836,77 @@ class SqlCollaborationUncertainDeliveryTests(_SecondPassBase):
         self.assertEqual(writes, ["write"])
         self.assertEqual(coordinator._uncertain_callbacks, {})
         self.assertEqual(journal.records, {})
+
+
+class SqlCollaborationSharedLeaseTests(_SecondPassBase):
+    """The plan and an open editor of the same session may hold one item: the
+    lock is shared, and it stays while one of them still holds it."""
+
+    def test_two_surfaces_share_the_lock_of_one_item(self):
+        state = _FakeSqlServerState()
+        store = _ServerBackedStore(state)
+        coordinator, runtime = self.ready_coordinator(store=store)
+        shared, own, held = (
+            ResourceRef("condition", uid, 8) for uid in ("42", "43", "44")
+        )
+
+        def ask(surface, *resources):
+            results = []
+            coordinator.request_local_edit(
+                runtime.database_id,
+                resources,
+                results.append,
+                owning_surface=surface,
+            )
+            coordinator._process_edit_requests(runtime)
+            (result,) = results
+            return result
+
+        first = ask("plan", shared)
+        self.assertTrue(first.granted)
+        (lock,) = first.handle.locks
+        second = ask("sidebar", shared, own)
+        self.assertTrue(second.granted)
+        self.assertEqual(store.acquire_requests, [(shared,), (own,)])
+        self.assertEqual({item.resource for item in second.handle.locks}, {shared, own})
+        self.assertIn(lock, second.handle.locks)
+        self.assertEqual(
+            coordinator._local_drafts.get(second.handle.draft_id).leases,
+            second.handle.locks,
+        )
+        for surface in ("sidebar", "plan"):
+            again = ask(surface, shared)
+            self.assertFalse(again.granted)
+            self.assertEqual(
+                again.message,
+                LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
+            )
+        state.start("other-client")
+        state.acquire("other-client", (held,))
+        refused = ask("dialog", shared, held)
+        self.assertFalse(refused.granted)
+        self.assertEqual(
+            state.live_lock_tokens()[shared.lease_identity], lock.lock_token
+        )
+
+    def test_a_lock_used_up_by_the_save_does_not_keep_the_others(self):
+        store = _LockingStore()
+        coordinator, runtime = self.ready_coordinator(store=store)
+        locks = tuple(
+            ResourceLock(
+                runtime.database_id, ResourceRef("condition", uid, 8), f"token-{uid}"
+            )
+            for uid in ("42", "43", "44")
+        )
+        self.assertIsNone(
+            coordinator._release_queued_mutation_resources(
+                runtime, runtime.session, "no-draft", locks, ("TOKEN-42",)
+            )
+        )
+        self.assertEqual(
+            [token for _database_id, _session_id, token in store.released],
+            ["token-43", "token-44"],
+        )
 
 
 class SqlCollaborationEditRequestTests(_SecondPassBase):
@@ -12396,6 +12955,30 @@ class SqlCollaborationStopAndDrainBookkeepingTests(_SecondPassBase):
             ["stopped"],
         )
 
+    def test_a_detached_database_says_nothing_about_the_drain_of_another(self):
+        coordinator, database_id, _events, _caps = self.idle_coordinator()
+        ended = []
+        for name in (database_id, "detached", "detached-later"):
+            coordinator._database_drains[(name, 5)] = [
+                lambda *result, name=name: ended.append((name, *result))
+            ]
+        coordinator._local_detach_drains.update(
+            {("detached", 5), ("detached-later", 5)}
+        )
+        for name in (database_id, "detached", "detached-later"):
+            coordinator._complete_database_drain((name, 5, False, "session left open"))
+        self.assertEqual(
+            ended,
+            [
+                (database_id, False, "session left open"),
+                ("detached", True, ""),
+                ("detached-later", True, ""),
+            ],
+        )
+        self.assertEqual(
+            coordinator._database_cleanup_failures, {database_id: "session left open"}
+        )
+
     def test_stop_requests_during_a_drain_join_it_and_local_detach_wins(self):
         coordinator, database_id, _events, _caps = self.idle_coordinator()
         key = (database_id, 5)
@@ -12719,7 +13302,7 @@ class SqlCollaborationWorkerStopGateTests(_SecondPassBase):
         ) as load:
             self.assertTrue(coordinator.start_database(descriptor.database_id))
             self.assertTrue(healthy.wait(3))
-            load.assert_called_once_with(descriptor.database_id)
+            load.assert_called_once_with(descriptor.database_id, with_loaded_bids=True)
             _stop_database(coordinator, descriptor.database_id)
 
     def test_stop_during_the_first_poll_does_not_probe_permissions_or_announce_health(
@@ -14870,6 +15453,10 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
                 )
             ],
         )
+        self.assertEqual(
+            [r.authoritative_result for r in callbacks["bad"]],
+            [AuthoritativeMutationResult()],
+        )
         # The later operation is not skipped and is not downgraded: no
         # recovery was requested.
         self.assertEqual(
@@ -14887,6 +15474,30 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
         self.assertEqual(
             coordinator.status(runtime.database_id).message,
             SQL_COLLABORATION_COORDINATOR_MESSAGE_A_SAVED_CHANGE_COULD_NOT_BE_CONFIRMED,
+        )
+
+    def test_a_quarantined_result_whose_callback_fails_starts_no_reload(self):
+        coordinator, runtime = self.ready_coordinator(
+            store=_RecoverableProjectionStore()
+        )
+        request = _placement_request(runtime.database_id, "failing-callback")
+        coordinator._pending_mutations.begin(
+            request, runtime_generation=runtime.generation
+        )
+
+        def fail(_result):
+            raise _invalid_geometry()
+
+        coordinator._uncertain_callbacks[request.operation_id] = (request, fail)
+        with self.assertLogs(module.logger, "WARNING"):
+            coordinator._quarantine_recovered_operation(
+                runtime, request, runtime.session_generation
+            )
+        self.assertIsNone(coordinator._pending_mutations.get(request.operation_id))
+        self.assertEqual(coordinator._uncertain_callbacks, {})
+        self.assertFalse(runtime.recovery_requested)
+        self.assertEqual(
+            self.published(coordinator, AppEvents.FULL_RECONCILIATION_REQUIRED), []
         )
 
     def test_a_non_creating_operation_recovers_its_true_result(self):
@@ -16102,6 +16713,25 @@ class SqlCollaborationLockPollingTests(_SecondPassBase):
             coordinator.status(database_id).locked_resources,
             frozenset({in_bid, elsewhere}),
         )
+
+    def test_a_lock_that_passes_to_another_user_names_the_new_holder(self):
+        coordinator, runtime = self.ready_coordinator()
+        database_id = runtime.database_id
+        item = ResourceRef("condition", "42", 8)
+        for index, name in enumerate(("Ana", "Bea"), 1):
+            holder = LockHolder(name, "PC-2")
+            lock = ResourceLock(database_id, item, "token", holder=holder)
+            coordinator._store.list_locks = lambda *_args, lock=lock: (lock,)
+            coordinator._poll_locks(runtime)
+            self.assertEqual(
+                coordinator.status(database_id).lock_holders, {item: holder}
+            )
+            self.assertEqual(
+                len(
+                    self.published(coordinator, AppEvents.DATABASE_CAPABILITIES_CHANGED)
+                ),
+                index,
+            )
 
     def test_lock_polling_ignores_a_missing_session_and_stale_deliveries(self):
         store = _CollaborationStore()
@@ -20338,6 +20968,35 @@ class LeaseCatchUpTests(_SqlCollaborationCoordinatorCollaborationFixture):
         self.assertIn("condition/11", waited[0].message)
         reconciliation.token.complete(True)
 
+    def test_every_batch_of_the_feed_is_delivered_before_the_lock_is_granted(self):
+        class TwoBatchStore(_LockingStore):
+            def poll_changes(self, database_id, after_version, *_args):
+                self.batch = replace(
+                    _batch(database_id, "epoch", 0, 3, (changes[after_version],)),
+                    delivered_through_version=after_version + 1,
+                )
+                return super().poll_changes(database_id, after_version, *_args)
+
+        coordinator, runtime, _store, events = self.prepare(
+            server_moved=True, store=TwoBatchStore()
+        )
+        changes = {
+            seen: _change(runtime.database_id, self.resource, sequence=seen + 1)
+            for seen in (1, 2)
+        }
+        newest = ConcurrencyToken((3).to_bytes(8, "big"))
+        reader = coordinator._concurrency_tokens._reader
+        reader.resources[self.resource] = newest
+        with runtime.lock:
+            runtime.acknowledged_version = 1
+        result = self.request(coordinator, runtime, events)
+        self.assertTrue(result.granted)
+        self.assertFalse(result.values_may_be_stale)
+        self.assertEqual(events, ["remote batch", "remote batch", "granted"])
+        self.assertEqual(
+            self.base_tokens(coordinator, result), ((self.resource, newest),)
+        )
+
     def test_a_delivery_already_in_flight_is_followed_by_a_fresh_read(self):
         coordinator, runtime, _store, events = self.prepare(server_moved=True)
         with runtime.lock:
@@ -20430,6 +21089,85 @@ class QueuedWriteMeetsARemoteChangeTests(
         )
         self.assertEqual(results[0].conflict.resource, self.RESOURCE)
         self.assertEqual(writes, [])
+
+    def test_a_write_waits_for_the_reload_when_the_feed_did_not_catch_up(self):
+        coordinator, runtime = self.ready_coordinator()
+        writes, results, reloads = [], [], []
+        self._queued(coordinator, runtime, writes, results)
+        with runtime.lock:
+            runtime.stale_write_catch_up = True
+        with (
+            patch.object(coordinator, "_feed_caught_up", return_value=False),
+            patch.object(
+                coordinator, "_on_session_reconciliation_required", reloads.append
+            ),
+        ):
+            coordinator._catch_up_after_stale_write(runtime)
+        self.assertEqual(len(reloads), 1)
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual((writes, results), ([], []))
+        with runtime.lock:
+            runtime.pending_delivery = False
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(writes, ["write"])
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [MutationOutcomeStatus.COMMITTED],
+        )
+
+    def outcomes_behind_a_refused_write(self, resource, kind, following_type):
+        coordinator, runtime = self.ready_coordinator()
+        refused = MutationExecutionResult(
+            outcome_status=MutationOutcomeStatus.CONFLICT,
+            message="refused",
+            conflict=SynchronizationConflict(
+                runtime.database_id, resource, "refused", kind=kind
+            ),
+        )
+        results = []
+        for execution, mutation_type in (
+            (refused, CollaborationMutationType.PROJECT_WRITE),
+            (_committed_execution(), following_type),
+        ):
+            _queue_test_mutation(
+                coordinator,
+                runtime.database_id,
+                (resource,),
+                lambda execution=execution: execution,
+                results.append,
+                expected_id_count=0,
+                mutation_type=mutation_type,
+            )
+        coordinator._process_mutation_requests(runtime)
+        with runtime.lock:
+            runtime.stale_write_catch_up = False
+        coordinator._process_mutation_requests(runtime)
+        return [result.outcome_status for result in results]
+
+    def test_only_a_stale_write_takes_the_next_one_of_its_item_with_it(self):
+        kinds = SynchronizationConflictKind
+        types = CollaborationMutationType
+        takeoffs = ResourceRef("takeoffs_collection", "8", 8)
+        for resource, kind, following, outcome in (
+            (self.RESOURCE, kinds.LEASE, types.TAKEOFF_PROPERTIES, "committed"),
+            (
+                self.RESOURCE,
+                kinds.OPTIMISTIC_CONCURRENCY,
+                types.TAKEOFF_PROPERTIES,
+                "conflict",
+            ),
+            (
+                takeoffs,
+                kinds.OPTIMISTIC_CONCURRENCY,
+                types.TAKEOFF_PLACEMENT,
+                "committed",
+            ),
+        ):
+            with self.subTest(resource=resource.resource_type, kind=kind):
+                self.assertEqual(
+                    self.outcomes_behind_a_refused_write(resource, kind, following),
+                    ["conflict", outcome],
+                )
 
     def test_a_remote_change_leaves_a_compared_setting_to_its_own_comparison(self):
         coordinator, runtime = self.ready_coordinator()

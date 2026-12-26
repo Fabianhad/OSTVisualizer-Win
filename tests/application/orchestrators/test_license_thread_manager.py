@@ -729,7 +729,8 @@ class LicenseThreadManagerMessageTests(unittest.TestCase):
         )
         thread.join(timeout=5)
         self.assertEqual(
-            logger.records, [("exception", "Error dispatching thread callback: no ui")]
+            logger.records,
+            [("error", "Error dispatching thread callback: OSError")],
         )
         self.assertEqual(manager._active_threads, [])
 
@@ -1213,3 +1214,95 @@ class LicenseThreadManagerInterruptPolicyTests(unittest.TestCase):
             [type(error) for error in raised.exception.exceptions],
             [RuntimeError, ValueError],
         )
+
+
+class LicenseThreadManagerKnownLimitTests(unittest.TestCase):
+    """Behaviour the owner decided to keep for now (answer 159, item 10)."""
+
+    class _Worker:
+        name = "worker"
+
+        def __init__(self, failing_call=0, error=None):
+            self.failing_call, self.error = failing_call, error
+            self.alive_calls = 0
+            self.joins = 0
+
+        def is_alive(self):
+            self.alive_calls += 1
+            if self.alive_calls == self.failing_call:
+                raise self.error
+            return True
+
+        def join(self, timeout=None):
+            self.joins += 1
+
+    def _assert_the_rest_is_left(self, manager, workers, error, first_joins):
+        manager._active_threads = list(workers)
+        with self.assertRaises(type(error)) as raised:
+            manager.cleanup(timeout=0.0)
+        self.assertIs(raised.exception, error)
+        self.assertEqual([worker.joins for worker in workers], [first_joins, 0])
+        self.assertEqual(manager._active_threads, list(workers))
+        manager.cleanup(timeout=0.0)
+        self.assertEqual([worker.joins for worker in workers], [first_joins, 0])
+
+    def test_known_limit_cleanup_stops_when_asking_a_worker_whether_it_lives_fails(
+        self,
+    ):
+        for failing_call, first_joins in ((1, 0), (2, 1)):
+            for error in (RuntimeError("alive"), KeyboardInterrupt("alive")):
+                with self.subTest(failing_call=failing_call, error=type(error)):
+                    self._assert_the_rest_is_left(
+                        LicenseThreadManager(logging.getLogger("test")),
+                        [self._Worker(failing_call, error), self._Worker()],
+                        error,
+                        first_joins,
+                    )
+
+    def test_known_limit_cleanup_stops_when_logging_a_stuck_worker_fails(self):
+        for error in (RuntimeError("log"), KeyboardInterrupt("log")):
+            with self.subTest(error=type(error)):
+                logger = logging.getLogger("test")
+                with patch.object(logger, "warning", side_effect=error):
+                    self._assert_the_rest_is_left(
+                        LicenseThreadManager(logger),
+                        [self._Worker(), self._Worker()],
+                        error,
+                        1,
+                    )
+
+    def test_known_limit_an_interrupt_right_after_the_start_leaves_the_worker_unlisted(
+        self,
+    ):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        started = []
+        real_start = threading.Thread.start
+
+        def interrupted_start(thread):
+            real_start(thread)
+            started.append(thread)
+            raise KeyboardInterrupt
+
+        def operation():
+            release.wait(5.0)
+            return True, "ok", None
+
+        class Bridge:
+            def request_callback(self, _callback, _success, _message):
+                pass
+
+        manager = LicenseThreadManager(logging.getLogger("test"))
+        with (
+            patch.object(threading.Thread, "start", interrupted_start),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            manager.spawn_with_bridge(operation, Bridge(), lambda *_args: None)
+        (worker,) = started
+        self.assertTrue(worker.is_alive())
+        self.assertEqual(manager._active_threads, [])
+        manager.cleanup(timeout=0.0)
+        self.assertTrue(worker.is_alive())
+        release.set()
+        worker.join(5.0)
+        self.assertFalse(worker.is_alive())

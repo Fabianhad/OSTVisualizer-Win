@@ -37,7 +37,17 @@ from ost_visualizer.presentation.utils.view_context_menu import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.actions.action_ids import (
+    ACTION_SELECT_OVERLAY_IMAGE,
+    ACTION_SHOW_OVERLAY_IMAGE,
+)
 from ost_visualizer.presentation.texts import (
+    ACTION_RESET_VIEW_LABEL,
+    ACTION_SELECT_OVERLAY_IMAGE_LABEL,
+    ACTION_SHOW_ORIGINAL_IMAGE_LABEL,
+    ACTION_SHOW_OVERLAY_IMAGE_LABEL,
+    ACTION_ZOOM_IN_LABEL,
+    ACTION_ZOOM_OUT_LABEL,
     VIEW_CONTEXT_MENU_ACTION_PX,
     VIEW_CONTEXT_MENU_ACTION_SELECT_COLOR,
     VIEW_CONTEXT_MENU_MENU_LINE_WIDTH,
@@ -1164,6 +1174,31 @@ class ViewContextMenuTests(unittest.TestCase):
         self.assertEqual(close.current_line_width, 6.0)
         self.assertIsNone(apart.current_line_width)
 
+    def test_takeoff_without_its_condition_is_not_offered_as_curved(self):
+        takeoff = Takeoff(uid="1", condition_uid="missing")
+        state = build_selected_takeoff_context_state(["1"], {"1": takeoff}.get, {})
+        self.assertFalse(state.show_curved)
+        self.assertEqual(state.takeoff_uids, ["1"])
+
+    def test_one_unusable_width_leaves_the_shared_width_unknown(self):
+        for bad in (None, "wide", float("nan")):
+            for order in ((4.0, bad), (bad, 4.0)):
+                with self.subTest(widths=order):
+                    annotations = {
+                        str(index): BidAnnotation(
+                            uid=str(index),
+                            page_uid="1",
+                            annotation_type="line",
+                            width=width,
+                        )
+                        for index, width in enumerate(order)
+                    }
+                    state = build_selected_annotation_style_context_state(
+                        list(annotations), annotations.get
+                    )
+                    self.assertTrue(state.show_line_width)
+                    self.assertIsNone(state.current_line_width)
+
 
 class ViewContextMenuConditionBehaviorTests(unittest.TestCase):
     @classmethod
@@ -1202,3 +1237,93 @@ class ViewContextMenuConditionBehaviorTests(unittest.TestCase):
         )
         self.assertTrue(control.show_curved)
         self.assertTrue(control.show_assign)
+
+
+class CommonContextSubmenuTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _menu(self, states=None, **kwargs):
+        menu = QtWidgets.QMenu()
+        self.addCleanup(menu.deleteLater)
+        triggered = []
+        overlay_actions = add_common_context_submenus(
+            menu,
+            0,
+            triggered.append,
+            lambda key: (states or {}).get(key, {"enabled": True}),
+            **kwargs,
+        )
+        submenus = {action.text(): action.menu() for action in menu.actions()}
+        return submenus, triggered, overlay_actions
+
+    def _trigger_all(self, submenu):
+        for action in submenu.actions():
+            if not action.isSeparator():
+                action.trigger()
+
+    def test_zoom_and_rotate_entries_run_their_own_command(self):
+        submenus, triggered, _overlay_actions = self._menu()
+        self.assertEqual(list(submenus), ["Tools", "Zoom", "Rotate/Flip", "Overlay"])
+        self.assertEqual(
+            [action.text() for action in submenus["Zoom"].actions()],
+            [ACTION_ZOOM_IN_LABEL, ACTION_ZOOM_OUT_LABEL, ACTION_RESET_VIEW_LABEL],
+        )
+        self._trigger_all(submenus["Zoom"])
+        self.assertEqual(triggered, ["zoom_in", "zoom_out", "reset_view"])
+        triggered.clear()
+        self.assertEqual(
+            [action.text() for action in submenus["Rotate/Flip"].actions()],
+            [
+                "Rotate Takeoff Left",
+                "Rotate Takeoff Right",
+                "Flip Takeoff Horizontal",
+                "Flip Takeoff Vertical",
+                "",
+                "Rotate Image Left",
+                "Rotate Image Right",
+                "Flip Image Horizontal",
+                "Flip Image Vertical",
+            ],
+        )
+        self._trigger_all(submenus["Rotate/Flip"])
+        self.assertEqual(
+            triggered,
+            [
+                "rotate_takeoff_left",
+                "rotate_takeoff_right",
+                "flip_takeoff_horizontal",
+                "flip_takeoff_vertical",
+                "rotate_image_left",
+                "rotate_image_right",
+                "flip_image_horizontal",
+                "flip_image_vertical",
+            ],
+        )
+
+    def test_overlay_actions_are_returned_as_overlay_then_original(self):
+        submenus, triggered, (overlay, original) = self._menu()
+        self.assertEqual(overlay.text(), ACTION_SHOW_OVERLAY_IMAGE_LABEL)
+        self.assertEqual(original.text(), ACTION_SHOW_ORIGINAL_IMAGE_LABEL)
+        select = submenus["Overlay"].actions()[0]
+        self.assertEqual(select.text(), ACTION_SELECT_OVERLAY_IMAGE_LABEL)
+        select.trigger()
+        self.assertEqual(triggered, [ACTION_SELECT_OVERLAY_IMAGE])
+
+    def test_overlay_is_offered_when_its_command_is_enabled_or_checked(self):
+        for state, enabled in (
+            ({"enabled": True}, True),
+            ({"enabled": False}, False),
+        ):
+            with self.subTest(state=state):
+                _submenus, _triggered, (overlay, _original) = self._menu(
+                    {ACTION_SHOW_OVERLAY_IMAGE: state}
+                )
+                self.assertEqual(overlay.isEnabled(), enabled)
+        _submenus, _triggered, (overlay, original) = self._menu(
+            {ACTION_SHOW_OVERLAY_IMAGE: {"enabled": False, "checked": True}}
+        )
+        shown = (original.isChecked(), overlay.isChecked())
+        _submenus, _triggered, (overlay, original) = self._menu(has_overlay_image=True)
+        self.assertEqual(shown, (original.isChecked(), overlay.isChecked()))

@@ -30,6 +30,9 @@ from ost_visualizer.presentation.texts import (
     ABOUT_DIALOG_TITLE_THIRD_PARTY_LIBRARIES,
     MAIN_WINDOW_TITLE,
 )
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
+)
 
 
 class AboutDialogTests(unittest.TestCase):
@@ -55,6 +58,11 @@ class AboutDialogTests(unittest.TestCase):
         self.assertIsNone(dialog.close_button)
         self.assertIsNone(dialog.creator_name)
         self.assertIsNone(dialog.icon_provider)
+
+    def test_the_links_of_the_about_dialog_open(self):
+        dialog = AboutDialog(Mock())
+        self.addCleanup(delete, dialog)
+        self.assertTrue(dialog.content_view.openExternalLinks())
 
 
 class AboutDialogTextTests(unittest.TestCase):
@@ -124,3 +132,16 @@ class AboutDialogCreditTests(unittest.TestCase):
         self.assertIn("liebherr-tower-crane-0f8befc223734608a5d54aad4904951f", html)
         self.assertIn("https://sketchfab.com/cem.alagozlu", html)
         dialog.cleanup()
+
+
+class AboutDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = AboutDialog(Mock())
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self, dialog, "About OST Visualizer", ["Learn more about OST Visualizer"]
+        )

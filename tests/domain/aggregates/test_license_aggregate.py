@@ -414,6 +414,20 @@ class LicenseAggregateLoadAndCacheTests(_LicenseClockFixture):
         self.assertEqual(repository.clears, 1)
         self.assertIsNone(repository.value)
 
+    def test_clear_tells_whether_the_stored_license_is_gone(self):
+        for error, gone in (
+            (None, True),
+            (FileNotFoundError(), True),
+            (PermissionError("read-only"), False),
+        ):
+            with self.subTest(error=error):
+                aggregate = _aggregate(
+                    _ScriptedRepository(_valid_license(), clear_error=error),
+                    logger=_CapturingLogger(),
+                )
+                self.assertIs(aggregate.clear(), gone)
+                self.assertFalse(aggregate.has_license())
+
     def test_properties_expose_the_cached_fields_and_default_grace_hours_are_used(self):
         cached = _valid_license()
         aggregate = _aggregate(_ScriptedRepository(cached))
@@ -598,6 +612,127 @@ class LicenseAggregateOfflineGraceTests(_LicenseClockFixture):
             )
             with self.subTest(hours=hours):
                 self.assertIs(aggregate.can_use_offline_grace(), expected)
+
+
+class LicenseAggregateRefusalTests(_LicenseClockFixture):
+    def test_a_refusal_ends_the_grace_at_once_and_after_a_restart(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached)
+        self.assertIs(aggregate.can_use_offline_grace(), True)
+        aggregate.end_offline_grace("LIC-1")
+        self.assertIs(aggregate.can_use_offline_grace(), False)
+        self.assertEqual(aggregate.license_key, "LIC-1")
+        self.assertEqual(aggregate.last_validated, NOW)
+        restarted = _aggregate(repository, cached)
+        self.assertEqual(restarted.license_key, "LIC-1")
+        self.assertIs(restarted.can_use_offline_grace(), False)
+
+    def test_a_refusal_of_another_key_keeps_the_grace(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached)
+        aggregate.end_offline_grace("LIC-OTHER")
+        self.assertIs(aggregate.can_use_offline_grace(), True)
+        self.assertEqual(repository.saves, [])
+
+    def test_a_confirmation_by_the_server_brings_the_grace_back(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached)
+        aggregate.end_offline_grace("LIC-1")
+        aggregate.update(
+            license_key="LIC-1",
+            expiry_date=cached.expiry_date,
+            signature="signed",
+            hwid=TEST_HWID,
+            hwid_version=HWID_VERSION,
+            signed_expiry_date=cached.signed_expiry_date,
+        )
+        self.assertIs(aggregate.can_use_offline_grace(), True)
+        self.assertIs(_aggregate(repository, cached).can_use_offline_grace(), True)
+
+    def test_a_confirmation_that_cannot_be_stored_leaves_the_grace_ended(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached, logger=_CapturingLogger())
+        aggregate.end_offline_grace("LIC-1")
+        repository.save_error = OSError("disk full")
+        with self.assertRaises(OSError):
+            aggregate.update(
+                license_key="LIC-1",
+                expiry_date=cached.expiry_date,
+                signature="signed",
+                hwid=TEST_HWID,
+                hwid_version=HWID_VERSION,
+                signed_expiry_date=cached.signed_expiry_date,
+            )
+        self.assertIs(aggregate.can_use_offline_grace(), False)
+
+    def test_a_refusal_that_cannot_be_stored_still_ends_the_grace(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached)
+        repository.save_error = OSError("disk full")
+        with self.assertLogs(
+            "ost_visualizer.domain.aggregates.license_aggregate", "WARNING"
+        ) as logs:
+            aggregate.end_offline_grace("LIC-1")
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["Unable to store the license refusal: disk full"],
+        )
+        self.assertIs(aggregate.can_use_offline_grace(), False)
+        repository.save_error = None
+        aggregate.end_offline_grace("LIC-1")
+        self.assertIs(_aggregate(repository, cached).can_use_offline_grace(), False)
+
+    def test_the_refusal_is_part_of_the_cache_and_older_caches_have_none(self):
+        refused = _valid_license(refused_by_server=True)
+        self.assertEqual(License.from_dict(refused.to_dict()), refused)
+        older = _valid_license().to_dict()
+        older.pop("refused_by_server", None)
+        self.assertEqual(License.from_dict(older), _valid_license())
+
+    def test_expiry_is_compared_as_one_moment_in_every_time_zone(self):
+        moment = datetime(2026, 9, 30, 12, tzinfo=UTC)
+        second = timedelta(seconds=1)
+        for hours in (-7, 0, 9):
+            zone = timezone(timedelta(hours=hours))
+            cached = License(expiry_date=moment.astimezone(zone))
+            with self.subTest(offset=hours):
+                self.assertIs(cached.is_expired(moment), False)
+                self.assertIs(cached.is_expired(moment + second), True)
+                self.assertIs(cached.is_expired(moment.astimezone(zone)), False)
+                self.assertIs(
+                    cached.is_expired((moment + second).astimezone(zone)), True
+                )
+        without_zone = License(expiry_date=moment.replace(tzinfo=None))
+        self.assertIs(without_zone.is_expired(moment), False)
+        self.assertIs(without_zone.is_expired(moment + second), True)
+        east = License(expiry_date=moment.astimezone(timezone(timedelta(hours=9))))
+        for cached in (without_zone, east):
+            self.assertIs(cached.is_expired(moment.replace(tzinfo=None)), False)
+            self.assertIs(
+                cached.is_expired((moment + second).replace(tzinfo=None)), True
+            )
+
+    def test_a_license_without_an_expiry_date_is_expired(self):
+        self.assertIs(License().is_expired(NOW), True)
+
+    def test_a_cache_with_an_unreadable_date_is_refused_and_an_empty_one_is_blank(self):
+        for field in ("expiry_date", "last_validated"):
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(
+                    ValueError, f"^Invalid license cache: invalid {field}$"
+                ),
+            ):
+                License.from_dict(_valid_license().to_dict() | {field: "soon"})
+        self.assertEqual(License.from_dict({}), License())
+        blank = License().to_dict()
+        self.assertIsNone(blank["expiry_date"])
+        self.assertIsNone(blank["last_validated"])
 
 
 class LicenseAggregateUpdateTests(_LicenseClockFixture):

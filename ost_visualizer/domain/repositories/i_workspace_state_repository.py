@@ -4,6 +4,12 @@ from typing import Protocol
 from ..entities.workspace_state import WorkspaceState
 
 
+class UnreadableWorkspacePartsError(ValueError):
+    def __init__(self, parts: tuple[str, ...], readable: WorkspaceState) -> None:
+        super().__init__(", ".join(parts))
+        self.readable = readable
+
+
 class IWorkspaceStateRepository(Protocol):
     workspace_state_path: Path
 

@@ -4303,6 +4303,31 @@ class SettingsOperationsCoverSheetPathTests(unittest.TestCase):
         # per sheet inch.
         self.assertEqual(ops.rescale_calls, [(11, 1.5)])
 
+    def test_cover_sheet_overlay_replacement_uses_both_new_scale_factors(self):
+        ops = _path_support__ScaleCoverSheetOps(old_sf1=1.0, old_sf2=1.0)
+        success = ops.save_cover_sheet(
+            "bid.mdb",
+            "7",
+            {
+                "measure_base": 0,
+                "pages": [
+                    _path_support__cover_sheet_page_update(
+                        scale_factor1=1.0,
+                        scale_factor2=4.0,
+                        overlay_path=r"C:\Plans\overlay.pdf",
+                    )
+                ],
+            },
+        )
+        self.assertTrue(success)
+        page_update = next(
+            update for update in ops.updates if update["table"] == "BidPages"
+        )
+        self.assertEqual(
+            page_update["values"]["OverlayRect"],
+            "0.000000,0.000000,168.000000,120.000000",
+        )
+
     def test_cover_sheet_separator_only_overlay_path_change_preserves_rectangle(self):
         ops = _path_support__CoverSheetSettingsOps()
         ops.conn.cursor_obj.current_overlay_path = "C:/Plans/overlay.pdf"
@@ -6064,6 +6089,23 @@ class CoverSheetRowScopeTests(unittest.TestCase):
         self.assertEqual(rects[0], rects[1])
         self.assertEqual(rects[2], rects[3])
         self.assertNotEqual(rects[0][0], rects[2][0])
+
+    def test_a_new_overlay_on_a_page_without_a_stored_scale_uses_scale_one(self):
+        rects = []
+        for scale in ((None, None), (1.0, 1.0)):
+            conn = _contract_db(*self._DDL)
+            conn.execute(self._INSERT_PAGE, (20, "P", "o.pdf", None))
+            conn.execute("UPDATE BidPages SET ScaleFactor1=?, ScaleFactor2=?", scale)
+            self.assertIs(
+                _RealContractOps(conn).save_cover_sheet(
+                    "x.mdb",
+                    "1",
+                    {"pages": [{"uid": "20", "overlay_path": "new.pdf"}]},
+                ),
+                True,
+            )
+            rects += _rows(conn, "SELECT OverlayRect FROM BidPages")
+        self.assertEqual(rects[0], rects[1])
 
     def test_a_page_update_leaves_every_other_page_alone(self):
         conn = _contract_db(*self._DDL)

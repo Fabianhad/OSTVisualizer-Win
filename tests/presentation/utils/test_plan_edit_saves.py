@@ -1,8 +1,13 @@
 import gc
 import unittest
+import uuid
 from copy import deepcopy
 from types import SimpleNamespace
 
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    MutationOutcomeStatus,
+    QueuedMutationResult,
+)
 from ost_visualizer.domain.entities.annotation import (
     BidAnnotation,
     annotation_rotation_index,
@@ -16,6 +21,9 @@ from ost_visualizer.presentation.utils.plan_edit_saves import (
     PlanItem,
     no_plan_items,
     plan_items,
+    replay_completion,
+    takeoff_label_kind,
+    usable_page_scale,
 )
 
 CONTEXT = ("plans.mdb", "bid-1")
@@ -245,7 +253,7 @@ class PlanEditSavesStoredValueTests(unittest.TestCase):
         self.assertEqual(self.positions(save.answer(False)), [[0.0, 0.0]])
         self.load(8.0)
         save = self.move(7.0, 8.0, in_place=False)
-        self.assertEqual(self.positions(save.answer(False)), [[7.0, 0.0]])
+        self.assertEqual(self.positions(save.answer(False)), [[8.0, 0.0]])
 
     def test_the_stored_position_follows_the_page_scale(self):
         first = self.move(10.0, 20.0)
@@ -536,6 +544,451 @@ class PlanEditSavesStoredValueTests(unittest.TestCase):
         self.assertEqual(self.positions(first.answer(True)), [[0.0, 0.0]])
         self.assertEqual(self.positions(second.answer(True)), [[1.0, 0.0]])
         self.assertEqual(self.positions(third.answer(False)), [[2.0, 0.0]])
+
+
+class PlanEditSavesAnnotationRecordTests(unittest.TestCase):
+    """What is remembered of one annotation over refused saves, reloads and Undo."""
+
+    IDENTITY = ("a1", "rect")
+    RED = hex_color_to_int("#ff0000")
+    GREEN = hex_color_to_int("#00ff00")
+
+    def setUp(self):
+        self.saves = PlanEditSaves()
+        self.context = object()
+        self.load("rect")
+
+    def load(self, annotation_type, width=1.0, color="#ff0000", size=8):
+        lettered = annotation_type in ("text", "dimension")
+        self.item = BidAnnotation(
+            uid="a1",
+            annotation_type=annotation_type,
+            page_uid="p1",
+            position=[1.0, 2.0],
+            width=width,
+            color=color,
+            properties=(
+                {"FontColor": hex_color_to_int(color), "FontSize": size}
+                if lettered
+                else {}
+            ),
+        )
+        self.in_place = True
+        self.scale = self.drawn = (1.0, 1.0)
+
+    def find(self, keys):
+        return {
+            key: PlanItem(self.item, self.in_place, self.scale, self.drawn)
+            for key in keys
+        }
+
+    def change(self, kind, old, new, *, show=True):
+        if self.in_place and show:
+            if kind == "annotation_text":
+                self.item.properties.update(new)
+            else:
+                values = new if isinstance(new, dict) else {"position": new}
+                vars(self.item).update(
+                    (name.lower(), value) for name, value in values.items()
+                )
+        return self.saves.begin_changes(
+            self.context,
+            {kind: [(self.item.uid, self.item.annotation_type, old, new)]},
+            self.find,
+        )
+
+    def style(self, old, new):
+        return self.change("annotation_style", old, new)
+
+    def end(self, save, committed):
+        before = save.answer(committed)
+        return before, save.finish(committed, self.find)
+
+    def named(self, kind, *values):
+        return {kind: [("a1", self.item.annotation_type, *values)]}
+
+    def test_a_refused_property_is_not_the_old_value_after_a_reload_and_another(self):
+        first = self.style({"Width": 1.0}, {"Width": 3.0})
+        self.load("rect")
+        self.in_place = False
+        other = self.style({"Color": "#ff0000"}, {"Color": "#00ff00"})
+        last = self.style({"Width": 3.0}, {"Width": 5.0})
+        self.end(first, False)
+        self.end(other, False)
+        before, restored = self.end(last, False)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 1.0}))
+        self.assertEqual(
+            restored,
+            self.named(
+                "annotation_style", {"Width": 1.0, "Color": "#ff0000"}, {"Width": 5.0}
+            ),
+        )
+        self.assertEqual(self.item.width, 1.0)
+
+    def test_a_change_there_and_back_over_a_reload_is_refused_to_the_loaded_value(self):
+        there = self.style({"Width": 1.0}, {"Width": 3.0})
+        self.load("rect")
+        self.in_place = False
+        back = self.style({"Width": 3.0}, {"Width": 1.0})
+        self.end(there, False)
+        before, restored = self.end(back, False)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 1.0}))
+        self.assertEqual(
+            restored, self.named("annotation_style", {"Width": 1.0}, {"Width": 1.0})
+        )
+        self.assertEqual(self.item.width, 1.0)
+
+    def test_a_refused_property_returns_to_what_a_reload_read_beside_another(self):
+        width = self.style({"Width": 1.0}, {"Width": 3.0})
+        self.load("rect", width=7.0)
+        self.in_place = False
+        colour = self.style({"Color": "#ff0000"}, {"Color": "#00ff00"})
+        self.end(width, False)
+        _before, restored = self.end(colour, False)
+        (((_uid, _type, stored, _shown),),) = restored.values()
+        self.assertEqual(stored, {"Width": 7.0, "Color": "#ff0000"})
+        self.assertEqual((self.item.width, self.item.color), (7.0, "#ff0000"))
+
+    def test_a_refused_text_size_returns_to_what_a_reload_read_beside_a_colour(self):
+        self.load("text")
+        size = self.change("annotation_text", {"FontSize": 8}, {"FontSize": 20})
+        self.load("text", size=12)
+        self.in_place = False
+        colour = self.style({"Color": "#ff0000"}, {"Color": "#00ff00"})
+        self.end(size, False)
+        self.end(colour, False)
+        self.assertEqual(self.item.properties, {"FontColor": self.RED, "FontSize": 12})
+
+    def test_a_refused_property_keeps_its_stored_value_beside_a_saved_one(self):
+        colour = self.style({"Color": "#ff0000"}, {"Color": "#00ff00"})
+        first = self.style({"Width": 1.0}, {"Width": 2.0})
+        second = self.style({"Width": 2.0}, {"Width": 3.0})
+        self.end(colour, True)
+        self.end(first, False)
+        before, _restored = self.end(second, True)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 1.0}))
+
+    def test_a_refused_style_adds_no_font_colour_where_none_belongs(self):
+        for annotation_type, old, new in (
+            ("rect", {"Color": "#ff0000"}, {"Color": "#00ff00"}),
+            ("text", {"Width": 1.0}, {"Width": 2.0}),
+        ):
+            with self.subTest(annotation_type):
+                self.load(annotation_type)
+                self.item.properties.clear()
+                self.in_place = False
+                self.end(self.style(old, new), False)
+                self.assertEqual(self.item.properties, {})
+
+    def test_a_refused_property_still_shown_is_not_what_the_next_change_leaves(self):
+        first = self.style({"Width": 1.0}, {"Width": 2.0})
+        self.end(first, False)
+        self.item.width = 2.0
+        second = self.style({"Width": 2.0}, {"Width": 3.0})
+        before, _restored = self.end(second, True)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 1.0}))
+        self.item.width = 4.0
+        third = self.change(
+            "annotation_style", {"Width": 4.0}, {"Width": 5.0}, show=False
+        )
+        before, _restored = self.end(third, True)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 4.0}))
+
+    def colour(self, kind, old, new):
+        if kind == "annotation_style":
+            values = {"Color": old}, {"Color": new}
+        else:
+            values = tuple({"FontColor": hex_color_to_int(v)} for v in (old, new))
+        self.item.color = new
+        self.item.properties["FontColor"] = hex_color_to_int(new)
+        return values[0], self.change(kind, *values, show=False)
+
+    def test_a_refused_text_colour_is_not_remembered_through_the_other_control(self):
+        kinds = ("annotation_style", "annotation_text")
+        for annotation_type in ("text", "dimension"):
+            for first_kind, last_kind in (kinds, kinds[::-1]):
+                with self.subTest(annotation_type, first=first_kind):
+                    self.load(annotation_type)
+                    loaded = deepcopy(self.item)
+                    old, first = self.colour(first_kind, "#ff0000", "#00ff00")
+                    _shown, last = self.colour(last_kind, "#00ff00", "#0000ff")
+                    before, restored = self.end(first, False)
+                    self.assertEqual(before, self.named(first_kind, old))
+                    self.assertEqual(restored, {})
+                    self.in_place = False
+                    before, restored = self.end(last, False)
+                    if last_kind == "annotation_style":
+                        old, new = {"Color": "#ff0000"}, {"Color": "#0000ff"}
+                    else:
+                        old = {"FontColor": self.RED}
+                        new = {"FontColor": hex_color_to_int("#0000ff")}
+                    self.assertEqual(before, self.named(last_kind, old))
+                    self.assertEqual(restored, self.named(last_kind, old, new))
+                    self.assertEqual(self.item, loaded)
+
+    def test_a_text_colour_comes_back_letter_for_letter_as_it_was_stored(self):
+        stored = "#Ff00aB"
+        for annotation_type in ("text", "dimension"):
+            for committed in (False, True):
+                with self.subTest(annotation_type, committed=committed):
+                    self.load(annotation_type, color=stored)
+                    loaded = deepcopy(self.item)
+                    _old, save = self.colour("annotation_style", stored, "#00FF00")
+                    self.in_place = False
+                    before, restored = self.end(save, committed)
+                    self.assertEqual(
+                        before, self.named("annotation_style", {"Color": stored})
+                    )
+                    if committed:
+                        self.assertEqual(restored, {})
+                        continue
+                    self.assertEqual(
+                        restored,
+                        self.named(
+                            "annotation_style", {"Color": stored}, {"Color": "#00FF00"}
+                        ),
+                    )
+                    self.assertEqual(self.item, loaded)
+
+    def test_a_deleted_text_keeps_the_letters_of_its_stored_colour(self):
+        self.load("text", color="#FF00AB")
+        _old, save = self.colour("annotation_style", "#FF00AB", "#00FF00")
+        shown = deepcopy(self.item)
+        settle = self.deleted(shown)
+        self.end(save, False)
+        settle()
+        self.assertEqual(shown.color, "#FF00AB")
+        self.assertNotIn("Color", shown.properties)
+
+    def test_a_text_colour_changed_after_a_reload_starts_at_the_loaded_one(self):
+        self.load("text", color="#FF00AB")
+        self.in_place = False
+        save = self.style({"Color": "#00ff00"}, {"Color": "#0000ff"})
+        before, _restored = self.end(save, True)
+        self.assertEqual(before, self.named("annotation_style", {"Color": "#FF00AB"}))
+
+    def test_a_colour_refused_beside_a_size_returns_as_a_text_property(self):
+        self.load("text")
+        size = self.change("annotation_text", {"FontSize": 8}, {"FontSize": 9})
+        _old, colour = self.colour("annotation_style", "#ff0000", "#00ff00")
+        self.end(size, True)
+        before, restored = self.end(colour, False)
+        self.assertEqual(before, self.named("annotation_style", {"Color": "#ff0000"}))
+        (((_uid, _type, old, new),),) = restored.values()
+        self.assertEqual([*restored], ["annotation_text"])
+        self.assertEqual(old, {"FontColor": self.RED, "FontSize": 9})
+        self.assertEqual(new, {"FontColor": self.GREEN})
+
+    def test_a_missing_font_colour_is_black(self):
+        self.load("text")
+        change = ("annotation_text", {"FontColor": None}, {"FontColor": self.GREEN})
+        text = self.change(*change)
+        style = self.style({"Color": "#00ff00"}, {"Color": "#0000ff"})
+        self.end(text, False)
+        before, _restored = self.end(style, True)
+        self.assertEqual(before, self.named("annotation_style", {"Color": "#000000"}))
+
+    def deleted(self, shown):
+        return self.saves.deleted_items_settlement(self.context, [shown], self.find)
+
+    def test_a_deleted_item_is_remembered_with_what_the_database_took(self):
+        for committed, position, width, size in (
+            (False, [1.0, 2.0], 1.0, 8),
+            (True, [9.0, 9.0], 5.0, 20),
+        ):
+            with self.subTest(committed=committed):
+                self.load("text")
+                saves = [
+                    self.change("annotation_position", [1.0, 2.0], [9.0, 9.0]),
+                    self.style({"Width": 1.0}, {"Width": 5.0}),
+                    self.change("annotation_text", {"FontSize": 8}, {"FontSize": 20}),
+                ]
+                shown = deepcopy(self.item)
+                settle = self.deleted(shown)
+                for save in saves:
+                    self.end(save, committed)
+                settle()
+                self.assertEqual(shown.position, position)
+                self.assertEqual(shown.width, width)
+                self.assertEqual(shown.properties["FontSize"], size)
+
+    def test_a_deleted_takeoff_is_remembered_at_its_stored_place_and_rotation(self):
+        self.item = Takeoff("1", "c1", position=[1.0, 2.0], rotation=3.0)
+        saves = []
+        for kind, old, new in (
+            ("takeoff_position", [1.0, 2.0], [9.0, 9.0]),
+            ("takeoff_rotation", 3.0, 90.0),
+        ):
+            vars(self.item)[kind.rpartition("_")[2]] = new
+            changes = {kind: [("1", old, new)]}
+            saves.append(self.saves.begin_changes(self.context, changes, self.find))
+        shown = deepcopy(self.item)
+        settle = self.deleted(shown)
+        for save in saves:
+            self.end(save, False)
+        settle()
+        self.assertEqual((shown.position, shown.rotation), ([1.0, 2.0], 3.0))
+
+    def test_a_deleted_item_whose_change_was_refused_before_gets_the_stored_one(self):
+        self.end(self.style({"Width": 1.0}, {"Width": 5.0}), False)
+        shown = deepcopy(self.item)
+        self.assertEqual(shown.width, 5.0)
+        self.deleted(shown)()
+        self.assertEqual(shown.width, 1.0)
+
+    def test_a_deleted_item_without_an_open_change_stays_as_it_was_shown(self):
+        self.end(self.style({"Width": 1.0}, {"Width": 5.0}), True)
+        self.item.width = 7.0
+        shown = deepcopy(self.item)
+        self.deleted(shown)()
+        self.assertEqual(shown, self.item)
+
+    def test_a_deleted_item_gets_its_place_at_the_scale_the_page_had_then(self):
+        save = self.change("annotation_position", [10.0, 0.0], [20.0, 0.0])
+        self.scale = self.drawn = (1.0, 2.0)
+        shown = deepcopy(self.item)
+        settle = self.deleted(shown)
+        self.end(save, False)
+        settle()
+        self.assertEqual(shown.position, [20.0, 0.0])
+
+    def test_an_item_loaded_again_and_deleted_stays_at_the_place_it_shows(self):
+        save = self.change("annotation_position", [1.0, 2.0], [9.0, 9.0])
+        self.load("rect")
+        self.scale, self.drawn = (1.0, 2.0), (1.0, 1.0)
+        shown = deepcopy(self.item)
+        settle = self.deleted(shown)
+        self.end(save, False)
+        settle()
+        self.assertEqual(shown.position, [1.0, 2.0])
+
+    def replay(self, kind, value):
+        return self.saves.begin_replay(
+            self.context, {kind: [("a1", self.item.annotation_type, value)]}, self.find
+        )
+
+    def test_a_saved_undo_is_the_value_before_a_change_made_while_it_waited(self):
+        self.end(self.style({"Width": 1.0}, {"Width": 2.0}), True)
+        finish = self.replay("annotation_style", {"Width": 1.0})
+        later = self.style({"Width": 2.0}, {"Width": 3.0})
+        finish(True)
+        before, _restored = self.end(later, True)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 1.0}))
+
+    def test_an_undo_answered_after_a_newer_change_does_not_replace_it(self):
+        self.end(self.style({"Width": 1.0}, {"Width": 2.0}), True)
+        finish = self.replay("annotation_style", {"Width": 1.0})
+        later = self.style({"Width": 2.0}, {"Width": 3.0})
+        last = self.style({"Width": 3.0}, {"Width": 4.0})
+        self.end(later, True)
+        finish(True)
+        before, _restored = self.end(last, True)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 3.0}))
+
+    def test_a_saved_undo_of_a_position_is_known_at_the_scale_it_was_sent_at(self):
+        self.end(
+            self.change("annotation_position", [10.0, 0.0], [20.0, 0.0]),
+            True,
+        )
+        finish = self.replay("annotation_position", [10.0, 0.0])
+        self.scale = self.drawn = (1.0, 2.0)
+        later = self.change("annotation_position", [40.0, 0.0], [60.0, 0.0])
+        finish(True)
+        before, _restored = self.end(later, True)
+        self.assertEqual(before, self.named("annotation_position", [20.0, 0.0]))
+
+    def test_a_saved_undo_of_a_colour_counts_for_both_colour_controls(self):
+        self.load("text")
+        self.end(self.colour("annotation_text", "#ff0000", "#00ff00")[1], True)
+        finish = self.replay("annotation_style", {"Color": "#ff0000"})
+        _old, later = self.colour("annotation_text", "#00ff00", "#0000ff")
+        finish(True)
+        before, _restored = self.end(later, True)
+        self.assertEqual(before, self.named("annotation_text", {"FontColor": self.RED}))
+
+    def test_an_undo_of_an_item_that_is_not_loaded_is_ignored(self):
+        finish = self.saves.begin_replay(
+            self.context,
+            {"annotation_style": [("a1", "rect", {"Width": 1.0})]},
+            no_plan_items,
+        )
+        finish(True)
+        self.assertEqual(
+            [key for context, key in _LOADED_VALUES if context is self.context], []
+        )
+
+    def test_a_refused_undo_leaves_the_value_that_was_stored_before_it(self):
+        self.end(self.style({"Width": 1.0}, {"Width": 2.0}), True)
+        finish = self.replay("annotation_style", {"Width": 1.0})
+        later = self.style({"Width": 2.0}, {"Width": 3.0})
+        finish(False)
+        before, _restored = self.end(later, True)
+        self.assertEqual(before, self.named("annotation_style", {"Width": 2.0}))
+
+    def test_a_waiting_undo_keeps_the_stored_value_until_its_answer(self):
+        self.item.width = 2.0
+        finish = self.replay("annotation_style", {"Width": 1.0})
+        ((key, stored),) = (
+            (key[1], stored)
+            for key, stored in _LOADED_VALUES.items()
+            if key[0] is self.context
+        )
+        self.assertEqual(key, ("annotation_style", "a1", self.item.annotation_type))
+        self.assertEqual((stored.value, len(stored.waiting)), ({"Width": 2.0}, 1))
+        finish(True)
+        self.assertEqual((stored.value, len(stored.waiting)), ({"Width": 1.0}, 0))
+
+    def test_every_final_answer_of_a_replay_ends_it_and_every_answer_is_passed_on(self):
+        uncertain = {
+            MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+            MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+        }
+        for status in MutationOutcomeStatus:
+            with self.subTest(status.name):
+                told = []
+                result = QueuedMutationResult(
+                    database_id="plans.mdb",
+                    runtime_generation=1,
+                    operation_id=str(uuid.uuid4()),
+                    outcome_status=status,
+                )
+                replay_completion(told.append, told.append)(result)
+                saved = status is MutationOutcomeStatus.COMMITTED
+                self.assertEqual(
+                    told, [result] if status in uncertain else [saved, result]
+                )
+
+
+class TakeoffLabelKindTests(unittest.TestCase):
+    def test_the_fields_name_the_label_they_belong_to(self):
+        for fields, kind in (
+            (("name_font_size",), "display_name"),
+            (("dimension_font_size",), "display_dimension"),
+            (("name_x", "name_y"), "display_name"),
+            ((), "display_dimension"),
+        ):
+            with self.subTest(fields):
+                self.assertEqual(takeoff_label_kind(dict.fromkeys(fields, 1)), kind)
+
+
+class UsablePageScaleTests(unittest.TestCase):
+    def test_only_a_scale_with_a_length_per_sheet_inch_is_used(self):
+        for factors, scale in (
+            ((0.25, 12), (0.25, 12.0)),
+            ((1.0, 0.0), None),
+            ((0.0, 12.0), None),
+            ((None, None), None),
+            ((float("nan"), 12.0), None),
+        ):
+            with self.subTest(factors):
+                page = Page(
+                    uid="p1",
+                    name="P1",
+                    scale_factor1=factors[0],
+                    scale_factor2=factors[1],
+                )
+                self.assertEqual(usable_page_scale(page), scale)
+        self.assertIsNone(usable_page_scale(None))
 
 
 class PlanItemsTests(unittest.TestCase):

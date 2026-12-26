@@ -24,6 +24,7 @@ from tests.helpers.workspace_state import make_workspace_state_model
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore
 from PySide6.QtTest import QTest
+from shiboken6 import delete
 
 from ost_visualizer.application.services.project_write_service import (
     BatchWriteResult,
@@ -34,8 +35,19 @@ from ost_visualizer.presentation.dialogs.layers_dialog import (
     LayersDialogMode,
 )
 from ost_visualizer.presentation.texts import (
+    LAYERS_DIALOG_HEADER_LAYER,
+    LAYERS_DIALOG_HEADER_SHOW,
+    LAYERS_DIALOG_MESSAGE_FAILED_TO_CREATE_LAYER,
+    LAYERS_DIALOG_MESSAGE_FAILED_TO_RENAME_LAYER,
+    LAYERS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_LAYER_USAGE,
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
     LAYERS_DIALOG_TITLE_DUPLICATE_LAYER,
+    LAYERS_DIALOG_TITLE_LAYER_UPDATE,
+    LAYERS_DIALOG_TITLE_NEW_LAYER,
+    MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
+)
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -1298,3 +1310,436 @@ class LayersDialogAllOrNothingDeleteTests(unittest.TestCase):
                     ["Layer 1", "Layer 2"],
                 )
                 self.assertTrue(dialog.btn_delete.isEnabled())
+
+
+class _StoredLayers:
+    """Three stored layers; each write is recorded and changes the stored rows."""
+
+    def __init__(self, *, queued=False):
+        self.rows = [
+            BidLayer(f"layer-{n}", "bid-1", f"Layer {n}", True, n) for n in (1, 2, 3)
+        ]
+        self.calls = []
+        self.callbacks = []
+        self.queued = queued
+
+    def _write(self, call, change, value, completed):
+        self.calls.append(call)
+        if not self.queued:
+            change()
+            return value
+
+        def answer(success):
+            if success:
+                change()
+            completed(success, value if success else None)
+
+        self.callbacks.append(answer)
+        return True
+
+    def insert(self, name, after, completed=None):
+        return self._write(
+            ("insert", name, after),
+            lambda: self.rows.insert(
+                after, BidLayer("layer-9", "bid-1", name, True, after + 1)
+            ),
+            "layer-9",
+            completed,
+        )
+
+    def rename(self, uid, name, completed=None):
+        def change():
+            self.rows = [
+                replace(row, name=name) if row.uid == uid else row for row in self.rows
+            ]
+
+        return self._write(("rename", uid, name), change, True, completed)
+
+    def move(self, uid, neighbor, completed=None):
+        def change():
+            uids = [row.uid for row in self.rows]
+            first, second = uids.index(uid), uids.index(neighbor)
+            rows = self.rows
+            rows[first], rows[second] = rows[second], rows[first]
+
+        return self._write(("move", uid, neighbor), change, True, completed)
+
+    def delete(self, uids, completed=None):
+        def change():
+            self.rows = [row for row in self.rows if row.uid not in uids]
+
+        return self._write(("delete", *uids), change, True, completed)
+
+    def show_all(self, show, completed=None):
+        def change():
+            self.rows = [replace(row, show=show) for row in self.rows]
+
+        return self._write(("show all", show), change, True, completed)
+
+
+class LayersDialogStoredRowsTests(unittest.TestCase):
+    HELPER = "ost_visualizer.presentation.dialogs.layers_dialog"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def setUp(self):
+        patcher = patch(f"{self.HELPER}.show_warning")
+        self.warning = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _dialog(self, stored, used_uids_fn=None, **callbacks):
+        suffix = "_async_fn" if stored.queued else "_fn"
+        writes = {
+            f"insert{suffix}": stored.insert,
+            f"update_name{suffix}": stored.rename,
+            f"move{suffix}": stored.move,
+            f"delete_many{suffix}": stored.delete,
+            f"update_all_show{suffix}": stored.show_all,
+            "reload_fn": lambda: list(stored.rows),
+            **callbacks,
+        }
+        dialog = _master_data_support_MasterLayersDialog(
+            _master_data_support_FakeIconProvider(),
+            layers=list(stored.rows),
+            used_uids_fn=used_uids_fn,
+            callbacks=LayersDialogCallbacks(**writes),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        return dialog
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _select(self, dialog, row):
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(row))
+
+    def _names(self, dialog):
+        return [
+            dialog.tree.topLevelItem(row).text(2)
+            for row in range(dialog.tree.topLevelItemCount())
+        ]
+
+    def _type_new(self, dialog, name, key=QtCore.Qt.Key.Key_Return):
+        self._click(dialog.btn_new)
+        editor = dialog.tree.viewport().findChild(QtWidgets.QLineEdit)
+        editor.setText(name)
+        QTest.keyClick(editor, key)
+        self.app.processEvents()
+
+    def test_a_typed_new_layer_is_inserted_after_the_selected_one(self):
+        stored = _StoredLayers()
+        dialog = self._dialog(stored)
+        self._select(dialog, 0)
+        self._type_new(dialog, "  Doors ")
+        self.assertEqual(stored.calls, [("insert", "Doors", 1)])
+        self.assertEqual(
+            self._names(dialog), ["Layer 1", "Doors", "Layer 2", "Layer 3"]
+        )
+        self.assertEqual(dialog.tree.currentItem().text(2), "Doors")
+        self._click(dialog.btn_select)
+        self.assertEqual(dialog.selected_name(), "Doors")
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_a_new_layer_without_a_selection_goes_last(self):
+        stored = _StoredLayers()
+        dialog = self._dialog(stored)
+        dialog.tree.clearSelection()
+        self._type_new(dialog, "Doors")
+        self.assertEqual(stored.calls, [("insert", "Doors", 3)])
+
+    def test_escape_or_an_empty_name_takes_the_new_row_away(self):
+        for name, key in (
+            ("Doors", QtCore.Qt.Key.Key_Escape),
+            ("  ", QtCore.Qt.Key.Key_Return),
+        ):
+            with self.subTest(key=key):
+                stored = _StoredLayers()
+                dialog = self._dialog(stored)
+                self._select(dialog, 1)
+                self._type_new(dialog, name, key)
+                self.assertEqual(stored.calls, [])
+                self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
+                self.assertEqual(dialog.tree.currentItem().text(2), "Layer 2")
+
+    def test_a_new_layer_that_is_not_stored_is_told_and_taken_away(self):
+        error = OSError("driver detail")
+
+        def failing(_name, _after):
+            raise error
+
+        for insert, details in ((lambda _name, _after: None, ()), (failing, (error,))):
+            with self.subTest(details=details):
+                self.warning.reset_mock()
+                dialog = self._dialog(_StoredLayers(), insert_fn=insert)
+                self._type_new(dialog, "Doors")
+                self.warning.assert_called_once_with(
+                    dialog,
+                    LAYERS_DIALOG_TITLE_NEW_LAYER,
+                    LAYERS_DIALOG_MESSAGE_FAILED_TO_CREATE_LAYER,
+                    *details,
+                )
+                self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
+
+    def test_the_move_buttons_swap_with_the_neighbour_and_keep_the_selection(self):
+        for queued in (False, True):
+            with self.subTest(queued=queued):
+                stored = _StoredLayers(queued=queued)
+                dialog = self._dialog(stored)
+                states = []
+                for row in range(3):
+                    self._select(dialog, row)
+                    states.append(
+                        (
+                            dialog.btn_move_up.isEnabled(),
+                            dialog.btn_move_down.isEnabled(),
+                        )
+                    )
+                self.assertEqual(states, [(False, True), (True, True), (True, False)])
+                self._select(dialog, 1)
+                for button, call, names in (
+                    (
+                        dialog.btn_move_down,
+                        ("move", "layer-2", "layer-3"),
+                        ["Layer 1", "Layer 3", "Layer 2"],
+                    ),
+                    (
+                        dialog.btn_move_up,
+                        ("move", "layer-2", "layer-3"),
+                        ["Layer 1", "Layer 2", "Layer 3"],
+                    ),
+                ):
+                    self._click(button)
+                    if queued:
+                        stored.callbacks.pop()(True)
+                    self.assertEqual(stored.calls.pop(), call)
+                    self.assertEqual(self._names(dialog), names)
+                    self.assertEqual(dialog.tree.currentItem().text(2), "Layer 2")
+                self.warning.assert_not_called()
+
+    def test_a_refused_move_or_rename_is_told_and_shows_the_stored_rows(self):
+        dialog = self._dialog(
+            _StoredLayers(),
+            move_fn=lambda _uid, _neighbor: False,
+            update_name_fn=lambda _uid, _name: False,
+        )
+        self._select(dialog, 1)
+        self._click(dialog.btn_move_up)
+        self.warning.assert_called_once_with(
+            dialog,
+            LAYERS_DIALOG_TITLE_MOVE_LAYER,
+            LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER,
+        )
+        self.warning.reset_mock()
+        dialog.tree.topLevelItem(1).setText(2, "Doors")
+        self.warning.assert_called_once_with(
+            dialog,
+            LAYERS_DIALOG_TITLE_RENAME_LAYER,
+            LAYERS_DIALOG_MESSAGE_FAILED_TO_RENAME_LAYER,
+        )
+        self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
+
+    def test_a_queued_rename_locks_the_dialog_and_shows_the_answer(self):
+        for accepted in (True, False):
+            with self.subTest(accepted=accepted):
+                stored = _StoredLayers(queued=True)
+                dialog = self._dialog(stored)
+                self._select(dialog, 1)
+                dialog.tree.topLevelItem(1).setText(2, "Doors")
+                self.assertEqual(stored.calls, [("rename", "layer-2", "Doors")])
+                self.assertFalse(dialog.btn_new.isEnabled())
+                self._click(dialog.btn_cancel)
+                self.assertFalse(dialog.close())
+                self.assertTrue(dialog.isVisible())
+                stored.callbacks.pop()(accepted)
+                self.assertEqual(
+                    self._names(dialog),
+                    ["Layer 1", "Doors" if accepted else "Layer 2", "Layer 3"],
+                )
+                self.assertEqual(dialog.tree.currentItem(), dialog.tree.topLevelItem(1))
+                self.assertTrue(dialog.btn_new.isEnabled())
+                self._click(dialog.btn_cancel)
+                self.assertFalse(dialog.isVisible())
+                self.assertEqual(dialog.selected_name(), "")
+
+    def test_after_a_delete_the_next_layer_is_selected(self):
+        for queued in (False, True):
+            for row, selected in ((0, "Layer 2"), (2, "Layer 2")):
+                with self.subTest(queued=queued, row=row):
+                    stored = _StoredLayers(queued=queued)
+                    callbacks = {}
+                    if not queued:
+
+                        def delete_many(uids, delete=stored.delete):
+                            delete(uids)
+                            return _Deleted()
+
+                        callbacks["delete_many_fn"] = delete_many
+                    dialog = self._dialog(stored, **callbacks)
+                    self._select(dialog, row)
+                    with patch(
+                        f"{self.HELPER}.confirm_all_or_nothing_delete",
+                        return_value=True,
+                    ):
+                        self._click(dialog.btn_delete)
+                    if queued:
+                        stored.callbacks.pop()(True)
+                    self.assertEqual(stored.calls, [("delete", f"layer-{row + 1}")])
+                    self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+                    self.assertEqual(dialog.tree.currentItem().text(2), selected)
+
+    def test_a_delete_whose_usage_cannot_be_read_is_told_and_deletes_nothing(self):
+        error = OSError("driver detail")
+
+        def failing():
+            raise error
+
+        stored = _StoredLayers()
+        dialog = self._dialog(stored, used_uids_fn=failing)
+        self._select(dialog, 0)
+        self._click(dialog.btn_delete)
+        self.warning.assert_called_once_with(
+            dialog,
+            LAYERS_DIALOG_TITLE_DELETE_LAYER,
+            LAYERS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_LAYER_USAGE,
+            error,
+        )
+        self.assertEqual(stored.calls, [])
+
+    def test_the_check_buttons_show_or_hide_every_layer(self):
+        for queued in (False, True):
+            with self.subTest(queued=queued):
+                stored = _StoredLayers(queued=queued)
+                dialog = self._dialog(stored)
+                for button, shown in (
+                    (dialog.btn_uncheck_all, False),
+                    (dialog.btn_check_all, True),
+                ):
+                    self._click(button)
+                    if queued:
+                        stored.callbacks.pop()(True)
+                    self.assertEqual(stored.calls.pop(), ("show all", shown))
+                    self.assertEqual(
+                        [box.isChecked() for box in dialog._checkboxes], [shown] * 3
+                    )
+
+    def test_a_queued_new_layer_is_selected_or_taken_away_by_the_answer(self):
+        for accepted in (True, False):
+            with self.subTest(accepted=accepted):
+                stored = _StoredLayers(queued=True)
+                dialog = self._dialog(stored)
+                self._select(dialog, 1)
+                self._type_new(dialog, "Doors")
+                self.assertEqual(stored.calls, [("insert", "Doors", 2)])
+                self.assertFalse(dialog.btn_new.isEnabled())
+                stored.callbacks.pop()(accepted)
+                self.assertEqual(
+                    self._names(dialog),
+                    ["Layer 1", "Layer 2", *["Doors"] * accepted, "Layer 3"],
+                )
+                self.assertEqual(
+                    dialog.tree.currentItem().text(2),
+                    "Doors" if accepted else "Layer 2",
+                )
+                self.assertTrue(dialog.btn_new.isEnabled())
+
+    def test_a_queued_change_that_cannot_be_sent_is_told_and_taken_back(self):
+        error = OSError("driver detail")
+
+        def failing(*_args):
+            raise error
+
+        for name, change, title_count in (
+            (
+                "rename",
+                lambda dialog: dialog.tree.topLevelItem(1).setText(2, "Doors"),
+                1,
+            ),
+            ("show", lambda dialog: dialog._checkboxes[1].click(), 1),
+            ("not sent", lambda dialog: dialog._checkboxes[1].click(), 0),
+        ):
+            with self.subTest(name=name):
+                self.warning.reset_mock()
+                submit = failing if title_count else lambda *_args: False
+                dialog = self._dialog(
+                    _StoredLayers(queued=True),
+                    update_name_async_fn=submit,
+                    update_show_async_fn=submit,
+                )
+                self._select(dialog, 1)
+                change(dialog)
+                self.assertEqual(self.warning.call_count, title_count)
+                if title_count:
+                    self.assertEqual(
+                        self.warning.call_args.args,
+                        (
+                            dialog,
+                            LAYERS_DIALOG_TITLE_LAYER_UPDATE,
+                            MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
+                            error,
+                        ),
+                    )
+                self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
+                self.assertTrue(dialog._checkboxes[1].isChecked())
+                self.assertTrue(dialog.btn_new.isEnabled())
+                dialog.close()
+                self.assertFalse(dialog.isVisible())
+
+    def test_locking_takes_away_a_new_row_that_is_being_typed(self):
+        stored = _StoredLayers()
+        dialog = self._dialog(stored)
+        self._select(dialog, 1)
+        self._click(dialog.btn_new)
+        self.assertEqual(dialog.tree.topLevelItemCount(), 4)
+        dialog.set_interactive(False)
+        self.assertEqual(self._names(dialog), ["Layer 1", "Layer 2", "Layer 3"])
+        self.assertFalse(dialog.btn_new.isEnabled())
+        self.assertFalse(any(box.isEnabled() for box in dialog._checkboxes))
+        self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        dialog.set_interactive(True)
+        self._type_new(dialog, "Doors")
+        self.assertEqual([call[:2] for call in stored.calls], [("insert", "Doors")])
+
+    def test_the_rows_are_numbered_under_named_columns_with_the_current_layer(self):
+        dialog = _master_data_support_MasterLayersDialog(
+            _master_data_support_FakeIconProvider(),
+            layers=_StoredLayers().rows,
+            current_name=" layer 3 ",
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        header = dialog.tree.headerItem()
+        self.assertEqual(
+            [header.text(column) for column in range(dialog.tree.columnCount())],
+            ["", LAYERS_DIALOG_HEADER_SHOW, LAYERS_DIALOG_HEADER_LAYER],
+        )
+        self.assertEqual(
+            [
+                [dialog.tree.topLevelItem(row).text(column) for column in range(3)]
+                for row in range(3)
+            ],
+            [["1", "", "Layer 1"], ["2", "", "Layer 2"], ["3", "", "Layer 3"]],
+        )
+        for row, box in enumerate(dialog._checkboxes):
+            cell = dialog.tree.itemWidget(dialog.tree.topLevelItem(row), 1)
+            self.assertTrue(cell.isAncestorOf(box))
+        self.assertEqual(dialog.tree.currentItem().text(2), "Layer 3")
+
+
+class _Deleted:
+    any_success = True
+
+
+class LayersDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = LayersDialog(Mock(), make_workspace_state_model())
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(self, dialog, "Layers", [])

@@ -58,7 +58,7 @@ class ValidateLicenseUseCase:
                 self.logger.warning("License validation response contract failed")
                 return contract_error
             if signed_response is None:
-                return self._failure_result(response)
+                return self._failure_result(response, key_to_use)
             if not self.model.verify_response_signature(
                 key_to_use,
                 signed_response.expiry_date_text,
@@ -93,12 +93,14 @@ class ValidateLicenseUseCase:
                 expiry_date=signed_response.expiry_date,
                 success_message=VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
             )
-        return self._failure_result(response)
+        return self._failure_result(response, key_to_use)
 
     def _log_local_verification_failure(self, error: Exception) -> None:
         self.logger.error("License validation local verification failed: %s", error)
 
-    def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
+    def _failure_result(
+        self, response: dict | None, license_key: str
+    ) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
             operation="validate",
@@ -107,6 +109,8 @@ class ValidateLicenseUseCase:
             ),
             network_license_status=LicenseStatus.NETWORK_ERROR,
         )
+        if failure.result.error_code is not None:
+            self.model.end_offline_grace(license_key)
         if response is not None:
             self.logger.warning(
                 "License validation failed: %s (code: %s)",

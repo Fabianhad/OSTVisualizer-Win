@@ -2758,6 +2758,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
             ],
             get_project_bid_uids=lambda _database_id, _project_uids: [],
             get_bid_conditions=dict,
+            get_current_bid_ref=lambda: None,
         )
         service._create_project = _SequenceUseCase("project-new")
         service._create_bid = _SequenceUseCase("8")
@@ -4209,6 +4210,7 @@ class _HarnessProjectData:
             ),
             Takeoff(uid="32", page_uid="21", condition_uid="11", position=list(line)),
         ]
+        self.annotations = []
 
     def is_current_bid_locked(self):
         return self.locked
@@ -4227,6 +4229,9 @@ class _HarnessProjectData:
 
     def get_all_takeoffs(self):
         return list(self.takeoffs)
+
+    def get_all_annotations(self):
+        return list(self.annotations)
 
     def get_page(self, page_uid):
         return self.pages.get(page_uid)
@@ -18514,6 +18519,15 @@ class BidLockExemptionContractTests(unittest.TestCase):
                 self.assertIs(result.write_success, bool(stored))
                 self.assertEqual(len(access.calls), stored)
 
+    def test_a_status_alone_does_not_open_a_locked_bid(self):
+        harness = _Harness({"save_cover_sheet": True}, sql=False)
+        harness.data.locked = True
+        result = harness.service.save_cover_sheet_result(
+            _Harness.DATABASE, "7", {"job_status_uid": 5, "notes": "x"}
+        )
+        self.assertFalse(result.write_success)
+        self.assertEqual(harness.calls, [])
+
     def test_a_refused_bid_areas_save_says_that_the_bid_is_locked(self):
         harness = _Harness(sql=False)
         harness.data.locked = True
@@ -22599,6 +22613,78 @@ class ProjectWriteExistenceDependencyTests(unittest.TestCase):
                     set(),
                 )
 
+    def test_a_takeoff_delete_names_the_annotations_linked_to_its_takeoffs(self):
+        """2026-12-25, owner answer 182: only the change that waits compares
+        them; the database neither locks them nor needs them to exist."""
+        for bid_uid, annotations, linked in (
+            ("7", [], ["arrow/3", "dimension/1", "line/2"]),
+            ("7", [("1", "dimension")], ["arrow/3", "line/2"]),
+            ("8", [], []),
+        ):
+            with self.subTest(bid=bid_uid, selected=len(annotations)):
+                harness = _Harness()
+                harness.tokens.guard = True
+                harness.data.annotations = [
+                    SimpleNamespace(uid=uid, annotation_type=kind, properties=links)
+                    for uid, kind, links in (
+                        ("1", "dimension", {"BidTakeoffFromUID": "30"}),
+                        ("2", "line", {"BidTakeoffToUID": "31"}),
+                        (
+                            "3",
+                            "arrow",
+                            {"BidTakeoffFromUID": "32", "BidTakeoffToUID": 30},
+                        ),
+                        ("4", "dimension", {"BidTakeoffFromUID": "32"}),
+                        ("5", "text", {}),
+                    )
+                ]
+                harness.service.queue_plan_items_delete(
+                    _Harness.DATABASE,
+                    bid_uid,
+                    ["30", "31"],
+                    annotations,
+                    lambda _result: None,
+                    page_uids=("20",),
+                )
+                request, execute, _callback = harness.provider.requests[-1]
+                self.assertEqual(
+                    [
+                        resource.resource_id
+                        for resource in request.dependency_resources
+                        if resource.resource_type == "annotation"
+                    ],
+                    linked,
+                )
+                execute()
+                sent = harness.executor.requests[-1]
+                self.assertEqual(
+                    self._existing(harness), f"page:20@{bid_uid}", sent.resources
+                )
+                self.assertEqual(
+                    [
+                        resource.resource_id
+                        for resource in sent.resources
+                        if resource.resource_type == "annotation"
+                    ],
+                    [f"{kind}/{uid}" for uid, kind in annotations],
+                )
+
+    def test_a_delete_of_annotations_alone_names_no_linked_ones(self):
+        harness = _Harness()
+        harness.data.annotations = [
+            SimpleNamespace(
+                uid="1", annotation_type="line", properties={"BidTakeoffToUID": None}
+            )
+        ]
+        harness.service.queue_plan_items_delete(
+            _Harness.DATABASE, "7", [], [("9", "text")], lambda _result: None
+        )
+        request, _execute, _callback = harness.provider.requests[-1]
+        self.assertEqual(
+            [resource.resource_type for resource in request.dependency_resources],
+            ["annotations_collection"],
+        )
+
     def test_local_commands_send_every_existence_dependency(self):
         for rows, sql in ((_local_rows, True), (_plan_local_rows, False)):
             for label, results, command in rows():
@@ -22857,6 +22943,32 @@ class ProjectWriteWaitingChangeReplayTests(unittest.TestCase):
                 dependency_resources=(ResourceRef("layer", "40", 8),),
                 owning_surface="detached-plan",
             )
+        )
+
+    def test_a_delete_sent_again_keeps_the_annotations_linked_to_its_takeoffs(self):
+        def queue(service, callback):
+            service._project_data.annotations = [
+                SimpleNamespace(
+                    uid="1",
+                    annotation_type="line",
+                    properties={"BidTakeoffToUID": "30"},
+                )
+            ]
+            service.queue_plan_items_delete(
+                _Harness.DATABASE, "7", ["30"], [], callback, page_uids=("20",)
+            )
+
+        original, restarted, not_sent = self._replayed(queue, guard=True)
+        self.assertEqual(not_sent, ())
+        ((request, execute, _callback),) = restarted.provider.requests
+        self.assertEqual(request, original)
+        self.assertIn(
+            ResourceRef("annotation", "line/1", 7), original.dependency_resources
+        )
+        execute()
+        self.assertEqual(
+            restarted.executor.requests[-1].required_existing,
+            (ResourceRef("page", "20", 7),),
         )
 
     def test_a_delete_is_sent_again_with_its_versions(self):
@@ -23601,6 +23713,7 @@ class SettingComparisonTests(unittest.TestCase):
             answer = DatabaseMutationResult(
                 operation_id=str(uuid.uuid4()),
                 outcome_status=MutationOutcomeStatus.COMMITTED,
+                resulting_versions=dict.fromkeys(self.PAGES, self.token(9)),
                 commit_attempted=True,
             )
         return answer
@@ -23843,6 +23956,28 @@ class SettingComparisonTests(unittest.TestCase):
         self.assertEqual(result.authoritative_result.left_out_resources, ())
         self.assertEqual(self.write.locked, {})
 
+    def test_an_edit_made_while_a_write_is_compared_is_compared_too(self):
+        later = []
+
+        def edited_meanwhile(resources):
+            later.append(
+                self.service._setting_bases.capture(
+                    self.DATABASE, self.PAGES[0], {"bitonal": False}, self.token(3)
+                )
+            )
+            return self.state(3)(resources)
+
+        for stored in self.stored.values():
+            stored["bitonal"] = True
+        self.answers, self.states = [self.conflict(), None], [edited_meanwhile]
+        result, saved = self.send()
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.answers, self.states = [None], [self.state(9)]
+        result = self.service._send_settings(replace(self.write, bases=tuple(later)))
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.assertEqual(result.conflict.resource, self.PAGES[0])
+        self.assertEqual(saved, [self.PAGES])
+
     def test_a_write_with_every_item_changed_is_dropped(self):
         for uid in ("20", "21"):
             self.stored[uid]["invert"] = True
@@ -23866,6 +24001,60 @@ class SettingComparisonTests(unittest.TestCase):
         result, saved = self.send(leaves_out=True)
         self.assertEqual(result.authoritative_result.left_out_resources, ())
         self.assertEqual(saved, [])
+
+
+class SettingRetryRequestTests(unittest.TestCase):
+    def test_a_conflict_that_is_tried_again_is_silent_and_keeps_its_identity(self):
+        page = ResourceRef("page", "20", 7)
+        old, new = (ConcurrencyToken(bytes([number]) * 8) for number in (1, 2))
+
+        class ConflictOnce(_HarnessExecutor):
+            def execute(self, request, operation):
+                self.conflict = None
+                self.status = MutationOutcomeStatus.COMMITTED
+                if not self.requests:
+                    self.status = MutationOutcomeStatus.CONFLICT
+                    self.conflict = SynchronizationConflict(
+                        _Harness.DATABASE, page, "stale", expected=old, actual=new
+                    )
+                return super().execute(request, operation)
+
+        harness = _Harness()
+        harness.service._mutation_executor = executor = ConflictOnce()
+        harness.service._stored_setting_readers = {
+            "page": lambda _database, _uids: {"20": {"invert": False}}
+        }
+        harness.service._project_data.get_page = {
+            "20": Page(uid="20", name="A", invert=False)
+        }.get
+        harness.service._project_data.get_page_area_selections = dict
+        harness.tokens.tokens_for_resources = lambda _database, _resources: (
+            (page, old),
+        )
+        harness.tokens.read_server_state = lambda _database, _resources: (
+            ((page, new),),
+            frozenset(),
+        )
+        harness.service.queue_page_settings(
+            _Harness.DATABASE, "7", "invert", [["20", True]], lambda _result: None
+        )
+        request, execute, _callback = harness.provider.requests[-1]
+        self.assertEqual(execute().outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(
+            [
+                (sent.request_hash, sent.operation_id, sent.mutation_type)
+                for sent in executor.requests
+            ],
+            [
+                (
+                    request.request_hash,
+                    request.operation_id,
+                    request.mutation_type.value,
+                )
+            ]
+            * 2,
+        )
+        self.assertEqual(harness.events.published, [])
 
 
 class _ShownSettingsFixture(unittest.TestCase):

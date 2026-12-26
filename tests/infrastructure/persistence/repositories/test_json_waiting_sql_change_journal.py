@@ -25,6 +25,7 @@ from ost_visualizer.infrastructure.persistence.repositories.json_pending_sql_ope
 from ost_visualizer.infrastructure.persistence.repositories.json_waiting_sql_change_journal import (
     JsonWaitingSqlChangeJournal,
 )
+from tests.helpers.file_in_use import OtherProgram
 
 _DATABASE = "sql:4c1d7a52-0d0e-4bb4-9e1f-3a9b5f2c8e11"
 _FILE = "waiting_sql_changes-9c9813d862a707de.json"
@@ -287,8 +288,61 @@ class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
                 patch.object(self.journal, "_path", path),
             ):
                 getattr(self.journal, operation)(argument)
-                self.assertEqual(held, [True])
+                self.assertEqual(set(held), {True})
                 self.assertFalse(self.journal._lock.locked())
+
+    def test_changes_marked_as_forgotten_are_not_loaded_until_the_next_save(self):
+        """2026-12-25, owner answer 182: another program holds the file, so the
+        ids of the settled changes are noted in a file of their own."""
+        both = _journal(_change(_FIRST), _change(_SECOND))
+        self.journal.save(both)
+        original = self.journal._path(_DATABASE).read_bytes()
+        self.journal.mark_forgotten(_DATABASE, {_FIRST})
+        self.assertEqual(self.journal.load(_DATABASE), _journal(_change(_SECOND)))
+        self.journal.mark_forgotten(_DATABASE, {_SECOND})
+        self.assertEqual(self.journal.load(_DATABASE), _journal())
+        self.assertEqual(self.journal._path(_DATABASE).read_bytes(), original)
+        for settle in (
+            lambda: self.journal.save(both),
+            lambda: self.journal.save(_journal()),
+            lambda: self.journal.remove(_DATABASE),
+        ):
+            self.journal.save(both)
+            self.journal.mark_forgotten(_DATABASE, {_FIRST})
+            settle()
+            self.assertEqual(
+                [path.name for path in self.folder.glob("*forgotten*")], []
+            )
+        self.journal.save(both)
+        self.assertEqual(self.journal.load(_DATABASE), both)
+
+    def test_a_damaged_note_of_forgotten_changes_hides_nothing(self):
+        self.journal.save(_journal(_change()))
+        self.journal.mark_forgotten(_DATABASE, {_SECOND})
+        (note,) = self.folder.glob("*forgotten*")
+        for content in (
+            b"{",
+            b"\xff",
+            b"[]",
+            b"{}",
+            b'{"operation_ids": "' + _FIRST.encode() + b'"}',
+            b'{"operation_ids": [1, null, {}]}',
+        ):
+            with self.subTest(content=content):
+                note.write_bytes(content)
+                self.assertEqual(self.journal.load(_DATABASE), _journal(_change()))
+
+    def test_a_note_in_use_counts_as_a_file_in_use(self):
+        self.journal.save(_journal(_change()))
+        self.journal.mark_forgotten(_DATABASE, {_FIRST})
+        (note,) = self.folder.glob("*forgotten*")
+        program = OtherProgram(note)
+        self.addCleanup(program.let_go)
+        with self.assertRaises(OSError):
+            self.journal.load(_DATABASE)
+        self.journal.save(_journal(_change(_SECOND)))
+        program.let_go()
+        self.assertEqual(self.journal.load(_DATABASE), _journal(_change(_SECOND)))
 
     def test_a_saved_journal_loads_back_unchanged(self):
         journal = _journal(_change(_FIRST), _change(_SECOND))
@@ -395,6 +449,29 @@ class JsonWaitingSqlChangeJournalTests(unittest.TestCase):
         (self.folder / _FILE).write_bytes(b"\xff\xfe not json")
         with self.assertRaises(ValueError):
             self.journal.load(_DATABASE)
+
+    def test_data_nested_too_deeply_is_refused(self):
+        whole = json.dumps(_document_with_change(payload="@"))
+        path = self.folder / _FILE
+        for depth in (100, 500, 100_000):
+            for opened, closed in (("[", "]"), ('{"a":', "}")):
+                with self.subTest(depth=depth, opened=opened):
+                    nested = f"{opened * depth}1{closed * depth}"
+                    path.write_text(whole.replace('"@"', nested), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        self.journal.load(_DATABASE)
+        path.write_bytes(b"[" * 100_000)
+        with self.assertRaises(ValueError):
+            self.journal.load(_DATABASE)
+
+    def test_a_payload_with_some_nesting_is_read_and_written_again(self):
+        payload = 1.5
+        for _level in range(20):
+            payload = {"a": [payload]}
+        self.journal.save(_journal(_change(payload=payload)))
+        loaded = self.journal.load(_DATABASE)
+        self.assertEqual(loaded, _journal(_change(payload=payload)))
+        self.journal.save(loaded)
 
     def test_a_file_kept_aside_is_renamed_byte_for_byte(self):
         path = self.journal._path(_DATABASE)

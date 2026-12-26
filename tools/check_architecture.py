@@ -125,12 +125,8 @@ def add(category: str, filepath: Path, line: int, message: str):
 # ---------------------------------------------------------------------------
 # 1. Layer boundary checks
 # ---------------------------------------------------------------------------
-# Patterns to detect cross-layer imports via relative or absolute paths.
-# We check the raw import text against known layer names.
-LAYER_IMPORT_RE = re.compile(
-    r"^\s*(?:from|import)\s+(?:\.*)?(.*)",
-    re.MULTILINE,
-)
+PACKAGE_NAME = "ost_visualizer"
+LAZY_IMPORT_CALLS = {"import_module", "__import__"}
 # Documented exceptions:
 #   - config/di_config.py may import anything (composition root)
 #   - providers.py may import PageLoadStrategyService from application/services
@@ -145,12 +141,14 @@ INFRA_APP_SERVICE_EXCEPTIONS = {
     "providers": "page_load_strategy_service",
 }
 # Infrastructure files that may import from presentation/visualization/
-# (the Qt-aware rendering sub-package): DI factories + importers that
-# delegate archive/compression work to C++ modules now living in presentation.
+# (the Qt-aware rendering sub-package): DI factories, importers that
+# delegate archive/compression work and the PDF metadata reader, which loads its
+# C++ modules lazily; those modules now live in presentation.
 INFRA_PRESENTATION_VIZ_EXCEPTIONS = {
     "providers",
     "visualization_provider",
     "osp_importer",
+    "pdf_metadata_provider",
 }
 
 
@@ -162,49 +160,62 @@ def check_layer_boundaries():
         if layer == "other":
             continue
         try:
-            source = py_file.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError):
             continue
-        for i, line in enumerate(source.splitlines(), 1):
-            stripped = line.strip()
-            if not stripped.startswith(("from ", "import ")):
-                continue
-            if stripped.startswith("#"):
-                continue
-            import_text = stripped
-            # Resolve relative imports: count leading dots
-            resolved_target = _resolve_import(import_text, py_file)
-            if resolved_target is None:
-                continue
-            _check_single_import(layer, py_file, i, resolved_target)
+        for lineno, target in sorted(
+            {
+                (node.lineno, target)
+                for node in ast.walk(tree)
+                for target in _import_targets(node, py_file)
+            }
+        ):
+            _check_single_import(layer, py_file, lineno, target)
 
 
-def _resolve_import(import_text: str, filepath: Path):
-    """Resolve an import line to a layer-relative module path string.
-    Returns None if the import is external (not ost_visualizer)."""
-    # Absolute import: from ost_visualizer.domain.X import Y
-    m = re.match(r"(?:from|import)\s+ost_visualizer\.(\S+)", import_text)
-    if m:
-        return m.group(1)
-    # Relative import: from ..domain.X import Y or from . import X
-    m = re.match(r"from\s+(\.+)([\w.]*)", import_text)
-    if m:
-        dots = len(m.group(1))
-        rest = m.group(2)
-        # Walk up from the file's directory
-        base = filepath.parent
-        for _ in range(dots):
-            base = base.parent
-        try:
-            rel = base.relative_to(OST_ROOT)
-            parts = list(rel.parts)
-            if rest:
-                parts.extend(rest.split("."))
-            return ".".join(parts) if parts else rest
-        except ValueError:
-            # base landed at or above OST_ROOT — resolve from rest alone
-            if base in (OST_ROOT.parent, OST_ROOT):
-                return rest or None
+def _import_targets(node: ast.AST, filepath: Path) -> list:
+    """Return the project modules a node imports, relative to ost_visualizer."""
+    if isinstance(node, ast.Import):
+        modules = [alias.name for alias in node.names]
+    elif isinstance(node, ast.ImportFrom):
+        module = _absolute_module("." * node.level + (node.module or ""), filepath)
+        # "from ..application import services" names the sublayer after import.
+        modules = (
+            [module]
+            if module.count(".") >= _SUBLAYER_DEPTH
+            else [f"{module}.{alias.name}" for alias in node.names]
+        )
+    elif (
+        isinstance(node, ast.Call)
+        and _call_name(node) in LAZY_IMPORT_CALLS
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ):
+        modules = [_absolute_module(node.args[0].value, filepath)]
+    else:
+        return []
+    prefix = f"{PACKAGE_NAME}."
+    return [
+        module.removeprefix(prefix) for module in modules if module.startswith(prefix)
+    ]
+
+
+def _absolute_module(name: str, filepath: Path) -> str:
+    module = name.lstrip(".")
+    level = len(name) - len(module)
+    if level == 0:
+        return module
+    package = [PACKAGE_NAME, *filepath.relative_to(OST_ROOT).parent.parts]
+    kept = package[: max(0, len(package) - level + 1)]
+    return ".".join([*kept, module] if module else kept)
+
+
+def _call_name(node: ast.Call) -> str | None:
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
     return None
 
 
@@ -601,11 +612,7 @@ def check_reflection_calls():
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            call_name = None
-            if isinstance(node.func, ast.Name):
-                call_name = node.func.id
-            elif isinstance(node.func, ast.Attribute):
-                call_name = node.func.attr
+            call_name = _call_name(node)
             if call_name in FORBIDDEN_REFLECTION_CALLS:
                 add(
                     "reflection",

@@ -74,6 +74,7 @@ from ....shared.texts import (
 )
 from ...components.plan_view.components.geometry_utils import visible_area_anchor
 from ...texts import (
+    EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE,
     EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
     IMAGE_SHOW_MODE_ITEM_ORIGINAL,
     IMAGE_SHOW_MODE_ITEM_OVERLAY,
@@ -82,6 +83,7 @@ from ...texts import (
     PDF_EXPORTER_MESSAGE_CUTOUTS_ON_PAGE_WERE_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_ONE_TAKEOFF_OR_ANNOTATION_ON_PAGE_WAS_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY,
+    PDF_EXPORTER_MESSAGE_SOME_CHARACTERS_ON_PAGE_WERE_DRAWN_AS,
     PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
@@ -110,6 +112,7 @@ from ..pdf.renderers.annotation_renderer import (
     upright_label_angle,
 )
 from ..pdf.services.composite_renderer import CompositeRenderer
+from ..utils.replaced_files import files_replaced_on_success
 from . import ost_pdf_writer
 from .overlay_composite import (
     COMPARE_BASE_LAYER_RGB,
@@ -128,6 +131,17 @@ _MIN_SEGMENT_POINTS = 2
 _QUAD_POSITION_LENGTH = 8
 _TEXT_POSITION_WITH_ROTATION_LENGTH = 5
 _MIN_DIMENSION_DISTANCE = 1e-9
+_STRAIGHT_RECT_TOLERANCE_POINTS = 0.01
+_PDF_FONT_CHARACTERS = frozenset(
+    map(
+        chr, (*range(0x18), *range(0x20, 0x7F), *range(0xA0, 0xAD), *range(0xAE, 0x100))
+    )
+) | frozenset(
+    "\u0131\u0141\u0142\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02c7"
+    "\u02d8\u02d9\u02da\u02db\u02dc\u02dd\u2013\u2014\u2018\u2019\u201a\u201c\u201d"
+    "\u201e\u2020\u2021\u2022\u2026\u202f\u2030\u2032\u2033\u2039\u203a\u2044\u20ac"
+    "\u2122\u2212\ufb01\ufb02\ufffd"
+)
 _EXPORTED_ANNOTATION_TYPES = (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -159,9 +173,15 @@ logger = logging.getLogger(__name__)
 
 
 class _SourcePageUnavailable(ValueError):
-    def __init__(self, detail: str, user_message: str) -> None:
+    def __init__(
+        self,
+        detail: str,
+        user_message: str,
+        error_code: ExportErrorCode = ExportErrorCode.UNEXPECTED,
+    ) -> None:
         super().__init__(detail)
         self.user_message = user_message
+        self.error_code = error_code
 
 
 def _base_drawing_could_not_be_read(image_path, format_value) -> _SourcePageUnavailable:
@@ -222,6 +242,39 @@ class _PDFExportPageInfo(TypedDict):
     user_unit: float
 
 
+def _chosen_file_is_a_drawing() -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        "The chosen file is a drawing of an exported page",
+        EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE,
+        ExportErrorCode.WRITE_FAILED,
+    )
+
+
+class _MergeRefused(Exception):
+    """The writer did not finish the PDF file."""
+
+
+def _has_content(path: str) -> bool:
+    return os.path.isfile(path) and os.path.getsize(path) > 0
+
+
+def _is_same_file(first: str, second: str) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
+def _refuse_a_drawing_as_output(path: str, pages_data: list[PageExportData]) -> None:
+    if any(
+        _is_same_file(path, drawing)
+        for page_data in pages_data
+        for drawing in (page_data.page.image_path, page_data.page.overlay_image_path)
+        if drawing
+    ):
+        raise _chosen_file_is_a_drawing()
+
+
 def _log_stopped_export(error: _SourcePageUnavailable) -> None:
     logger.error("PDF export stopped: %s", error)
 
@@ -244,6 +297,18 @@ class _TakeoffCollection:
 
 def _all_finite(values: Iterable[float]) -> bool:
     return all(math.isfinite(value) for value in values)
+
+
+def _is_drawn_with_question_marks(text: str) -> bool:
+    return not text.isascii() and not _PDF_FONT_CHARACTERS.issuperset(text)
+
+
+def _is_straight(corners: list[tuple[float, float]]) -> bool:
+    return all(
+        min(value - min(values), max(values) - value) <= _STRAIGHT_RECT_TOLERANCE_POINTS
+        for values in zip(*corners, strict=True)
+        for value in values
+    )
 
 
 def _points_per_unit(page_info: PageRenderInfo) -> float:
@@ -419,6 +484,19 @@ class PDFExporter:
         self._export_page_cache = PageCache()
         self._export_composite_renderer = CompositeRenderer(self._export_page_cache)
 
+    def _merge_and_replace(self, page_exports: list[Any], output_path: str) -> bool:
+        try:
+            with files_replaced_on_success(output_path) as (written_path,):
+                self._merge(page_exports, written_path)
+        except _MergeRefused:
+            return False
+        return True
+
+    def _merge(self, page_exports: list[Any], path: str) -> None:
+        merged = self._writer.merge_pages_with_annotations(page_exports, path)
+        if not merged or not _has_content(path):
+            raise _MergeRefused
+
     def export(
         self,
         pages_data: list[PageExportData],
@@ -434,6 +512,7 @@ class PDFExporter:
         on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto:
         try:
+            _refuse_a_drawing_as_output(output_path, pages_data)
             with tempfile.TemporaryDirectory(prefix="ost_pdf_export_") as temp_dir:
                 total = len(pages_data)
                 page_exports = []
@@ -496,6 +575,9 @@ class PDFExporter:
                     highlight_data = self._collect_highlights(
                         page.uid, page_annotations, page_info
                     )
+                    warnings.extend(
+                        self._replaced_character_warnings(page, takeoff_data, text_data)
+                    )
                     export_data = ost_pdf_writer.PageExportData()
                     self._configure_export_geometry(export_data, page_info)
                     if self._configure_page_background(
@@ -521,9 +603,7 @@ class PDFExporter:
                         error_message=EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
                         error_code=ExportErrorCode.NO_DATA,
                     )
-                merged = self._writer.merge_pages_with_annotations(
-                    page_exports, output_path
-                )
+                merged = self._merge_and_replace(page_exports, output_path)
                 if not merged and layered_pages:
                     logger.warning(
                         "Vector overlay merge failed for %d page(s), retrying "
@@ -534,12 +614,11 @@ class PDFExporter:
                     warnings.extend(
                         self._use_raster_overlay_backgrounds(layered_pages, temp_dir)
                     )
-                    merged = self._writer.merge_pages_with_annotations(
-                        page_exports, output_path
-                    )
+                    merged = self._merge_and_replace(page_exports, output_path)
                 if not merged:
-                    err = self._writer.get_last_error()
-                    logger.error("Failed to merge pages: %s", err)
+                    logger.error(
+                        "Failed to merge pages: %s", self._writer.get_last_error()
+                    )
                     return ExportResultDto(
                         success=False,
                         format_name="PDF",
@@ -558,7 +637,7 @@ class PDFExporter:
                 success=False,
                 format_name="PDF",
                 error_message=exc.user_message,
-                error_code=ExportErrorCode.UNEXPECTED,
+                error_code=exc.error_code,
             )
         except OSError as exc:
             logger.error("Error during PDF export: %s", exc, exc_info=True)
@@ -1167,6 +1246,20 @@ class PDFExporter:
             )
         return warnings
 
+    def _replaced_character_warnings(
+        self, page: Page, takeoff_data: list[Any], text_data: list[Any]
+    ) -> list[str]:
+        drawn_texts = [text.content for text in text_data]
+        for takeoff in takeoff_data:
+            drawn_texts.extend(takeoff.caption.lines)
+        if not any(map(_is_drawn_with_question_marks, drawn_texts)):
+            return []
+        return [
+            PDF_EXPORTER_MESSAGE_SOME_CHARACTERS_ON_PAGE_WERE_DRAWN_AS.format(
+                page_name=self._page_display_name(page)
+            )
+        ]
+
     @staticmethod
     def _is_annotation_exportable(
         annotation: BidAnnotation,
@@ -1236,8 +1329,8 @@ class PDFExporter:
             export_width = page_width_pts
             export_height = page_height_pts
         return {
-            "scale_factor1": float(page.scale_factor1),
-            "scale_factor2": float(page.scale_factor2),
+            "scale_factor1": float(page.scale_factor1 or 1.0),
+            "scale_factor2": float(page.scale_factor2 or 1.0),
             "rotation": user_rotation,
             "flip_x": bool(page.flip_x),
             "flip_y": bool(page.flip_y),
@@ -1621,6 +1714,8 @@ class PDFExporter:
                 position = position[:rotation_index]
             if len(position) < _TWO_POINT_POSITION_LENGTH:
                 continue
+            if self._turned_rect_outline(annotation, page_info):
+                continue
             if len(position) >= _QUAD_POSITION_LENGTH:
                 xs = position[0::2]
                 ys = position[1::2]
@@ -1649,6 +1744,22 @@ class PDFExporter:
             rect_data.width = annotation.width
             rects.append(rect_data)
         return rects
+
+    def _turned_rect_outline(
+        self, annotation: BidAnnotation, page_info: PageRenderInfo
+    ) -> list[tuple[float, float]]:
+        position = annotation.position[:_QUAD_POSITION_LENGTH]
+        if len(position) < _QUAD_POSITION_LENGTH:
+            return []
+        corners = self._coord_system.ost_to_pdf_coordinates(position, page_info)
+        if len(corners) < _QUAD_CORNER_COUNT or _is_straight(corners):
+            return []
+        center_x = sum(x for x, _y in corners) / _QUAD_CORNER_COUNT
+        center_y = sum(y for _x, y in corners) / _QUAD_CORNER_COUNT
+        return sorted(
+            corners,
+            key=lambda corner: math.atan2(corner[1] - center_y, corner[0] - center_x),
+        )
 
     def _collect_lines(
         self,
@@ -1796,13 +1907,18 @@ class PDFExporter:
             if not self._is_annotation_exportable(
                 annotation,
                 page_uid,
-                (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD),
+                (ANNOTATION_TYPE_POLYGON, ANNOTATION_TYPE_CLOUD, ANNOTATION_TYPE_RECT),
             ):
                 continue
             position = annotation.position
             if len(position) < _MIN_AREA_POSITION_LENGTH:
                 continue
-            vertices = self._coord_system.ost_to_pdf_coordinates(position, page_info)
+            if annotation.is_rect:
+                vertices = self._turned_rect_outline(annotation, page_info)
+            else:
+                vertices = self._coord_system.ost_to_pdf_coordinates(
+                    position, page_info
+                )
             if len(vertices) < _MIN_POLYGON_POINTS:
                 continue
             poly_data = ost_pdf_writer.PolygonAnnotationAnnotData()

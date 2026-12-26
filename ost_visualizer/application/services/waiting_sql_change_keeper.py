@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -94,6 +95,9 @@ class WaitingSqlChangeKeeper:
         self._queued_ids: set[str] = set()
         self._read_files: set[str] = set()
         self._read_before_restore: set[str] = set()
+        self._forgotten_since_save: dict[str, set[str]] = {}
+        self._ids_in_file: dict[str, set[str]] = {}
+        self._ids_marked_forgotten: dict[str, set[str]] = {}
 
     def keep(
         self,
@@ -176,10 +180,21 @@ class WaitingSqlChangeKeeper:
             self._queued_ids.discard(operation_id)
             for database_id, changes in self._changes.items():
                 if changes.pop(operation_id, None) is not None:
+                    self._forgotten_since_save.setdefault(database_id, set()).add(
+                        operation_id
+                    )
                     if after_own_saves is not None:
                         self._follow_locked(database_id, after_own_saves)
                     self._save_locked(database_id)
                     return
+
+    def save_again(self, database_id: str) -> None:
+        with self._lock:
+            if (
+                database_id in self._forgotten_since_save
+                and database_id not in self._unmoved_files
+            ):
+                self._save_locked(database_id, logs=False)
 
     def follow_own_saves(
         self, database_id: str, after_own_saves: Callable[[str, tuple], tuple]
@@ -232,7 +247,7 @@ class WaitingSqlChangeKeeper:
         now = self._clock()
         fresh = tuple(
             change
-            for change in older[:WAITING_SQL_CHANGES_MAX_COUNT]
+            for change in older
             if 0 <= now - change.saved_at <= WAITING_SQL_CHANGES_MAX_SECONDS
         )
         expired = tuple(change for change in older if change not in fresh)
@@ -271,8 +286,14 @@ class WaitingSqlChangeKeeper:
             self._keep_aside_locked(database_id, "another database")
             return False
         self._unmoved_files.pop(database_id, None)
+        self._ids_in_file[database_id] = {
+            change.operation_id for change in journal.changes
+        }
+        forgotten = self._forgotten_since_save.get(database_id, set())
         self._changes[database_id] = {
-            change.operation_id: change for change in journal.changes
+            change.operation_id: change
+            for change in journal.changes
+            if change.operation_id not in forgotten
         } | self._changes.get(database_id, {})
         self._guids[database_id] = database_guid or journal.database_guid
         return True
@@ -316,19 +337,38 @@ class WaitingSqlChangeKeeper:
         )
         return True
 
-    def _save_locked(self, database_id: str) -> None:
+    def _save_locked(self, database_id: str, *, logs: bool = True) -> None:
+        self._forgotten_since_save.setdefault(database_id, set())
+        if self._save_changes_locked(database_id, logs=logs):
+            del self._forgotten_since_save[database_id]
+            self._ids_marked_forgotten.pop(database_id, None)
+            self._ids_in_file[database_id] = set(self._changes.get(database_id, {}))
+        else:
+            self._mark_forgotten_locked(database_id)
+
+    def _mark_forgotten_locked(self, database_id: str) -> None:
+        forgotten = self._forgotten_since_save[database_id] & self._ids_in_file.get(
+            database_id, set()
+        )
+        if forgotten == self._ids_marked_forgotten.get(database_id, set()):
+            return
+        with contextlib.suppress(OSError):
+            self._journal.mark_forgotten(database_id, forgotten)
+            self._ids_marked_forgotten[database_id] = forgotten
+
+    def _save_changes_locked(self, database_id: str, *, logs: bool) -> bool:
         if database_id in self._files_in_use:
             self._read_locked(database_id, self._guids.get(database_id, ""))
-            if database_id in self._files_in_use:
+            if logs and database_id in self._files_in_use:
                 self._log_not_saved(
                     len(self._changes.get(database_id, {})), "file in use"
                 )
             if self._keeps_its_file_locked(database_id):
-                return
+                return False
             self._read_before_restore.add(database_id)
         unmoved = self._unmoved_files.get(database_id)
         if unmoved is not None and not self._keep_aside_locked(database_id, unmoved):
-            return
+            return False
         changes = self._changes.get(database_id, {})
         try:
             self._journal.save(
@@ -339,7 +379,10 @@ class WaitingSqlChangeKeeper:
                 )
             )
         except OSError as exc:
-            self._log_not_saved(len(changes), type(exc).__name__)
+            if logs:
+                self._log_not_saved(len(changes), type(exc).__name__)
+            return False
+        return True
 
     @staticmethod
     def _log_not_saved(count: int, error: str) -> None:

@@ -39,6 +39,7 @@ class License:
     hwid_version: str | None = None
     last_validated: datetime | None = None
     signed_expiry_date: str | None = None
+    refused_by_server: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -51,6 +52,7 @@ class License:
                 self.last_validated.isoformat() if self.last_validated else None
             ),
             "signed_expiry_date": self.signed_expiry_date,
+            "refused_by_server": self.refused_by_server,
         }
 
     @classmethod
@@ -74,6 +76,7 @@ class License:
             hwid_version=data.get("hwid_version"),
             last_validated=last_validated,
             signed_expiry_date=data.get("signed_expiry_date"),
+            refused_by_server=data.get("refused_by_server") is True,
         )
 
     @staticmethod

@@ -175,6 +175,11 @@ class ClampCenterTests(unittest.TestCase):
         self.assertAlmostEqual(clamped.x(), SOURCE.center().x())
         self.assertAlmostEqual(clamped.y(), SOURCE.center().y())
 
+    def test_a_view_slightly_smaller_than_the_source_can_still_move(self):
+        clamped = clamp_center(QPointF(5000.0, 5000.0), SOURCE, QSizeF(950.0, 450.0))
+        self.assertAlmostEqual(clamped.x(), 475.0)
+        self.assertAlmostEqual(clamped.y(), 225.0)
+
 
 class ClickAndDragTests(unittest.TestCase):
     VISIBLE = QSizeF(200.0, 100.0)

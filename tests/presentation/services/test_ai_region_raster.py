@@ -7,6 +7,13 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
 
+from ost_visualizer.application.dtos.ai_takeoff_dtos import (
+    ElementOptions,
+    RegionSearchOptions,
+)
+from ost_visualizer.application.services.ai_takeoff_proposal_service import (
+    AiTakeoffProposalService,
+)
 from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
 )
@@ -25,6 +32,7 @@ from ost_visualizer.presentation.services.ai_region_raster import (
     raster_fill_region,
 )
 from ost_visualizer.presentation.visualization.utils.image_bands import BAND_PIXELS
+from tests.application.services import test_ai_takeoff_proposal_service as proposals
 from tests.presentation.visualization.utils.image_op_spy import (
     largest_operation,
     recorded_image_operations,
@@ -35,6 +43,14 @@ _OPEN_MASK_VALUE = 255
 
 def _rect(x1, y1, x2, y2):
     return [(x1, y1, x2, y1), (x2, y1, x2, y2), (x2, y2, x1, y2), (x1, y2, x1, y1)]
+
+
+def _comb(stringer_x, top, tread_right, spacing, treads):
+    bottom = top + spacing * (treads - 1)
+    return [(stringer_x, top, stringer_x, bottom)] + [
+        (stringer_x, top + spacing * index, tread_right, top + spacing * index)
+        for index in range(treads)
+    ]
 
 
 class RasterFillTests(unittest.TestCase):
@@ -74,6 +90,37 @@ class RasterFillTests(unittest.TestCase):
                         abs(ring_area(region.ring)), 600 * 600, delta=600 * 600 * 0.01
                     )
                     self.assertTrue(point_in_ring((100, 100), region.ring))
+
+    def test_a_stair_in_the_room_is_not_taken_for_the_room(self):
+        stair = _comb(100, 40, 180, 10, 9)
+        self.assertEqual(stair[0], (100, 40, 100, 120))
+        region = raster_fill_region(
+            [*_rect(0, 0, 300, 200), *stair], (-20, -20, 320, 220), (30, 30), 2.0
+        )
+        self.assertFalse(region.leak)
+        self.assertAlmostEqual(abs(ring_area(region.ring)), 60000, delta=600)
+        self.assertTrue(point_in_ring((30, 30), region.ring))
+
+    def test_the_seed_picks_its_side_of_a_wall_in_a_box_that_starts_off_zero(self):
+        for label, walls, box, seed in (
+            (
+                "x",
+                [*_rect(100, 100, 500, 300), (200, 100, 200, 300)],
+                (80, 80, 520, 320),
+                (130, 150),
+            ),
+            (
+                "y",
+                [*_rect(100, 100, 300, 500), (100, 200, 300, 200)],
+                (80, 80, 320, 520),
+                (150, 130),
+            ),
+        ):
+            with self.subTest(label):
+                region = raster_fill_region(walls, box, seed, 2.0)
+                self.assertFalse(region.leak)
+                self.assertAlmostEqual(abs(ring_area(region.ring)), 20000, delta=200)
+                self.assertTrue(point_in_ring(seed, region.ring))
 
     def test_only_an_outline_that_touches_itself_is_traced_again(self):
         plain = [(0.0, 0.0), (90.0, 0.0), (90.0, 90.0), (0.0, 90.0)]
@@ -244,6 +291,57 @@ class RasterFillTests(unittest.TestCase):
         region = raster_fill_region([], (0, 0, 10, 10), (5, 5), 1.0)
         with self.assertRaises(dataclasses.FrozenInstanceError):
             region.leak = False
+
+
+class RasterFillThroughTheServiceTests(proposals.ProposalTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_a_room_with_a_jogged_opening_and_a_stair_keeps_its_whole_area(self):
+        service = AiTakeoffProposalService(
+            read_service=self.service,
+            proposals=self.proposals,
+            presets=proposals.PRESETS,
+            raster_fill=raster_fill_region,
+            level_uids=lambda: {"L1"},
+        )
+        room = [
+            (100, 100, 500, 100),
+            (500, 100, 500, 600),
+            (500, 600, 103, 600),
+            (103, 600, 103, 212),
+            (100, 200, 100, 100),
+        ]
+        scale = proposals.K
+        room_sf = 400 * 500 * scale**2 / 144
+        for label, stair in (("empty", []), ("stair", _comb(200, 150, 310, 32, 13))):
+            with self.subTest(label):
+                self.pdf.segments = [proposals._raw(*wall) for wall in room + stair]
+                (region,) = service.find_regions(
+                    self.snapshot(),
+                    [50, 50, 600, 700],
+                    options=RegionSearchOptions(
+                        seed_pts=[130, 130], min_width=0, max_gap_in=8
+                    ),
+                )["data"]["regions"]
+                self.assertAlmostEqual(region["area_sf"], room_sf, delta=room_sf * 0.02)
+                outline = region["polygon_ost"]
+                self.assertTrue(
+                    point_in_ring(
+                        (130 * scale, 130 * scale),
+                        list(zip(outline[::2], outline[1::2], strict=True)),
+                    )
+                )
+                slab = service.propose_element(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(region_id=region["id"], thickness_in=8),
+                )["data"]
+                self.assertAlmostEqual(
+                    slab["quantity_delta"][0]["area_sf"], region["area_sf"], places=3
+                )
 
 
 class DrawWallsTests(unittest.TestCase):
@@ -461,7 +559,19 @@ class OuterBoundaryTests(unittest.TestCase):
                     },
                 )
 
-    def test_the_first_of_equally_long_loops_wins(self):
+    def test_a_hole_with_a_longer_edge_than_the_room_is_ignored(self):
+        rows = ["XXXXXXXXX", "X.X.X.X.X", "X.......X", "X.X.X.X.X", "XXXXXXXXX"]
+        self.assertEqual(
+            set(_outer_boundary(*_filled(rows))),
+            {
+                (float(x), float(y))
+                for x in range(10)
+                for y in range(6)
+                if x in (0, 9) or y in (0, 5)
+            },
+        )
+
+    def test_the_first_of_equally_large_loops_wins(self):
         self.assertEqual(
             _outer_boundary(*_filled(["X.X"])),
             [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],

@@ -1417,6 +1417,71 @@ class OutlineAroundAColumnTests(ProposalTestCase):
         self.assertAlmostEqual(area, (300 * 200 - 72) * K * K / 144, places=3)
 
 
+class ColumnsThatTouchTests(ProposalTestCase):
+    ROOM_AND_COLUMN = (
+        *_rect(100, 100, 400, 300),
+        *_rect(200, 150, 230, 180),
+    )
+
+    def assert_two_columns_are_left_out(self, segments):
+        self.pdf.segments = [*self.ROOM_AND_COLUMN, *segments]
+        (region,) = self.service_m1b.find_regions(
+            self.snapshot(),
+            [50, 50, 600, 700],
+            options=RegionSearchOptions(seed_pts=[120, 120], min_width=0),
+        )["data"]["regions"]
+        area = round((300 * 200 - 2 * 30 * 30) * K * K / 144, 4)
+        self.assertEqual((len(region["holes_ost"]), region["area_sf"]), (2, area))
+        data = self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(region_id=region["id"], thickness_in=8),
+        )["data"]
+        self.assertEqual(data["takeoffs"][0]["hole_count"], 2)
+        self.assertEqual(data["geometry"]["holes_dropped"], 0)
+        self.assertAlmostEqual(data["quantity_delta"][0]["area_sf"], area, places=3)
+
+    def test_two_columns_that_share_a_corner_are_two_holes(self):
+        self.assert_two_columns_are_left_out(_rect(230, 180, 260, 210))
+
+    def test_two_columns_joined_by_a_line_are_two_holes(self):
+        self.assert_two_columns_are_left_out(
+            [*_rect(300, 150, 330, 180), _raw(230, 165, 300, 165)]
+        )
+
+    def test_given_holes_that_touch_themselves_or_overlap_are_refused(self):
+        first = [10, 10, 60, 10, 60, 60, 10, 60]
+        for label, holes, message in (
+            (
+                "corner twice",
+                [[10, 10, 60, 10, 60, 60, 90, 60, 90, 90, 60, 90, 60, 60, 10, 60]],
+                "A polygon cannot touch or cross itself.",
+            ),
+            (
+                "overlap",
+                [first, [40, 40, 90, 40, 90, 90, 40, 90]],
+                "The holes of a slab must not overlap each other.",
+            ),
+            (
+                "same hole twice",
+                [first, first],
+                "The holes of a slab must not overlap each other.",
+            ),
+        ):
+            with self.subTest(label):
+                refused = self.assert_error(
+                    "invalid_geometry",
+                    lambda holes=holes: self.service_m1b.propose_element(
+                        "slab",
+                        "p1",
+                        options=ElementOptions(
+                            polygon_ost=SQUARE, holes_ost=holes, thickness_in=8
+                        ),
+                    ),
+                )
+                self.assertEqual(refused.message, message)
+
+
 class DrawingSinceTheSearchTests(ProposalTestCase):
     def setUp(self):
         super().setUp()

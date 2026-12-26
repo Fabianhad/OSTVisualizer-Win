@@ -12,6 +12,7 @@ import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pyodbc
 
@@ -126,8 +127,10 @@ from .errors import (
     stored_client_credential_no_longer_authenticates,
     this_deployment_requires_supported_sql_server,
     validated_administrator_connection_is_not_encrypted,
-    validated_client_connection_is_not_encrypted,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _SUPPORTED_SQL_SERVER_MAJOR_VERSION = 17
 
@@ -293,8 +296,16 @@ def bootstrap_admin(config: DeploymentConfig) -> dict[str, object]:
 
 @dataclass
 class _ProvisionProgress:
+    container_created: bool = False
     created: bool = False
     marked: bool = False
+    client_login_created: bool = False
+
+    def note_container_created(self, _step: str) -> None:
+        self.container_created = True
+
+    def note_client_login_created(self) -> None:
+        self.client_login_created = True
 
 
 def provision_database(config: DeploymentConfig) -> dict[str, object]:
@@ -304,9 +315,7 @@ def provision_database(config: DeploymentConfig) -> dict[str, object]:
     verify_secret_matches(client, config, role="client")
     require_marker(admin.ownership_marker, client.ownership_marker, "credential")
     admin_master = replace(admin, database="master")
-    database_exists, client_login_existed = _inspect_provision_target(
-        config, admin, admin_master
-    )
+    database_exists = _inspect_provision_target(config, admin, admin_master)
     disposable_marker = f"provision-{uuid.uuid4()}"
     progress = _ProvisionProgress()
     verification: dict[str, object] | None = None
@@ -315,7 +324,14 @@ def provision_database(config: DeploymentConfig) -> dict[str, object]:
         if not database_exists:
             _create_provisioned_database(config, admin, admin_master, progress)
         _mark_provisioned_database(config, admin, progress, disposable_marker)
-        _configure_client(config, admin_master, admin, client, rotate=False)
+        _configure_client(
+            config,
+            admin_master,
+            admin,
+            client,
+            rotate=False,
+            login_created=progress.note_client_login_created,
+        )
         verification = validate_environment(config, run_backup=False)
         if progress.created:
             with connect(admin, database=config.database) as connection:
@@ -335,7 +351,7 @@ def provision_database(config: DeploymentConfig) -> dict[str, object]:
             )
         except Exception as exc:
             cleanup_errors.append(exc)
-    if operation_error is not None and not client_login_existed:
+    if operation_error is not None and progress.client_login_created:
         try:
             _drop_created_client_login(config, admin)
         except Exception as exc:
@@ -358,7 +374,7 @@ def _inspect_provision_target(
     config: DeploymentConfig,
     admin: ConnectionSecret,
     admin_master: ConnectionSecret,
-) -> tuple[bool, bool]:
+) -> bool:
     with connect(admin_master, database="master") as connection:
         _require_owned_server(connection, admin, config)
         database_exists = bool(
@@ -366,13 +382,6 @@ def _inspect_provision_target(
                 connection,
                 "SELECT CASE WHEN DB_ID(?) IS NULL THEN 0 ELSE 1 END",
                 config.database,
-            )
-        )
-        client_login_existed = bool(
-            scalar(
-                connection,
-                "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
-                config.client_login,
             )
         )
         if database_exists:
@@ -384,7 +393,7 @@ def _inspect_provision_target(
                     )
                     raise configured_database_already_exists_without(quarantine)
                 require_marker(existing_marker, admin.ownership_marker, "database")
-    return database_exists, client_login_existed
+    return database_exists
 
 
 def _create_provisioned_database(
@@ -401,12 +410,14 @@ def _create_provisioned_database(
             admin.password,
             application_version=APPLICATION_VERSION,
             actor=config.admin_login,
+            progress=progress.note_container_created,
         )
     finally:
         with connect(admin_master, database="master") as connection:
             _require_owned_server(connection, admin, config)
             progress.created = (
                 scalar(connection, "SELECT DB_ID(?)", config.database) is not None
+                and progress.container_created
             )
 
 
@@ -447,6 +458,7 @@ def _configure_client(
     client: ConnectionSecret,
     *,
     rotate: bool,
+    login_created: Callable[[], None] | None = None,
 ) -> None:
     with connect(admin_master, database="master") as connection:
         _require_owned_server(connection, admin, config)
@@ -467,21 +479,32 @@ def _configure_client(
                     pass
             except pyodbc.Error as exc:
                 raise stored_client_credential_no_longer_authenticates() from exc
-        if rotate or not login_exists:
+        if not login_exists:
             cursor = connection.cursor()
             try:
                 cursor.execute(
-                    "DECLARE @secret nvarchar(128)=?; DECLARE @sql nvarchar(max); "
-                    "IF SUSER_ID(?) IS NULL SET @sql=N'CREATE LOGIN ' + QUOTENAME(?) + "
+                    "DECLARE @secret nvarchar(128)=?; "
+                    "DECLARE @sql nvarchar(max)=N'CREATE LOGIN ' + QUOTENAME(?) + "
                     "N' WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)) + "
-                    "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF, DEFAULT_DATABASE=' + QUOTENAME(?) "
-                    "ELSE SET @sql=N'ALTER LOGIN ' + QUOTENAME(?) + N' WITH PASSWORD=' + "
-                    "QUOTENAME(@secret, NCHAR(39)); EXEC(@sql); "
-                    "SET @sql=N'ALTER LOGIN ' + QUOTENAME(?) + N' ENABLE'; EXEC(@sql);",
+                    "N', CHECK_POLICY=ON, CHECK_EXPIRATION=OFF, DEFAULT_DATABASE=' + QUOTENAME(?); "
+                    "EXEC(@sql);",
                     client.password,
                     config.client_login,
-                    config.client_login,
                     config.database,
+                )
+            finally:
+                cursor.close()
+            if login_created is not None:
+                login_created()
+        elif rotate:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    "DECLARE @secret nvarchar(128)=?; "
+                    "DECLARE @sql nvarchar(max)=N'ALTER LOGIN ' + QUOTENAME(?) + "
+                    "N' WITH PASSWORD=' + QUOTENAME(@secret, NCHAR(39)); EXEC(@sql); "
+                    "SET @sql=N'ALTER LOGIN ' + QUOTENAME(?) + N' ENABLE'; EXEC(@sql);",
+                    client.password,
                     config.client_login,
                     config.client_login,
                 )
@@ -570,7 +593,7 @@ def validate_environment(
         finally:
             cursor.close()
     if str(server_row[4]).casefold() != "true":
-        raise validated_client_connection_is_not_encrypted()
+        raise validated_administrator_connection_is_not_encrypted()
     _validate_permission_inventory(permissions)
     if feed_row[0] is None or feed_row[1] is None:
         raise change_tracking_collaboration_feed_versions()
@@ -742,9 +765,7 @@ def rotate_client_password(config: DeploymentConfig) -> dict[str, object]:
             replacement,
             rotate=True,
         )
-        client_path = _secret_path(config, "client")
-        os.replace(temporary, client_path)
-        os.chmod(client_path, 0o600)
+        os.replace(temporary, _secret_path(config, "client"))
     except Exception as rotation_error:
         temporary.unlink(missing_ok=True)
         try:
@@ -906,6 +927,10 @@ def _resolve_backup_path(config: DeploymentConfig, path: Path) -> tuple[Path, Pa
     return path, config.backup_sql_directory / path.relative_to(backup_root)
 
 
+def _quoted_text(variable: str) -> str:
+    return f"NCHAR(39) + REPLACE({variable},NCHAR(39),NCHAR(39)+NCHAR(39)) + NCHAR(39)"
+
+
 def _restore_database_files(
     connection: pyodbc.Connection,
     sql_path: Path,
@@ -933,9 +958,9 @@ def _restore_database_files(
             f"DECLARE @path nvarchar(4000)=?, @data sysname=?, @log sysname=?, "
             f"@dataPath nvarchar(4000)=?, @logPath nvarchar(4000)=?; "
             f"DECLARE @sql nvarchar(max)=N'RESTORE DATABASE {quote_identifier(target)} FROM DISK=' + "
-            "QUOTENAME(@path,NCHAR(39)) + N' WITH CHECKSUM, RECOVERY, MOVE ' + "
-            "QUOTENAME(@data,NCHAR(39)) + N' TO ' + QUOTENAME(@dataPath,NCHAR(39)) + "
-            "N', MOVE ' + QUOTENAME(@log,NCHAR(39)) + N' TO ' + QUOTENAME(@logPath,NCHAR(39)); EXEC(@sql);",
+            f"{_quoted_text('@path')} + N' WITH CHECKSUM, RECOVERY, MOVE ' + "
+            f"QUOTENAME(@data,NCHAR(39)) + N' TO ' + {_quoted_text('@dataPath')} + "
+            f"N', MOVE ' + QUOTENAME(@log,NCHAR(39)) + N' TO ' + {_quoted_text('@logPath')}; EXEC(@sql);",
             str(sql_path),
             str(data_rows[0][0]),
             str(log_rows[0][0]),
@@ -1171,7 +1196,10 @@ class _MigrationProgress:
     current_name: str
     created: bool = False
     marked: bool = False
-    client_login_existed: bool = False
+    client_login_created: bool = False
+
+    def note_client_login_created(self) -> None:
+        self.client_login_created = True
 
 
 def restore_migration(
@@ -1220,6 +1248,7 @@ def restore_migration(
             restored,
             read_secret(_secret_path(config, "client")),
             rotate=True,
+            login_created=progress.note_client_login_created,
         )
         validation = validate_environment(config, run_backup=False)
         with connect(
@@ -1273,14 +1302,6 @@ def _restore_migration_staging(
             connection,
             staging,
             "The unique migration staging database already exists.",
-        )
-        progress.client_login_existed = (
-            scalar(
-                connection,
-                "SELECT SUSER_ID(?)",
-                config.client_login,
-            )
-            is not None
         )
         try:
             _restore_database_files(
@@ -1387,7 +1408,7 @@ def _migration_cleanup_errors(
         except Exception as exc:
             cleanup_error = exc
     login_cleanup_error: Exception | None = None
-    if operation_error is not None and not progress.client_login_existed:
+    if operation_error is not None and progress.client_login_created:
         try:
             _drop_created_client_login(config, admin)
         except Exception as exc:

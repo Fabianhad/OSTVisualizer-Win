@@ -120,7 +120,9 @@ class PayrollClassListDialog(BasePickerDialog):
             and "pay_classes" in families
             and self._reload_pay_classes_fn is not None
         ):
-            self.refresh_pay_classes(self._reload_pay_classes_fn())
+            pay_classes = self._reload_pay_classes_fn()
+            if pay_classes is not None:
+                self.refresh_pay_classes(pay_classes)
 
     def refresh_pay_classes(self, pay_classes) -> None:
         names = {str(pc.uid): pc.name for pc in pay_classes}

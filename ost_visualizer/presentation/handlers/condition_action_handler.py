@@ -99,6 +99,9 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_TITLE_SAVE_CONDITION,
     CONDITION_ACTION_HANDLER_TITLE_UPDATE_CONDITIONS,
     COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
+    EDIT_CONDITION_DIALOG_TITLE_EDIT_CONDITION_PROPERTIES,
+    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
 )
 from ..utils.lock_refusal import notify_values_may_be_stale
 from ..utils.messagebox import (
@@ -293,6 +296,7 @@ class ConditionActionHandler:
             terminal_delivered = True
             self._pending_sql_operations.discard(key)
             logger.warning("%s blocked: the active bid is locked", title)
+            self._coordinator.tell_bid_locked_before_the_save()
             if on_blocked is not None:
                 on_blocked()
             return False
@@ -365,6 +369,17 @@ class ConditionActionHandler:
             bid_ref
         ) and self._coordinator.ui_access_manager.is_allowed(feature)
 
+    def _confirmed_action_allowed_or_lock_told(self, bid_ref, feature: Feature) -> bool:
+        if self._action_still_allowed(bid_ref, feature):
+            return True
+        if (
+            self._is_current_bid(bid_ref)
+            and self._coordinator.ui_access_manager.is_bid_locked()
+            and self._uses_sql_queue(bid_ref)
+        ):
+            self._coordinator.tell_bid_locked_before_the_save()
+        return False
+
     def _layer_dialog_callbacks(self, bid_ref, write_service) -> dict:
         uses_sql_queue = self._uses_sql_queue(bid_ref)
 
@@ -378,7 +393,7 @@ class ConditionActionHandler:
             "layer_reload_fn": (
                 self._project_data.get_bid_layer_snapshot
                 if uses_sql_queue
-                else lambda: self._read_service.get_merged_bid_layers(
+                else lambda: self._read_service.read_bid_layers(
                     bid_ref.file_path, bid_ref.bid_uid
                 )
             ),
@@ -593,21 +608,31 @@ class ConditionActionHandler:
             self._warn_condition_type_refresh_failed()
         return result
 
-    def _dialog_cdn_types(self, bid_ref, uses_sql_queue: bool):
-        return (
-            self._project_data.get_cdn_types()
-            if uses_sql_queue
-            else self._read_service.get_cdn_types(bid_ref.file_path)
-        )
-
-    def _dialog_bid_layers(self, bid_ref, uses_sql_queue: bool):
-        return (
-            self._project_data.get_bid_layer_snapshot()
-            if uses_sql_queue
-            else self._read_service.get_merged_bid_layers(
-                bid_ref.file_path, bid_ref.bid_uid
+    def _read_dialog_lists(self, bid_ref, uses_sql_queue: bool, title: str):
+        if uses_sql_queue:
+            return (
+                self._project_data.get_cdn_types(),
+                self._project_data.get_bid_layer_snapshot(),
             )
-        )
+        cdn_types = self._read_service.read_cdn_types(bid_ref.file_path)
+        layers = self._read_service.read_bid_layers(bid_ref.file_path, bid_ref.bid_uid)
+        unread = [
+            message
+            for values, message in (
+                (layers, LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ),
+                (
+                    cdn_types,
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
+                ),
+            )
+            if values is None
+        ]
+        if unread:
+            show_warning(
+                self._coordinator.conditions_sidebar.window(), title, "\n".join(unread)
+            )
+            return None
+        return cdn_types, layers
 
     def _condition_type_dialog_callbacks(
         self, bid_ref, write_service, uses_sql_queue: bool
@@ -617,15 +642,14 @@ class ConditionActionHandler:
                 bid_ref, write_service, changes
             )
 
-        reload_condition_types = (
-            (lambda: list(self._project_data.get_cdn_types().values()))
-            if uses_sql_queue
-            else (
-                lambda: list(
-                    self._read_service.get_cdn_types(bid_ref.file_path).values()
-                )
+        def reload_condition_types():
+            values = (
+                self._project_data.get_cdn_types()
+                if uses_sql_queue
+                else self._read_service.read_cdn_types(bid_ref.file_path)
             )
-        )
+            return None if values is None else list(values.values())
+
         blocked_condition_type_delete_uids = (
             (lambda _uids: set())
             if uses_sql_queue
@@ -687,11 +711,15 @@ class ConditionActionHandler:
             else None
         )
         uses_sql_queue = self._uses_sql_queue(bid_ref)
-        cdn_types = self._dialog_cdn_types(bid_ref, uses_sql_queue)
+        lists = self._read_dialog_lists(
+            bid_ref, uses_sql_queue, CONDITION_ACTION_HANDLER_TITLE_CREATE_CONDITION
+        )
+        if lists is None:
+            return
+        cdn_types, all_layers = lists
         condition_type_callbacks = self._condition_type_dialog_callbacks(
             bid_ref, write_service, uses_sql_queue
         )
-        all_layers = self._dialog_bid_layers(bid_ref, uses_sql_queue)
         layers = {
             bl.uid: Layer(uid=bl.uid, name=bl.name, visible=bl.show)
             for bl in all_layers
@@ -1589,7 +1617,7 @@ class ConditionActionHandler:
         confirmed_uids = confirm_delete_conditions(sidebar.window(), names)
         if not confirmed_uids:
             return
-        if not self._action_still_allowed(
+        if not self._confirmed_action_allowed_or_lock_told(
             bid_ref, Feature.DELETE_CONDITION
         ) or not self._resource_owners_are_current(
             bid_ref,
@@ -1707,7 +1735,7 @@ class ConditionActionHandler:
             CONDITION_ACTION_HANDLER_MESSAGE_RENUMBER_ALL_THE_CONDITIONS_USING_THE,
         ):
             return
-        if not self._action_still_allowed(
+        if not self._confirmed_action_allowed_or_lock_told(
             bid_ref, Feature.EDIT_CONDITION
         ) or not self._resource_owners_are_current(
             bid_ref,
@@ -1958,7 +1986,7 @@ class ConditionActionHandler:
         )
         if not to_delete:
             return
-        if not self._action_still_allowed(
+        if not self._confirmed_action_allowed_or_lock_told(
             bid_ref, Feature.EDIT_CONDITION_STRUCTURE
         ) or not self._resource_owners_are_current(
             bid_ref,
@@ -2249,11 +2277,17 @@ class ConditionActionHandler:
             lease_session=lease_session,
         )
         uses_sql_queue = request.uses_sql_queue
-        cdn_types = self._dialog_cdn_types(bid_ref, uses_sql_queue)
+        lists = self._read_dialog_lists(
+            bid_ref,
+            uses_sql_queue,
+            EDIT_CONDITION_DIALOG_TITLE_EDIT_CONDITION_PROPERTIES,
+        )
+        if lists is None:
+            return None
+        cdn_types, all_bid_layers = lists
         condition_type_callbacks = self._condition_type_dialog_callbacks(
             bid_ref, request.write_service, uses_sql_queue
         )
-        all_bid_layers = self._dialog_bid_layers(bid_ref, uses_sql_queue)
         layers = {
             bl.uid: Layer(uid=bl.uid, name=bl.name, visible=bl.show)
             for bl in all_bid_layers

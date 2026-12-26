@@ -880,6 +880,36 @@ class DeferredPersistenceManagerHeldFileTests(_DeferredPersistenceManagerFixture
         self.manager.give_up_saves("a.mdb")
         self.assertEqual(failures, [None])
 
+    def test_given_up_settings_are_known_until_a_newer_setting_waits(self):
+        for give_up in (self.manager.give_up_held_saves, self.manager.give_up_saves):
+            with self.subTest(give_up.__name__):
+                self.manager.hold_file("a.mdb")
+                give_up("a.mdb")
+                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
+                self.manager.schedule_page_invert("a.mdb", "p1", True)
+                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
+                give_up("a.mdb")
+                self.assertTrue(self.manager.gave_up_settings("a.mdb"))
+                self.assertFalse(self.manager.gave_up_settings("b.mdb"))
+                self.manager.release_file("a.mdb")
+                self.manager.schedule_page_view_state(
+                    "a.mdb", "b1", "p1", 1.0, 2.0, 3.0
+                )
+                self.manager.schedule_page_invert("b.mdb", "p1", True)
+                self.assertTrue(self.manager.gave_up_settings("a.mdb"))
+                self.manager.schedule_page_invert("a.mdb", "p1", True)
+                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
+                self.manager.cancel_for_file("a.mdb")
+                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
+
+    def test_every_ended_wait_of_a_database_is_counted(self):
+        self.assertEqual(self.manager.ended_waits("a.mdb"), 0)
+        self.manager.give_up_held_saves("a.mdb")
+        self.manager.schedule_page_invert("a.mdb", "p1", True)
+        self.manager.give_up_held_saves("a.mdb")
+        self.assertEqual(self.manager.ended_waits("a.mdb"), 2)
+        self.assertEqual(self.manager.ended_waits("b.mdb"), 0)
+
     def test_giving_up_held_layer_settings_shows_every_stored_value(self):
         shown = {"l1": False, "l2": False}
         self.manager.schedule_layer_show(

@@ -132,6 +132,18 @@ class AnnotationPasteAnchorTests(unittest.TestCase):
         )
         self.assertIsNone(annotation_paste_source_anchor([empty]))
 
+    def test_text_without_a_rotation_slot_moves_without_changing_its_size(self):
+        text = BidAnnotation("t", "text", position=[100, 200, 50, 60])
+        self.assertEqual(
+            translate_annotation_position(text, 0.25, -0.5), [100.25, 199.5, 50, 60]
+        )
+
+    def test_ink_without_a_header_slot_moves_every_point(self):
+        ink = BidAnnotation("i", "ink", position=[10, 20, 30, 40])
+        self.assertEqual(
+            translate_annotation_position(ink, 1.0, -2.0), [11.0, 18.0, 31.0, 38.0]
+        )
+
 
 class AnnotationPasteTranslationOffsetTests(unittest.TestCase):
     def plan_view(self, snap, intelligent, mouse):
@@ -171,4 +183,11 @@ class AnnotationPasteTranslationOffsetTests(unittest.TestCase):
         self.assertEqual(
             annotation_paste_translation(self.plan_view(2.5, True, (15, 4)), [empty]),
             (2.5, 2.5, None),
+        )
+
+    def test_plain_paste_keeps_a_snap_increment_below_one(self):
+        rect = BidAnnotation("r", "rect", position=[5, 6, 7, 8])
+        self.assertEqual(
+            annotation_paste_translation(self.plan_view(0.5, False, (1, 1)), [rect]),
+            (0.5, 0.5, None),
         )

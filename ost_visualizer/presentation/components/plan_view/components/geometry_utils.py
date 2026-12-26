@@ -87,6 +87,19 @@ def attachment_fits_area(
     return path_fits_inside_excluding(footprint, parent, exclusions)
 
 
+def attachment_overlaps_path(
+    coordinate_system,
+    condition: Condition,
+    position: list[float],
+    rotation: float,
+    path: QPainterPath,
+) -> bool:
+    footprint = _attachment_footprint_path(
+        coordinate_system, condition, position, rotation
+    )
+    return path_intersects_any(footprint, [path])
+
+
 def closed_polygon_path(points: list[float]) -> QPainterPath:
     if len(points) < _MIN_POLYGON_COORDINATES or len(points) % 2:
         return QPainterPath()

@@ -46,16 +46,21 @@ class DatabaseConcurrencyTokenService:
         with mutation_lock:
             yield
 
-    def load_database(self, database_id: str) -> None:
+    def load_database(
+        self, database_id: str, *, with_loaded_bids: bool = False
+    ) -> None:
         with self.mutation_scope(database_id):
-            loaded = self._reader.read_database_versions(database_id)
+            bid_uids = self.loaded_bid_uids(database_id) if with_loaded_bids else ()
+            loaded = dict(self._reader.read_database_versions(database_id))
+            for bid_uid in bid_uids:
+                loaded.update(self._reader.read_bid_versions(database_id, str(bid_uid)))
             with self._lock:
                 stale = [key for key in self._tokens if key[0] == database_id]
                 for key in stale:
                     del self._tokens[key]
                 self._loaded_bids = {
                     key for key in self._loaded_bids if key[0] != database_id
-                }
+                } | {(database_id, bid_uid) for bid_uid in bid_uids}
                 for resource, token in loaded.items():
                     self._tokens[(database_id, resource)] = token
 

@@ -479,6 +479,21 @@ def _configured_seeds() -> list[int]:
     return list(DEFAULT_CHAOS_SEEDS[: max(1, count)])
 
 
+_BID_LOCKED_NOTICE = "Your change was not saved. The bid is locked."
+
+
+class _NoticePanel:
+    def __init__(self):
+        self.told = []
+
+    def show_unsaved_change_notice(self, message, *, repeated=False):
+        self.told.append(message)
+
+
+def _page_delete_refusal(status):
+    return SimpleNamespace(outcome_status=status, rejection_reason=None)
+
+
 @dataclass
 class ChaosActionResult:
     name: str
@@ -2625,6 +2640,9 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 pass
 
         class Sidebar:
+            bid_layers_sidebar = None
+            conditions_sidebar = None
+
             def load_bid_layers_sidebar(self):
                 pass
 
@@ -2638,6 +2656,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
             def notify_takeoff_workspace_activated(self):
                 pass
 
+        coordinator._unread_panels_told_bid_ref = None
         coordinator.ui_state_manager = UiState()
         coordinator.project_data = ProjectData()
         coordinator.takeoff_sidebar = TakeoffSidebar()
@@ -2741,7 +2760,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
         )
         self.assertEqual(calls, [])
         coordinator.ui_access_manager = SimpleNamespace(
-            is_allowed=lambda _feature: False
+            is_allowed=lambda _feature: False, is_bid_locked=lambda: False
         )
         coordinator._on_layer_renamed("layer-1", "Denied")
         self.assertEqual(len(queued), 1)
@@ -8944,7 +8963,14 @@ class UIEventCoordinatorSelectOverlayImageTests(
             get_selected_bid_ref=lambda: bid_ref,
         )
         coordinator.ui_access_manager = SimpleNamespace(
-            is_allowed=lambda _feature: access_allowed[0]
+            is_allowed=lambda _feature: access_allowed[0],
+            is_bid_locked=lambda: not access_allowed[0],
+        )
+        coordinator._status_panel = _NoticePanel()
+        coordinator._project_write_service = SimpleNamespace(
+            uses_sql_collaboration_mutations=lambda file_path: (
+                file_path == "sql-database"
+            )
         )
         coordinator.project_data = SimpleNamespace(get_page=lambda _page_uid: page)
         coordinator.main_window = object()
@@ -8963,6 +8989,7 @@ class UIEventCoordinatorSelectOverlayImageTests(
         ):
             coordinator.select_overlay_image()
         self.assertEqual(saved, [])
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_overlay_file_dialog_return_after_cleanup_is_ignored(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
@@ -9523,6 +9550,9 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             def is_allowed(self, _feature):
                 return self.allowed
 
+            def is_bid_locked(self):
+                return not self.allowed
+
         access = Access()
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.ui_state_manager = SimpleNamespace(
@@ -9547,6 +9577,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             get_page_order=lambda: ["p1", "p2"]
         )
         coordinator.ui_access_manager = access
+        coordinator._status_panel = _NoticePanel()
         coordinator.main_window = SimpleNamespace(is_takeoff_tab_active=lambda: True)
         coordinator._pending_takeoff_page_uids = None
         coordinator._pending_takeoff_active_page_uid = None
@@ -9566,6 +9597,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
         ):
             coordinator.delete_current_page()
         self.assertEqual(delete_calls, [])
+        self.assertEqual(coordinator._status_panel.told, [])
         self.assertIsNone(coordinator._pending_takeoff_page_uids)
 
     def test_sql_page_delete_queues_without_calling_synchronous_writer(self):
@@ -9640,7 +9672,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
         callback(committed)
         self.assertEqual(coordinator._pending_takeoff_page_uids, ["p2"])
         self.assertEqual(reported, [])
-        failed = SimpleNamespace(outcome_status=MutationOutcomeStatus.CONFLICT)
+        failed = _page_delete_refusal(MutationOutcomeStatus.CONFLICT)
         callback(failed)
         self.assertIsNone(coordinator._pending_takeoff_page_uids)
         self.assertIsNone(coordinator._pending_takeoff_active_page_uid)
@@ -9852,7 +9884,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             MutationOutcomeStatus.COMMITTED,
             MutationOutcomeStatus.COMMITTED,
         ):
-            callback(SimpleNamespace(outcome_status=status))
+            callback(_page_delete_refusal(status))
             self._assert_staged_selection(coordinator, ["p2"], "p2")
         self.assertEqual(reported, [])
         del pages["p1"]
@@ -9877,7 +9909,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
                 coordinator, callback, _pages, reported, project = (
                     self._sql_page_delete_harness()
                 )
-                callback(SimpleNamespace(outcome_status=status))
+                callback(_page_delete_refusal(status))
                 self._assert_staged_selection(coordinator, None, None)
                 self.assertEqual(
                     reported,
@@ -9907,7 +9939,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             SimpleNamespace(outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN)
         )
         self._assert_staged_selection(coordinator, ["p2"], "p2")
-        callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED))
+        callback(_page_delete_refusal(MutationOutcomeStatus.REJECTED))
         self._assert_staged_selection(coordinator, None, None)
         self.assertEqual(
             reported,
@@ -9920,7 +9952,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
                 )
             ],
         )
-        callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED))
+        callback(_page_delete_refusal(MutationOutcomeStatus.REJECTED))
         self._assert_staged_selection(coordinator, None, None)
         project()
         self.assertEqual(coordinator.ui_state_manager.selected_page_uids, ["p1"])
@@ -9942,7 +9974,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
         coordinator, first_callback, pages, reported, project = (
             self._sql_page_delete_harness()
         )
-        rejected = SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED)
+        rejected = _page_delete_refusal(MutationOutcomeStatus.REJECTED)
         first_callback(rejected)
         self._assert_staged_selection(coordinator, None, None)
         # p1 still exists, so the user deletes it again and stages the same p2.
@@ -9967,7 +9999,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
         )
         second = self._queue_second_page_delete(coordinator)
         self._assert_staged_selection(coordinator, ["p2"], "p2")
-        first_callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.CONFLICT))
+        first_callback(_page_delete_refusal(MutationOutcomeStatus.CONFLICT))
         self._assert_staged_selection(coordinator, ["p2"], "p2")
         self.assertEqual(
             reported,
@@ -9992,7 +10024,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             self._sql_page_delete_harness()
         )
         coordinator._stage_takeoff_restore(page_uids=["p3"], active_page_uid="p3")
-        callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED))
+        callback(_page_delete_refusal(MutationOutcomeStatus.REJECTED))
         self._assert_staged_selection(coordinator, ["p3"], "p3")
         self.assertEqual(len(reported), 1)
 
@@ -10001,7 +10033,7 @@ class UIEventCoordinatorDeleteCurrentPageTests(
             self._sql_page_delete_harness()
         )
         for _ in range(3):
-            callback(SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED))
+            callback(_page_delete_refusal(MutationOutcomeStatus.REJECTED))
         self.assertEqual(len(reported), 1)
         self._assert_staged_selection(coordinator, None, None)
 
@@ -11688,6 +11720,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
                     for layer in layers
                     if str(layer.uid) == str(layer_uid)
                 ],
+                is_unread=False,
                 set_all_layers_visible=lambda show: [
                     setattr(layer, "show", bool(show)) for layer in layers
                 ],
@@ -13596,6 +13629,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
     def test_main_sql_scale_failure_restores_only_its_current_page(self):
         callbacks = []
         refreshes = []
+        told = []
 
         def queue_page_setting(*_args, **kwargs):
             callbacks.append(kwargs["callback"])
@@ -13615,6 +13649,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
             ),
             ui_state_manager=state,
             _update_settings_bar=refreshes.append,
+            _tell_if_refused_by_bid_lock=told.append,
         )
         UIEventCoordinator._on_page_scale_changed(
             coordinator, "sql-database", "page-1", 0.25, 12.0
@@ -13627,6 +13662,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
         state.active_page_uid = "page-1"
         callbacks[0](self._result(MutationOutcomeStatus.CONFLICT))
         self.assertEqual(refreshes, ["page-1"])
+        self.assertEqual(len(told), 2)
 
 
 class OpenAnnotationViewUseCaseHotlinkTests(unittest.TestCase):
@@ -14240,6 +14276,33 @@ class SecondPassSqlProjectionGuardTests(unittest.TestCase):
         coordinator._on_database_capabilities_changed()
         self.assertEqual(calls, ["refresh", "menu"])
 
+    def test_a_state_that_ends_the_waiting_saves_reports_them_before_it_drops_them(
+        self,
+    ):
+        for state in (
+            SynchronizationState.STOPPED,
+            SynchronizationState.CREDENTIAL_REQUIRED,
+            SynchronizationState.READ_ONLY,
+        ):
+            with self.subTest(state=state):
+                waiting = {"sql-database-id": ["page scale"], "other": ["layer"]}
+                reported = []
+                coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+                coordinator.ui_state_manager = SimpleNamespace(selected_file_path="")
+                coordinator._status_panel = None
+                coordinator._plan_view_handler = None
+                coordinator._deferred_persistence = SimpleNamespace(
+                    give_up_saves=lambda database_id, waiting=waiting, reported=reported: (
+                        reported.extend(waiting.get(database_id, ()))
+                    ),
+                    cancel_for_file=waiting.pop,
+                )
+                coordinator._on_collaboration_state_changed(
+                    database_id="sql-database-id", state=state.value, message=""
+                )
+                self.assertEqual(reported, ["page scale"])
+                self.assertEqual(waiting, {"other": ["layer"]})
+
     def test_every_non_recovering_state_cancels_work_for_the_selected_database(self):
         recovering = {
             SynchronizationState.HEALTHY,
@@ -14374,6 +14437,7 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
         coordinator._project_write_service = service
         coordinator._flush_deferred_for_file = lambda _database_id: True
         coordinator._is_cleaning_up = False
+        coordinator._status_panel = _NoticePanel()
         coordinator._sidebar = SimpleNamespace(
             bid_layers_sidebar=SimpleNamespace(get_neighbor_uid=lambda _d: "41"),
             load_bid_layers_sidebar=lambda: record.reloads.append("database"),
@@ -14418,6 +14482,9 @@ class UIEventCoordinatorLockedBidLayerAreaTests(unittest.TestCase):
                         )
                         critical.assert_not_called()
                         self.assertEqual(log.call_count, 1)
+                        self.assertEqual(
+                            coordinator._status_panel.told, [_BID_LOCKED_NOTICE]
+                        )
                     else:
                         self.assertEqual(
                             record.reloads,
@@ -14755,7 +14822,7 @@ class UIEventCoordinatorLayerSidebarMatchesTheDatabaseTests(unittest.TestCase):
 class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
     """Decision P2 at the coordinator: the page-setting writes (Set Scale, Adjust
     Images, Rename Page, overlay image, rotate/flip, the scale handler) react to the
-    write service's refusal of a status-locked active Bid with no new dialog: the
+    write service's refusal of a status-locked active Bid with a status message and no new dialog: the
     queue_page_setting_if_sql callers see False (their existing 'could not queue'
     path), the direct queue_page_settings callers catch ActiveBidLockedError before
     their RuntimeError dialog and report 'not started', so the modal dialogs stay
@@ -14793,6 +14860,7 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
         )
         coordinator.project_data = SimpleNamespace(get_page=lambda _uid: page)
         coordinator.main_window = "window"
+        coordinator._status_panel = _NoticePanel()
         coordinator._project_write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _database_id: True,
             queue_page_settings=queue_page_settings,
@@ -14842,7 +14910,7 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
             ),
         )
 
-    def test_async_page_setting_saves_report_a_locked_bid_as_not_started_and_silent(
+    def test_async_page_setting_saves_report_a_locked_bid_as_not_started_without_a_dialog(
         self,
     ):
         for index in range(3):
@@ -14861,6 +14929,7 @@ class UIEventCoordinatorLockedBidPageSettingTests(unittest.TestCase):
                 self.assertEqual(record.errors, [])
                 warning.assert_not_called()
                 self.assertEqual(log.call_count, 1)
+                self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_other_queue_rejections_of_a_page_setting_save_still_warn(self):
         # Scope pin: only the locked-Bid refusal became silent.
@@ -15128,6 +15197,7 @@ class UIEventCoordinatorLockedBidPageDeleteTests(unittest.TestCase):
             return 9
 
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+        coordinator._status_panel = _NoticePanel()
         coordinator.ui_state_manager = SimpleNamespace(
             active_page_uid="p1", get_selected_bid_ref=lambda: self.BID_REF
         )
@@ -15173,6 +15243,7 @@ class UIEventCoordinatorLockedBidPageDeleteTests(unittest.TestCase):
         critical.assert_not_called()
         warning.assert_not_called()
         self.assertEqual(record.errors, [])
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
         self.assertEqual(
             logs.output,
             [
@@ -15297,10 +15368,11 @@ class UIEventCoordinatorBidLockedRejectionTests(unittest.TestCase):
             )
 
     # --- dialog -----------------------------------------------------------------
-    def test_a_bid_locked_rejection_shows_no_dialog_and_resets_nothing(self):
+    def test_a_bid_locked_rejection_is_told_without_a_dialog_and_resets_nothing(self):
         for critical in (False, True):
             with self.subTest(critical=critical):
                 self.calls.clear()
+                self.coordinator._status_panel = _NoticePanel()
                 with (
                     patch(f"{_COORDINATOR_LOGGER}.show_warning") as warning,
                     patch(f"{_COORDINATOR_LOGGER}.show_error") as show_error,
@@ -15314,8 +15386,12 @@ class UIEventCoordinatorBidLockedRejectionTests(unittest.TestCase):
                 warning.assert_not_called()
                 show_error.assert_not_called()
                 self.assertEqual(self.calls, [])
+                self.assertEqual(
+                    self.coordinator._status_panel.told, [_BID_LOCKED_NOTICE]
+                )
 
-    def test_the_queue_time_refusal_result_is_silent_too(self):
+    def test_the_queue_time_refusal_result_is_told_too(self):
+        self.coordinator._status_panel = _NoticePanel()
         with (
             patch(f"{_COORDINATOR_LOGGER}.show_warning") as warning,
             patch(f"{_COORDINATOR_LOGGER}.show_error") as critical,
@@ -15325,6 +15401,7 @@ class UIEventCoordinatorBidLockedRejectionTests(unittest.TestCase):
             )
         warning.assert_not_called()
         critical.assert_not_called()
+        self.assertEqual(self.coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_a_rejection_without_the_reason_keeps_its_dialog(self):
         for critical, shown in ((False, "show_warning"), (True, "show_error")):
@@ -15514,8 +15591,8 @@ class UIEventCoordinatorBidLockedRejectionTests(unittest.TestCase):
 class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
     """Decision B4 for the callbacks of the coordinator's own queued writes: when the
     SQL writer refused the write with REJECTED / bid_locked every callback reverts its
-    optimistic state exactly as it does for any rejected write, shows no dialog (the
-    real present_queued_mutation_error stays silent for the reason), logs nothing
+    optimistic state exactly as it does for any rejected write, shows no dialog, tells
+    a page or layer change in the status bar (2026-12-24), logs nothing
     itself (the BID_LOCKED_REJECTION hook logs the one warning) and a second delivery
     changes nothing; a rejection WITHOUT the reason keeps its dialog (and its own log).
     Real coordinator methods on a __new__ coordinator; the sidebar, the write service
@@ -15525,10 +15602,25 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
     BID_REF = BidRef("sql-database", "8")
     BID_OWNER = object()
 
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
     def _coordinator(self):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         record = SimpleNamespace(
-            reloads=[], prepared=[], page_bar=[], completed=[], queued=[], cleared=0
+            reloads=[],
+            prepared=[],
+            page_bar=[],
+            completed=[],
+            queued=[],
+            cleared=0,
+            told=[],
+        )
+        coordinator._status_panel = SimpleNamespace(
+            show_unsaved_change_notice=lambda message, **_options: record.told.append(
+                message
+            )
         )
         coordinator._is_cleaning_up = False
         coordinator.main_window = "window"
@@ -15578,7 +15670,182 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
                 callback(result)
         return warning, critical
 
-    def test_a_rejected_layer_update_or_delete_reloads_the_sidebar_silently(self):
+    def _page_and_layer_refusals(self):
+        return {
+            "layer update": lambda c, s: c._on_queued_layer_write_complete,
+            "layer delete": lambda c, s: c._on_queued_layer_delete_complete,
+            "layers delete": lambda c, s: (
+                lambda result: c._on_queued_layers_delete_complete(result, "41")
+            ),
+            "layer creation": lambda c, s: (
+                lambda result: c._on_queued_layer_insert_complete(
+                    s, self.BID_REF, self.BID_OWNER, result
+                )
+            ),
+            "page delete": lambda c, s: (
+                lambda result: c._on_queued_page_delete_complete(
+                    self.DATABASE, result, object()
+                )
+            ),
+            "overlay image": lambda c, s: (
+                lambda result: c._on_queued_page_image_complete(
+                    result, "Replace Overlay Image"
+                )
+            ),
+            "scale bar": lambda c, s: self._queued_callback(
+                c,
+                "queue_page_setting_if_sql",
+                lambda: c._on_page_scale_changed(self.DATABASE, "p1", 1.0, 2.0),
+            ),
+            "image rotation": lambda c, s: self._queued_callback(
+                c, "queue_page_setting_if_sql", c.rotate_image_right
+            ),
+            "page rename": lambda c, s: self._queued_callback(
+                c,
+                "queue_page_settings",
+                lambda: c._save_page_name_async(
+                    self.BID_REF,
+                    "p1",
+                    "New",
+                    lambda _success: None,
+                    edit_lease_handle=object(),
+                ),
+            ),
+            "page settings dialog": lambda c, s: self._queued_callback(
+                c,
+                "queue_page_settings",
+                lambda: c._save_page_settings_async(
+                    self.BID_REF,
+                    "scale",
+                    [["p1", 1.0, 2.0]],
+                    "Set Scale",
+                    lambda _success: None,
+                    object(),
+                ),
+            ),
+        }
+
+    @staticmethod
+    def _queued_callback(coordinator, name, start):
+        callbacks = []
+
+        def queue(*args, callback=None, **_options):
+            callbacks.append(callback or args[-1])
+            return 1
+
+        coordinator._flush_deferred_for_file = lambda _database_id: True
+        coordinator._save_current_page_view_state = lambda **_options: None
+        coordinator.project_data.get_page = lambda _uid: Page(uid="p1", name="One")
+        coordinator._project_write_service = SimpleNamespace(**{name: queue})
+        start()
+        (callback,) = callbacks
+        return callback
+
+    def test_a_page_or_layer_change_refused_by_a_new_bid_lock_is_told_once(self):
+        for name, callback_of in self._page_and_layer_refusals().items():
+            with self.subTest(name):
+                coordinator, record, sidebar = self._coordinator()
+                callback = callback_of(coordinator, sidebar)
+                warning, critical = self._deliver(callback, self._rejection(), times=1)
+                self.assertEqual(record.told, [_BID_LOCKED_NOTICE])
+                warning.assert_not_called()
+                critical.assert_not_called()
+                self.assertEqual(record.prepared, [])
+
+    def test_the_lock_message_belongs_to_a_bid_lock_and_an_open_window_only(self):
+        for name, callback_of in self._page_and_layer_refusals().items():
+            for bid_locked, cleaning_up in ((False, False), (True, True)):
+                with self.subTest(name, bid_locked=bid_locked):
+                    coordinator, record, sidebar = self._coordinator()
+                    callback = callback_of(coordinator, sidebar)
+                    coordinator._is_cleaning_up = cleaning_up
+                    with patch(f"{_COORDINATOR_LOGGER}.logger.warning"):
+                        self._deliver(callback, self._rejection(bid_locked), times=1)
+                    self.assertEqual(record.told, [])
+
+    def test_a_refused_layer_creation_is_told_after_the_bid_was_loaded_again(self):
+        coordinator, record, sidebar = self._coordinator()
+        coordinator._on_queued_layer_insert_complete(
+            sidebar, self.BID_REF, object(), self._rejection()
+        )
+        self.assertEqual(record.told, [_BID_LOCKED_NOTICE])
+        self.assertEqual(record.reloads, [])
+
+    def _edits_of(self, bid_ref):
+        return {
+            "layer creation": lambda c: c._on_layer_added("New", 1),
+            "layer delete": lambda c: c._on_layer_deleted("40"),
+            "layers delete": lambda c: c._on_layers_deleted(["40", "41"]),
+            "layer rename": lambda c: c._on_layer_renamed("40", "New"),
+            "layer move": lambda c: c._on_layer_moved("40", 1),
+            "page rename": lambda c: c._save_page_name_async(
+                bid_ref, "p1", "New", lambda _done: None, edit_lease_handle=object()
+            ),
+            "page settings dialog": lambda c: c._save_page_settings_async(
+                bid_ref, "scale", [["p1", 1, 2]], "Set Scale", lambda _done: None, None
+            ),
+            "bid areas": lambda c: c._save_bid_areas_async(
+                bid_ref, {}, lambda *_done: None
+            ),
+        }
+
+    def _notice_after_a_refused_edit(
+        self, edit, *, sql=True, bid_locked=True, bid_selected=True
+    ):
+        coordinator, _record, _sidebar = self._coordinator()
+        if not bid_selected:
+            coordinator.ui_state_manager = SimpleNamespace(
+                get_selected_bid_ref=lambda: None
+            )
+        coordinator.ui_access_manager = SimpleNamespace(
+            is_allowed=lambda _feature: False, is_bid_locked=lambda: bid_locked
+        )
+        coordinator._project_write_service = SimpleNamespace(
+            uses_sql_collaboration_mutations=lambda database_id: (
+                sql and database_id == self.DATABASE
+            )
+        )
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        coordinator._status_panel = panel
+        for _attempt in range(2):
+            edit(coordinator)
+        return panel.unsaved_change_label.text()
+
+    def test_a_lock_that_arrives_before_the_save_is_told_once_and_nothing_is_queued(
+        self,
+    ):
+        for name, edit in self._edits_of(self.BID_REF).items():
+            for bid_locked in (True, False):
+                with self.subTest(name, bid_locked=bid_locked):
+                    self.assertEqual(
+                        self._notice_after_a_refused_edit(edit, bid_locked=bid_locked),
+                        _BID_LOCKED_NOTICE if bid_locked else "",
+                    )
+
+    def test_a_lock_on_an_access_bid_is_not_told_before_the_save(self):
+        for name, edit in self._edits_of(self.BID_REF).items():
+            with self.subTest(name):
+                self.assertEqual(self._notice_after_a_refused_edit(edit, sql=False), "")
+
+    def test_without_a_selected_bid_no_lock_is_told(self):
+        for name, edit in self._edits_of(self.BID_REF).items():
+            with self.subTest(name):
+                self.assertEqual(
+                    self._notice_after_a_refused_edit(edit, bid_selected=False), ""
+                )
+
+    def test_the_lock_of_another_selected_bid_is_not_told_for_this_one(self):
+        other = BidRef(self.DATABASE, "9")
+        for name, edit in self._edits_of(other).items():
+            if name.startswith("layer"):
+                continue
+            with self.subTest(name):
+                self.assertEqual(self._notice_after_a_refused_edit(edit), "")
+
+    def test_a_rejected_layer_update_or_delete_reloads_the_sidebar_without_a_dialog(
+        self,
+    ):
         for title, name in (
             ("Layer Update", "_on_queued_layer_write_complete"),
             ("Delete Layer", "_on_queued_layer_delete_complete"),
@@ -15596,7 +15863,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
                 self.assertEqual(record.reloads, ["memory", "memory"])
                 self.assertEqual(record.prepared, [])
 
-    def test_a_rejected_layer_insertion_reloads_the_sidebar_silently(self):
+    def test_a_rejected_layer_insertion_reloads_the_sidebar_without_a_dialog(self):
         coordinator, record, sidebar = self._coordinator()
         coordinator._sidebar.bid_layers_sidebar = sidebar
         with self.assertNoLogs(_COORDINATOR_LOGGER, "WARNING"):
@@ -15683,7 +15950,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
         self.assertEqual(record.completed, [False, False])
         self.assertEqual(record.prepared, [])
 
-    def test_a_rejected_page_delete_clears_the_staged_restore_silently_once(self):
+    def test_a_rejected_page_delete_clears_the_staged_restore_once(self):
         coordinator, record, _sidebar = self._coordinator()
         stage = object()
         coordinator._page_delete_stage_token = stage
@@ -15699,6 +15966,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
         warning.assert_not_called()
         critical.assert_not_called()
         self.assertEqual(record.cleared, 1)
+        self.assertEqual(record.told, [_BID_LOCKED_NOTICE])
         self.assertEqual(record.prepared, [])
 
     def test_a_page_delete_rejected_for_another_reason_still_shows_its_dialog(self):
@@ -15731,7 +15999,9 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
         critical.assert_not_called()
         self.assertEqual(record.prepared, [])
 
-    def test_a_rejected_master_data_save_completes_false_without_a_dialog(self):
+    def test_a_rejected_master_data_save_completes_false_and_is_told_without_a_dialog(
+        self,
+    ):
         coordinator, record, _sidebar = self._coordinator()
         callbacks = []
         outcome = []
@@ -15749,6 +16019,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
         critical.assert_not_called()
         self.assertEqual(outcome, [(False, None), (False, None)])
         self.assertEqual(record.prepared, [])
+        self.assertEqual(record.told, [_BID_LOCKED_NOTICE] * 2)
 
 
 class UIEventCoordinatorBidLockedRejectionDialogTests(unittest.TestCase):
@@ -16438,6 +16709,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
             set_select_objects_command_factory=Mock(),
             set_duplicate_reassign_command_factory=Mock(),
             condition_selected=_Sig(),
+            read_again_requested=_Sig(),
             **{signal: _Sig() for signal in signal_to_handler},
         )
         coordinator.set_conditions_sidebar(sidebar)
@@ -16452,6 +16724,10 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         )
         self.assertEqual(
             sidebar.condition_selected.callbacks, [coordinator._on_condition_selected]
+        )
+        self.assertEqual(
+            sidebar.read_again_requested.callbacks,
+            [coordinator._read_condition_folders_again],
         )
         for signal, handler_name in signal_to_handler.items():
             with self.subTest(signal=signal):
@@ -16519,6 +16795,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
             layers_show_all=_Sig(),
             layer_moved=_Sig(),
             layer_renamed=_Sig(),
+            read_again_requested=_Sig(),
             set_used_layer_uids=Mock(),
         )
         coordinator.set_bid_layers_sidebar(sidebar)
@@ -16540,6 +16817,10 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         self.assertEqual(sidebar.layer_moved.callbacks, [coordinator._on_layer_moved])
         self.assertEqual(
             sidebar.layer_renamed.callbacks, [coordinator._on_layer_renamed]
+        )
+        self.assertEqual(
+            sidebar.read_again_requested.callbacks,
+            [coordinator._read_layers_panel_again],
         )
         (refresh,) = sidebar.layer_usage_refresh_requested.callbacks
         sidebar.set_used_layer_uids.assert_not_called()
@@ -19022,6 +19303,9 @@ class Sp3a5bActivateTakeoffWorkspaceTests(unittest.TestCase):
                 "update_conditions_quantities",
             },
         )
+        coordinator._sidebar.bid_layers_sidebar = None
+        coordinator._sidebar.conditions_sidebar = None
+        coordinator._unread_panels_told_bid_ref = None
         coordinator._placement = _Sp3a5bRecorder("placement", log, {"enter"})
         coordinator.main_window = _Sp3a5bRecorder(
             "main_window", log, {"notify_takeoff_workspace_activated"}
@@ -21405,7 +21689,6 @@ class _Sp3a5cOpenerHarness(unittest.TestCase):
         file_path="db.mdb",
         bid_ref=None,
         allowed=True,
-        cover_data=None,
     ):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         run = SimpleNamespace(
@@ -21426,7 +21709,6 @@ class _Sp3a5cOpenerHarness(unittest.TestCase):
         run.pay_classes_read = [SimpleNamespace(uid=5), SimpleNamespace(uid=6)]
         run.job_statuses_project = [SimpleNamespace(uid=7)]
         run.job_statuses_read = [SimpleNamespace(uid=8)]
-        run.job_statuses_cover = [SimpleNamespace(uid=9)]
         run.areas_project = [SimpleNamespace(uid=10), SimpleNamespace(uid=11)]
         run.areas_read = [SimpleNamespace(uid=12)]
         run.cdn_project = {"13": SimpleNamespace(uid=13)}
@@ -21481,9 +21763,8 @@ class _Sp3a5cOpenerHarness(unittest.TestCase):
                 (run.employees_read, run.pay_classes_read),
             ),
             get_job_statuses=read("read", "job_statuses", run.job_statuses_read),
-            get_cover_sheet_data=read("read", "cover_sheet", cover_data),
             get_bid_areas=read("read", "areas", run.areas_read),
-            get_cdn_types=read("read", "cdn_types", run.cdn_read),
+            read_cdn_types=read("read", "cdn_types", run.cdn_read),
             get_master_data_uids_in_use=lambda path, kind: ("read-uids", path, kind),
         )
 
@@ -21727,10 +22008,14 @@ class Sp3a5cBidAreaSaveTests(unittest.TestCase):
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=is_allowed, is_bid_locked=lambda: locked
         )
+        coordinator.ui_state_manager = SimpleNamespace(
+            get_selected_bid_ref=lambda: BidRef("db.mdb", "8")
+        )
         coordinator._project_write_service = SimpleNamespace(
             save_bid_areas_result=lambda *args, **kwargs: (
                 coordinator.saves.append((args, kwargs)) or result
-            )
+            ),
+            uses_sql_collaboration_mutations=lambda _file_path: True,
         )
         return coordinator
 
@@ -22047,53 +22332,24 @@ class Sp3a5cOpenMasterDataDialogTests(_Sp3a5cOpenerHarness):
                 self.assertEqual(len(call_args), 6)
                 self.assertEqual(call_kwargs, {"edit_lease_handle": handle})
 
-    def test_job_status_source_depends_on_backend_and_selected_bid(self):
-        cover = SimpleNamespace(job_statuses=[SimpleNamespace(uid=9)])
-        cases = (
-            (
-                "access, bid of this database",
-                {"sql": False, "bid_ref": BidRef("./db.mdb", "8"), "cover_data": cover},
-                [("read", "cover_sheet", "db.mdb", "8")],
-                lambda run: cover.job_statuses,
-            ),
-            (
-                "access, bid of another database",
-                {
-                    "sql": False,
-                    "bid_ref": BidRef("other.mdb", "8"),
-                    "cover_data": cover,
-                },
-                [("read", "job_statuses", "db.mdb")],
-                lambda run: run.job_statuses_read,
-            ),
-            (
-                "access, no bid",
-                {"sql": False, "bid_ref": None, "cover_data": cover},
-                [("read", "job_statuses", "db.mdb")],
-                lambda run: run.job_statuses_read,
-            ),
-            (
-                "access, bid without cover data",
-                {"sql": False, "bid_ref": BidRef("db.mdb", "8"), "cover_data": None},
-                [
-                    ("read", "cover_sheet", "db.mdb", "8"),
-                    ("read", "job_statuses", "db.mdb"),
-                ],
-                lambda run: run.job_statuses_read,
-            ),
-            (
-                "sql snapshot",
-                {"sql": True, "bid_ref": BidRef("db.mdb", "8"), "cover_data": cover},
-                [("project", "job_statuses", "db.mdb")],
-                lambda run: run.job_statuses_project,
-            ),
-        )
-        for label, options, expected_reads, expected_source in cases:
-            with self.subTest(label):
-                run = self._open_job_statuses(**options)
-                (dialog,) = run.dialogs
-                self.assertEqual(run.reads, expected_reads * 2)
-                self.assertIs(dialog.kwargs["job_statuses"], expected_source(run))
+    def test_job_statuses_come_from_the_snapshot_on_sql_and_from_the_file_on_access(
+        self,
+    ):
+        for sql, source, bid_refs in (
+            (False, "read", (BidRef("db.mdb", "8"), BidRef("other.mdb", "8"), None)),
+            (True, "project", (BidRef("db.mdb", "8"),)),
+        ):
+            for bid_ref in bid_refs:
+                with self.subTest(sql=sql, bid_ref=bid_ref):
+                    run = self._open_job_statuses(sql=sql, bid_ref=bid_ref)
+                    (dialog,) = run.dialogs
+                    self.assertEqual(
+                        run.reads, [(source, "job_statuses", "db.mdb")] * 2
+                    )
+                    self.assertIs(
+                        dialog.kwargs["job_statuses"],
+                        getattr(run, f"job_statuses_{source}"),
+                    )
 
     def test_job_status_dialog_resources_and_lease_wiring(self):
         run = self._open_job_statuses(sql=True)
@@ -22263,9 +22519,9 @@ class Sp3a5cBidAreaAsyncQueueTests(unittest.TestCase):
         )
 
     def test_only_a_locked_bid_refusal_shows_the_locked_message(self):
-        for reason, messages in (
-            (MutationRejectionReason.BID_LOCKED, 1),
-            (None, 0),
+        for reason, messages, presented in (
+            (MutationRejectionReason.BID_LOCKED, 1, 0),
+            (None, 0, 1),
         ):
             with self.subTest(reason=reason):
                 callbacks = []
@@ -22288,8 +22544,9 @@ class Sp3a5cBidAreaAsyncQueueTests(unittest.TestCase):
                     )
                     callbacks[0](refused)
                 self.assertEqual(warning.call_count, messages)
-                coordinator.present_queued_mutation_error.assert_called_once_with(
-                    "db.mdb", "Bid Areas", refused
+                self.assertEqual(
+                    coordinator.present_queued_mutation_error.call_args_list,
+                    [call("db.mdb", "Bid Areas", refused)] * presented,
                 )
                 self.assertEqual(completions, [(False, None)])
 
@@ -22437,7 +22694,7 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
                 return ("project_data", path, kind)
 
         class ReadService:
-            def get_cdn_types(self, path):
+            def read_cdn_types(self, path):
                 return {"c2": SimpleNamespace(uid=12)}
 
             def get_employees_and_pay_classes(self, path):
@@ -28205,22 +28462,26 @@ class StaleWriteWithoutDraftTests(unittest.TestCase):
                 self.assertEqual((self.dialogs, log), ([], []))
 
     def test_a_failed_slow_save_with_a_message_of_its_own_adds_none(self):
+        locked = "Your change was not saved. The bid is locked."
         stale = SynchronizationConflict("db", ResourceRef("page", "p1", 8), self.STALE)
         cases = (
-            {
-                "outcome_status": MutationOutcomeStatus.REJECTED,
-                "rejection_reason": MutationRejectionReason.BID_LOCKED,
-            },
-            {"outcome_status": MutationOutcomeStatus.CONFLICT, "conflict": stale},
+            (
+                {
+                    "outcome_status": MutationOutcomeStatus.REJECTED,
+                    "rejection_reason": MutationRejectionReason.BID_LOCKED,
+                },
+                [locked],
+            ),
+            ({"outcome_status": MutationOutcomeStatus.CONFLICT, "conflict": stale}, []),
         )
-        for values in cases:
+        for values, told in cases:
             with self.subTest(values=values):
                 coordinator, _panel, _log, shown = self._coordinator()
                 coordinator._is_cleaning_up = False
                 result = self._failed_slow_save(**values)
                 coordinator.present_queued_mutation_error("db", "Rename Page", result)
                 coordinator._on_slow_save_failed(result=result)
-                self.assertEqual((self.dialogs, shown), ([], []))
+                self.assertEqual((self.dialogs, shown), ([], told))
 
     def test_a_slow_save_cancelled_behind_the_reload_dialog_is_told_once(self):
         coordinator, _panel, _log, shown = self._coordinator()
@@ -28447,6 +28708,12 @@ class StatusNoticeTests(unittest.TestCase):
         coordinator, panel, shown = self._coordinator()
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda _feature: False, is_bid_locked=lambda: True
+        )
+        coordinator.ui_state_manager = SimpleNamespace(
+            get_selected_bid_ref=lambda: BidRef("db", "8")
+        )
+        coordinator._project_write_service = SimpleNamespace(
+            uses_sql_collaboration_mutations=lambda _file_path: True
         )
         locked = "Your change was not saved. The bid is locked."
         for _attempt in range(3):
@@ -32295,7 +32562,9 @@ class Sp3a5gPageScaleChangedTests(unittest.TestCase):
 
     def test_completion_resets_bar_for_current_selection_only_on_failure(self):
         bid_ref = BidRef("db.mdb", "1")
-        failed = SimpleNamespace(outcome_status=MutationOutcomeStatus.REJECTED)
+        failed = SimpleNamespace(
+            outcome_status=MutationOutcomeStatus.REJECTED, rejection_reason=None
+        )
         cases = (
             ("failed, current", {"selected": bid_ref}, failed, True),
             (
@@ -32481,7 +32750,9 @@ class Sp3a5gAdjustCurrentPageImageTests(unittest.TestCase):
             calls.append(("flush", path)) or flush
         )
         coordinator._project_write_service = SimpleNamespace(
-            queue_page_setting_if_sql=lambda *a: calls.append(("queue", *a)) or queued,
+            queue_page_setting_if_sql=lambda *a, callback: (
+                calls.append(("queue", *a)) or queued
+            ),
             save_page_image_adjustments=lambda *a: calls.append(("save", *a)),
         )
         return coordinator, calls
@@ -33472,6 +33743,9 @@ class _Sp3a5hWriteService:
         self.callbacks = []
         self.log = None
 
+    def uses_sql_collaboration_mutations(self, _file_path):
+        return self.sql
+
     def queue_page_settings(
         self, file_path, bid_uid, kind, updates, callback, edit_lease_handle=None
     ):
@@ -33490,14 +33764,21 @@ class Sp3a5hPageSettingsAsyncTests(unittest.TestCase):
         coordinator._is_cleaning_up = False
         coordinator.main_window = SimpleNamespace(name="main-window")
         coordinator.ui_access_manager = SimpleNamespace(
-            is_allowed=lambda feature: feature == Feature.EDIT_PAGE_SETTINGS and allowed
+            is_allowed=lambda feature: (
+                feature == Feature.EDIT_PAGE_SETTINGS and allowed
+            ),
+            is_bid_locked=lambda: not allowed,
         )
+        coordinator._status_panel = _NoticePanel()
         coordinator._deferred_persistence = SimpleNamespace(
             flush_for_file=lambda file_path: (
                 log.append(("flush", file_path)) or flush_ok
             )
         )
         coordinator._project_write_service = service or _Sp3a5hWriteService()
+        coordinator.ui_state_manager = SimpleNamespace(
+            get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-7")
+        )
         coordinator.takeoff_sidebar = SimpleNamespace(
             get_page_order=lambda: ["p1", "", "p2", "ghost"]
         )
@@ -33572,6 +33853,7 @@ class Sp3a5hPageSettingsAsyncTests(unittest.TestCase):
         )
         self.assertIs(result, False)
         self.assertEqual(completed, [False])
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
         self.assertEqual(log, [])
         self.assertEqual(service.calls, [])
 
@@ -33715,6 +33997,7 @@ class Sp3a5hRenamePageAsyncTests(unittest.TestCase):
         )
         self.assertIs(result, False)
         self.assertEqual(completed, [False])
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
         self.assertEqual(log, [])
         self.assertEqual(service.calls, [])
 
@@ -34277,6 +34560,12 @@ class Sp3a5hDeleteCurrentPageTests(unittest.TestCase):
         coordinator.ui_access_manager = SimpleNamespace(
             is_allowed=lambda feature: (
                 feature == Feature.EDIT_PAGE_SETTINGS and st.allowed
+            ),
+            is_bid_locked=lambda: not st.allowed,
+        )
+        coordinator._status_panel = SimpleNamespace(
+            show_unsaved_change_notice=lambda message, *, repeated: log.append(
+                ("told", message)
             )
         )
         coordinator.ui_state_manager = st
@@ -34468,10 +34757,38 @@ class Sp3a5hDeleteCurrentPageTests(unittest.TestCase):
         def mutate(st):
             st.allowed = False
 
+        for sql, told in ((True, [("told", _BID_LOCKED_NOTICE)]), (False, [])):
+            with self.subTest(sql=sql):
+                log = self._delete_with_confirm(
+                    {"takeoffs": [object()], "sql": sql}, answer=True, mutate=mutate
+                )
+                self.assertNotIn(("stage", "p1"), log)
+                self.assertEqual([entry for entry in log if entry[0] == "told"], told)
+
+    def test_the_lock_of_a_bid_opened_during_the_question_is_not_told(self):
+        def mutate(st):
+            st.allowed = False
+            st.bid_ref = BidRef("db.mdb", "bid-8")
+
         log = self._delete_with_confirm(
-            {"takeoffs": [object()]}, answer=True, mutate=mutate
+            {"takeoffs": [object()], "sql": True}, answer=True, mutate=mutate
         )
-        self.assertNotIn(("stage", "p1"), log)
+        self.assertIn(("confirm", "Page 1"), log)
+        self.assertEqual([e for e in log if e[0] in {"told", "stage"}], [])
+
+    def test_confirmed_delete_aborts_when_no_other_page_is_left(self):
+        def mutate(st):
+            st.order.remove("p2")
+
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                log = self._delete_with_confirm(
+                    {"takeoffs": [object()], "sql": sql, "order": ["p1", "p2"]},
+                    answer=True,
+                    mutate=mutate,
+                )
+                self.assertIn(("confirm", "Page 1"), log)
+                self.assertEqual([e for e in log if e[0] in {"told", "stage"}], [])
 
     def test_refused_selection_staging_stops_before_flush_and_delete(self):
         log = []
@@ -35565,6 +35882,8 @@ def _sp3a5i_names(coordinator):
 
 
 class _sp3a5i_SidebarMethods:
+    is_unread = False
+
     def _init_sidebar(self, log, visibility=True, layers=()):
         self.log = log
         self.visibility = visibility
@@ -35739,7 +36058,9 @@ def _sp3a5i_layer_write_fixture(
         coordinator.checked_features.append(feature)
         return allowed
 
-    coordinator.ui_access_manager = SimpleNamespace(is_allowed=is_allowed)
+    coordinator.ui_access_manager = SimpleNamespace(
+        is_allowed=is_allowed, is_bid_locked=lambda: False
+    )
     coordinator.ui_state_manager = SimpleNamespace(get_selected_bid_ref=lambda: bid_ref)
     coordinator.project_data = SimpleNamespace(get_bid=lambda ref: bid_owner)
     layers_sidebar = None
@@ -36702,8 +37023,9 @@ class Sp3a5iQueuedLayerInsertCompleteTests(unittest.TestCase):
             ],
         )
 
-    def test_bid_locked_rejection_is_not_logged_but_still_presented(self):
+    def test_bid_locked_rejection_is_not_logged_but_told_in_the_status_bar(self):
         coordinator = self._fixture()
+        coordinator._status_panel = _NoticePanel()
         result = self._result(
             MutationOutcomeStatus.REJECTED, reason=MutationRejectionReason.BID_LOCKED
         )
@@ -36711,8 +37033,9 @@ class Sp3a5iQueuedLayerInsertCompleteTests(unittest.TestCase):
             self._complete(coordinator, result)
         self.assertEqual(
             _sp3a5i_names(coordinator),
-            ["load_bid_layers_sidebar_from_memory", "present_queued_mutation_error"],
+            ["load_bid_layers_sidebar_from_memory"],
         )
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_failed_insert_during_cleanup_is_not_reloaded_or_presented(self):
         coordinator = self._fixture(cleaning=True)
@@ -37235,6 +37558,7 @@ class Sp3a5iRefuseLockedLayerWriteTests(unittest.TestCase):
         coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
         coordinator.log = []
         coordinator._is_cleaning_up = cleaning
+        coordinator._status_panel = _NoticePanel()
         coordinator._sidebar = SimpleNamespace(
             load_bid_layers_sidebar_from_memory=lambda: coordinator.log.append("reload")
         )
@@ -37252,18 +37576,21 @@ class Sp3a5iRefuseLockedLayerWriteTests(unittest.TestCase):
             ],
         )
         self.assertEqual(coordinator.log, ["reload"])
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_refusal_can_skip_the_sidebar_reload(self):
         coordinator = self._coordinator()
         with self.assertLogs(_sp3a5i_MODULE, level="WARNING"):
             coordinator._refuse_locked_layer_write("Move Layer", reload_sidebar=False)
         self.assertEqual(coordinator.log, [])
+        self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_refusal_during_cleanup_does_not_reload_the_sidebar(self):
         coordinator = self._coordinator(cleaning=True)
         with self.assertLogs(_sp3a5i_MODULE, level="WARNING"):
             coordinator._refuse_locked_layer_write("Move Layer")
         self.assertEqual(coordinator.log, [])
+        self.assertEqual(coordinator._status_panel.told, [])
 
 
 class Sp3a5iConditionSidebarVisibilityRefreshTests(unittest.TestCase):
@@ -39022,6 +39349,7 @@ class A1fLockRefusalAndFailureTextTests(unittest.TestCase):
                 with self.assertLogs(_UEC, level="DEBUG") as logs:
                     self.assertIs(run(coordinator), False)
                 self._one_warning(logs, message)
+                self.assertEqual(coordinator._status_panel.told, [_BID_LOCKED_NOTICE])
 
     def test_a_failed_scale_save_reports_whether_the_selection_is_still_current(self):
         dialogs = Sp3a5gPageDialogOpenTests()

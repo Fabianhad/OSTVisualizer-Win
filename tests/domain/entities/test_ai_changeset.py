@@ -1,8 +1,10 @@
+import itertools
 import math
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
 from ost_visualizer.domain.entities.ai_changeset import (
+    ALL_CHANGESET_STATUSES,
     ASSUMPTION_ACCEPTED,
     ASSUMPTION_OPEN,
     ASSUMPTION_OVERRIDDEN,
@@ -18,8 +20,18 @@ from ost_visualizer.domain.entities.ai_changeset import (
     MAX_CHANGESET_VERTICES,
     MAX_CONDITION_BASE_NAME_CHARS,
     MAX_POLYGON_VERTICES,
+    OPEN_STATUSES,
     SQL_APPLY_UNAVAILABLE_MESSAGE,
+    STATUS_APPLIED,
+    STATUS_APPLYING,
+    STATUS_DISCARDED,
+    STATUS_EXPIRED,
+    STATUS_FAILED,
+    STATUS_PENDING_APPROVAL,
     STATUS_PROPOSED,
+    STATUS_REJECTED,
+    STATUS_STALE,
+    STATUS_UNDONE,
     SUBJECT_CLOSING_SEGMENT,
     SUBJECT_OTHER,
     SUBJECT_SCALE,
@@ -53,6 +65,7 @@ from ost_visualizer.shared.texts import (
     AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE,
     AI_CHANGESET_MESSAGE_HIGH_IMPACT_ASSUMPTIONS_MUST_BE_ACCEPTED,
     AI_CHANGESET_MESSAGE_POLYGON_COORDINATES_MUST_BE_FINITE,
+    AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
     AI_CHANGESET_MESSAGE_THE_POLYGON_AREA_IS_TOO_LARGE,
     AI_CHANGESET_MESSAGE_THIS_CHANGESET_HAS_NO_SCALE,
 )
@@ -191,6 +204,25 @@ class ChangesetCapTests(unittest.TestCase):
 
 
 class ChangesetLifecycleTests(unittest.TestCase):
+    def test_the_status_values_that_callers_see_are_fixed(self):
+        values = {
+            STATUS_PROPOSED: "proposed",
+            STATUS_PENDING_APPROVAL: "pending_approval",
+            STATUS_APPLYING: "applying",
+            STATUS_APPLIED: "applied",
+            STATUS_REJECTED: "rejected",
+            STATUS_DISCARDED: "discarded",
+            STATUS_EXPIRED: "expired",
+            STATUS_STALE: "stale",
+            STATUS_FAILED: "failed",
+            STATUS_UNDONE: "undone",
+        }
+        for status, value in values.items():
+            with self.subTest(value=value):
+                self.assertEqual(status, value)
+        self.assertEqual(ALL_CHANGESET_STATUSES, tuple(values.values()))
+        self.assertEqual(OPEN_STATUSES, ("proposed", "pending_approval", "applying"))
+
     def test_expiry_is_thirty_minutes_after_proposal(self):
         changeset = _changeset()
         self.assertEqual(changeset.expires_at, 1000.0 + 1800.0)
@@ -555,6 +587,10 @@ def _circle(count, radius=1000.0):
     return tuple(ring)
 
 
+def _box(x1, y1, x2, y2):
+    return tuple(float(value) for value in (x1, y1, x2, y1, x2, y2, x1, y2))
+
+
 def _validate_hole(outline, hole):
     ProposedTakeoff("t1", "page-1", "c1", outline, (hole,)).validate()
 
@@ -736,6 +772,277 @@ class RingContactTests(unittest.TestCase):
                 self.assert_touching(
                     ProposedTakeoff("t1", "page-1", "c1", ring).validate
                 )
+
+    def test_holes_that_overlap_each_other_are_refused(self):
+        square = _box(100, 100, 200, 200)
+        for label, other in {
+            "corner inside": _box(150, 150, 250, 250),
+            "cross": _box(50, 140, 250, 160),
+            "same height, shifted": _box(150, 100, 250, 200),
+            "one inside the other": _box(120, 120, 140, 140),
+            "inside and flush with a side": _box(100, 120, 140, 140),
+            "inside and touching with corners only": (
+                *(150.0, 100.0),
+                *(200.0, 150.0),
+                *(150.0, 200.0),
+                *(100.0, 150.0),
+            ),
+            "equal": square,
+            "equal with more corners": (*square[:2], 150.0, 100.0, *square[2:]),
+            "crossing through corners only": (
+                *(150.0, 50.0),
+                *(250.0, 150.0),
+                *(150.0, 250.0),
+            ),
+        }.items():
+            backwards = tuple(
+                value
+                for index in range(len(other) - 2, -1, -2)
+                for value in other[index : index + 2]
+            )
+            for first, second in (
+                (square, other),
+                (other, square),
+                (square, backwards),
+            ):
+                with self.subTest(label, first=first, second=second):
+                    apart = _box(300, 300, 320, 320)
+                    with self.assertRaises(ChangesetError) as raised:
+                        ProposedTakeoff(
+                            "t1", "page-1", "c1", SQUARE, (apart, first, second)
+                        ).validate()
+                    self.assertEqual(
+                        (raised.exception.code, raised.exception.message),
+                        (
+                            "invalid_geometry",
+                            AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
+                        ),
+                    )
+
+    def test_holes_overlap_exactly_when_they_share_a_cell(self):
+        shapes = {
+            "square": ("XX", "XX"),
+            "bar": ("XXXX",),
+            "angle": ("X..", "X..", "XXX"),
+            "cup": ("X.X", "X.X", "XXX"),
+            "step": ("XX.", ".XX"),
+        }
+        outline = _box(-500, -500, 500, 500)
+        cosine, sine = math.cos(0.3), math.sin(0.3)
+
+        def placed(rows, right, down, turned):
+            cells = {
+                (x + right, y + down)
+                for y, row in enumerate(rows)
+                for x, mark in enumerate(row)
+                if mark == "X"
+            }
+            following = {
+                start: end
+                for x, y in cells
+                for start, end, beyond in (
+                    ((x, y), (x + 1, y), (x, y - 1)),
+                    ((x + 1, y), (x + 1, y + 1), (x + 1, y)),
+                    ((x + 1, y + 1), (x, y + 1), (x, y + 1)),
+                    ((x, y + 1), (x, y), (x - 1, y)),
+                )
+                if beyond not in cells
+            }
+            ring = [next(iter(following))]
+            while following[ring[-1]] != ring[0]:
+                ring.append(following[ring[-1]])
+            points = [(20.0 * x / 3.0, 20.0 * y / 3.0) for x, y in ring]
+            if turned:
+                points = [
+                    (x * cosine - y * sine, x * sine + y * cosine) for x, y in points
+                ]
+            return cells, tuple(value for point in points for value in point)
+
+        for (one, first), (two, second), turned in itertools.product(
+            shapes.items(), shapes.items(), (False, True)
+        ):
+            wrong = []
+            cells, hole = placed(first, 0, 0, turned)
+            for right, down in itertools.product(range(-4, 5), range(-3, 4)):
+                other_cells, other = placed(second, right, down, turned)
+                try:
+                    ProposedTakeoff("t1", "p1", "c1", outline, (hole, other)).validate()
+                    refused = False
+                except ChangesetError:
+                    refused = True
+                if refused != bool(cells & other_cells):
+                    wrong.append((right, down))
+            with self.subTest(one=one, two=two, turned=turned):
+                self.assertEqual(wrong, [])
+
+    def test_two_long_bars_that_cross_near_their_ends_overlap(self):
+        def bar(start, angle):
+            along = (math.cos(angle), math.sin(angle))
+            corners = ((-20, -3), (180, -3), (180, 3), (-20, 3))
+            return tuple(
+                value
+                for x, y in corners
+                for value in (
+                    start[0] + x * along[0] - y * along[1],
+                    start[1] + x * along[1] + y * along[0],
+                )
+            )
+
+        outline = _box(-500, -500, 900, 900)
+        for start in ((70.0, 210.0), (-130.0, 40.0)):
+            for first, second in itertools.permutations(range(0, 360, 40), 2):
+                holes = tuple(
+                    bar(start, math.radians(angle)) for angle in (first, second)
+                )
+                with (
+                    self.subTest(start=start, first=first, second=second),
+                    self.assertRaises(ChangesetError) as raised,
+                ):
+                    ProposedTakeoff("t1", "page-1", "c1", outline, holes).validate()
+                self.assertEqual(
+                    raised.exception.message,
+                    AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
+                )
+
+    def test_overlaps_of_small_slanted_holes_are_found_in_every_position(self):
+        outline = _box(-2000, -2000, 2000, 2000)
+        for first, second, overlap in (
+            ((3, 3, 7, 1, 6, 5), (5, 5, 6, 9, 5, 4), True),
+            ((-6, 1, -4, 0, -5, 1, -5, 2), (-5, 2, -5, 0, -7, 0), True),
+            (
+                (-3, 8, -5, 6, -3, 7, -3, 7, -2, 5),
+                (-4, 7, -1, 10, -3, 10, -4, 10),
+                False,
+            ),
+            ((29, -12, 29, -14, 32, -11), (30, -11, 28, -13, 28, -12), False),
+            ((29, 10, 28, 9, 26, 9), (25, 8, 27, 10, 26, 10), False),
+            ((2, -17, 3, -14, 1, -14), (4, -18, 0, -16, -1, -18), False),
+            ((26, 26, 23, 27, 21, 31, 22, 27), (21, 29, 23, 25, 21, 25), False),
+            ((4, 23, 2, 22, 3, 24, 1, 25, 1, 20), (4, 23, 4, 19, 2, 21), False),
+            ((-27, 4, -26, 6, -24, 7), (-23, 7, -26, 5, -25, 6), False),
+            ((3, -8, 4, -6, 2, -9), (1, -10, 4, -7, 3, -10), False),
+            ((-6, -10, -3, -13, -5, -12), (-5, -11, -6, -9, -3, -9, -4, -12), False),
+        ):
+            for size in (1.0, 6.7, 33.3):
+                holes = tuple(
+                    tuple(value * size for value in ring) for ring in (first, second)
+                )
+                takeoff = ProposedTakeoff("t1", "page-1", "c1", outline, holes)
+                with self.subTest(first=first, second=second, size=size):
+                    if overlap:
+                        with self.assertRaises(ChangesetError) as raised:
+                            takeoff.validate()
+                        self.assertEqual(
+                            raised.exception.message,
+                            AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
+                        )
+                    else:
+                        takeoff.validate()
+
+    def test_two_crossing_holes_that_first_touch_each_other_overlap(self):
+        first = (0, 45, 70, 45, 55, 22.5, 80, 45, 100, 45)
+        first += (100, 55, 30, 55, 45, 77.5, 20, 55, 0, 55)
+        second = tuple(
+            value
+            for x, y in zip(first[0::2], first[1::2], strict=True)
+            for value in (100 - y, x)
+        )
+        outline = _box(-500, -500, 500, 500)
+        for holes in ((first, second), (second, first)):
+            with self.subTest(holes=holes), self.assertRaises(ChangesetError) as raised:
+                ProposedTakeoff("t1", "page-1", "c1", outline, holes).validate()
+            self.assertEqual(
+                raised.exception.message,
+                AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
+            )
+
+    def test_a_hole_in_the_notch_of_another_may_share_a_side_with_rounding_noise(self):
+        side = 100 - 1e-9
+        notched = (side, 0, 300, 0, 300, 300, 0, 300, 0, 150, side, 150)
+        beside = _box(10, 20, 100, 140)
+        for turned in (False, True):
+            holes = tuple(
+                (
+                    tuple(ring[i ^ 1] for i in range(len(ring)))
+                    if turned
+                    else tuple(ring)
+                )
+                for ring in (notched, beside)
+            )
+            for pair in (holes, holes[::-1]):
+                with self.subTest(turned=turned, first=pair[0]):
+                    ProposedTakeoff(
+                        "t1", "page-1", "c1", _box(-500, -500, 500, 500), pair
+                    ).validate()
+
+    def test_overlapping_holes_are_found_wherever_they_are_in_the_list(self):
+        overlapping = (_box(100, 100, 200, 200), _box(150, 150, 250, 250))
+        apart = (_box(300, 300, 320, 320), _box(10, 10, 20, 20))
+        for order in itertools.permutations((*overlapping, *apart)):
+            with (
+                self.subTest(order=order),
+                self.assertRaises(ChangesetError) as raised,
+            ):
+                ProposedTakeoff("t1", "page-1", "c1", SQUARE, order).validate()
+            self.assertEqual(
+                raised.exception.message,
+                AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
+            )
+
+    def test_holes_that_share_a_side_with_rounding_noise_are_accepted(self):
+        holes = (
+            (
+                *(-26.851190901615542, -38.74578389176327),
+                *(-5.370238180323108, -7.749156778352653),
+                *(-0.6124009842640197, -33.987946695704174),
+                *(-0.6124009842640197, -33.987946695704174),
+                *(-9.551017061631445, -22.058011036043183),
+                *(-25.66173160260077, -45.30548137110114),
+            ),
+            (
+                *(0.5770583147507518, -40.54764417504205),
+                *(-1.801860283278792, -27.428249216366293),
+                *(-5.370238180323108, -7.749156778352653),
+                *(7.136755794088632, -39.35818487602728),
+            ),
+        )
+        for pair in (holes, holes[::-1]):
+            ProposedTakeoff(
+                "t1", "page-1", "c1", _box(-500, -500, 500, 500), pair
+            ).validate()
+
+    def test_a_hole_closed_with_its_first_point_is_compared_like_any_other(self):
+        closed = (*_box(100, 100, 200, 200), 100.0, 100.0)
+        beside, across = _box(200, 100, 300, 200), _box(150, 100, 300, 200)
+        for holes in ((closed, beside), (beside, closed)):
+            ProposedTakeoff("t1", "page-1", "c1", SQUARE, holes).validate()
+        for holes in ((closed, across), (across, closed), (closed, closed)):
+            with self.assertRaises(ChangesetError):
+                ProposedTakeoff("t1", "page-1", "c1", SQUARE, holes).validate()
+
+    def test_holes_that_only_touch_each_other_are_accepted(self):
+        square = _box(100, 100, 200, 200)
+        for label, other in {
+            "corner to corner": _box(200, 200, 300, 300),
+            "whole side": _box(200, 100, 300, 200),
+            "part of a side": _box(200, 120, 300, 180),
+            "corner on a side": (200.0, 150.0, 300.0, 100.0, 300.0, 200.0),
+            "rounding noise": _box(200 - 1e-9, 100, 300, 200),
+            "around it": (
+                *(90.0, 90.0),
+                *(100.0, 90.0),
+                *(100.0, 200.0),
+                *(200.0, 200.0),
+                *(200.0, 90.0),
+                *(210.0, 90.0),
+                *(210.0, 210.0),
+                *(90.0, 210.0),
+            ),
+            "apart": _box(300, 300, 320, 320),
+        }.items():
+            for holes in ((square, other), (other, square)):
+                with self.subTest(label, holes=holes):
+                    ProposedTakeoff("t1", "page-1", "c1", SQUARE, holes).validate()
 
     def test_a_hole_that_touches_itself_is_refused(self):
         outline = (-500.0, -500.0, 900.0, -500.0, 900.0, 900.0, -500.0, 900.0)

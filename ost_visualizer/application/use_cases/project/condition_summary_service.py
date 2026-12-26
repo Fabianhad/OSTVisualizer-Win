@@ -82,8 +82,10 @@ class ConditionSummaryService:
                 else CONDITION_SUMMARY_SERVICE_LABEL_CONDITIONS
             ),
         )
-        conditions_by_folder = self._conditions_by_folder(conditions, folders)
         children_by_parent = self._folders_by_parent(folders)
+        conditions_by_folder = self._conditions_by_folder(
+            conditions, self._reachable_folder_uids(children_by_parent)
+        )
 
         def build_grouped_nodes(
             scoped_conditions: Sequence[Condition],
@@ -146,18 +148,32 @@ class ConditionSummaryService:
     def _conditions_by_folder(
         self,
         conditions: dict[str, Condition],
-        folders: dict[str, BidConditionFolder],
+        folder_uids: set[str],
     ) -> dict[str | None, list[Condition]]:
         result: dict[str | None, list[Condition]] = defaultdict(list)
         for condition in conditions.values():
             folder_uid = condition.folder_uid
             key = (
-                folder_uid if folder_uid and folder_uid in folders else _ROOT_FOLDER_UID
+                folder_uid
+                if folder_uid and folder_uid in folder_uids
+                else _ROOT_FOLDER_UID
             )
             result[key].append(condition)
         for folder_conditions in result.values():
             folder_conditions.sort(key=self._condition_sort_key)
         return result
+
+    @staticmethod
+    def _reachable_folder_uids(
+        children_by_parent: dict[str | None, list[BidConditionFolder]],
+    ) -> set[str]:
+        reachable: set[str] = set()
+        pending: list[str | None] = [_ROOT_FOLDER_UID]
+        while pending:
+            uids = [folder.uid for folder in children_by_parent.get(pending.pop(), [])]
+            reachable.update(uids)
+            pending.extend(uids)
+        return reachable
 
     def _folders_by_parent(
         self, folders: dict[str, BidConditionFolder]

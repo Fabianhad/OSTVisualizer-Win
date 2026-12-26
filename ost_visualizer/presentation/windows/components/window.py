@@ -88,7 +88,13 @@ from ...services.selection_commands import (
     InsertAnnotationsCommand,
     PasteAnnotationsCommand,
 )
-from ...services.undo_redo_service import HistoryTargetUnavailableError
+from ...services.undo_redo_service import (
+    AnnotationHistoryTarget,
+    HistoryStepRefusedError,
+    HistoryTargetUnavailableError,
+    LocalChangeRefusedError,
+    LocalHistoryAction,
+)
 from ...texts import (
     ACTION_NEXT_PAGE_TOOLTIP,
     ACTION_PAN_TOOLTIP,
@@ -101,7 +107,6 @@ from ...texts import (
     COMPONENTS_WINDOW_MESSAGE_THE_NAMED_VIEW_COULD_NOT_BE,
     COMPONENTS_WINDOW_MESSAGE_THE_PAGE_COULD_NOT_BE_SHOWN,
     COMPONENTS_WINDOW_TITLE_DELETE_NAMED_VIEW,
-    COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
     COMPONENTS_WINDOW_TITLE_NAMED_VIEW,
     COMPONENTS_WINDOW_TITLE_OPEN_PAGE,
     NAMED_VIEWS_TOOLTIP,
@@ -132,16 +137,17 @@ from ...utils.annotation_style_controls import (
 from ...utils.keyword_options import reject_unknown_options
 from ...utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
+    local_refusal_result,
     log_lock_refusal,
     lost_edit_message,
     publish_lost_edit,
+    refused_local_save_result,
     report_lost_edit,
 )
 from ...utils.messagebox import (
     confirm,
     queued_change_failure_message,
     show_error,
-    show_warning,
 )
 from ...utils.named_view_focus import focus_plan_view_on_named_view
 from ...utils.named_view_validation import (
@@ -156,6 +162,8 @@ from ...utils.plan_edit_saves import (
     PlanEditSaves,
     PlanItems,
     no_plan_items,
+    replay_completion,
+    usable_page_scale,
 )
 from ...utils.plan_tool_registry import PlanToolSpec
 from ...utils.qt_lifecycle import delete_later_if_valid
@@ -416,6 +424,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._access_state = PlanSurfaceAccessState()
         if self._undo_svc is not None:
             self._undo_svc.set_write_guard(self._editing_enabled)
+            self._undo_svc.set_lost_edit_notice(self._show_lost_history_edit)
+            self._undo_svc.set_dialog_parent(self)
         self._is_closing: bool = False
         self._show_timer: QtCore.QTimer | None = None
         self._initial_show_requested: bool = False
@@ -1691,6 +1701,48 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     ) -> None:
         report_lost_edit(result, resources, self._show_unsaved_change)
 
+    def tell_lost_change(
+        self, result: QueuedMutationResult, resources: Iterable[object]
+    ) -> None:
+        if not self._show_lost_history_edit(result, resources, ""):
+            publish_lost_edit(self.event_bus, result, resources)
+
+    def _show_lost_history_edit(
+        self, result: QueuedMutationResult, resources: Iterable[object], wording: str
+    ) -> bool:
+        if self._is_closing:
+            return False
+        report_lost_edit(result, resources, self._show_unsaved_change, wording)
+        return True
+
+    def _tell_refused_local_save(self, db_path: str, changes: list) -> None:
+        self._notify_lost_edit(
+            refused_local_save_result(db_path), [change[:2] for change in changes]
+        )
+
+    def _push_local_history(
+        self,
+        undo: Callable[[], bool],
+        redo: Callable[[], bool],
+        *,
+        annotation_targets: tuple[AnnotationHistoryTarget, ...],
+        stores_positions: bool = True,
+    ) -> None:
+        bid_ref = self.view.bid_ref
+        page_uids = {
+            target.page_uid for target in annotation_targets if stores_positions
+        }
+
+        def refusal() -> QueuedMutationResult:
+            pages = map(self._page_entity_for_uid, sorted(page_uids))
+            return local_refusal_result(self._project_write_svc, bid_ref, pages)
+
+        self._undo_svc.push_local(
+            LocalHistoryAction(undo, refusal),
+            LocalHistoryAction(redo, refusal),
+            annotation_targets=annotation_targets,
+        )
+
     def _show_unsaved_change(self, message: str) -> None:
         if self._unsaved_change_label is None:
             self._unsaved_change_label = UnsavedChangeLabel()
@@ -1815,8 +1867,17 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         )
         return resources, dependencies
 
+    def _refuse_takeoff_text_toolbar(self, selection: set[str]) -> None:
+        takeoff_uids = {
+            uid for uid in selection if self.plan_view.get_annotation(uid) is None
+        }
+        if takeoff_uids:
+            self.plan_view.refuse_edit_lease(takeoff_uids)
+
     def _on_geometry_edit_lease_requested(self, selected_uids: list) -> None:
         selection = {str(uid) for uid in selected_uids if uid}
+        if not self._uses_sql_mutation_queue():
+            self._refuse_takeoff_text_toolbar(selection)
         if (
             self._geometry_edit_lease_holds
             and selection != self._geometry_edit_lease_selection
@@ -1999,6 +2060,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._keep_unanswered_edits_shown()
         return save
 
+    def _replay_completion(
+        self, done, bid_ref, values_by_kind: dict[str, list]
+    ) -> Callable[[QueuedMutationResult], None]:
+        return replay_completion(
+            done,
+            self._annotation_restore_saves.begin_replay(
+                bid_ref, values_by_kind, self._plan_items(bid_ref)
+            ),
+        )
+
     def _plan_items(self, bid_ref) -> PlanItems:
         if self.plan_view is None:
             return no_plan_items
@@ -2059,16 +2130,19 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self,
         bid_ref,
         page_context,
-        kind: str,
+        property_kind: str,
         finish: Callable[[], dict[str, list[tuple]]],
         apply: Callable[[list], None],
     ) -> None:
         def restore(waited: bool) -> None:
-            due = self._restorable_changes(
-                bid_ref, page_context, kind, finish().get(kind, []), waited
-            )
-            if due:
-                apply(due)
+            for kind, changes in finish().items():
+                due = self._restorable_changes(
+                    bid_ref, page_context, kind, changes, waited
+                )
+                if due and kind == property_kind:
+                    apply(due)
+                elif due:
+                    self.plan_view.restore_annotation_text_properties(due)
             self._keep_unanswered_edits_shown()
 
         self._restore_after_interaction(restore)
@@ -2178,6 +2252,19 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         return self.plan_view.drawn_position_at_scale(
             page_uid, position, scales[str(page_uid)], annotation_type
         )
+
+    def _drawn_specs_at_project_scale(
+        self, specs: list[InsertAnnotationSpec]
+    ) -> list[InsertAnnotationSpec]:
+        return [
+            replace(
+                deepcopy(spec),
+                position=self._drawn_position(
+                    spec.page_uid, spec.position, spec.annotation_type
+                ),
+            )
+            for spec in specs
+        ]
 
     def _shown_item_at_project_scale(self, annotation):
         if not annotation.page_uid:
@@ -2381,10 +2468,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
         def submit(done, updates: list) -> None:
             updates = history.positions(updates)
-
-            def call_done(result):
-                return done(result)
-
+            call_done = self._replay_completion(
+                done, bid_ref, {"annotation_position": updates}
+            )
             self._project_write_svc.queue_plan_geometry(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
@@ -2546,10 +2632,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
         def submit(done, updates: list) -> None:
             updates = history.updates(updates)
-
-            def call_done(result):
-                return done(result)
-
+            call_done = self._replay_completion(done, bid_ref, {property_kind: updates})
             self._project_write_svc.queue_plan_properties(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
@@ -2589,15 +2672,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
     ) -> None:
         if not specs:
             return
-        specs = [
-            replace(
-                deepcopy(spec),
-                position=self._drawn_position(
-                    spec.page_uid, spec.position, spec.annotation_type
-                ),
-            )
-            for spec in specs
-        ]
+        specs = self._drawn_specs_at_project_scale(specs)
         self._annotation_write_coordinator.apply_default_annotation_layer(
             bid_ref, specs
         )
@@ -2792,7 +2867,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 owning_surface="detached-plan",
             )
 
-        restore_submit = self._warn_when_history_view_unavailable(restore_submit)
+        restore_submit = self._refuse_when_history_view_unavailable(restore_submit)
         self._undo_svc.push_for_bid(
             bid_ref,
             restore_submit if deleted else delete_submit,
@@ -2810,6 +2885,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         page_scales: dict[str, PageScale] | None = None,
     ) -> None:
         saved_annotations = deepcopy(saved_annotations)
+        settle_deleted = self._annotation_restore_saves.deleted_items_settlement(
+            bid_ref, saved_annotations, self._plan_items(bid_ref)
+        )
         history_token = (
             self._undo_svc.begin_forward_mutation(bid_ref)
             if self._undo_svc is not None
@@ -2911,6 +2989,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 and window._undo_svc is not None
                 and window._undo_svc.is_forward_mutation_current(history_token)
             ):
+                settle_deleted()
                 window._push_sql_annotation_delete_history(
                     bid_ref,
                     saved_annotations,
@@ -2999,20 +3078,22 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         if self._uses_sql_mutation_queue():
             self._queue_sql_annotation_geometry(db_path, ann_changes)
             return
+        page_uid = self.plan_view.current_page_uid
         new_changes = [
-            (uid, ann_type, list(new_pos))
+            (uid, ann_type, self._drawn_position(page_uid, new_pos, ann_type))
             for uid, ann_type, _old, new_pos in ann_changes
         ]
-        if not self._save_annotation_positions(db_path, new_changes):
-            self.plan_view.restore_flushed_positions([], ann_changes)
-            return
-        if self._undo_svc is None:
-            return
         old_changes = [
-            (uid, ann_type, list(old))
+            (uid, ann_type, self._drawn_position(page_uid, old, ann_type))
             for uid, ann_type, old, _new in ann_changes
             if old
         ]
+        if not self._save_annotation_positions(db_path, new_changes):
+            self.plan_view.restore_flushed_positions([], ann_changes)
+            self._tell_refused_local_save(db_path, ann_changes)
+            return
+        if self._undo_svc is None:
+            return
         if not old_changes:
             return
         history = self._annotation_write_coordinator.capture_history(
@@ -3029,7 +3110,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 db_path, history.positions(new_changes)
             )
 
-        self._undo_svc.push_local(
+        self._push_local_history(
             _undo_move, _redo_move, annotation_targets=tuple(history.targets.values())
         )
 
@@ -3062,6 +3143,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         success = self._save_annotation_text_properties(db_path, new_updates)
         if not success:
             self.plan_view.restore_annotation_text_properties(changes)
+            self._tell_refused_local_save(db_path, changes)
             return
         if self._undo_svc is None:
             return
@@ -3086,9 +3168,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 db_path, history.updates(new_updates)
             )
 
-        self._undo_svc.push_local(
+        self._push_local_history(
             _undo_text_properties,
             _redo_text_properties,
+            stores_positions=False,
             annotation_targets=tuple(history.targets.values()),
         )
 
@@ -3118,6 +3201,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         success = self._save_annotation_styles(db_path, new_updates)
         if not success:
             self.plan_view.restore_annotation_styles(changes)
+            self._tell_refused_local_save(db_path, changes)
             return
         if self._undo_svc is None:
             return
@@ -3138,9 +3222,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         def _redo_styles():
             return self._save_annotation_styles(db_path, history.updates(new_updates))
 
-        self._undo_svc.push_local(
+        self._push_local_history(
             _undo_styles,
             _redo_styles,
+            stores_positions=False,
             annotation_targets=tuple(history.targets.values()),
         )
 
@@ -3162,6 +3247,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         return self._annotation_write_coordinator.insert_annotations(
             bid_ref, specs, ref_remap=ref_remap
         )
+
+    def _insert_annotations_again(
+        self, bid_ref, specs: list[InsertAnnotationSpec], ref_remap=None
+    ) -> list[str]:
+        new_uids = self._insert_annotations(bid_ref, specs, ref_remap)
+        if not new_uids:
+            raise LocalChangeRefusedError
+        return new_uids
 
     def _delete_annotations(
         self, db_path: str, uids: list[str], specs: list[InsertAnnotationSpec]
@@ -3281,8 +3374,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             source_file_path=self.view.bid_ref.file_path,
         )
         if self.plan_view is not None:
-            self._annotation_clipboard_scale = self.plan_view.drawn_scale(
-                self.plan_view.current_page_uid
+            page = self._page_entity_for_uid(self.plan_view.current_page_uid)
+            self._annotation_clipboard_scale = (
+                None
+                if page is not None
+                and not (
+                    usable_page_scale(page) and self.plan_view.drawn_scale_fits(page)
+                )
+                else self.plan_view.drawn_scale(self.plan_view.current_page_uid)
             )
             self.plan_view.clipboard_changed.emit()
 
@@ -3293,6 +3392,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return None
         return scales[page_uid]
 
+    def _copied_scale(self, items: list) -> PageScale | None:
+        pages = [self._page_entity_for_uid(item.page_uid) for item in items]
+        usable = all(page is None or usable_page_scale(page) for page in pages)
+        return self._annotation_clipboard_scale if usable else None
+
     def _on_paste_requested(self) -> None:
         if not self._can_paste_annotations():
             return
@@ -3300,7 +3404,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         page_uid = self.plan_view.current_page_uid
         clipboard_annotations = self.plan_view.pasted_items_at_drawn_scale(
             self._annotation_clipboard_svc.annotations,
-            self._annotation_clipboard_scale,
+            self._copied_scale(self._annotation_clipboard_svc.annotations),
             self._known_page_scale,
         )
         paste_dx, paste_dy, source_anchor = annotation_paste_translation(
@@ -3341,6 +3445,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 pasted_anchor=offset_paste_anchor(source_anchor, paste_dx, paste_dy),
             )
             return
+        specs = self._drawn_specs_at_project_scale(specs)
         new_uids = self._insert_annotations(bid_ref, specs)
         uid_type_set = {
             (uid, specs[i].annotation_type) for i, uid in enumerate(new_uids)
@@ -3374,16 +3479,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             bid_ref=bid_ref,
             write_svc=self._ann_write_svc,
             plan_view=self.plan_view,
-            insert_annotations_fn=self._insert_annotations,
+            insert_annotations_fn=self._insert_annotations_again,
             delete_annotations_fn=self._delete_annotations,
             selection_owner_is_current_fn=self._history_selection_owner(
                 bid_ref,
                 tuple(spec.page_uid for spec in specs),
             ),
         )
-        self._undo_svc.push_local(
-            self._warn_when_history_view_unavailable(cmd.undo),
-            self._warn_when_history_view_unavailable(cmd.redo),
+        self._push_local_history(
+            self._refuse_when_history_view_unavailable(cmd.undo),
+            self._refuse_when_history_view_unavailable(cmd.redo),
             annotation_targets=history.history_targets(),
         )
 
@@ -3409,6 +3514,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         if self._uses_sql_mutation_queue():
             self._queue_sql_annotation_insert(bid_ref, [spec])
             return
+        (spec,) = self._drawn_specs_at_project_scale([spec])
         new_uids = self._insert_annotations(bid_ref, [spec])
         if not new_uids:
             return
@@ -3433,14 +3539,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             specs=[spec],
             write_svc=self._ann_write_svc,
             plan_view=self.plan_view,
-            insert_annotations_fn=self._insert_annotations,
+            insert_annotations_fn=self._insert_annotations_again,
             delete_annotations_fn=self._delete_annotations,
             selection_owner_is_current_fn=self._history_selection_owner(
                 bid_ref,
                 (str(spec.page_uid),),
             ),
         )
-        self._undo_svc.push_local(
+        self._push_local_history(
             cmd.undo, cmd.redo, annotation_targets=tuple(history.targets.values())
         )
 
@@ -3478,6 +3584,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 reactivate_annotation_type=ANNOTATION_TYPE_TEXT,
             )
             return
+        (spec,) = self._drawn_specs_at_project_scale([spec])
         new_uids = self._insert_annotations(bid_ref, [spec])
         if not new_uids:
             return
@@ -3503,14 +3610,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             specs=[spec],
             write_svc=self._ann_write_svc,
             plan_view=self.plan_view,
-            insert_annotations_fn=self._insert_annotations,
+            insert_annotations_fn=self._insert_annotations_again,
             delete_annotations_fn=self._delete_annotations,
             selection_owner_is_current_fn=self._history_selection_owner(
                 bid_ref,
                 (str(spec.page_uid),),
             ),
         )
-        self._undo_svc.push_local(
+        self._push_local_history(
             cmd.undo, cmd.redo, annotation_targets=tuple(history.targets.values())
         )
 
@@ -3553,6 +3660,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         self._insert_named_view_locally(bid_ref, spec)
 
     def _insert_named_view_locally(self, bid_ref, spec) -> None:
+        (spec,) = self._drawn_specs_at_project_scale([spec])
         new_uids = self._insert_annotations(bid_ref, [spec])
         if not new_uids:
             return
@@ -3578,14 +3686,14 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             specs=[spec],
             write_svc=self._ann_write_svc,
             plan_view=self.plan_view,
-            insert_annotations_fn=self._insert_annotations,
+            insert_annotations_fn=self._insert_annotations_again,
             delete_annotations_fn=self._delete_annotations,
             selection_owner_is_current_fn=self._history_selection_owner(
                 bid_ref,
                 (str(spec.page_uid),),
             ),
         )
-        self._undo_svc.push_local(
+        self._push_local_history(
             cmd.undo, cmd.redo, annotation_targets=tuple(history.targets.values())
         )
 
@@ -3668,6 +3776,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 reactivate_annotation_type=ANNOTATION_TYPE_HOTLINK,
             )
             return
+        (spec,) = self._drawn_specs_at_project_scale([spec])
         new_uids = self._insert_annotations(bid_ref, [spec])
         if not new_uids:
             return
@@ -3694,31 +3803,26 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             specs=[spec],
             write_svc=self._ann_write_svc,
             plan_view=self.plan_view,
-            insert_annotations_fn=self._insert_annotations,
+            insert_annotations_fn=self._insert_annotations_again,
             delete_annotations_fn=self._delete_annotations,
             selection_owner_is_current_fn=self._history_selection_owner(
                 bid_ref,
                 (str(spec.page_uid),),
             ),
         )
-        self._undo_svc.push_local(
-            self._warn_when_history_view_unavailable(cmd.undo),
-            self._warn_when_history_view_unavailable(cmd.redo),
+        self._push_local_history(
+            self._refuse_when_history_view_unavailable(cmd.undo),
+            self._refuse_when_history_view_unavailable(cmd.redo),
             annotation_targets=history.history_targets(),
         )
 
-    def _warn_when_history_view_unavailable(self, action):
+    @staticmethod
+    def _refuse_when_history_view_unavailable(action):
         def run(*args):
             try:
                 return action(*args)
             except AnnotationHistoryDependencyError as error:
-                show_warning(
-                    self,
-                    COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
-                    str(error),
-                    error,
-                )
-                raise
+                raise HistoryStepRefusedError(str(error)) from error
 
         return run
 
@@ -3748,13 +3852,13 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 )
         if not saved_annotations:
             return
+        saved_annotations = [
+            self._shown_item_at_project_scale(annotation)
+            for annotation in saved_annotations
+        ]
         uses_sql_queue = self._uses_sql_mutation_queue()
         page_scales: dict[str, PageScale] = {}
         if uses_sql_queue:
-            saved_annotations = [
-                self._shown_item_at_project_scale(annotation)
-                for annotation in saved_annotations
-            ]
             page_scales.update(self._item_page_scales(saved_annotations))
 
         def find_hotlinks(named_view_uids: set[str]) -> list:
@@ -3795,6 +3899,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return
         if not self._delete_saved_annotations(db_path, saved_annotations):
             self.plan_view.set_selected_uids(set(uids))
+            self._notify_lost_edit(
+                local_refusal_result(self._project_write_svc, bid_ref), uids
+            )
             return
         if skipped_selection_keys:
             self.plan_view.set_selected_uids(skipped_selection_keys)
@@ -3816,9 +3923,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
                 tuple(annotation.page_uid for annotation in saved_annotations),
             ),
         )
-        self._undo_svc.push_local(
-            self._warn_when_history_view_unavailable(cmd.undo),
-            self._warn_when_history_view_unavailable(cmd.redo),
+        self._push_local_history(
+            self._refuse_when_history_view_unavailable(cmd.undo),
+            self._refuse_when_history_view_unavailable(cmd.redo),
             annotation_targets=history.history_targets(),
         )
 

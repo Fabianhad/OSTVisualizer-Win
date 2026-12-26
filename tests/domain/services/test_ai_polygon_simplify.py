@@ -13,6 +13,7 @@ from ost_visualizer.domain.services.ai_polygon_simplify import (
     simplify_ring,
     simplify_slab,
     split_at_repeated_corners,
+    split_hole_at_repeated_corners,
 )
 
 _COLLINEAR_EPSILON = 1e-12
@@ -138,6 +139,69 @@ class RepeatedCornerTests(unittest.TestCase):
         for turned in (walk, walk[::-1]):
             outer, inner = split_at_repeated_corners(turned)
             self.assertEqual((outer, inner), (turned, ()))
+
+
+class HoleThatTouchesItselfTests(unittest.TestCase):
+    LEFT = ((0, 0), (10, 0), (10, 10), (0, 10))
+    RIGHT = ((10, 10), (20, 10), (20, 20), (10, 20))
+
+    def assert_split(self, walk, parts):
+        for start in range(len(walk)):
+            turned = walk[start:] + walk[:start]
+            for ring in (turned, turned[::-1]):
+                found = split_hole_at_repeated_corners(ring)
+                self.assertEqual(
+                    sorted(tuple(sorted(set(part))) for part in found),
+                    sorted(tuple(sorted(part)) for part in parts),
+                )
+                for part in found:
+                    self.assertEqual(len(set(part)), len(part))
+
+    def test_two_columns_that_share_a_corner_become_two_holes(self):
+        walk = ((0, 0), (10, 0), (10, 10), *self.RIGHT[1:], (10, 10), (0, 10))
+        self.assert_split(walk, (self.LEFT, self.RIGHT))
+
+    def test_two_columns_joined_by_a_line_become_two_holes(self):
+        far = ((30, 10), (40, 10), (40, 20), (30, 20))
+        walk = ((0, 0), (10, 0), (10, 10), *far, (30, 10), (10, 10), (0, 10))
+        self.assert_split(walk, (self.LEFT, far))
+
+    def test_three_columns_in_a_row_become_three_holes(self):
+        third = ((20, 20), (30, 20), (30, 30), (20, 30))
+        walk = (
+            (0, 0),
+            (10, 0),
+            (10, 10),
+            (20, 10),
+            *third,
+            (20, 20),
+            (10, 20),
+            (10, 10),
+            (0, 10),
+        )
+        self.assert_split(walk, (self.LEFT, self.RIGHT, third))
+
+    def test_a_hole_that_touches_itself_in_another_way_stays_whole(self):
+        for label, walk in {
+            "no repeated corner": self.LEFT,
+            "pocket on the inner side": (
+                (0, 0),
+                (50, 0),
+                (40, 10),
+                (50, 20),
+                (60, 10),
+                (50, 0),
+                (100, 0),
+                (100, 100),
+                (0, 100),
+            ),
+            "crossing without a shared corner": ((0, 0), (10, 10), (10, 0), (0, 10)),
+            "corner on an edge": ((0, 0), (20, 0), (20, 20), (10, 0), (0, 20)),
+            "only a line": ((0, 0), (10, 0), (20, 0), (10, 0)),
+            "empty": (),
+        }.items():
+            with self.subTest(label):
+                self.assertEqual(split_hole_at_repeated_corners(walk), (walk,))
 
 
 class SimplifyRingTests(unittest.TestCase):

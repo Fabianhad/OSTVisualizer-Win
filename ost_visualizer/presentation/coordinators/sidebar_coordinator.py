@@ -52,19 +52,26 @@ class SidebarCoordinator:
         bid = self._project_data.get_bid(bid_ref)
         project_name = (bid.name or "") if bid else ""
         grayscale = self._ui_state.state.grayscale_enabled
-        layers = self._project_read_service.get_merged_bid_layers(
+        layers = self._project_read_service.read_bid_layers(
             bid_ref.file_path, bid_ref.bid_uid
         )
-        self._project_data.set_bid_layer_visibility(layers)
+        if layers is not None:
+            self._project_data.set_bid_layer_visibility(layers)
         condition_types = self._project_read_service.get_cdn_types(
             bid_ref.file_path
         ).values()
-        self.conditions_sidebar.set_available_layers(layers)
+        self.conditions_sidebar.set_available_layers(layers or [])
         self.conditions_sidebar.set_available_condition_types(list(condition_types))
         self.conditions_sidebar.load_conditions(
             conditions, folders, project_name, grayscale
         )
+        self._sync_unread_condition_folders()
         self._sync_sidebar_highlight_from_ui_state(conditions)
+
+    def _sync_unread_condition_folders(self) -> None:
+        self.conditions_sidebar.set_unread(
+            self._project_data.are_condition_folders_unread()
+        )
 
     def refresh_conditions_from_memory(self) -> None:
         if not self.conditions_sidebar:
@@ -87,6 +94,7 @@ class SidebarCoordinator:
             (bid.name or "") if bid else "",
             self._ui_state.state.grayscale_enabled,
         )
+        self._sync_unread_condition_folders()
         self._sync_sidebar_highlight_from_ui_state(conditions)
         self.update_conditions_quantities()
         self.load_condition_summary_from_memory()
@@ -155,8 +163,9 @@ class SidebarCoordinator:
         bid = self._project_data.get_bid(bid_ref)
         project_name = (bid.name or "") if bid else ""
         metric = bool(bid.measure_base) if bid else False
-        areas = self._project_read_service.get_bid_areas(
-            bid_ref.file_path, bid_ref.bid_uid
+        areas = (
+            self._project_read_service.get_bid_areas(bid_ref.file_path, bid_ref.bid_uid)
+            or []
         )
         root = self._condition_summary_service.build_summary(
             conditions=conditions,
@@ -185,9 +194,12 @@ class SidebarCoordinator:
         if not bid_ref:
             self.bid_layers_sidebar.clear()
             return
-        merged = self._project_read_service.get_merged_bid_layers(
+        merged = self._project_read_service.read_bid_layers(
             bid_ref.file_path, bid_ref.bid_uid
         )
+        if merged is None:
+            self.bid_layers_sidebar.show_unread()
+            return
         self._project_data.set_bid_layer_visibility(merged)
         try:
             used_uids = self._project_read_service.get_layer_uids_in_use(

@@ -187,7 +187,7 @@ class UseCaseBuilder:
         )
         load_files_from_config = LoadFilesFromConfigUseCase(
             load_file,
-            file_state_model.repository,
+            file_state_model,
             project_logger.getChild("LoadFilesFromConfig"),
         )
         self.container.register_instance("load_file_use_case", load_file)

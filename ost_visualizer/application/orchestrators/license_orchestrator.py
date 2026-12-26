@@ -1,4 +1,5 @@
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -53,6 +54,8 @@ class LicenseOrchestrator:
         self._current_license_status: LicenseStatus | None = None
         self._status_message: str | None = None
         self._operation_in_progress: bool = False
+        self._operation_number = 0
+        self._operation_lock = threading.Lock()
         self._closed = False
 
     def initialize(self) -> None:
@@ -123,6 +126,17 @@ class LicenseOrchestrator:
         if errors:
             raise license_orchestrator_cleanup_failed(errors)
 
+    def _begin_operation(self) -> int:
+        with self._operation_lock:
+            self._operation_number += 1
+            self._operation_in_progress = True
+            return self._operation_number
+
+    def _end_operation(self, operation_number: int) -> None:
+        with self._operation_lock:
+            if operation_number == self._operation_number:
+                self._operation_in_progress = False
+
     def activate_license_async(
         self, license_key: str, callback: Callable[[bool, str], None]
     ) -> None:
@@ -137,7 +151,7 @@ class LicenseOrchestrator:
         except HardwareIdentityError as exc:
             callback(False, self._handle_hwid_failure(exc))
             return
-        self._operation_in_progress = True
+        operation_number = self._begin_operation()
 
         def operation() -> tuple[bool, str, Any]:
             result = self._activate_use_case.execute(license_key)
@@ -146,7 +160,7 @@ class LicenseOrchestrator:
             return result.success, result.message, result.success
 
         def on_main(success: bool, message: str, _extra_data: Any) -> None:
-            self._operation_in_progress = False
+            self._end_operation(operation_number)
             if success:
                 self._event_publisher.publish_activated()
             callback(success, message)
@@ -158,9 +172,10 @@ class LicenseOrchestrator:
                 on_main_thread=on_main,
                 error_prefix="activation",
                 failure_message=LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_ACTIVATION,
+                on_undelivered=lambda: self._end_operation(operation_number),
             )
         except BaseException:
-            self._operation_in_progress = False
+            self._end_operation(operation_number)
             raise
 
     def deactivate_license_async(self, callback: Callable[[bool, str], None]) -> None:
@@ -170,7 +185,7 @@ class LicenseOrchestrator:
                 LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
             )
             return
-        self._operation_in_progress = True
+        operation_number = self._begin_operation()
 
         def operation() -> tuple[bool, str, bool]:
             result = self._deactivate_use_case.execute()
@@ -179,13 +194,17 @@ class LicenseOrchestrator:
                 or result.operation_status == LicenseOperationStatus.NO_LICENSE
             ):
                 self._apply_result(result)
-            return result.success, result.message, result.success
+            return result.success, result.message, result.license_file_kept
 
-        def on_main(success: bool, message: str, _extra_data: Any) -> None:
-            self._operation_in_progress = False
+        def on_main(success: bool, message: str, license_file_kept: bool) -> None:
+            self._end_operation(operation_number)
             if success:
                 self._event_publisher.publish_license_lost()
-            callback(success, message)
+            try:
+                callback(success, message)
+            finally:
+                if license_file_kept and not self._closed:
+                    self._event_publisher.publish_notice(message)
 
         try:
             self._thread_manager.spawn_with_bridge(
@@ -194,9 +213,10 @@ class LicenseOrchestrator:
                 on_main_thread=on_main,
                 error_prefix="deactivation",
                 failure_message=LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_DEACTIVATION,
+                on_undelivered=lambda: self._end_operation(operation_number),
             )
         except BaseException:
-            self._operation_in_progress = False
+            self._end_operation(operation_number)
             raise
 
     def _startup_validate_license_async(

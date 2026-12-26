@@ -1,4 +1,6 @@
 import importlib
+import importlib.util
+import os
 import sys
 import unittest
 from unittest.mock import patch
@@ -169,6 +171,77 @@ class RuffCommandTests(unittest.TestCase):
     def test_the_guard_skips_only_when_there_is_no_command(self):
         self.assertIn("installed", skips.RUFF)
         self.assertIn("python -m pip install ruff", skips.RUFF)
+
+
+class OptInTests(unittest.TestCase):
+    """The switches that let tests touch a real server, file or window."""
+
+    VARIABLES = (
+        "OSTV_SLOW_TESTS",
+        "OSTV_SQL_INTEGRATION",
+        "OSTV_SQL_CLIENT_INTEGRATION",
+        "OSTV_SQL_LIFECYCLE_TESTS",
+        "OSTV_SQL_DESTRUCTIVE_TESTS",
+        "OSTV_SQL_DISPOSABLE_MACHINE",
+        "OSTV_REFERENCE_MDB",
+    )
+
+    def is_skipped(self, decorator, **variables):
+        clean = {k: v for k, v in os.environ.items() if k not in self.VARIABLES}
+        with patch.dict(os.environ, {**clean, **variables}, clear=True):
+            specification = importlib.util.spec_from_file_location(
+                "skips_under_test", skips.__file__
+            )
+            fresh = importlib.util.module_from_spec(specification)
+            specification.loader.exec_module(fresh)
+        return getattr(
+            getattr(fresh, decorator)(lambda: None), "__unittest_skip__", False
+        )
+
+    def test_a_destructive_test_needs_every_one_of_its_switches(self):
+        for decorator, names in (
+            (
+                "requires_sql_integration",
+                ("OSTV_SQL_INTEGRATION", "OSTV_SQL_DESTRUCTIVE_TESTS"),
+            ),
+            (
+                "requires_sql_client_integration",
+                ("OSTV_SQL_CLIENT_INTEGRATION", "OSTV_SQL_DESTRUCTIVE_TESTS"),
+            ),
+            (
+                "requires_sql_lifecycle",
+                (
+                    "OSTV_SQL_LIFECYCLE_TESTS",
+                    "OSTV_SQL_DESTRUCTIVE_TESTS",
+                    "OSTV_SQL_DISPOSABLE_MACHINE",
+                ),
+            ),
+        ):
+            every = dict.fromkeys(names, "1")
+            with self.subTest(decorator=decorator):
+                self.assertTrue(self.is_skipped(decorator))
+                self.assertIs(
+                    self.is_skipped(decorator, **every),
+                    decorator == "requires_sql_lifecycle" and os.name != "nt",
+                )
+            for name in names:
+                for value in ("", "0", "true"):
+                    with self.subTest(decorator=decorator, name=name, value=value):
+                        self.assertTrue(
+                            self.is_skipped(decorator, **{**every, name: value})
+                        )
+
+    def test_the_other_switches_are_off_until_they_are_set(self):
+        for decorator, name in (
+            ("requires_slow_tests", "OSTV_SLOW_TESTS"),
+            ("requires_reference_mdb", "OSTV_REFERENCE_MDB"),
+        ):
+            with self.subTest(decorator=decorator):
+                self.assertTrue(self.is_skipped(decorator))
+                self.assertFalse(self.is_skipped(decorator, **{name: "D:/copy.mdb"}))
+        self.assertTrue(
+            self.is_skipped("requires_reference_mdb", OSTV_REFERENCE_MDB=" ")
+        )
 
 
 if __name__ == "__main__":

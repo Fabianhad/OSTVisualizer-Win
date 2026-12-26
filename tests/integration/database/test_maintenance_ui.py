@@ -478,6 +478,7 @@ class MaintenanceUiOwnershipTests(unittest.TestCase):
         entries = [FileEntry("test.mdb")]
         state = Mock(spec=FileStateAggregate)
         state.file_entries = entries
+        state.database_ids_read_late = frozenset()
         access = Mock(spec=UIAccessManager)
         access.can_maintain_database.return_value = True
         callbacks = []

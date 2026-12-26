@@ -13,6 +13,8 @@ from ost_visualizer.infrastructure.persistence.repositories import (
 from ost_visualizer.infrastructure.persistence.repositories.json_repository_base import (
     JsonRepositoryBase,
 )
+from tests.helpers import skips
+from tests.helpers.file_in_use import OtherProgram
 
 
 def _in_use(winerror):
@@ -163,3 +165,35 @@ class JsonRepositoryBaseTests(unittest.TestCase):
             self.repository._load_json()
         self.assertNotIsInstance(raised.exception, FileNotFoundError)
         self.assertIsInstance(raised.exception.__cause__, OSError)
+
+    def _copies(self):
+        return sorted(
+            path.read_bytes()
+            for path in self.path.parent.glob("state.unreadable-*.json")
+        )
+
+    def _keep_five_copies(self):
+        self.path.parent.mkdir()
+        for number in range(5):
+            name = self.repository._keep_unreadable_copy(b"%d" % number)
+            os.utime(self.path.with_name(name), (1000 + number, 1000 + number))
+
+    @skips.requires_windows
+    def test_an_old_copy_in_use_does_not_stop_the_next_copy(self):
+        self._keep_five_copies()
+        program = OtherProgram(self.repository._unreadable_copy_path(b"0"))
+        self.addCleanup(program.let_go)
+        self.repository._keep_unreadable_copy(b"new")
+        program.let_go()
+        self.assertIn(b"new", self._copies())
+        self.assertIn(b"0", self._copies())
+
+    def test_no_older_copy_is_removed_when_the_new_one_fails(self):
+        self._keep_five_copies()
+        before = self._copies()
+        with (
+            patch.object(Path, "replace", side_effect=OSError("disk full")),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            self.repository._keep_unreadable_copy(b"new")
+        self.assertEqual(self._copies(), before)

@@ -38,8 +38,13 @@ class ResolveEditableComboUidTests(unittest.TestCase):
     def test_unselected_duplicate_text_is_rejected(self):
         self.combo.setCurrentIndex(-1)
         self.combo.setEditText(" area ")
-        with self.assertRaises(AmbiguousComboIdentityError):
+        with self.assertRaises(AmbiguousComboIdentityError) as raised:
             resolve_editable_combo_uid(self.combo)
+        self.assertEqual(
+            str(raised.exception),
+            '"area" matches more than one item. Select the intended item from the '
+            "list.",
+        )
 
     def test_unique_typed_label_resolves_case_and_whitespace(self):
         self.combo.setCurrentIndex(-1)
@@ -51,4 +56,12 @@ class ResolveEditableComboUidTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.combo.setCurrentIndex(0)
                 self.combo.setEditText(text)
+                self.assertIsNone(resolve_editable_combo_uid(self.combo))
+
+    def test_a_cleared_field_does_not_pick_an_item_without_a_name(self):
+        self.combo.addItem("  ", "nameless")
+        for index in (2, -1):
+            with self.subTest(index=index):
+                self.combo.setCurrentIndex(index)
+                self.combo.setEditText("")
                 self.assertIsNone(resolve_editable_combo_uid(self.combo))

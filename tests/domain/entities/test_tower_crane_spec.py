@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import unittest
 
 from ost_visualizer.domain.entities import tower_crane_spec as crane
@@ -582,6 +583,72 @@ class TowerCraneSpecIdentityTests(unittest.TestCase):
         self.assertTrue(has_tower_crane_tag("[crane]"))
         self.assertTrue(has_tower_crane_tag("Base [crane mast=bad colour=red]"))
         self.assertFalse(has_tower_crane_tag("[crane mast=3"))
+
+
+class TowerCraneMetadataLimitTests(unittest.TestCase):
+    def _kit(self, **changes):
+        kit = copy.deepcopy(tower_crane_kit("classic").metadata)
+        for path, value in changes.items():
+            part, key = path.split("__")
+            kit[part][key] = value
+        return kit
+
+    def test_a_section_without_a_length_is_refused(self):
+        for part in ("mast", "jib", "counterjib"):
+            for pitch in (0, -0.5):
+                with (
+                    self.subTest(part=part, pitch=pitch),
+                    self.assertRaisesRegex(ValueError, "classic"),
+                ):
+                    TowerCraneModel.from_kit_metadata(
+                        self._kit(**{f"{part}__pitch": pitch})
+                    )
+        model = TowerCraneModel.from_kit_metadata(self._kit(mast__pitch=0.5))
+        self.assertEqual(model.mast_pitch_m, 0.5)
+
+    def test_a_default_may_be_the_lowest_or_highest_count_but_none_is_zero(self):
+        for low, high in ((25, 30), (20, 25), (25, 25)):
+            with self.subTest(low=low, high=high):
+                model = TowerCraneModel.from_kit_metadata(
+                    self._kit(mast__min=low, mast__max=high)
+                )
+                self.assertEqual(model.mast_range, (low, high))
+        for part in ("mast", "jib", "counterjib"):
+            with (
+                self.subTest(part=part),
+                self.assertRaisesRegex(ValueError, rf"\b{part}\b.*outside 0 to"),
+            ):
+                TowerCraneModel.from_kit_metadata(self._kit(**{f"{part}__min": 0}))
+
+
+class TowerCraneShortMastTests(unittest.TestCase):
+    def test_a_default_rope_that_does_not_fit_is_shortened_without_a_warning(self):
+        model = dataclasses.replace(CLASSIC, default_hook_rope_ft=500.0)
+        tag = resolve_tower_crane("[crane mast=3]", TowerCraneCatalog((model,)))
+        self.assertAlmostEqual(
+            tag.spec.hook_rope_ft, model.max_hook_rope_ft(3), places=3
+        )
+        self.assertEqual(tag.warnings, ())
+
+
+class TowerCraneConditionWarningTests(unittest.TestCase):
+    def test_the_two_condition_warnings_say_what_happens_to_the_crane(self):
+        self.assertEqual(
+            crane.TYPE_CHANGE_HIDES_CRANE_WARNING,
+            "[crane]: the condition is no longer a count condition, so its tower "
+            "crane will no longer show.",
+        )
+        self.assertEqual(
+            crane.NOT_A_COUNT_CONDITION_WARNING,
+            "[crane]: only count conditions show a tower crane; the tag is ignored.",
+        )
+
+
+class TowerCraneFullTravelTests(unittest.TestCase):
+    def test_the_whole_travel_needs_no_warning(self):
+        for position in ("0%", "100%"):
+            with self.subTest(position=position):
+                self.assertEqual(_warnings(f"[crane trolley={position}]"), ())
 
 
 if __name__ == "__main__":

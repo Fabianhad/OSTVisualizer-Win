@@ -179,13 +179,17 @@ class ZoomHandlerMixin:
             return None
         width_pts = float(self._pdf_width_pts or page.width_pts or 0.0)
         height_pts = float(self._pdf_height_pts or page.height_pts or 0.0)
-        if self._current_rotation in (90, 270):
-            width_pts, height_pts = height_pts, width_pts
         width = width_pts * scene_scale
         height = height_pts * scene_scale
         if width <= 0.0 or height <= 0.0:
             return None
         return page, width, height
+
+    def _view_state_page_transform(self, width: float, height: float) -> QTransform:
+        transform = self._current_page_transform()
+        if transform is None:
+            return self._get_page_transform(width, height)
+        return transform
 
     def _scene_center_to_persisted_coords(
         self, center_scene: QPointF
@@ -193,9 +197,11 @@ class ZoomHandlerMixin:
         context = self._current_page_scene_context()
         if context is not None:
             page, scene_width, scene_height = context
+            transform = self._view_state_page_transform(scene_width, scene_height)
+            page_point = transform.inverted()[0].map(center_scene)
             converted = page.canvas_point_to_ost_page_pixels(
-                center_scene.x(),
-                center_scene.y(),
+                page_point.x(),
+                page_point.y(),
                 scene_width,
                 scene_height,
             )
@@ -216,7 +222,8 @@ class ZoomHandlerMixin:
                 scene_height,
             )
             if converted is not None:
-                return QPointF(converted[0], converted[1])
+                transform = self._view_state_page_transform(scene_width, scene_height)
+                return transform.map(QPointF(converted[0], converted[1]))
         return None
 
     def _restored_view_state_is_valid(self, center: QPointF) -> bool:

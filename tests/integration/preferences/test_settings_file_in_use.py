@@ -3,12 +3,14 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import tempfile
 import threading
 import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -17,6 +19,7 @@ from shiboken6 import delete, isValid
 
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.config_service import ConfigService
+from ost_visualizer.application.services.saved_files_service import SavedFilesService
 from ost_visualizer.config.di_config import read_startup_theme_choice
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
@@ -27,6 +30,13 @@ from ost_visualizer.infrastructure.persistence.repositories.json_config_reposito
 )
 from ost_visualizer.presentation.controllers.menu_controller import MenuController
 from ost_visualizer.presentation.dialogs.options.dialog import OptionsDialog
+from ost_visualizer.presentation.main_window import (
+    ANNOTATION_TYPE_TEXT,
+    MainWindow,
+    get_active_annotation_style_for_tool,
+    get_active_annotation_styles_by_tool,
+    set_active_annotation_styles_by_tool,
+)
 from tests.helpers import skips
 from tests.helpers.file_in_use import SHARE_NOTHING, SHARE_READING, OtherProgram
 from tests.presentation.components.font_support import register_test_fonts
@@ -50,6 +60,14 @@ STORED = Config(
 )
 
 
+def _window_of(menu):
+    window = MainWindow.__new__(MainWindow)
+    window._config_service = menu.config_service
+    window._refresh_annotation_style_controls = lambda _annotation_type: None
+    window._request_workspace_state_save = menu.layout_saves
+    return window
+
+
 @skips.requires_windows
 class SettingsFileInUseTestCase(unittest.TestCase):
     LOGGER = "test.settings_in_use"
@@ -68,14 +86,21 @@ class SettingsFileInUseTestCase(unittest.TestCase):
         self.logger.propagate = False
         self.addCleanup(self.logger.removeHandler, handler)
         self.seconds_later = 0.0
-        monotonic = time.monotonic
+        started_at = time.monotonic()
         clock = patch.object(
             json_repository_base.time,
             "monotonic",
-            lambda: monotonic() + self.seconds_later,
+            lambda: started_at + self.seconds_later,
         )
         clock.start()
         self.addCleanup(clock.stop)
+        budget = patch.object(
+            json_repository_base,
+            "_SAVED_FILE_WAITS",
+            json_repository_base._SharedWaits(),
+        )
+        budget.start()
+        self.addCleanup(budget.stop)
 
     def pass_some_seconds(self):
         self.seconds_later += 2.5
@@ -444,6 +469,254 @@ class SettingsFileInUseTests(SettingsFileInUseTestCase):
         )
 
 
+class MenuSettingInUseTests(SettingsFileInUseTestCase):
+    CHANGES: ClassVar[dict] = {
+        "theme": (
+            lambda menu: menu._set_theme(Config.THEME_NORD),
+            {"theme": Config.THEME_NORD},
+        ),
+        "3D display mode": (
+            lambda menu: menu._set_takeoff_display_mode_3d(
+                Config.DISPLAY_MODE_ORIGINAL
+            ),
+            {"display_mode_3d": Config.DISPLAY_MODE_ORIGINAL},
+        ),
+        "2D display mode": (
+            lambda menu: menu._set_takeoff_display_mode_2d(
+                Config.DISPLAY_MODE_ORIGINAL
+            ),
+            {"display_mode_2d": Config.DISPLAY_MODE_ORIGINAL},
+        ),
+        "grayscale": (
+            lambda menu: menu._toggle_takeoff_grayscale(),
+            {"grayscale_enabled": True},
+        ),
+        "same display mode": (
+            lambda menu: menu._toggle_takeoff_display_modes_sync(),
+            {
+                "display_modes_synced": True,
+                "display_mode_2d": Config.DISPLAY_MODE_SOLID,
+            },
+        ),
+        "edges in 3D": (
+            lambda menu: _window_of(menu).update_app_option("show_edges", False),
+            {"show_edges": False},
+        ),
+        "tower crane in 3D": (
+            lambda menu: _window_of(menu).update_app_option("show_tower_crane", False),
+            {"show_tower_crane": False},
+        ),
+        "default style of an annotation tool": (
+            lambda menu: _window_of(menu).set_annotation_style_for_tool(
+                ANNOTATION_TYPE_TEXT, color="#00ff77"
+            ),
+            {"default_text_color": "#00ff77"},
+        ),
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        register_test_fonts()
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(
+            set_active_annotation_styles_by_tool,
+            get_active_annotation_styles_by_tool(),
+            Config(),
+        )
+
+    def start_menu(self):
+        text = self.store()
+        self.start()
+        self.menu = MenuController.__new__(MenuController)
+        self.menu.config_service = self.service
+        self.menu.layout_saves = Mock()
+        self.pass_some_seconds()
+        for seen in (self.notices, self.updates, self.records):
+            seen.clear()
+        return text
+
+    def each_blocked_change(self):
+        for name, (choose, changes) in self.CHANGES.items():
+            with self.subTest(name):
+                text = self.start_menu()
+                program = self.lock(SHARE_READING)
+                yield choose, changes, text, program
+                program.let_go()
+
+    def messages(self):
+        return [notice["message"] for notice in self.notices]
+
+    def test_the_change_stays_and_is_reported_once(self):
+        for choose, changes, text, _program in self.each_blocked_change():
+            with self.waits() as waited:
+                choose(self.menu)
+            self.assertAlmostEqual(sum(waited), 0.24)
+            self.assertEqual(self.model.snapshot(), replace(STORED, **changes))
+            self.assertEqual(self.updates, [changes])
+            self.assertEqual(self.messages(), [NOT_SAVED])
+            self.assertEqual(self.path.read_bytes(), text)
+            self.assertEqual(self.names(), ["config.json"])
+            self.assertIn(f"({', '.join(changes)})", self.records[-1])
+
+    def test_the_next_save_writes_the_change_and_keeps_what_another_copy_wrote(self):
+        for choose, changes, _text, program in self.each_blocked_change():
+            choose(self.menu)
+            program.let_go()
+            self.store(replace(STORED, crosshair_color="#654321"))
+            self.service.update_app_options({"default_auto_zoom_level": 400})
+            expected = replace(
+                STORED,
+                crosshair_color="#654321",
+                default_auto_zoom_level=400,
+                **changes,
+            )
+            self.assertEqual(self.saved(), expected)
+            self.assertEqual(self.model.snapshot(), expected)
+            self.assertFalse(self.model.has_unsaved_changes)
+            self.assertEqual(self.messages(), [NOT_SAVED])
+
+    def test_the_change_is_written_at_closing(self):
+        for choose, changes, _text, program in self.each_blocked_change():
+            choose(self.menu)
+            closing = SavedFilesService(self.service, Mock(), Mock(), EventBus())
+            with self.waits():
+                closing.save_kept_changes()
+            self.assertTrue(self.model.has_unsaved_changes)
+            program.let_go()
+            closing.save_kept_changes()
+            self.assertEqual(self.saved(), replace(STORED, **changes))
+
+    def test_the_same_display_mode_entry_shows_the_mode_that_stays(self):
+        self.start_menu()
+        self.lock(SHARE_READING)
+        with self.waits():
+            self.assertIs(self.menu._toggle_takeoff_display_modes_sync(), True)
+            self.assertIs(self.menu._toggle_takeoff_display_modes_sync(), False)
+        self.assertEqual(
+            self.model.snapshot(),
+            replace(STORED, display_mode_2d=Config.DISPLAY_MODE_SOLID),
+        )
+
+    def test_a_style_that_could_not_be_saved_stays_the_style_of_the_tool(self):
+        self.start_menu()
+        self.lock(SHARE_READING)
+        window = _window_of(self.menu)
+        with self.waits():
+            style = window.set_annotation_style_for_tool(
+                ANNOTATION_TYPE_TEXT, color="#00ff77", font_size=31
+            )
+        active = get_active_annotation_style_for_tool(ANNOTATION_TYPE_TEXT)
+        self.assertEqual(active, style)
+        self.assertEqual((active.color, active.font_size), ("#00ff77", 31))
+        kept = self.model.snapshot()
+        self.assertEqual(kept.default_text_color, "#00ff77")
+        self.assertEqual(kept.default_text_font.point_size, 31)
+        self.menu.layout_saves.assert_called_once_with()
+
+    def test_changes_made_one_after_another_while_blocked_all_stay(self):
+        self.start_menu()
+        program = self.lock(SHARE_READING)
+        with self.waits() as waited:
+            self.menu._set_theme(Config.THEME_NORD)
+            self.menu._toggle_takeoff_grayscale()
+            self.menu._set_theme(Config.THEME_LIGHT)
+            self.menu._toggle_takeoff_grayscale()
+            self.menu._toggle_takeoff_grayscale()
+        self.assertAlmostEqual(sum(waited), 0.24)
+        self.assertEqual(self.messages(), [NOT_SAVED] * 5)
+        program.let_go()
+        self.menu._set_takeoff_display_mode_2d(Config.DISPLAY_MODE_ORIGINAL)
+        expected = replace(
+            STORED,
+            theme=Config.THEME_LIGHT,
+            grayscale_enabled=True,
+            display_mode_2d=Config.DISPLAY_MODE_ORIGINAL,
+        )
+        self.assertEqual(self.saved(), expected)
+
+    def test_a_refused_options_save_undoes_only_its_own_changes(self):
+        self.start_menu()
+        program = self.lock(SHARE_READING)
+        with self.waits():
+            self.menu._set_theme(Config.THEME_NORD)
+            with self.assertRaises(PermissionError):
+                self.service.update_app_options(
+                    {"theme": Config.THEME_LIGHT, "crosshair_color": "#654321"}
+                )
+        kept = replace(STORED, theme=Config.THEME_NORD)
+        self.assertEqual(self.model.snapshot(), kept)
+        self.assertEqual(self.messages(), [NOT_SAVED])
+        self.assertEqual(self.updates, [{"theme": Config.THEME_NORD}])
+        program.let_go()
+        self.store(replace(STORED, crosshair_color="#abcdef"))
+        self.service.update_app_options({"default_auto_zoom_level": 400})
+        self.assertEqual(
+            self.saved(),
+            replace(kept, crosshair_color="#abcdef", default_auto_zoom_level=400),
+        )
+
+    def test_options_confirmed_without_a_change_give_no_error(self):
+        self.start_menu()
+        program = self.lock(SHARE_READING)
+        with self.waits():
+            self.menu._set_theme(Config.THEME_NORD)
+            self.service.update_app_options(self.model.snapshot().to_dict())
+        self.assertEqual(self.model.snapshot().theme, Config.THEME_NORD)
+        program.let_go()
+        self.store(replace(STORED, crosshair_color="#654321"))
+        self.service.update_app_options(self.model.snapshot().to_dict())
+        self.assertEqual(
+            self.saved(),
+            replace(STORED, theme=Config.THEME_NORD, crosshair_color="#654321"),
+        )
+
+    def test_a_later_options_save_of_the_same_setting_wins(self):
+        self.start_menu()
+        program = self.lock(SHARE_READING)
+        with self.waits():
+            self.menu._set_theme(Config.THEME_NORD)
+        program.let_go()
+        self.service.update_app_options({"theme": Config.THEME_LIGHT})
+        self.assertEqual(self.saved(), replace(STORED, theme=Config.THEME_LIGHT))
+        self.assertEqual(self.model.snapshot().theme, Config.THEME_LIGHT)
+        with self.waits():
+            self.lock(SHARE_READING)
+            with self.assertRaises(PermissionError):
+                self.service.update_app_options({"theme": Config.THEME_NORD})
+
+    def test_a_read_only_file_is_handled_like_a_file_in_use(self):
+        text = self.start_menu()
+        self.path.chmod(stat.S_IREAD)
+        self.addCleanup(self.path.chmod, stat.S_IWRITE | stat.S_IREAD)
+        with self.waits():
+            self.menu._set_theme(Config.THEME_NORD)
+        self.assertEqual(self.model.snapshot().theme, Config.THEME_NORD)
+        self.assertEqual(self.messages(), [NOT_SAVED])
+        self.assertEqual(self.path.read_bytes(), text)
+
+    def test_a_copy_made_meanwhile_ends_the_message_about_a_damaged_file(self):
+        damaged = json.dumps({**STORED.to_dict(), "show_edges": "yes"}).encode()
+        self.path.write_bytes(damaged)
+        name = hashlib.sha256(damaged).hexdigest()[:12]
+        obstacle = self.path.with_name(f"config.unreadable-{name}.json")
+        obstacle.mkdir()
+        self.start()
+        menu = MenuController.__new__(MenuController)
+        menu.config_service = self.service
+        menu._set_theme(Config.THEME_NORD)
+        obstacle.rmdir()
+        menu._toggle_takeoff_grayscale()
+        self.assertFalse(self.model.damaged_file_has_no_copy)
+        self.lock(SHARE_READING)
+        with self.waits():
+            menu._set_theme(Config.THEME_LIGHT)
+        self.assertEqual(self.messages(), [NO_COPY, NOT_SAVED])
+
+
 class DamagedFileWithoutACopyTests(SettingsFileInUseTestCase):
     READABLE = replace(STORED, show_edges=False)
 
@@ -517,7 +790,7 @@ class DamagedFileWithoutACopyTests(SettingsFileInUseTestCase):
             self.model.snapshot(), replace(self.READABLE, default_auto_zoom_level=321)
         )
         self.assertIn("(default_auto_zoom_level)", self.records[-1])
-        self.assertNotIn("321", self.records[-1].replace(str(self.path), ""))
+        self.assertNotRegex(self.records[-1], r"\b321\b")
 
     def test_the_copy_is_made_before_the_first_save_that_can_make_it(self):
         damaged, obstacle = self.start_damaged()

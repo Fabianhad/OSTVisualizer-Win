@@ -1,40 +1,26 @@
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from PySide6 import QtGui, QtWidgets
 
-from ost_visualizer.application.dtos.collaboration_dtos import (
-    AuthoritativeMutationResult,
-    MutationExecutionResult,
-    MutationOutcomeStatus,
-)
-from ost_visualizer.application.dtos.collaboration_resource_catalog import (
-    parse_annotation_resource_id,
-)
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
-from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
-from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.domain.entities.annotation import (
     BidAnnotation,
 )
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.services.annotation_history import (
     AnnotationHistoryBinding,
 )
 from ost_visualizer.presentation.services.selection_commands import (
     DeleteAnnotationsCommand,
     InsertAnnotationsCommand,
-    InsertTakeoffsCommand,
     PasteAnnotationsCommand,
-    PasteTakeoffsCommand,
 )
 from ost_visualizer.presentation.services.undo_redo_service import (
     AnnotationHistoryTarget,
@@ -44,14 +30,6 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
     apply_config_owned_annotation_defaults,
     set_annotation_style_for_tool,
 )
-
-
-def _test_must_supply_its_annotation_writer() -> AssertionError:
-    return AssertionError("The test must supply its annotation writer")
-
-
-def _unsupported_fake_property_kind(property_kind) -> AssertionError:
-    return AssertionError(f"Unsupported fake property kind: {property_kind}")
 
 
 def _command_annotation_history(uids, kind="rect"):
@@ -114,10 +92,11 @@ class FakeProjectData:
             ),
         }
 
-    def add_takeoffs(self, takeoffs):
+    def add_takeoffs(self, takeoffs, extras=None):
         self.added_takeoffs.extend(takeoffs)
         for takeoff in takeoffs:
             self.takeoffs[takeoff.uid] = takeoff
+        self.extras.update(extras or {})
 
     def add_transient_takeoffs(self, takeoffs):
         self.add_takeoffs(takeoffs)
@@ -483,675 +462,6 @@ class FakePlanView:
         self.geometry_lease_granted = set()
 
 
-class FakeWriteService:
-    def __init__(self):
-        self.calls = []
-        self.condition_calls = []
-        self.condition_duplicate_calls = []
-        self.update_condition_calls = []
-        self.position_calls = []
-        self.rotation_calls = []
-        self.text_property_calls = []
-        self.area_calls = []
-        self.negative_calls = []
-        self.delete_calls = []
-        self.curve_calls = []
-        self.reloads = []
-        self.next_uids = ["100"]
-        self.uid_batches = []
-        self._next_uid_index = 0
-        self.sql_collaboration_mutations = False
-        self.queued_takeoff_callbacks = []
-        self.cancelled_mutations = []
-        self.cancel_queued_mutation_result = True
-        self.queued_runtime_generation = 3
-        self.queued_geometry = []
-        self.queued_properties = []
-        self.queued_deletes = []
-        self.queued_pastes = []
-        self.local_geometry = []
-        self.local_properties = []
-        self.local_deletes = []
-        self.local_pastes = []
-        self.local_annotation_delete_calls = []
-        self.next_annotation_uids = ["ann-1"]
-        self.annotation_write_service = None
-        self.insert_takeoffs_failure_reason = None
-        self.edit_lease_requests = []
-        self.ended_edit_leases = []
-
-    def uses_sql_collaboration_mutations(self, _database_id):
-        return self.sql_collaboration_mutations
-
-    def queue_takeoff_placement(
-        self,
-        database_id,
-        bid_uid,
-        specs,
-        operation_id,
-        callback,
-    ):
-        self.calls.append((database_id, bid_uid, specs, "queued"))
-        self.queued_takeoff_callbacks.append((operation_id, callback))
-        return self.queued_runtime_generation
-
-    def cancel_queued_sql_mutation(self, database_id, operation_id):
-        self.cancelled_mutations.append((database_id, operation_id))
-        return self.cancel_queued_mutation_result
-
-    def queue_plan_geometry(
-        self,
-        database_id,
-        bid_uid,
-        callback,
-        *,
-        takeoff_positions=(),
-        takeoff_rotations=(),
-        annotation_positions=(),
-        page_uids=(),
-        dependency_resources=(),
-        owning_surface="main-plan",
-        edit_lease_handle=None,
-    ):
-        updates = {
-            "takeoff_positions": takeoff_positions,
-            "takeoff_rotations": takeoff_rotations,
-            "annotation_positions": annotation_positions,
-            "page_uids": page_uids,
-            "dependency_resources": dependency_resources,
-            "owning_surface": owning_surface,
-            "edit_lease_handle": edit_lease_handle,
-        }
-        self.queued_geometry.append((database_id, bid_uid, updates, callback))
-        return len(self.queued_geometry)
-
-    def execute_plan_geometry_local(
-        self,
-        database_id,
-        bid_uid,
-        *,
-        takeoff_positions=(),
-        takeoff_rotations=(),
-        annotation_positions=(),
-        page_uids=(),
-        dependency_resources=(),
-        publish_database_refreshed_after_write=True,
-    ):
-        options = {
-            "page_uids": page_uids,
-            "dependency_resources": dependency_resources,
-            "publish_database_refreshed_after_write": (
-                publish_database_refreshed_after_write
-            ),
-        }
-        self.local_geometry.append(
-            (
-                database_id,
-                bid_uid,
-                list(takeoff_positions),
-                list(takeoff_rotations),
-                list(annotation_positions),
-                options,
-            )
-        )
-        success = True
-        if takeoff_positions:
-            success = self.save_takeoff_positions(
-                database_id,
-                list(takeoff_positions),
-                publish_database_refreshed_after_write=False,
-            )
-        if success and takeoff_rotations:
-            success = self.save_takeoff_rotations(
-                database_id,
-                list(takeoff_rotations),
-                publish_database_refreshed_after_write=False,
-            )
-        if success and annotation_positions:
-            if self.annotation_write_service is None:
-                raise _test_must_supply_its_annotation_writer()
-            success = self.annotation_write_service.save_annotation_positions(
-                database_id,
-                list(annotation_positions),
-                publish_database_refreshed_after_write=False,
-            )
-        return MutationExecutionResult(
-            outcome_status=(
-                MutationOutcomeStatus.COMMITTED
-                if success
-                else MutationOutcomeStatus.FAILED_BEFORE_COMMIT
-            )
-        )
-
-    def execute_plan_properties_local(
-        self,
-        database_id,
-        bid_uid,
-        property_kind,
-        updates,
-        *,
-        page_uids=(),
-        dependency_resources=(),
-        publish_database_refreshed_after_write=True,
-    ):
-        self.local_properties.append(
-            (database_id, bid_uid, property_kind, list(updates))
-        )
-        success = True
-        if property_kind == "takeoff_text":
-            success = self.save_takeoff_text_properties(
-                database_id,
-                list(updates),
-                publish_database_refreshed_after_write=False,
-            )
-        elif property_kind in {"takeoff_area", "takeoff_condition"}:
-            assignments = {}
-            for takeoff_uid, target_uid in updates:
-                assignments.setdefault(str(target_uid), []).append(str(takeoff_uid))
-            for target_uid, assigned_uids in assignments.items():
-                if property_kind == "takeoff_area":
-                    success = self.save_takeoffs_area(
-                        database_id,
-                        assigned_uids,
-                        target_uid,
-                        publish_database_refreshed_after_write=False,
-                    )
-                else:
-                    success = self.save_takeoffs_condition(
-                        database_id,
-                        assigned_uids,
-                        target_uid,
-                        publish_database_refreshed_after_write=False,
-                    )
-                if not success:
-                    break
-        elif property_kind == "takeoff_negative":
-            assignments = {}
-            for takeoff_uid, value in updates:
-                assignments.setdefault(bool(value), []).append(str(takeoff_uid))
-            for value, assigned_uids in assignments.items():
-                success = self.set_takeoffs_negative(
-                    database_id,
-                    assigned_uids,
-                    value,
-                    publish_database_refreshed_after_write=False,
-                )
-                if not success:
-                    break
-        elif property_kind == "takeoff_curve":
-            for takeoff_uid, position, curve in updates:
-                success = self.set_takeoff_curve(
-                    database_id,
-                    takeoff_uid,
-                    position,
-                    curve,
-                    publish_database_refreshed_after_write=False,
-                )
-                if not success:
-                    break
-        else:
-            raise _unsupported_fake_property_kind(property_kind)
-        return MutationExecutionResult(
-            outcome_status=(
-                MutationOutcomeStatus.COMMITTED
-                if success
-                else MutationOutcomeStatus.FAILED_BEFORE_COMMIT
-            )
-        )
-
-    def request_plan_edit_lease(
-        self,
-        database_id,
-        resources,
-        dependency_resources,
-        callback,
-        *,
-        operation_id,
-        owning_surface,
-    ):
-        options = {
-            "operation_id": operation_id,
-            "owning_surface": owning_surface,
-        }
-        self.edit_lease_requests.append(
-            (database_id, resources, dependency_resources, options, callback)
-        )
-
-    def end_plan_edit_lease(self, handle):
-        self.ended_edit_leases.append(handle)
-
-    def queue_plan_properties(
-        self,
-        database_id,
-        bid_uid,
-        property_kind,
-        updates,
-        callback,
-        *,
-        page_uids=(),
-        dependency_resources=(),
-        owning_surface="main-plan",
-    ):
-        options = {
-            "page_uids": page_uids,
-            "dependency_resources": dependency_resources,
-            "owning_surface": owning_surface,
-        }
-        self.queued_properties.append(
-            (database_id, bid_uid, property_kind, updates, options, callback)
-        )
-        return len(self.queued_properties)
-
-    def queue_plan_items_delete(
-        self,
-        database_id,
-        bid_uid,
-        takeoff_uids,
-        annotations,
-        callback,
-        *,
-        page_uids=(),
-        dependency_resources=(),
-        owning_surface="main-plan",
-    ):
-        options = {
-            "page_uids": page_uids,
-            "dependency_resources": dependency_resources,
-            "owning_surface": owning_surface,
-        }
-        self.queued_deletes.append(
-            (database_id, bid_uid, takeoff_uids, annotations, options, callback)
-        )
-        return len(self.queued_deletes)
-
-    def queue_plan_items_paste(
-        self,
-        database_id,
-        payload,
-        callback,
-        *,
-        dependency_resources=(),
-        owning_surface="main-plan",
-    ):
-        options = {
-            "dependency_resources": dependency_resources,
-            "owning_surface": owning_surface,
-        }
-        self.queued_pastes.append((database_id, payload, options, callback))
-        return len(self.queued_pastes)
-
-    def execute_plan_items_delete_local(
-        self,
-        database_id,
-        bid_uid,
-        takeoff_uids,
-        annotations,
-        *,
-        page_uids=(),
-        dependency_resources=(),
-        publish_database_refreshed_after_write=True,
-    ):
-        options = {
-            "page_uids": page_uids,
-            "dependency_resources": dependency_resources,
-            "publish_database_refreshed_after_write": (
-                publish_database_refreshed_after_write
-            ),
-        }
-        self.local_deletes.append(
-            (database_id, bid_uid, list(takeoff_uids), list(annotations), options)
-        )
-        if takeoff_uids:
-            self.delete_takeoffs(
-                database_id,
-                list(takeoff_uids),
-                publish_database_refreshed_after_write=False,
-            )
-        if annotations:
-            self.local_annotation_delete_calls.append(
-                (database_id, list(annotations), False)
-            )
-        if options.get("publish_database_refreshed_after_write", True):
-            self.reload_and_notify(database_id)
-        return MutationExecutionResult(
-            outcome_status=MutationOutcomeStatus.COMMITTED,
-            authoritative_result=AuthoritativeMutationResult(
-                affected_page_uids=tuple(options.get("page_uids", ())),
-                affected_families=tuple(
-                    family
-                    for family, present in (
-                        ("takeoffs", bool(takeoff_uids)),
-                        ("annotations", bool(annotations)),
-                    )
-                    if present
-                ),
-            ),
-        )
-
-    def execute_plan_items_paste_local(
-        self,
-        database_id,
-        payload,
-        *,
-        dependency_resources=(),
-        publish_database_refreshed_after_write=True,
-    ):
-        options = {
-            "dependency_resources": dependency_resources,
-            "publish_database_refreshed_after_write": (
-                publish_database_refreshed_after_write
-            ),
-        }
-        self.local_pastes.append((database_id, payload, options))
-        condition_map = {}
-        if payload.source_bid_uid != payload.destination_bid_uid:
-            source_condition_uids = list(
-                dict.fromkeys(spec.condition_uid for spec in payload.takeoff_specs)
-            )
-            condition_map = self.duplicate_conditions_to_bid(
-                database_id,
-                payload.source_bid_uid,
-                payload.destination_bid_uid,
-                source_condition_uids,
-                publish_database_refreshed_after_write=False,
-            )
-        specs = tuple(
-            replace(
-                spec,
-                condition_uid=condition_map.get(spec.condition_uid, spec.condition_uid),
-            )
-            for spec in payload.takeoff_specs
-        )
-        regular_indexes = tuple(
-            index
-            for index, spec in enumerate(specs)
-            if str(spec.parent_uid or "0") in {"", "0", "None"}
-            or str(spec.parent_uid) not in payload.takeoff_source_uids
-            or payload.takeoff_source_uids[index]
-            in payload.takeoff_external_parent_sources
-        )
-        hole_indexes = tuple(
-            index for index in range(len(specs)) if index not in regular_indexes
-        )
-        regular_uids = (
-            self.insert_takeoffs(
-                database_id,
-                payload.destination_bid_uid,
-                [specs[index] for index in regular_indexes],
-                publish_database_refreshed_after_write=False,
-            )
-            if regular_indexes
-            else []
-        )
-        if len(regular_uids) != len(regular_indexes):
-            return MutationExecutionResult(
-                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                message="Incomplete parent identity map",
-            )
-        takeoff_map = {
-            payload.takeoff_source_uids[index]: uid
-            for index, uid in zip(regular_indexes, regular_uids, strict=False)
-        }
-        hole_specs = []
-        for index in hole_indexes:
-            parent_uid = takeoff_map.get(str(specs[index].parent_uid))
-            if parent_uid is None:
-                return MutationExecutionResult(
-                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                    message="Missing authoritative parent",
-                )
-            hole_specs.append(replace(specs[index], parent_uid=parent_uid))
-        hole_uids = (
-            self.insert_takeoffs(
-                database_id,
-                payload.destination_bid_uid,
-                hole_specs,
-                publish_database_refreshed_after_write=False,
-            )
-            if hole_specs
-            else []
-        )
-        if len(hole_uids) != len(hole_indexes):
-            return MutationExecutionResult(
-                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                message="Incomplete hole identity map",
-            )
-        takeoff_map.update(
-            {
-                payload.takeoff_source_uids[index]: uid
-                for index, uid in zip(hole_indexes, hole_uids, strict=False)
-            }
-        )
-        annotation_uids = []
-        if payload.annotation_specs and self.annotation_write_service is not None:
-            remap = PasteRefRemap(takeoff_uids=dict(takeoff_map))
-            named_indexes = tuple(
-                index
-                for index, spec in enumerate(payload.annotation_specs)
-                if spec.annotation_type == "namedview"
-            )
-            other_indexes = tuple(
-                index
-                for index in range(len(payload.annotation_specs))
-                if index not in named_indexes
-            )
-            by_index = {}
-            if named_indexes:
-                named_uids = self.annotation_write_service.insert_annotations(
-                    database_id,
-                    payload.destination_bid_uid,
-                    [payload.annotation_specs[index] for index in named_indexes],
-                    remap,
-                    False,
-                )
-                for index, uid in zip(named_indexes, named_uids, strict=False):
-                    by_index[index] = uid
-                    remap.namedview_uids[
-                        parse_annotation_resource_id(
-                            payload.annotation_source_uids[index]
-                        )[1]
-                    ] = uid
-            if other_indexes:
-                other_uids = self.annotation_write_service.insert_annotations(
-                    database_id,
-                    payload.destination_bid_uid,
-                    [payload.annotation_specs[index] for index in other_indexes],
-                    remap,
-                    False,
-                )
-                by_index.update(dict(zip(other_indexes, other_uids, strict=False)))
-            if len(by_index) != len(payload.annotation_specs):
-                return MutationExecutionResult(
-                    outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                    message="Incomplete annotation identity map",
-                )
-            annotation_uids = [
-                by_index[index] for index in range(len(payload.annotation_specs))
-            ]
-        elif payload.annotation_specs:
-            annotation_uids = self.next_annotation_uids[: len(payload.annotation_specs)]
-        if len(annotation_uids) != len(payload.annotation_specs):
-            return MutationExecutionResult(
-                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
-                message="Incomplete annotation identity map",
-            )
-        annotation_map = dict(
-            zip(payload.annotation_source_uids, annotation_uids, strict=False)
-        )
-        if options.get("publish_database_refreshed_after_write", True):
-            self.reload_and_notify(database_id)
-        created_ids = (*takeoff_map.values(), *annotation_map.values())
-        return MutationExecutionResult(
-            outcome_status=MutationOutcomeStatus.COMMITTED,
-            created_resource_ids=created_ids,
-            authoritative_result=AuthoritativeMutationResult(
-                created_resource_ids=created_ids,
-                created_uid_maps=(
-                    ("takeoffs", tuple(takeoff_map.items())),
-                    ("annotations", tuple(annotation_map.items())),
-                    ("conditions", tuple(condition_map.items())),
-                ),
-            ),
-        )
-
-    def insert_takeoffs(
-        self, db_path, bid_uid, specs, publish_database_refreshed_after_write=True
-    ):
-        self.calls.append(
-            (db_path, bid_uid, specs, publish_database_refreshed_after_write)
-        )
-        if self.uid_batches:
-            return list(self.uid_batches.pop(0))
-        start = self._next_uid_index
-        end = start + len(specs)
-        result = list(self.next_uids[start:end])
-        while len(result) < len(specs):
-            result.append(str(100 + self._next_uid_index + len(result)))
-        self._next_uid_index += len(specs)
-        return result
-
-    def insert_takeoffs_result(
-        self, db_path, bid_uid, specs, publish_database_refreshed_after_write=True
-    ):
-        if self.insert_takeoffs_failure_reason:
-            return WriteReloadResult(
-                [],
-                write_success=False,
-                reload_success=False,
-                failure_reason=self.insert_takeoffs_failure_reason,
-            )
-        values = self.insert_takeoffs(
-            db_path,
-            bid_uid,
-            specs,
-            publish_database_refreshed_after_write,
-        )
-        return WriteReloadResult(
-            values,
-            write_success=True,
-            reload_success=True,
-        )
-
-    def save_takeoff_positions(
-        self, db_path, positions, publish_database_refreshed_after_write=True
-    ):
-        self.position_calls.append(
-            (db_path, positions, publish_database_refreshed_after_write)
-        )
-        return True
-
-    def save_takeoff_rotations(
-        self, db_path, rotations, publish_database_refreshed_after_write=True
-    ):
-        self.rotation_calls.append(
-            (db_path, rotations, publish_database_refreshed_after_write)
-        )
-        return True
-
-    def save_takeoff_text_properties(
-        self, db_path, updates, publish_database_refreshed_after_write=True
-    ):
-        self.text_property_calls.append(
-            (db_path, updates, publish_database_refreshed_after_write)
-        )
-        return True
-
-    def save_takeoffs_area(
-        self, db_path, uids, area_uid, publish_database_refreshed_after_write=True
-    ):
-        self.area_calls.append(
-            (db_path, list(uids), area_uid, publish_database_refreshed_after_write)
-        )
-        return True
-
-    def save_takeoffs_condition(
-        self, db_path, uids, condition_uid, publish_database_refreshed_after_write=True
-    ):
-        self.condition_calls.append(
-            (db_path, list(uids), condition_uid, publish_database_refreshed_after_write)
-        )
-        return True
-
-    def set_takeoffs_negative(
-        self, db_path, uids, is_negative, publish_database_refreshed_after_write=True
-    ):
-        self.negative_calls.append(
-            (db_path, list(uids), is_negative, publish_database_refreshed_after_write)
-        )
-        return True
-
-    def delete_takeoffs(
-        self, db_path, uids, publish_database_refreshed_after_write=True
-    ):
-        self.delete_calls.append(
-            (db_path, list(uids), publish_database_refreshed_after_write)
-        )
-        return True
-
-    def set_takeoff_curve(
-        self,
-        db_path,
-        takeoff_uid,
-        position,
-        curve,
-        publish_database_refreshed_after_write=True,
-    ):
-        self.curve_calls.append(
-            (
-                db_path,
-                takeoff_uid,
-                list(position),
-                curve,
-                publish_database_refreshed_after_write,
-            )
-        )
-        return True
-
-    def reload_and_notify(self, db_path):
-        self.reloads.append(db_path)
-        return True
-
-    def duplicate_conditions_to_bid(
-        self,
-        db_path,
-        source_bid_uid,
-        target_bid_uid,
-        source_condition_uids,
-        publish_database_refreshed_after_write=True,
-    ):
-        self.condition_duplicate_calls.append(
-            (
-                db_path,
-                source_bid_uid,
-                target_bid_uid,
-                list(source_condition_uids),
-                publish_database_refreshed_after_write,
-            )
-        )
-        return {str(uid): f"new-{uid}" for uid in source_condition_uids}
-
-    def update_condition(
-        self,
-        db_path,
-        bid_uid,
-        condition_uid,
-        updates,
-        all_conditions=None,
-        publish_database_refreshed_after_write=True,
-    ):
-        self.update_condition_calls.append(
-            (
-                db_path,
-                bid_uid,
-                condition_uid,
-                updates.get_changes(),
-                all_conditions,
-                publish_database_refreshed_after_write,
-            )
-        )
-        return SimpleNamespace(success=True)
-
-
 class FakeAnnotationWriteService:
     def __init__(self):
         self.position_calls = []
@@ -1214,47 +524,6 @@ class FakeAnnotationWriteService:
 
 
 class SelectionCommandIdentityTests(unittest.TestCase):
-    def test_takeoff_redo_rejects_incomplete_authoritative_identity_result(self):
-        plan_view = SimpleNamespace(
-            set_selected_uids=lambda _uids: self.fail(
-                "Incomplete results must not be selected"
-            )
-        )
-        for returned_uids in (["new-1"], [], ["new-1", "new-2", "new-3"]):
-            with self.subTest(returned_uids=returned_uids):
-                command = InsertTakeoffsCommand(
-                    uids=["old-1", "old-2"],
-                    bid_ref=BidRef("bid.mdb", "7"),
-                    specs=[object(), object()],
-                    write_svc=None,
-                    plan_view=plan_view,
-                    insert_takeoffs_fn=lambda _bid_ref, _specs, uids=returned_uids: (
-                        list(uids)
-                    ),
-                    delete_takeoffs_fn=lambda _db_path, _uids: True,
-                )
-                with self.assertRaisesRegex(
-                    ValueError,
-                    f"returned {len(returned_uids)} identities for 2 requested",
-                ):
-                    command.redo()
-                self.assertEqual(command._current_uids, ["old-1", "old-2"])
-
-    def test_takeoff_redo_with_complete_identity_result_rebinds_and_selects(self):
-        selected = []
-        command = InsertTakeoffsCommand(
-            uids=["old-1", "old-2"],
-            bid_ref=BidRef("bid.mdb", "7"),
-            specs=[object(), object()],
-            write_svc=None,
-            plan_view=SimpleNamespace(set_selected_uids=selected.append),
-            insert_takeoffs_fn=lambda _bid_ref, _specs: ["new-1", "new-2"],
-            delete_takeoffs_fn=lambda _db_path, _uids: True,
-        )
-        self.assertTrue(command.redo())
-        self.assertEqual(command._current_uids, ["new-1", "new-2"])
-        self.assertEqual(selected, [{"new-1", "new-2"}])
-
     def test_annotation_restore_rejects_incomplete_authoritative_result(self):
         saved = [_rect_annotation("old-1"), _rect_annotation("old-2")]
         plan_view = SimpleNamespace(
@@ -1357,10 +626,157 @@ class SelectionCommandIdentityTests(unittest.TestCase):
                     "Incomplete results must not rebind history identities"
                 ),
             ),
-            self.assertRaisesRegex(ValueError, "returned 1 identities for 2 requested"),
+            self.assertRaisesRegex(
+                ValueError, "^Annotation insert returned 1 identities for 2 requested"
+            ),
         ):
             command.redo()
         self.assertEqual(command._current_uids, ["old-1", "old-2"])
+
+
+class AnnotationRedoSelectionTests(unittest.TestCase):
+    BID = BidRef("bid.mdb", "7")
+
+    def _view(self, selected):
+        return SimpleNamespace(
+            find_annotation_keys_by_uid_type=lambda uids: {
+                f"{kind}:{uid}" for uid, kind in uids
+            },
+            set_selected_uids=selected.append,
+            clear_selection=lambda: selected.append("cleared"),
+        )
+
+    def _commands(self, history, view, owner_is_current, *, deleted=True):
+        specs = [
+            InsertAnnotationSpec(
+                page_uid="p1",
+                annotation_type="rect",
+                position=[0.0, 0.0, 1.0, 1.0],
+                color="#000000",
+                width=1.0,
+            )
+        ]
+        shared = {
+            "history": history,
+            "specs": specs,
+            "bid_ref": self.BID,
+            "write_svc": None,
+            "plan_view": view,
+            "insert_annotations_fn": lambda _bid, _specs, _remap: ["new-1"],
+            "delete_annotations_fn": lambda _path, _uids, _specs: deleted,
+            "selection_owner_is_current_fn": lambda: owner_is_current,
+        }
+        return {
+            "insert": lambda: InsertAnnotationsCommand(uids=["old-1"], **shared),
+            "paste": lambda: PasteAnnotationsCommand(new_uids=["old-1"], **shared),
+        }
+
+    def test_a_redo_tracks_the_new_annotation_and_selects_it_only_for_its_owner(self):
+        for kind in ("insert", "paste"):
+            for owner_is_current in (True, False):
+                with self.subTest(kind=kind, owner_is_current=owner_is_current):
+                    selected = []
+                    history = _command_annotation_history(["old-1"])
+                    command = self._commands(
+                        history, self._view(selected), owner_is_current
+                    )[kind]()
+                    with mock.patch.object(history, "rebind") as rebind:
+                        self.assertIs(command.redo(), True)
+                    rebind.assert_called_once_with(["new-1"])
+                    self.assertEqual(
+                        selected, [{"rect:new-1"}] if owner_is_current else []
+                    )
+
+    def test_an_undo_forgets_the_annotation_and_the_selection_only_after_success(self):
+        for kind in ("insert", "paste"):
+            for deleted, owner_is_current in (
+                (True, True),
+                (True, False),
+                (False, True),
+            ):
+                with self.subTest(
+                    kind=kind, deleted=deleted, owner_is_current=owner_is_current
+                ):
+                    selected = []
+                    history = _command_annotation_history(["old-1"])
+                    command = self._commands(
+                        history,
+                        self._view(selected),
+                        owner_is_current,
+                        deleted=deleted,
+                    )[kind]()
+                    with (
+                        mock.patch.object(
+                            history, "target_keys", return_value=[("old-1", "rect")]
+                        ),
+                        mock.patch.object(history, "suspend") as suspend,
+                    ):
+                        self.assertIs(command.undo(), deleted)
+                    self.assertEqual(suspend.call_count, int(deleted))
+                    self.assertEqual(
+                        selected, ["cleared"] if deleted and owner_is_current else []
+                    )
+
+    def test_an_undone_deletion_restores_the_annotations_and_selects_them_for_its_owner(
+        self,
+    ):
+        for owner_is_current in (True, False):
+            with self.subTest(owner_is_current=owner_is_current):
+                selected, inserted = [], []
+                history = _command_annotation_history(["old-1", "old-2"])
+                saved = [_rect_annotation("old-1"), _rect_annotation("old-2")]
+
+                def insert(bid_ref, items, inserted=inserted):
+                    inserted.append((bid_ref, [item.position for item in items]))
+                    return [_rect_annotation("new-1"), _rect_annotation("new-2")]
+
+                command = DeleteAnnotationsCommand(
+                    history=history,
+                    saved_annotations=saved,
+                    bid_ref=self.BID,
+                    plan_view=self._view(selected),
+                    insert_saved_annotations_fn=insert,
+                    delete_saved_annotations_fn=lambda _path, _saved: True,
+                    selection_owner_is_current_fn=lambda ok=owner_is_current: ok,
+                )
+                position = list(saved[0].position)
+                saved[0].position[0] = 99.0
+                with mock.patch.object(history, "rebind") as rebind:
+                    self.assertIs(command.undo(), True)
+                self.assertEqual(inserted, [(self.BID, [position, position])])
+                rebind.assert_called_once_with(["new-1", "new-2"])
+                self.assertEqual(
+                    selected,
+                    [{"rect:new-1", "rect:new-2"}] if owner_is_current else [],
+                )
+
+    def test_a_repeated_deletion_clears_the_selection_only_after_success(self):
+        for deleted, owner_is_current in (
+            (True, True),
+            (True, False),
+            (False, True),
+        ):
+            with self.subTest(deleted=deleted, owner_is_current=owner_is_current):
+                selected = []
+                history = _command_annotation_history(["old-1"])
+                command = DeleteAnnotationsCommand(
+                    history=history,
+                    saved_annotations=[_rect_annotation("old-1")],
+                    bid_ref=self.BID,
+                    plan_view=self._view(selected),
+                    insert_saved_annotations_fn=lambda _bid, _saved: [],
+                    delete_saved_annotations_fn=lambda _path, _saved, ok=deleted: ok,
+                    selection_owner_is_current_fn=lambda ok=owner_is_current: ok,
+                )
+                with (
+                    mock.patch.object(history, "saved_annotations"),
+                    mock.patch.object(history, "suspend") as suspend,
+                ):
+                    self.assertIs(command.redo(), deleted)
+                self.assertEqual(suspend.call_count, int(deleted))
+                self.assertEqual(
+                    selected, ["cleared"] if deleted and owner_is_current else []
+                )
 
 
 class SelectionCommandsParentRemapTests(unittest.TestCase):
@@ -1400,60 +816,7 @@ class SelectionCommandsParentRemapTests(unittest.TestCase):
             )
         apply_config_owned_annotation_defaults(Config())
 
-    def test_paste_annotation_redo_uses_source_to_current_takeoff_remap(self):
-        plan_view = FakePlanView()
-        write = FakeWriteService()
-        write.uid_batches = [["redo-takeoff"]]
-        ann_write = FakeAnnotationWriteService()
-        bid_ref = BidRef(file_path="bid.mdb", bid_uid="7")
-        takeoff_cmd = PasteTakeoffsCommand(
-            pasted_takeoffs=[
-                Takeoff(
-                    uid="initial-takeoff",
-                    condition_uid="c1",
-                    page_uid="p1",
-                    position=[0.0, 0.0],
-                    parent_uid="0",
-                )
-            ],
-            bid_ref=bid_ref,
-            write_svc=write,
-            plan_view=plan_view,
-            source_uids=["source-takeoff"],
-            source_parent_uids=["0"],
-            source_bid_uid="7",
-        )
-        ann_cmd = PasteAnnotationsCommand(
-            history=_command_annotation_history(["initial-ann"], "hotlink"),
-            specs=[
-                InsertAnnotationSpec(
-                    page_uid="p1",
-                    annotation_type="hotlink",
-                    position=[],
-                    color="#000000",
-                    width=1.0,
-                    properties={"takeoff_uid": "source-takeoff"},
-                )
-            ],
-            new_uids=["initial-ann"],
-            bid_ref=bid_ref,
-            write_svc=ann_write,
-            plan_view=plan_view,
-            sibling_takeoff_cmd=takeoff_cmd,
-        )
-        takeoff_cmd.redo()
-        ann_cmd.redo()
-        ref_remap = ann_write.insert_calls[-1][3]
-        self.assertEqual(
-            ref_remap.takeoff_uids,
-            {"source-takeoff": "redo-takeoff"},
-        )
-        self.assertEqual(
-            takeoff_cmd.get_uid_remap(), {"source-takeoff": "redo-takeoff"}
-        )
-        self.assertEqual(write.calls[-1][1], "7")
-
-    def test_paste_annotation_redo_without_sibling_takeoff_has_empty_remap(self):
+    def test_paste_annotation_redo_sends_an_empty_takeoff_remap(self):
         plan_view = FakePlanView()
         ann_write = FakeAnnotationWriteService()
         ann_cmd = PasteAnnotationsCommand(

@@ -268,6 +268,7 @@ class ConfigAggregate:
         except DamagedSettingsNotCopiedError as exc:
             self._log_unreadable_config(exc)
             self._settings_file_was_read = False
+            self._damaged_file_has_no_copy = True
             self._apply_config(exc.readable, save_corrections=False)
         except OSError as exc:
             self._log_unreadable_config(exc)
@@ -519,24 +520,42 @@ class ConfigAggregate:
                 )
 
     def update_options(
-        self, config: Config, chosen: Set[str] = frozenset()
+        self,
+        config: Config,
+        chosen: Set[str] = frozenset(),
+        *,
+        keep_unsaved: bool = False,
     ) -> list[str]:
         previous_config = self._config
         self._apply_config(config, save_corrections=False)
         changed = self._changed_since(previous_config)
         if self._settings_file_was_read:
-            if changed:
-                try:
-                    self._save_config()
-                except OSError:
-                    self._config = previous_config
-                    raise
-            return changed
-        if changed or chosen:
+            if changed or self._changed_before_reading:
+                self._save_changed(previous_config, changed, keep_unsaved=keep_unsaved)
+        elif changed or chosen:
             settings = self._config.to_dict().keys()
             self._changed_before_reading.update(changed, settings & chosen)
             self._save_into_stored_settings()
         return self._changed_since(previous_config)
+
+    def _save_changed(
+        self, previous_config: Config, changed: list[str], *, keep_unsaved: bool
+    ) -> None:
+        waiting = set(self._changed_before_reading)
+        self._changed_before_reading.update(changed)
+        try:
+            if waiting:
+                self._merge_into_stored_settings()
+            else:
+                self._save_config()
+        except OSError as exc:
+            if changed and not keep_unsaved:
+                self._changed_before_reading = waiting
+                self._config = previous_config
+                raise
+            self._keep_in_memory(exc)
+        else:
+            self._forget_kept_changes()
 
     def _changed_since(self, previous_config: Config) -> list[str]:
         previous = previous_config.to_dict()
@@ -547,6 +566,15 @@ class ConfigAggregate:
         ]
 
     def _save_into_stored_settings(self) -> None:
+        try:
+            self._merge_into_stored_settings()
+        except OSError as exc:
+            self._keep_in_memory(exc)
+        else:
+            self._settings_file_was_read = True
+            self._forget_kept_changes()
+
+    def _merge_into_stored_settings(self) -> None:
         in_memory = self._config
         changes = {
             key: value
@@ -558,18 +586,26 @@ class ConfigAggregate:
             merged = Config.from_dict({**stored.to_dict(), **changes})
             self._apply_config(merged, save_corrections=False)
             self._save_config()
-        except OSError as exc:
+        except OSError:
             self._config = in_memory
-            self._damaged_file_has_no_copy = isinstance(
-                exc, DamagedSettingsNotCopiedError
-            )
-            self.logger.warning(
-                CONFIG_AGGREGATE_LOG_SETTINGS_ARE_KEPT_IN_MEMORY_ONLY,
-                ", ".join(changes),
-                exc,
-            )
-            return
-        self._settings_file_was_read = True
+            raise
+
+    def _keep_in_memory(self, error: OSError) -> None:
+        self._damaged_file_has_no_copy = isinstance(
+            error, DamagedSettingsNotCopiedError
+        )
+        self.logger.warning(
+            CONFIG_AGGREGATE_LOG_SETTINGS_ARE_KEPT_IN_MEMORY_ONLY,
+            ", ".join(
+                key
+                for key in self._config.to_dict()
+                if key in self._changed_before_reading
+            ),
+            error,
+        )
+
+    def _forget_kept_changes(self) -> None:
+        self._damaged_file_has_no_copy = False
         self._changed_before_reading.clear()
 
     def _stored_settings(self) -> Config:

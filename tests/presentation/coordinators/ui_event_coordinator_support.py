@@ -56,6 +56,9 @@ class FakeProjectData:
     def __init__(self):
         self.selected_page_uids = ["page-1"]
 
+    def are_condition_folders_unread(self):
+        return False
+
     def has_takeoffs_for_pages(self, page_uids):
         return page_uids == ["page-1"]
 

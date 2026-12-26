@@ -2,6 +2,7 @@ import logging
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.use_cases.project.cleanup_deleted_files_use_case import (
@@ -13,6 +14,8 @@ from ost_visualizer.domain.entities.database_descriptor import (
 )
 from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
+
+USE_CASE = "ost_visualizer.application.use_cases.project.cleanup_deleted_files_use_case"
 
 
 class _FileStateRepository:
@@ -64,6 +67,57 @@ class CleanupDeletedFilesUseCaseDatabaseDescriptorTests(unittest.TestCase):
         )
         self.assertEqual(cleaned, [sql_entry, existing_access])
         self.assertEqual(removed, 1)
+
+    def test_entries_on_a_drive_that_is_away_stay_in_the_list(self):
+        drive = next(
+            f"{letter}:"
+            for letter in "QRSTUVWXYZ"
+            if not os.path.exists(f"{letter}:{os.sep}")
+        )
+        away = FileEntry(file_path=f"{drive}{os.sep}jobs{os.sep}a.mdb")
+        gone = FileEntry(file_path=self.missing_path)
+        folder_gone = FileEntry(
+            file_path=os.path.join(self._directory.name, "no folder", "a.mdb")
+        )
+        cleaned, removed = CleanupDeletedFilesUseCase(object()).execute(
+            [away, gone, folder_gone]
+        )
+        self.assertEqual(cleaned, [away])
+        self.assertEqual(removed, 2)
+
+    def test_a_network_share_that_is_away_is_asked_once(self):
+        share = f"{os.sep * 2}server{os.sep}jobs"
+        entries = [
+            FileEntry(file_path=f"{share}{os.sep}{name}.mdb") for name in ("a", "b")
+        ]
+        asked = []
+
+        def answer(path):
+            asked.append(path)
+            return reachable
+
+        with (
+            patch(f"{USE_CASE}.os.stat", side_effect=FileNotFoundError),
+            patch(f"{USE_CASE}.os.path.exists", side_effect=answer),
+        ):
+            for reachable, left in ((False, entries), (True, [])):
+                with self.subTest(reachable=reachable):
+                    asked.clear()
+                    cleaned, _removed = CleanupDeletedFilesUseCase(object()).execute(
+                        entries
+                    )
+                    self.assertEqual(cleaned, left)
+                    self.assertEqual(asked, [share + os.sep])
+
+    def test_an_entry_that_cannot_be_checked_stays_in_the_list(self):
+        entry = FileEntry(file_path=self.missing_path)
+        with patch(f"{USE_CASE}.os.stat", side_effect=PermissionError(13, "denied")):
+            cleaned, removed = CleanupDeletedFilesUseCase(object()).execute([entry])
+        self.assertEqual((cleaned, removed), ([entry], 0))
+
+    def test_a_path_that_no_system_accepts_is_removed(self):
+        entry = FileEntry(file_path="bad\0name.mdb")
+        self.assertEqual(CleanupDeletedFilesUseCase(object()).execute([entry]), ([], 1))
 
     def test_cleanup_with_nothing_missing_removes_nothing(self):
         entries = [FileEntry(file_path=self.existing_path), _sql_entry()]

@@ -66,8 +66,8 @@ class ExportFilenameCompatibilityTests(unittest.TestCase):
             ("Bid", ['A\\B"C'], "Bid - A_B_C"),
             ("Bid", ["Tab\tNew\nLine\x1f"], "Bid - Tab_New_Line_"),
             ("Bid/Phase:*?<>|", ["Page"], "Bid_Phase______ - Page"),
-            ("", ["Page"], " - Page"),
-            ("Bid", [""], "Bid - "),
+            ("", ["Page"], "Bid - Page"),
+            ("Bid", [""], "Bid - Page"),
             ("Bíd", ["Páge"], "Bíd - Páge"),
             ("Bid", ["Same", "Same"], "Bid - Same + Same"),
         )
@@ -81,6 +81,37 @@ class ExportFilenameCompatibilityTests(unittest.TestCase):
                 )
         self.assertEqual(html.get_dialog_title(1), "Export page as HTML")
         self.assertEqual(obj.get_dialog_title(3), "Export 3 pages as OBJ")
+
+    def test_every_format_proposes_a_usable_name_for_an_unusable_bid_name(self):
+        formats = (
+            _HtmlExportStrategyAdapter(object()),
+            *(
+                _ExportStrategyAdapter(key.upper(), key, object, None, None, None)
+                for key in ("obj", "dxf", "fbx")
+            ),
+        )
+        cases = (
+            ("", ["Page"], "Bid - Page"),
+            (" \t", ["One", "Two"], "Bid - One + Two"),
+            ("", ["One", "Two", "Three"], "Bid - One + Two + 1 more"),
+            ("CON", ["Page"], "CON_ - Page"),
+            ("com1.2", ["One", "Two"], "com1_.2 - One + Two"),
+            ("", [""], "Bid - Page"),
+            ("Lot", [" "], "Lot - Page"),
+            ("Lot", ["One", ""], "Lot - One + Page"),
+            ("Lot", ["", "Two", "Three"], "Lot - Page + Two + 1 more"),
+            ("Lot", ["NUL"], "Lot - NUL"),
+            (".5 Acre Site", ["Plan"], ".5 Acre Site - Plan"),
+        )
+        for strategy in formats:
+            for bid_name, page_names, stem in cases:
+                with self.subTest(
+                    extension=strategy.extension, bid=bid_name, pages=page_names
+                ):
+                    self.assertEqual(
+                        strategy.prepare_filename(bid_name, page_names),
+                        f"{stem}.{strategy.extension}",
+                    )
 
     def test_export_filename_consolidation_preserves_long_name_fallbacks(self):
         html = _HtmlExportStrategyAdapter(object())

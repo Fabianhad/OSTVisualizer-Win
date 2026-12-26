@@ -17,6 +17,7 @@ class OverlayCoordinateContractTests(unittest.TestCase):
         self.assertEqual(overlay_units_per_sheet_inch(0.1875, 12.0), 64.0)
         self.assertEqual(overlay_units_per_sheet_inch(0.125, 12.0), 96.0)
         self.assertEqual(overlay_units_per_sheet_inch(0.3, 15.0), 50.0)
+        self.assertEqual(overlay_units_per_sheet_inch(24.0, 12.0), 0.5)
         self.assertEqual(
             full_page_overlay_rect(42.0, 30.0, 0.1875, 12.0),
             "0.000000,0.000000,2688.000000,1920.000000",
@@ -59,6 +60,8 @@ class OverlayCoordinateContractTests(unittest.TestCase):
             (float("nan"), 12.0),
             (0.125, float("inf")),
             ("invalid", 12.0),
+            (10**400, 12.0),
+            (0.125, 10**400),
         ):
             with self.subTest(
                 scale_factor1=scale_factor1,

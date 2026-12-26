@@ -50,10 +50,14 @@ class FakeModel:
         self.update_error = update_error
         self.signature_checks = []
         self.updates = []
+        self.refused_keys = []
 
     def verify_response_signature(self, license_key, expiry_text, hwid, signature):
         self.signature_checks.append((license_key, expiry_text, hwid, signature))
         return self.signature_valid
+
+    def end_offline_grace(self, license_key):
+        self.refused_keys.append(license_key)
 
     def update(self, **values):
         self.updates.append(values)
@@ -186,6 +190,7 @@ class ActivateLicenseUseCaseBranchTests(unittest.TestCase):
                     LICENSE_USE_CASE_MESSAGE_THIS_LICENSE_HAS_BEEN_REVOKED_PLEASE,
                 )
                 self.assertEqual(model.signature_checks, [])
+                self.assertEqual(model.refused_keys, ["LIC-key"])
                 self.assertEqual(
                     [(r.levelno, r.getMessage()) for r in records],
                     [
@@ -195,6 +200,41 @@ class ActivateLicenseUseCaseBranchTests(unittest.TestCase):
                         )
                     ],
                 )
+
+    def test_only_a_clear_refusal_ends_the_grace(self):
+        unclear = {
+            "no_answer": (False, None),
+            "unknown_error": (
+                False,
+                {"success": False, "error_name": "OTHER", "error_code": 1003},
+            ),
+            "wrong_code": (
+                False,
+                {
+                    "success": False,
+                    "error_name": ERROR_LICENSE_REVOKED,
+                    "error_code": 1001,
+                },
+            ),
+            "unmarked": (True, {"message": "done"}),
+            "success": (True, dict(SIGNED_SUCCESS)),
+        }
+        for label, response in unclear.items():
+            with self.subTest(label=label):
+                model = FakeModel()
+                self.execute(model, FakeApiClient(response))
+                self.assertEqual(model.refused_keys, [])
+
+    def test_a_failed_request_with_a_signed_success_body_stores_nothing(self):
+        model = FakeModel()
+        result, _records = self.execute(
+            model, FakeApiClient((False, dict(SIGNED_SUCCESS)))
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(result.operation_status, LicenseOperationStatus.NETWORK_ERROR)
+        self.assertEqual(model.signature_checks, [])
+        self.assertEqual(model.updates, [])
+        self.assertEqual(model.refused_keys, [])
 
     def test_network_failure_reports_the_connection_message(self):
         result, records = self.execute(FakeModel(), FakeApiClient((True, None)))

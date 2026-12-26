@@ -1,3 +1,4 @@
+import codecs
 import contextlib
 import hashlib
 import json
@@ -10,6 +11,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TypeVar
 
+from ....domain.repositories.damaged_file import DamagedFileNotCopiedError
+from ....shared.texts import WORKSPACE_STATE_LOG_KEPT
 from ...errors import invalid_json, unable_to_read
 
 T = TypeVar("T")
@@ -50,7 +53,7 @@ class JsonRepositoryBase:
     def _parse_json_object(self, content: bytes) -> dict:
         try:
             data = self._parse_json(content)
-        except RecursionError as exc:
+        except (RecursionError, UnicodeDecodeError) as exc:
             raise invalid_json(self._file_path) from exc
         if not isinstance(data, dict):
             raise invalid_json(self._file_path)
@@ -188,18 +191,59 @@ class _SharedWaits:
             yield wait_seconds
 
 
+_SAVED_FILE_WAITS = _SharedWaits()
+
+
 class JsonLimitedWaitsBase(JsonRepositoryBase):
-    def __init__(
-        self,
-        file_path: Path,
-        entity_name: str,
-        logger: logging.Logger | None = None,
-    ) -> None:
-        super().__init__(file_path, entity_name, logger)
-        self._waits = _SharedWaits()
+    _DAMAGED_FILE_ERROR = DamagedFileNotCopiedError
+    _DAMAGED_FILE_IS_LEFT_LOG = ""
+    _DAMAGED_PARTS_LOG = ""
+
+    def _read_content_when_free(self) -> bytes:
+        try:
+            return self._when_free(self._file_path.read_bytes)
+        except FileNotFoundError:
+            raise
+        except OSError as exc:
+            raise unable_to_read(self._entity_name, self._file_path) from exc
+
+    def _parse_saved(self, content: bytes) -> dict:
+        return self._parse_json_object(content.removeprefix(codecs.BOM_UTF8))
+
+    def _keep_damaged_file(self, content: bytes, reason: str, readable: object) -> None:
+        try:
+            name = self._keep_copy(content)
+        except OSError as exc:
+            raise self._DAMAGED_FILE_ERROR(
+                self._DAMAGED_FILE_IS_LEFT_LOG.format(
+                    path=self._file_path, reason=reason, error=exc
+                ),
+                readable,
+            ) from exc
+        self.logger.warning(
+            self._DAMAGED_PARTS_LOG,
+            reason,
+            WORKSPACE_STATE_LOG_KEPT.format(name=name),
+        )
+
+    def _keep_copy(self, content: bytes) -> str:
+        try:
+            return self._keep_unreadable_copy(content)
+        except OSError:
+            name = self._existing_copy(content)
+            if name is None:
+                raise
+            return name
+
+    def _existing_copy(self, content: bytes) -> str | None:
+        copy_path = self._unreadable_copy_path(content)
+        try:
+            return copy_path.name if copy_path.read_bytes() == content else None
+        except OSError:
+            return None
 
     def _file_in_use_waits(self) -> Iterator[float]:
-        return self._waits.limited(tuple(super()._file_in_use_waits()))
+        return _SAVED_FILE_WAITS.limited(tuple(super()._file_in_use_waits()))
 
 
 _SQL_JOURNAL_WAITS = _SharedWaits()
@@ -211,7 +255,10 @@ class JsonSqlJournalBase(JsonRepositoryBase):
             content = self._when_free(self._file_path.read_bytes)
         except PermissionError as exc:
             raise unable_to_read(self._entity_name, self._file_path) from exc
-        return self._parse_json(content)
+        try:
+            return self._parse_json(content)
+        except RecursionError as exc:
+            raise invalid_json(self._file_path) from exc
 
     def _file_in_use_waits(self) -> Iterator[float]:
         return _SQL_JOURNAL_WAITS.limited(tuple(super()._file_in_use_waits()))

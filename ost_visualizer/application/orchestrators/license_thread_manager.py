@@ -24,7 +24,10 @@ class LicenseThreadManager:
         on_main_thread: Callable[..., None],
         error_prefix: str = "Operation",
         failure_message: str = LICENSE_THREAD_MANAGER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+        on_undelivered: Callable[[], None] | None = None,
     ) -> threading.Thread:
+        delivered = False
+
         def run_operation() -> None:
             success, message, extra_data = False, "", None
             try:
@@ -37,9 +40,11 @@ class LicenseThreadManager:
             finally:
 
                 def wrapped_callback(s: bool, m: str) -> None:
+                    nonlocal delivered
                     with self._lock:
-                        if self._closed:
+                        if self._closed or delivered:
                             return
+                        delivered = True
                         on_main_thread(s, m, extra_data)
 
                 try:
@@ -48,10 +53,12 @@ class LicenseThreadManager:
                             callback_bridge.request_callback(
                                 wrapped_callback, success, message
                             )
-                except Exception as exc:
-                    self._logger.error(
-                        "Error dispatching thread callback: %s", exc, exc_info=True
-                    )
+                except BaseException as exc:
+                    if on_undelivered is not None:
+                        on_undelivered()
+                    if not isinstance(exc, Exception):
+                        raise
+                    self._log_undelivered(exc)
                 finally:
                     self._remove_thread(thread)
 
@@ -117,6 +124,11 @@ class LicenseThreadManager:
             raise errors[0]
         if errors:
             raise license_worker_cleanup_failed(errors)
+
+    def _log_undelivered(self, error: Exception) -> None:
+        self._logger.error(
+            "Error dispatching thread callback: %s", type(error).__name__
+        )
 
     def _remove_thread(self, thread: threading.Thread) -> None:
         with self._lock:

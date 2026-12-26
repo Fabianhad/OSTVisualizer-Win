@@ -7,6 +7,9 @@ from shiboken6 import delete
 from ost_visualizer.presentation.dialogs.select_named_view_dialog import (
     SelectNamedViewDialog,
 )
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
+)
 
 
 def _ensure_app():
@@ -287,3 +290,58 @@ class NamedViewPopupContinuationTests(unittest.TestCase):
                         QtCore.QCoreApplication.sendPostedEvents(
                             None, QtCore.QEvent.Type.DeferredDelete
                         )
+
+
+class SelectNamedViewLabelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_each_view_is_listed_by_its_name_and_page_as_far_as_known(self):
+        dialog = SelectNamedViewDialog(
+            [
+                ("nv-1", "p1", "Plan", "Detail"),
+                ("nv-2", "p2", "", "Stair"),
+                ("nv-3", "p3", "Plan", ""),
+                ("nv-4", "p4", None, None),
+            ]
+        )
+        self.addCleanup(delete, dialog)
+        combo = dialog._named_view_combo
+        self.assertEqual(
+            [combo.itemText(index) for index in range(combo.count())],
+            ["Detail (Plan)", "Stair", "nv-3 (Plan)", "nv-4"],
+        )
+        dialog.show()
+        combo.setCurrentText("stair")
+        dialog.accept()
+        self.assertEqual(dialog.result_data().named_view_uid, "nv-2")
+
+    def test_the_chosen_one_of_two_views_with_the_same_label_is_linked(self):
+        dialog = SelectNamedViewDialog(
+            [
+                ("nv-1", "p1", "Plan", "Detail"),
+                ("nv-2", "p2", "Plan", "Detail"),
+                ("nv-3", "p3", "Plan", "Stair"),
+            ]
+        )
+        self.addCleanup(delete, dialog)
+        dialog.show()
+        combo = dialog._named_view_combo
+        QtTest.QTest.keyClick(combo, QtCore.Qt.Key.Key_Down)
+        self.assertEqual(combo.currentIndex(), 1)
+        dialog.accept()
+        self.assertEqual(dialog.result_data().named_view_uid, "nv-2")
+
+
+class SelectNamedViewDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = SelectNamedViewDialog([("nv", "p", "Page", "Lobby")])
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self, dialog, "Select Named View", ["Connect Hotlink"]
+        )

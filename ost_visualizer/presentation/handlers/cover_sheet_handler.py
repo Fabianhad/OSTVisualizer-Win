@@ -16,7 +16,11 @@ from ...application.utils.user_text import user_error_message
 from ...domain.entities.config import Config
 from ...domain.entities.cover_sheet import resolve_bid_status_lock
 from ...domain.entities.file_state import normalize_path
-from ...shared.texts import PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED
+from ...shared.texts import (
+    PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ,
+    PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+)
 from ..dialogs.cover_sheet.context import CoverSheetContext
 from ..dialogs.cover_sheet.dialog import CoverSheetDialog, CoverSheetDialogSources
 from ..errors import (
@@ -49,6 +53,7 @@ from ..texts import (
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_JOB_STATUS,
     COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS,
     COVER_SHEET_HANDLER_MESSAGE_THE_BID_IS_LOCKED_BY_ITS_JOB_STATUS,
+    COVER_SHEET_HANDLER_MESSAGE_THE_PAGES_COULD_NOT_BE_READ,
     COVER_SHEET_HANDLER_MESSAGE_THE_UPDATE_FAILED,
     COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
     COVER_SHEET_HANDLER_TITLE_BID_AREAS,
@@ -78,6 +83,11 @@ _PAGE_CONTENT_COLLECTIONS = (
     "takeoffs_collection",
     "annotations_collection",
 )
+_UNREAD_FAMILY_MESSAGES = {
+    "pages": COVER_SHEET_HANDLER_MESSAGE_THE_PAGES_COULD_NOT_BE_READ,
+    "job_statuses": PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ,
+    "employees": PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ,
+}
 _FIELD_LABELS = {
     "job_status_uid": COVER_SHEET_DIALOG_LABEL_JOB_STATUS,
     "job_name": COVER_SHEET_DIALOG_LABEL_PROJECT_NAME,
@@ -536,6 +546,18 @@ class CoverSheetHandler:
             )
             bid_areas = self._project_data.get_bid_area_snapshot()
         else:
+            unread = [
+                message
+                for family, message in _UNREAD_FAMILY_MESSAGES.items()
+                if family in data.unread_families
+            ]
+            if unread:
+                show_error(
+                    self.window,
+                    COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
+                    "\n".join(unread),
+                )
+                return None
             bid_areas = []
         pages_with_takeoffs = (
             {
@@ -688,9 +710,10 @@ class CoverSheetHandler:
                 return
             if result.rejection_reason == MutationRejectionReason.BID_LOCKED:
                 self._show_bid_locked(self.window, COVER_SHEET_HANDLER_TITLE_BID_AREAS)
-            self._present_mutation_error(
-                bid_ref.file_path, COVER_SHEET_HANDLER_TITLE_BID_AREAS, result
-            )
+            else:
+                self._present_mutation_error(
+                    bid_ref.file_path, COVER_SHEET_HANDLER_TITLE_BID_AREAS, result
+                )
             completed(False, None)
 
         try:
@@ -765,9 +788,10 @@ class CoverSheetHandler:
                 and result.rejection_reason == MutationRejectionReason.BID_LOCKED
             ):
                 self._show_bid_locked(self.window)
-            self._present_mutation_error(
-                bid_ref.file_path, COVER_SHEET_HANDLER_TITLE_COVER_SHEET, result
-            )
+            else:
+                self._present_mutation_error(
+                    bid_ref.file_path, COVER_SHEET_HANDLER_TITLE_COVER_SHEET, result
+                )
             completed(False)
 
         captured = {"opened_versions": opened_versions} if opened_versions else {}
@@ -791,6 +815,8 @@ class CoverSheetHandler:
             logger.warning("Cover Sheet blocked: the active bid is locked")
             if edit_lease_handle is not None:
                 self._show_bid_locked(self.window)
+            elif self._ui_event_coordinator is not None:
+                self._ui_event_coordinator.tell_bid_locked_before_the_save()
             return False
         except (RuntimeError, ValueError) as exc:
             show_error(
@@ -922,6 +948,13 @@ class CoverSheetHandler:
                 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_LOAD_COVER_SHEET_DATA.format(
                     db_locked_hint=DB_LOCKED_HINT
                 ),
+            )
+            return False
+        if "pages" in data.unread_families:
+            show_error(
+                self.window,
+                COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
+                COVER_SHEET_HANDLER_MESSAGE_THE_PAGES_COULD_NOT_BE_READ,
             )
             return False
         pages = list(self._iter_cover_sheet_pages(data))

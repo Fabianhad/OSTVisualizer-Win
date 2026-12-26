@@ -293,7 +293,9 @@ class ThemeMenuTests(_Fixture):
         self.assertEqual(
             controller._get_menu_callbacks()["set_theme"], controller._set_theme
         )
-        config_service.update_app_options.assert_called_once_with({"theme": "light"})
+        config_service.update_app_options.assert_called_once_with(
+            {"theme": "light"}, keep_unsaved=True
+        )
 
 
 class ThemeApplyTests(_Fixture):

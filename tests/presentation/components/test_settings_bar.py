@@ -316,6 +316,29 @@ class SettingsBarScaleDisplayTests(unittest.TestCase):
         self.assertFalse(self.bar.area_combo.isEnabled())
         self.assertFalse(self.bar.area_browse_btn.isEnabled())
 
+    def test_the_large_detail_and_site_scales_are_offered_shown_and_requested(self):
+        requests = []
+        self.bar.scale_change_requested.connect(lambda *args: requests.append(args))
+        self.bar.load_bid_areas(BidRef("db.mdb", "bid-1"), areas=[])
+        self.bar.set_interactive(True)
+        combo = self.bar.scale_combo
+        for ratio, label in (
+            ((6.0, 12.0), '6" = 1\' 0"'),
+            ((12.0, 12.0), '12" = 1\' 0"'),
+            ((1.0, 2400.0), '1" = 200\' 0"'),
+        ):
+            with self.subTest(label):
+                self.bar.load_page("page", *ratio, None)
+                self.assertEqual(combo.currentText(), label)
+                self.assertEqual(combo.currentData(), ratio)
+                self.assertLess(combo.currentIndex(), combo.count() - 1)
+                self.bar.load_page("page", 0.26, 12.0, None)
+                requests.clear()
+                index = combo.findText(label)
+                combo.setCurrentIndex(index)
+                combo.activated.emit(index)
+                self.assertEqual(requests, [("db.mdb", "page", *ratio)])
+
     def test_non_architectural_custom_and_invalid_scales_use_safe_display(self):
         self.bar.load_page("metric-custom", 2.5, 1000.0, "")
         self.assertEqual(self.bar.scale_combo.currentText(), "2.5 : 1000")

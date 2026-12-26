@@ -316,7 +316,7 @@ class EditConditionDialogConditionBehaviorTests(unittest.TestCase):
             DestroyingConditionTypesDialog,
         ):
             dialog._open_condition_types_dialog()
-        self.assertEqual(reloads, [])
+        self.assertEqual(reloads, [True])
 
     def test_shared_color_picker_preserves_ost_integer_at_dialog_boundary(self):
         condition = Condition(uid="c1", name="Condition", ref_no=1, color_fill=0x563412)

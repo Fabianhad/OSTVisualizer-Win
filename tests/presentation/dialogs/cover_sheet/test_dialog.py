@@ -2318,7 +2318,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
             self.assertIs(dialog.plan_tree.currentItem(), current)
             self.assertEqual(dialog.plan_tree.verticalScrollBar().value(), scroll)
             self.assertEqual(len(saves), 1)
-            self.assertEqual(reloads, [kind])
+            self.assertEqual(reloads, [kind] * 2)
         finally:
             dialog.close()
             dialog.deleteLater()
@@ -2410,7 +2410,7 @@ class DialogCoverSheetPathTests(_DialogCoverSheetPathFixture):
                         self.assertEqual(
                             dialog.plan_tree.verticalScrollBar().value(), scroll
                         )
-                        self.assertEqual(reloads, [kind])
+                        self.assertEqual(reloads, [kind] * 2)
                     finally:
                         dialog.close()
                         dialog.deleteLater()
@@ -3701,6 +3701,7 @@ class CoverSheetDialogOpenEmployeesDialogTests(_DialogCoverSheetPathFixture):
                 super().__init__(parent)
 
             def exec(self):
+                reloads.clear()
                 delete(self.parent())
                 return QtWidgets.QDialog.DialogCode.Rejected
 
@@ -4954,6 +4955,7 @@ class CoverSheetDialogStoredBidTests(_DialogCoverSheetPathFixture):
         "employees",
         "pay_classes",
         "used_job_status_uids",
+        "unread_families",
     }
     FOLDER_OF_PAGE: ClassVar[dict] = {"p1": None, "p2": "f1", "p3": "f2"}
 
@@ -5269,6 +5271,7 @@ class CoverSheetDialogStoredBidTests(_DialogCoverSheetPathFixture):
             self.data, sources=CoverSheetDialogSources(save_cover_sheet_fn=save)
         )
         dialog.show()
+        dialog.edit_project_name.setText("Changed")
         dialog.cancel_button.click()
         self.assertFalse(dialog.isVisible())
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
@@ -5695,6 +5698,98 @@ class CoverSheetDialogStoredValueTests(_DialogCoverSheetPathFixture):
         dialog.combo_pref_page_size.setCurrentIndex(index)
         self._ok(dialog)
         self.assertEqual(saves, [{"page_width": 36.0, "page_height": 24.0}])
+
+    PAGE_SIZE = 2
+    SCALE = 3
+    SHOW = 7
+
+    def _open_page(self, **page):
+        stored = _editable_stored_bid().pages_without_folder[0]
+        return self._open(pages_without_folder=[dataclasses.replace(stored, **page)])
+
+    def _open_list(self, dialog, column):
+        tree = dialog.plan_tree
+        index = tree.indexFromItem(dialog._page_items["p1"], column)
+        tree.clicked.emit(index)
+        editor = tree.indexWidget(index)
+        self.assertIsInstance(editor, QtWidgets.QComboBox)
+        self.assertEqual(editor.geometry(), tree.visualRect(index))
+        return editor
+
+    def _leave_list(self, dialog, column):
+        editor = self._open_list(dialog, column)
+        closed = Mock()
+        dialog.plan_tree.itemDelegateForColumn(column).closeEditor.connect(closed)
+        self.app.sendEvent(
+            editor,
+            QtGui.QFocusEvent(
+                QtCore.QEvent.Type.FocusOut, QtCore.Qt.FocusReason.MouseFocusReason
+            ),
+        )
+        closed.assert_called_once()
+
+    def _choose(self, dialog, column, label):
+        editor = self._open_list(dialog, column)
+        row = editor.findText(label)
+        self.assertNotEqual(row, -1, label)
+        closed = Mock()
+        dialog.plan_tree.itemDelegateForColumn(column).closeEditor.connect(closed)
+        editor.setCurrentIndex(row)
+        editor.activated.emit(row)
+        closed.assert_called_once()
+
+    def test_leaving_the_page_size_list_without_a_choice_changes_nothing(self):
+        for width, height in (
+            (36.0, 24.0),
+            (24.0, 36.0),
+            (35.6, 23.7),
+            (23.7, 35.6),
+            (20.0, 10.0),
+            (10.0, 20.0),
+        ):
+            with self.subTest(width=width, height=height):
+                dialog, saves = self._open_page(width=width, height=height)
+                self._leave_list(dialog, self.PAGE_SIZE)
+                self._ok(dialog)
+                self.assertEqual(saves, [])
+
+    def test_a_chosen_page_size_keeps_the_direction_of_the_page(self):
+        for stored, label, saved in (
+            ((36.0, 24.0), 'B (11" x 17")', (17.0, 11.0)),
+            ((24.0, 36.0), 'B (11" x 17")', (11.0, 17.0)),
+            ((20.0, 10.0), 'B (11" x 17")', (17.0, 11.0)),
+            ((10.0, 20.0), 'B (11" x 17")', (11.0, 17.0)),
+            ((24.0, 24.0), 'B (11" x 17")', (17.0, 11.0)),
+            ((35.6, 23.7), 'D (24" x 36")', (36.0, 24.0)),
+            ((23.7, 35.6), 'D (24" x 36")', (24.0, 36.0)),
+            ((36.0, 24.0), 'D (24" x 36")', None),
+            ((24.0, 36.0), 'D (24" x 36")', None),
+            ((20.0, 10.0), 'Custom (10.0" x 20.0")', None),
+            ((10.0, 20.0), 'Custom (10.0" x 20.0")', None),
+        ):
+            with self.subTest(stored=stored, label=label):
+                dialog, saves = self._open_page(width=stored[0], height=stored[1])
+                self._choose(dialog, self.PAGE_SIZE, label)
+                self.assertEqual(dialog._page_items["p1"].text(self.PAGE_SIZE), label)
+                self._leave_list(dialog, self.PAGE_SIZE)
+                self._ok(dialog)
+                rows = (
+                    [{"uid": "p1", "width": saved[0], "height": saved[1]}]
+                    if (saved)
+                    else []
+                )
+                self.assertEqual(saves, [{"pages": rows}] if rows else [])
+
+    def test_leaving_another_list_without_a_choice_changes_nothing(self):
+        for column, page in (
+            (self.SCALE, {"scale_factor1": 0.1259, "scale_factor2": 12.009}),
+            (self.SHOW, {"image_path": "image-1.pdf", "show_mode": 2}),
+        ):
+            with self.subTest(page):
+                dialog, saves = self._open_page(**page)
+                self._leave_list(dialog, column)
+                self._ok(dialog)
+                self.assertEqual(saves, [])
 
     def test_an_empty_date_takes_a_time_only_after_a_date(self):
         dialog, saves = self._open(bid_date="")
@@ -6142,6 +6237,45 @@ class CoverSheetDialogTreeEditingTests(_DialogCoverSheetPathFixture):
         labels = [combo.itemText(index) for index in range(combo.count())]
         return labels, combo.currentText(), item.text(column)
 
+    def test_a_cell_without_a_list_shows_its_text_in_the_disabled_colour(self):
+        enabled, disabled = QtGui.QColor("#ff0000"), QtGui.QColor("#0000ff")
+        data = _editable_stored_bid()
+        data.pages_without_folder[0].image_path = "image-1.pdf"
+        dialog = self._dialog(data)
+        tree = dialog.plan_tree
+        for uid, column, shown in (
+            ("p1", self.PAGE_SIZE, disabled),
+            ("p1", self.SCALE, enabled),
+            ("f1", self.SCALE, enabled),
+        ):
+            with self.subTest(uid=uid, column=column):
+                item = dialog._page_items.get(uid) or dialog._folder_items[uid]
+                item.setText(column, "MMMM")
+                option = QtWidgets.QStyleOptionViewItem()
+                option.rect = QtCore.QRect(0, 0, 200, 30)
+                option.state = QtWidgets.QStyle.StateFlag.State_Enabled
+                groups = QtGui.QPalette.ColorGroup
+                for group in (groups.Active, groups.Inactive):
+                    option.palette.setColor(
+                        group, QtGui.QPalette.ColorRole.Text, enabled
+                    )
+                option.palette.setColor(
+                    groups.Disabled, QtGui.QPalette.ColorRole.Text, disabled
+                )
+                image = QtGui.QImage(200, 30, QtGui.QImage.Format.Format_RGB32)
+                image.fill(QtCore.Qt.GlobalColor.white)
+                painter = QtGui.QPainter(image)
+                tree.itemDelegateForColumn(column).paint(
+                    painter, option, tree.indexFromItem(item, column)
+                )
+                painter.end()
+                drawn = {
+                    image.pixelColor(x, y).name() for x in range(200) for y in range(30)
+                }
+                self.assertEqual(
+                    drawn & {enabled.name(), disabled.name()}, {shown.name()}
+                )
+
     def test_a_page_with_any_image_has_no_page_size_list(self):
         data = _editable_stored_bid()
         data.pages_without_folder[0].image_path = "image-1.pdf"
@@ -6177,6 +6311,7 @@ class CoverSheetDialogTreeEditingTests(_DialogCoverSheetPathFixture):
         for size, shown in (
             ((42.0, 30.0), 'E1 (30" x 42")'),
             ((30.0, 42.0), 'E1 (30" x 42")'),
+            ((24.0, 36.0), 'D (24" x 36")'),
             ((42.9, 30.9), 'E1 (30" x 42")'),
             ((41.1, 29.1), 'E1 (30" x 42")'),
             ((30.9, 42.9), 'E1 (30" x 42")'),
@@ -6404,6 +6539,16 @@ class CoverSheetDialogPageIndexTests(_DialogCoverSheetPathFixture):
             combo = _path_support__combo_editor(dialog, item, 6)
             self.assertEqual(combo.count(), pages)
         self.assertEqual(reads, [9, 17])
+
+    def test_a_file_that_goes_away_while_its_list_opens_shows_the_stored_index(self):
+        read = Mock()
+        dialog = self._dialog(read, image_path=str(self.pdf), page_index=3)
+        with patch.object(
+            dialog._metadata_loader, "file_signature", side_effect=FileNotFoundError
+        ):
+            combo = _path_support__index_combo(dialog, dialog._page_items["p1"])
+        self.assertEqual([combo.itemText(row) for row in range(combo.count())], ["3"])
+        read.assert_not_called()
 
     def test_the_first_index_is_marked_in_the_list(self):
         dialog = self._dialog(
@@ -6664,6 +6809,143 @@ class CoverSheetDialogPageRowsTests(_DialogCoverSheetPathFixture):
         self.assertEqual(
             dialog._page_rows["new_1"].pdf_page_sizes, tuple(self.sizes["plans.pdf"])
         )
+
+    def test_pages_that_cannot_be_read_are_left_out_and_named(self):
+        good, bad = (36.0, 24.0, ""), (0.0, 0.0, "")
+        plans = self._pdf(
+            "plans.pdf", [good, bad, good, bad, bad, bad, (17.0, 11.0, "Last")]
+        )
+        whole = self._pdf("whole.pdf", [good])
+        broken = self._pdf("broken.pdf", [bad])
+        dialog = self._open()
+        with patch(self.MODULE + "show_warning") as warning:
+            self._click_import(dialog, plans, whole, broken)
+        rows = [
+            (Path(row["image_path"]).name, row["index"], row["name"], row["width"])
+            for uid, row in self._rows(dialog).items()
+            if uid.startswith("new_")
+        ]
+        self.assertEqual(
+            rows,
+            [
+                ("plans.pdf", 1, "plans.pdf (1)", 36.0),
+                ("plans.pdf", 3, "plans.pdf (3)", 36.0),
+                ("plans.pdf", 7, "Last", 17.0),
+                ("whole.pdf", 1, "whole.pdf", 36.0),
+            ],
+        )
+        warning.assert_called_once_with(
+            dialog,
+            "Pages Missing",
+            "Some pages could not be read and are missing. All other pages were "
+            "added.\n\n"
+            "plans.pdf: 4 of 7 pages missing (2, 4-6)\n"
+            "broken.pdf: 1 of 1 pages missing (1)",
+        )
+
+    def test_a_page_without_a_width_or_a_height_counts_as_missing(self):
+        good, no_width, no_height = (36.0, 24.0, ""), (0.0, 24.0, ""), (36.0, 0.0, "")
+        path = self._pdf(
+            "plans.pdf",
+            [no_width, no_height, good, no_width, good, no_height, no_width, no_width],
+        )
+        dialog = self._open()
+        with patch(self.MODULE + "show_warning") as warning:
+            self._click_import(dialog, path)
+        added = [
+            row["index"]
+            for uid, row in self._rows(dialog).items()
+            if uid.startswith("new_")
+        ]
+        self.assertEqual(added, [3, 5])
+        (_parent, _title, message), _options = warning.call_args
+        self.assertTrue(
+            message.endswith("\n\nplans.pdf: 6 of 8 pages missing (1-2, 4, 6-8)"),
+            message,
+        )
+
+    def test_a_missing_page_picked_in_the_index_list_keeps_the_size_of_the_row(self):
+        plans = self._pdf(
+            "plans.pdf",
+            [
+                (36.0, 24.0, ""),
+                (0.0, 0.0, ""),
+                (17.0, 11.0, ""),
+                (0.0, 11.0, ""),
+                (17.0, 0.0, ""),
+            ],
+        )
+        dialog = self._open()
+        with patch(self.MODULE + "show_warning"):
+            self._click_import(dialog, plans)
+        item = dialog._page_items["new_0"]
+        for picked, size in (
+            (2, (36.0, 24.0)),
+            (3, (17.0, 11.0)),
+            (4, (17.0, 11.0)),
+            (1, (36.0, 24.0)),
+            (5, (36.0, 24.0)),
+        ):
+            with self.subTest(picked=picked):
+                _path_support__select_combo(dialog, item, 6, picked - 1)
+                row = self._rows(dialog)["new_0"]
+                self.assertEqual(
+                    (row["index"], row["width"], row["height"]), (picked, *size)
+                )
+
+    def test_an_import_without_missing_pages_shows_no_message(self):
+        dialog = self._open()
+        with patch(self.MODULE + "show_warning") as warning:
+            self._click_import(
+                dialog,
+                self._pdf("plans.pdf", [(36.0, 24.0, ""), (36.0, 24.0, "")]),
+                self._pdf("unreadable.pdf", []),
+            )
+        warning.assert_not_called()
+
+    def test_a_drawing_picked_for_a_page_names_the_pages_that_are_missing(self):
+        good, bad = (36.0, 24.0, ""), (0.0, 0.0, "")
+        for name, sizes, first_size, added, missing in (
+            (
+                "later.pdf",
+                [good, bad, good],
+                (36.0, 24.0),
+                [3],
+                "1 of 3 pages missing (2)",
+            ),
+            (
+                "first.pdf",
+                [bad, good],
+                (1682.0, 1189.0),
+                [2],
+                "1 of 2 pages missing (1)",
+            ),
+            ("good.pdf", [good, good], (36.0, 24.0), [2], None),
+        ):
+            with self.subTest(name):
+                dialog = self._open()
+                dialog._add_btn.click()
+                item = dialog._page_items["new_0"]
+                path = self._pdf(name, sizes)
+                with patch(self.MODULE + "show_warning") as warning:
+                    _path_support__path_editor(dialog, item, 4).pathCommitted.emit(path)
+                rows = self._rows(dialog)
+                first = rows.pop("new_0")
+                self.assertEqual((first["width"], first["height"]), first_size)
+                self.assertEqual(
+                    [
+                        row["index"]
+                        for uid, row in rows.items()
+                        if uid.startswith("new_")
+                    ],
+                    added,
+                )
+                if missing is None:
+                    warning.assert_not_called()
+                    continue
+                (_parent, _title, message), _options = warning.call_args
+                self.assertEqual(warning.call_count, 1)
+                self.assertTrue(message.endswith(f"\n\n{name}: {missing}"), message)
 
     def test_the_size_of_an_image_uses_its_own_resolution_or_96(self):
         dialog = self._open()
@@ -7093,6 +7375,58 @@ class CoverSheetDialogPageRowsTests(_DialogCoverSheetPathFixture):
                 ].click()
                 self.assertEqual(picker.call_args.args[2], path)
 
+    def test_the_index_list_of_a_stored_picture_shows_its_index(self):
+        page = self.data.pages_without_folder[0]
+        page.image_path = self._image("photo.bmp", (10000, 5000))
+        page.index = 1
+        dialog = self._open()
+        combo = _path_support__index_combo(dialog, dialog._page_items["p1"])
+        self.assertEqual([combo.itemText(row) for row in range(combo.count())], ["1"])
+        self.assertEqual(combo.currentText(), "1")
+
+    def test_a_sheet_destroyed_while_the_files_are_read_gets_no_pages(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, "")])
+        dialog = self._sheet_to_destroy()
+
+        class DestroyingProgress(ProgressDialog):
+            def exec(self):
+                result = super().exec()
+                sizes = self.result
+                delete(dialog)
+                DestroyingProgress.result = sizes
+                DestroyingProgress.error = None
+                return result
+
+            def cleanup(self):
+                pass
+
+        with patch(self.MODULE + "ProgressDialog", DestroyingProgress):
+            self._click_import(dialog, plans)
+        self.assertEqual(set(dialog._page_rows), {"p1", "p2", "p3"})
+
+    def test_a_file_picked_for_a_page_of_a_destroyed_sheet_is_dropped(self):
+        plans = self._pdf("plans.pdf", [(36.0, 24.0, "")])
+        dialog = self._sheet_to_destroy()
+        browse = _path_support__path_buttons(dialog, dialog._page_items["p1"], 4)[0]
+
+        def pick(*_args, **_options):
+            delete(dialog)
+            return plans, ""
+
+        with patch.object(QtWidgets.QFileDialog, "getOpenFileName", pick):
+            browse.clicked.emit()
+        self.assertEqual(dialog._page_rows["p1"].image_path, "")
+
+    def _sheet_to_destroy(self):
+        return _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            self.data,
+            sources=CoverSheetDialogSources(
+                pdf_page_sizes_fn=lambda path: self.sizes[Path(path).name]
+            ),
+        )
+
     def test_files_picked_for_a_sheet_that_was_destroyed_are_dropped(self):
         plans = self._pdf("plans.pdf", [(36.0, 24.0, "")])
         dialog = _path_support_CoverSheetDialog(
@@ -7167,11 +7501,12 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
 
     MODULE = "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
 
-    def _open(self, data, **sources):
+    def _open(self, data, used_employee_uids=None, **sources):
         dialog = _path_support_CoverSheetDialog(
             _path_support__FakeIconProvider(),
             None,
             data,
+            used_employee_uids=used_employee_uids,
             sources=CoverSheetDialogSources(**sources),
         )
         self.addCleanup(dialog.deleteLater)
@@ -7234,6 +7569,61 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                         getattr(dialog, button).click()
                     self.assertEqual(getattr(dialog, combo).currentText(), shown)
 
+    def test_a_picker_opens_on_the_stored_entry_and_cancel_keeps_an_empty_field(self):
+        for (button, combo, window), field, uid, marked in (
+            (self.PICKERS[0], "job_status_uid", "12", ["Won"]),
+            (self.PICKERS[0], "job_status_uid", "", []),
+            (self.PICKERS[1], "estimator_uid", "34", ["Bob"]),
+            (self.PICKERS[1], "estimator_uid", "", []),
+        ):
+            with self.subTest(field=field, uid=uid):
+                data = dataclasses.replace(_editable_stored_bid(), **{field: uid})
+                dialog = self._open(data)
+                shown = getattr(dialog, combo).currentText()
+                seen = []
+
+                def execute(picker, seen=seen):
+                    seen.extend(row.text(1) for row in picker.tree.selectedItems())
+                    picker.reject()
+                    return picker.result()
+
+                with patch.object(window, "exec", execute):
+                    getattr(dialog, button).click()
+                self.assertEqual(seen, marked)
+                self.assertEqual(getattr(dialog, combo).currentText(), shown)
+                self.assertEqual(shown, "".join(marked))
+                self.assertEqual(dialog.get_updates()[field], int(uid) if uid else None)
+
+    def test_a_list_that_cannot_be_read_opens_no_picker_and_keeps_the_sheet(self):
+        for (button, combo, window), option, family in (
+            (self.PICKERS[0], "reload_job_statuses_fn", "job_statuses"),
+            (self.PICKERS[1], "reload_employees_fn", "employees"),
+        ):
+            with self.subTest(option):
+                bus = EventBus()
+                reload = Mock(return_value=None)
+                dialog = self._open(
+                    _editable_stored_bid(),
+                    event_bus=bus,
+                    database_id="db",
+                    **{option: reload},
+                )
+                field = getattr(dialog, combo)
+                field.setItemText(0, "Shown before")
+                opened = []
+
+                def execute(picker, opened=opened):
+                    opened.append(picker)
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                with patch.object(window, "exec", execute):
+                    getattr(dialog, button).click()
+                self.assertEqual(opened, [])
+                self._publish(bus, family)
+                self.assertEqual(reload.call_count, 2)
+                self.assertEqual(field.itemText(0), "Shown before")
+                self.assertEqual(dialog.get_changes(), {})
+
     def test_cancel_after_a_choice_that_was_not_saved_keeps_the_stored_status(self):
         save = Mock(return_value=None)
         dialog = self._open(_editable_stored_bid(), save_job_statuses_fn=save)
@@ -7294,6 +7684,7 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                 super().__init__(parent)
 
             def exec(self):
+                reload_statuses.reset_mock()
                 delete(self.parent())
                 return QtWidgets.QDialog.DialogCode.Rejected
 
@@ -7353,12 +7744,14 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                 "pay_class_usage_fn",
             )
         }
-        for combo, picker, option, bundle, handed_on in (
+        for combo, picker, option, bundle, used, in_use, handed_on in (
             (
                 "combo_job_status",
                 "JobStatusesDialog",
                 "initial_name",
                 "callbacks",
+                "used_job_status_uids",
+                {"12"},
                 {
                     "save_fn": "save_job_statuses_fn",
                     "save_async_fn": "save_job_statuses_async_fn",
@@ -7370,6 +7763,8 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                 "EmployeesDialog",
                 "initial_first_name",
                 "sources",
+                "used_uids",
+                {"34"},
                 {
                     "save_fn": "save_employees_fn",
                     "save_async_fn": "save_employees_async_fn",
@@ -7381,7 +7776,9 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
             ),
         ):
             with self.subTest(picker):
-                dialog = self._open(_editable_stored_bid(), **shared)
+                dialog = self._open(
+                    _editable_stored_bid(), used_employee_uids={"34"}, **shared
+                )
                 getattr(dialog, combo).setCurrentIndex(-1)
                 getattr(dialog, combo).setEditText("Typed name")
                 with (
@@ -7394,6 +7791,7 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                     dialog.ok_button.click()
                 options = window.call_args.kwargs
                 self.assertEqual(options[option], "Typed name")
+                self.assertEqual(options[used], in_use)
                 self.assertIs(options["parent"], dialog)
                 for field, source in handed_on.items():
                     self.assertIs(
@@ -7415,21 +7813,28 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
         ):
             with self.subTest(families):
                 bus = EventBus()
+                data = _editable_stored_bid()
+                stored = [(list(data.employees), list(data.pay_classes))]
                 dialog = self._open(
-                    _editable_stored_bid(),
+                    data,
                     event_bus=bus,
                     database_id="db",
-                    reload_employees_fn=lambda: (
-                        [
-                            Employee("34", first_name="Robert"),
-                            Employee("35", first_name="Zoe"),
-                        ],
-                        [PayClass("pc", "Mason")],
-                    ),
+                    reload_employees_fn=lambda stored=stored: stored[-1],
                 )
                 seen = []
 
-                def execute(picker, bus=bus, families=families, seen=seen):
+                def execute(
+                    picker, bus=bus, families=families, seen=seen, stored=stored
+                ):
+                    stored.append(
+                        (
+                            [
+                                Employee("34", first_name="Robert"),
+                                Employee("35", first_name="Zoe"),
+                            ],
+                            [PayClass("pc", "Mason")],
+                        )
+                    )
                     self._publish(bus, *families)
                     seen.append(
                         (
@@ -7535,7 +7940,10 @@ class CoverSheetDialogMasterDataWiringTests(_DialogCoverSheetPathFixture):
         self.writes.save_pay_classes.assert_called_once_with(
             "stored.mdb", ["class change"]
         )
-        self.reads.get_employees_and_pay_classes.assert_called_once_with("stored.mdb")
+        self.assertEqual(
+            self.reads.get_employees_and_pay_classes.mock_calls,
+            [mock.call("stored.mdb")] * 2,
+        )
         self.assertEqual(dialog.combo_estimator.itemText(0), "Nora")
         self.assertEqual(dialog.data.pay_classes[0].name, "Laborer")
 
@@ -7551,7 +7959,9 @@ class CoverSheetDialogMasterDataWiringTests(_DialogCoverSheetPathFixture):
         self.writes.save_job_statuses.assert_called_once_with(
             "stored.mdb", ["status change"]
         )
-        self.reads.get_job_statuses.assert_called_once_with("stored.mdb")
+        self.assertEqual(
+            self.reads.get_job_statuses.mock_calls, [mock.call("stored.mdb")] * 2
+        )
         self.assertEqual(dialog.combo_job_status.itemText(0), "Sent")
 
     def test_bid_areas(self):

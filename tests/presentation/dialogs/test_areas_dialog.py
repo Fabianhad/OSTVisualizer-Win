@@ -2,6 +2,7 @@ import itertools
 import os
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from PySide6 import QtWidgets
@@ -16,6 +17,7 @@ from tests.helpers.workspace_state import make_workspace_state_model
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore
 from PySide6.QtTest import QTest
+from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseHandle,
@@ -40,6 +42,9 @@ from ost_visualizer.presentation.texts import (
     AREAS_DIALOG_BUTTON_OK,
     AREAS_DIALOG_BUTTON_OUTDENT,
     AREAS_DIALOG_BUTTON_SELECT,
+    AREAS_DIALOG_MESSAGE_ENTER_A_NAME_FOR_THE_NEW_AREA,
+    AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
+    AREAS_DIALOG_TITLE_BID_AREAS,
     AREAS_DIALOG_TITLE_DELETE_BID_AREA,
     AREAS_DIALOG_TITLE_DUPLICATE_AREA,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
@@ -502,7 +507,7 @@ class AreaDialogEditingTests(unittest.TestCase):
             self.assertEqual(len(save_calls), 1)
             self.assertEqual(
                 [(area.uid, area.name, area.sequence) for area in save_calls[0].new],
-                [("new_0", "Area 2", 1)],
+                [("new_0", "Area 2", 2)],
             )
             self.assertEqual(save_calls[0].deleted_uids, [])
             self.assertEqual(save_calls[0].updated, [])
@@ -1509,6 +1514,7 @@ class BidAreasRefusedSaveCloseTests(unittest.TestCase):
         self.addCleanup(shown.stop)
         self.saves = []
         self.running = []
+        self.start = Mock(return_value=True)
         self.refused = True
 
     def _dialog(self, *, picker, queued):
@@ -1519,7 +1525,7 @@ class BidAreasRefusedSaveCloseTests(unittest.TestCase):
         def save_async(changes, completed):
             self.saves.append([area.name for area in changes.updated])
             self.running.append(completed)
-            return True
+            return self.start()
 
         callbacks = {"save_async_fn": save_async} if queued else {"save_fn": save}
         areas = [BidArea("area-1", "bid-1", "", "Main", 1)]
@@ -1673,6 +1679,111 @@ class BidAreasRefusedSaveCloseTests(unittest.TestCase):
                 self.assertEqual(self.saves, [["Typed"]])
                 self.warning.assert_not_called()
 
+    def test_a_later_save_does_not_repeat_the_ok_of_a_refused_one(self):
+        for picker in (False, True):
+            with self._case(picker, True, "ok", None) as (dialog, _queued, _close):
+                self._type(dialog, "Typed")
+                dialog.accept()
+                self._finish()
+                self.refused = False
+                self._type(dialog, "Typed later")
+                dialog.flush_pending_save()
+                self._finish()
+                self.assertEqual(self.saves, [["Typed"], ["Typed later"]])
+                self.assertTrue(dialog.has_saved_changes())
+                self.assertTrue(dialog.isVisible())
+
+    def test_a_queued_save_that_is_refused_is_not_repeated_by_itself(self):
+        for picker in (False, True):
+            with self._case(picker, True, "refused", None) as (dialog, _q, _close):
+                dialog._save_controller._timer.setInterval(0)
+                self._type(dialog, "Typed")
+                dialog.accept()
+                self._finish()
+                self._let_timers_run()
+                self.assertEqual(self.saves, [["Typed"]])
+                self.assertTrue(dialog._save_controller.pending)
+
+    def test_a_save_that_cannot_be_queued_is_not_repeated_by_itself(self):
+        for name, start, warnings in (
+            ("raises", {"side_effect": RuntimeError("no queue")}, 1),
+            ("does not start", {"return_value": False}, 0),
+        ):
+            for picker in (False, True):
+                with (
+                    self.subTest(name),
+                    self._case(picker, True, name, None) as (dialog, _queued, _close),
+                ):
+                    self.start = Mock(**start)
+                    dialog._save_controller._timer.setInterval(0)
+                    self._type(dialog, "Typed")
+                    for _ in range(20):
+                        self.app.processEvents()
+                    self.assertEqual(self.saves, [["Typed"]])
+                    self.assertEqual(self.warning.call_count, warnings)
+                    self.assertTrue(dialog._save_controller.pending)
+                    dialog.accept()
+                    self.assertTrue(dialog.isVisible())
+                    self.assertEqual(self.saves, [["Typed"]] * 2)
+
+    def _type_and_start_takeoff(self, dialog):
+        dialog._save_controller._timer.setInterval(0)
+        self._type(dialog, "Typed")
+        dialog.set_interactive(False)
+
+    def _let_timers_run(self):
+        for _ in range(20):
+            self.app.processEvents()
+
+    def test_closing_while_on_screen_takeoff_runs_discards_the_typed_change(self):
+        for case, timer_ran in itertools.product(self._cases(), (False, True)):
+            with self._case(*case) as (dialog, _queued, close):
+                self._type_and_start_takeoff(dialog)
+                if timer_ran:
+                    self._let_timers_run()
+                close(dialog)
+                self.assertFalse(dialog.isVisible())
+                self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+                dialog.set_interactive(True)
+                self._let_timers_run()
+                dialog.cleanup()
+                self.assertEqual(self.saves, [])
+                self.assertFalse(dialog.has_saved_changes())
+                self.warning.assert_not_called()
+
+    def test_ok_while_on_screen_takeoff_runs_keeps_the_window_and_the_change(self):
+        for picker, queued in itertools.product((False, True), repeat=2):
+            with self._case(picker, queued, "ok", None) as (dialog, _queued, _close):
+                self.refused = False
+                self._type_and_start_takeoff(dialog)
+                dialog.accept()
+                self._let_timers_run()
+                self.assertTrue(dialog.isVisible())
+                self.assertEqual(self.saves, [])
+                dialog.set_interactive(True)
+                self._let_timers_run()
+                self.assertEqual(self.saves, [["Typed"]])
+                if queued:
+                    self._finish()
+                self.assertTrue(dialog.has_saved_changes())
+                self.assertTrue(dialog.isVisible())
+
+    def test_closing_during_a_save_sent_before_on_screen_takeoff_waits_for_it(self):
+        for case, refused in itertools.product(self._cases(), (False, True)):
+            if not case[1]:
+                continue
+            with self._case(*case) as (dialog, _queued, close):
+                self.refused = refused
+                self._type(dialog, "Typed")
+                dialog.flush_pending_save()
+                dialog.set_interactive(False)
+                close(dialog)
+                self.assertTrue(dialog.isVisible())
+                self._finish()
+                self.assertEqual(dialog.isVisible(), refused)
+                self.assertEqual(self.saves, [["Typed"]])
+                self.assertEqual(dialog.has_saved_changes(), not refused)
+
     def test_closing_while_a_repeated_save_runs_waits_for_its_end(self):
         for picker in (False, True):
             for refused_again in (False, True):
@@ -1728,6 +1839,28 @@ class BidAreasDialogDeleteSelectionTests(unittest.TestCase):
         self.assertIsNone(self._current(dialog))
         self.assertEqual(self._names(dialog, selected=True), [])
 
+    def test_the_area_after_the_last_deleted_one_is_selected(self):
+        dialog, _saves = self._dialog()
+        self._click(dialog, "Main")
+        self._click(dialog, "South", QtCore.Qt.KeyboardModifier.ControlModifier)
+        self._delete(dialog)
+        self.assertEqual(self._names(dialog, selected=True), ["East"])
+
+    def test_a_refused_deletion_puts_a_sub_area_back_in_its_place(self):
+        areas = [BidArea("area-1", "bid-1", "", "Main", 0)] + [
+            BidArea(f"room-{rank}", "bid-1", "area-1", f"Room {rank}", rank)
+            for rank in range(4)
+        ]
+        dialog, _saves = self._dialog(areas=areas, save_fn=lambda _changes: None)
+        self._click(dialog, "Room 2")
+        self._delete(dialog)
+        with patch("ost_visualizer.presentation.dialogs.areas_dialog.show_warning"):
+            self.assertFalse(dialog.flush_pending_save())
+        self.assertEqual(
+            self._names(dialog), ["Main", "Room 0", "Room 1", "Room 2", "Room 3"]
+        )
+        dialog._save_controller.cancel()
+
     def test_a_new_area_is_not_reported_as_deleted(self):
         areas = [
             BidArea("area-1", "bid-1", "", "Main", 1),
@@ -1749,3 +1882,784 @@ class BidAreasDialogDeleteSelectionTests(unittest.TestCase):
             warning.call_args.args[2],
             'Cannot delete "(empty)" because it is used by takeoffs.',
         )
+
+
+class BidAreasTreeOrderTests(unittest.TestCase):
+    """The saved parent and sequence of each area follow the shown tree."""
+
+    HELPER = "ost_visualizer.presentation.dialogs.areas_dialog"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def _dialog(self, areas=None, **options):
+        saves = []
+        dialog = _master_data_support_MasterBidAreasDialog(
+            _master_data_support_FakeIconProvider(),
+            bid_areas=areas
+            or [
+                BidArea("a3", "bid-1", "", "Three", 2),
+                BidArea("a1", "bid-1", "", "One", 0),
+                BidArea("a2", "bid-1", "", "Two", 1),
+                BidArea("c2", "bid-1", "a2", "Child 2", 1),
+                BidArea("c1", "bid-1", "a2", "Child 1", 0),
+            ],
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: saves.append(changes) or {}
+            ),
+            bid_ref=BidRef("test.mdb", "bid-1"),
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        return dialog, saves
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _item(self, dialog, name):
+        (item,) = dialog.tree.findItems(
+            name, QtCore.Qt.MatchFlag.MatchExactly | QtCore.Qt.MatchFlag.MatchRecursive
+        )
+        return item
+
+    def _select(self, dialog, name):
+        dialog.tree.setCurrentItem(self._item(dialog, name))
+
+    def _shown(self, dialog):
+        def rows(parent):
+            return [
+                (parent.child(index).text(0), rows(parent.child(index)))
+                for index in range(parent.childCount())
+            ]
+
+        return rows(dialog.tree.invisibleRootItem())
+
+    def _saved(self, dialog, saves):
+        saves.clear()
+        self.assertTrue(dialog.flush_pending_save())
+        (changes,) = saves
+        self.assertEqual({area.bid_uid for area in changes.updated}, {"bid-1"})
+        return {area.name: (area.parent_uid, area.sequence) for area in changes.updated}
+
+    def test_the_stored_sequence_orders_each_level(self):
+        dialog, saves = self._dialog()
+        self.assertEqual(
+            self._shown(dialog),
+            [("One", []), ("Two", [("Child 1", []), ("Child 2", [])]), ("Three", [])],
+        )
+        self._click(dialog.btn_ok)
+        self.assertEqual(saves, [])
+        self.assertFalse(dialog.isVisible())
+
+    def test_the_buttons_follow_the_place_of_the_selected_area(self):
+        dialog, _saves = self._dialog()
+        buttons = (
+            dialog.btn_indent,
+            dialog.btn_outdent,
+            dialog.btn_move_up,
+            dialog.btn_move_down,
+        )
+        for name, enabled in (
+            ("One", (False, False, False, True)),
+            ("Two", (True, False, True, True)),
+            ("Three", (True, False, True, False)),
+            ("Child 1", (False, True, False, True)),
+            ("Child 2", (True, True, True, False)),
+        ):
+            with self.subTest(area=name):
+                self._select(dialog, name)
+                self.assertEqual(
+                    tuple(button.isEnabled() for button in buttons), enabled
+                )
+
+    def test_indent_goes_below_the_area_above_and_outdent_comes_back(self):
+        dialog, saves = self._dialog()
+        self._select(dialog, "Three")
+        self._click(dialog.btn_indent)
+        self.assertEqual(dialog.tree.currentItem().text(0), "Three")
+        self.assertTrue(self._item(dialog, "Two").isExpanded())
+        self.assertEqual(self._saved(dialog, saves), {"Three": ("a2", 2)})
+        self._click(dialog.btn_outdent)
+        self.assertEqual(dialog.tree.currentItem().text(0), "Three")
+        self.assertEqual(self._saved(dialog, saves), {"Three": ("", 2)})
+
+    def test_indent_inside_a_level_goes_below_the_area_above_in_it(self):
+        dialog, saves = self._dialog()
+        self._select(dialog, "Child 2")
+        self._click(dialog.btn_indent)
+        self.assertEqual(self._saved(dialog, saves), {"Child 2": ("c1", 0)})
+        self.assertTrue(self._item(dialog, "Child 1").isExpanded())
+
+    def test_a_typed_name_goes_to_the_new_area(self):
+        dialog, _saves = self._dialog()
+        self._click(dialog.btn_new)
+        editor = dialog.tree.findChild(QtWidgets.QLineEdit)
+        QTest.keyClicks(editor, "Wing")
+        QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(dialog.tree.currentItem().text(0), "Wing")
+
+    def test_outdent_places_the_area_right_after_its_parent(self):
+        dialog, saves = self._dialog()
+        self._select(dialog, "Child 1")
+        self._click(dialog.btn_outdent)
+        self.assertEqual(
+            self._shown(dialog),
+            [
+                ("One", []),
+                ("Two", [("Child 2", [])]),
+                ("Child 1", []),
+                ("Three", []),
+            ],
+        )
+        self.assertEqual(
+            self._saved(dialog, saves),
+            {"Child 1": ("", 2), "Three": ("", 3), "Child 2": ("a2", 0)},
+        )
+
+    def test_move_up_and_down_swap_areas_of_one_level(self):
+        dialog, saves = self._dialog()
+        self._select(dialog, "Child 2")
+        self._click(dialog.btn_move_up)
+        self.assertEqual(
+            self._saved(dialog, saves), {"Child 2": ("a2", 0), "Child 1": ("a2", 1)}
+        )
+        self._select(dialog, "One")
+        self._click(dialog.btn_move_down)
+        self.assertEqual(dialog.tree.currentItem().text(0), "One")
+        self.assertEqual(self._saved(dialog, saves), {"Two": ("", 0), "One": ("", 1)})
+
+    def test_a_new_area_comes_after_the_selected_one_on_its_level(self):
+        for selected, parent, row in (("Child 1", "Two", 1), (None, None, 3)):
+            with self.subTest(selected=selected):
+                dialog, _saves = self._dialog()
+                dialog.tree.clearSelection()
+                if selected:
+                    self._select(dialog, selected)
+                self._click(dialog.btn_new)
+                item = dialog.tree.currentItem()
+                self.assertEqual(item.text(0), "")
+                owner = item.parent()
+                self.assertEqual(owner.text(0) if owner else None, parent)
+                self.assertEqual(dialog.tree.currentIndex().row(), row)
+
+    def test_a_locked_dialog_changes_nothing_and_opens_again(self):
+        dialog, saves = self._dialog()
+        self._select(dialog, "Child 2")
+        editable = QtCore.Qt.ItemFlag.ItemIsEditable
+        before = self._shown(dialog)
+        for enabled in (False, True):
+            dialog.set_interactive(enabled)
+            for button in (
+                dialog.btn_new,
+                dialog.btn_delete,
+                dialog.btn_indent,
+                dialog.btn_outdent,
+                dialog.btn_move_up,
+                dialog.btn_ok,
+            ):
+                self.assertEqual(button.isEnabled(), enabled)
+            for name in ("One", "Child 2"):
+                self.assertEqual(
+                    bool(self._item(dialog, name).flags() & editable), enabled
+                )
+            if not enabled:
+                for change in (
+                    dialog._on_new,
+                    dialog._on_indent,
+                    dialog._on_outdent,
+                    lambda: dialog._move(-1),
+                ):
+                    change()
+                self.assertEqual(self._shown(dialog), before)
+        self.assertEqual(saves, [])
+
+    def test_a_delete_whose_usage_cannot_be_read_is_told_and_deletes_nothing(self):
+        error = OSError("driver detail")
+
+        def failing():
+            raise error
+
+        dialog, saves = self._dialog(used_uids_fn=failing)
+        self._select(dialog, "One")
+        before = self._shown(dialog)
+        with patch(f"{self.HELPER}.show_warning") as warning:
+            self._click(dialog.btn_delete)
+        warning.assert_called_once_with(
+            dialog,
+            AREAS_DIALOG_TITLE_DELETE_BID_AREA,
+            AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
+            error,
+        )
+        self.assertEqual(self._shown(dialog), before)
+        self.assertEqual(saves, [])
+
+    def _new_unnamed(self, dialog, after):
+        self._select(dialog, after)
+        self._click(dialog.btn_new)
+        QTest.keyClick(
+            dialog.tree.findChild(QtWidgets.QLineEdit), QtCore.Qt.Key.Key_Escape
+        )
+        return dialog.tree.currentItem()
+
+    def test_an_area_cannot_go_below_a_new_area_without_a_name(self):
+        dialog, saves = self._dialog()
+        draft = self._new_unnamed(dialog, "Two")
+        before = self._shown(dialog)
+        self._select(dialog, "Three")
+        with patch(f"{self.HELPER}.show_warning") as warning:
+            self._click(dialog.btn_indent)
+        warning.assert_called_once_with(
+            dialog,
+            AREAS_DIALOG_TITLE_BID_AREAS,
+            AREAS_DIALOG_MESSAGE_ENTER_A_NAME_FOR_THE_NEW_AREA,
+            validation=True,
+        )
+        self.assertEqual(self._shown(dialog), before)
+        self.assertFalse(dialog._save_controller.pending)
+        draft.setText(0, "Wing")
+        self._click(dialog.btn_indent)
+        self.assertEqual(self._item(dialog, "Three").parent().text(0), "Wing")
+        dialog._save_controller.cancel()
+        self.assertEqual(saves, [])
+
+    def test_a_change_after_a_refused_indent_is_saved(self):
+        dialog, saves = self._dialog()
+        self._new_unnamed(dialog, "Two")
+        self._select(dialog, "Three")
+        with patch(f"{self.HELPER}.show_warning"):
+            self._click(dialog.btn_indent)
+        self._item(dialog, "Three").setText(0, "Third")
+        self._click(dialog.btn_ok)
+        self.assertFalse(dialog.isVisible())
+        (changes,) = saves
+        self.assertIn(("a3", "Third"), [(a.uid, a.name) for a in changes.updated])
+
+    def test_an_area_goes_below_a_stored_area_without_a_name(self):
+        dialog, saves = self._dialog(
+            areas=[
+                BidArea("1", "bid-1", "", "", 1),
+                BidArea("2", "bid-1", "", "Two", 2),
+            ]
+        )
+        self._select(dialog, "Two")
+        self._click(dialog.btn_indent)
+        self.assertEqual(self._saved(dialog, saves), {"Two": ("1", 0)})
+
+
+class BidAreasStoredSequenceTests(unittest.TestCase):
+    """Any stored numbering reads back in the shown order after a change, and
+    areas whose place did not change are written only when the order needs it."""
+
+    _click = BidAreasTreeOrderTests._click
+    _item = BidAreasTreeOrderTests._item
+    _select = BidAreasTreeOrderTests._select
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def _dialog(self, sequences):
+        self.stored = {
+            str(uid): BidArea(str(uid), "bid-1", "", name, sequence)
+            for uid, name, sequence in zip(
+                (5, 7, 2, 4), "ABCD", sequences, strict=False
+            )
+        }
+        self.saves = []
+        self.refused = False
+
+        def save(changes):
+            if self.refused:
+                return None
+            self.saves.append(changes)
+            uid_map = {
+                area.uid: str(max(map(int, self.stored)) + rank)
+                for rank, area in enumerate(changes.new, start=1)
+            }
+            for uid in changes.deleted_uids:
+                del self.stored[uid]
+            for area in (*changes.updated, *changes.new):
+                uid = uid_map.get(area.uid, area.uid)
+                self.stored[uid] = replace(
+                    area,
+                    uid=uid,
+                    parent_uid=uid_map.get(area.parent_uid, area.parent_uid),
+                )
+            return uid_map
+
+        dialog = _master_data_support_MasterBidAreasDialog(
+            _master_data_support_FakeIconProvider(),
+            bid_areas=list(self.stored.values()),
+            save_callbacks=BidAreasSaveCallbacks(save_fn=save),
+            bid_ref=BidRef("test.mdb", "bid-1"),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        return dialog
+
+    def _written(self):
+        return [
+            [(area.name, area.sequence) for area in (*save.updated, *save.new)]
+            for save in self.saves
+        ]
+
+    def _assert_reads_back_as_shown(self, dialog):
+        shown = [
+            dialog.tree.topLevelItem(row).text(0)
+            for row in range(dialog.tree.topLevelItemCount())
+        ]
+        for tie_break in (lambda area: int(area.uid), lambda area: area.name.lower()):
+            read_again = sorted(
+                (area for area in self.stored.values() if not area.parent_uid),
+                key=lambda area, tie_break=tie_break: (area.sequence, tie_break(area)),
+            )
+            self.assertEqual([area.name for area in read_again], shown)
+
+    def _add(self, dialog, name, after):
+        dialog.tree.clearSelection()
+        if after:
+            self._select(dialog, after)
+        self._click(dialog.btn_new)
+        dialog.tree.currentItem().setText(0, name)
+
+    def test_a_moved_area_keeps_its_place_when_the_list_is_read_again(self):
+        for sequences, written in (
+            ((0, 1, 2), [("C", 1), ("B", 2)]),
+            ((1, 2, 3), [("C", 2), ("B", 3)]),
+            ((1, 2, 3, 4), [("C", 2), ("B", 3)]),
+            ((10, 20, 30, 40), [("C", 11), ("B", 12)]),
+            ((-5, -3, -1, 0), [("C", 1), ("B", 2), ("D", 3)]),
+            ((0, 0, 0, 0), [("C", 1), ("B", 2), ("D", 3)]),
+            ((1, 2, 3, 3), [("C", 2), ("B", 3), ("D", 4)]),
+        ):
+            with self.subTest(sequences=sequences):
+                dialog = self._dialog(sequences)
+                self._select(dialog, "C")
+                self._click(dialog.btn_move_up)
+                self.assertTrue(dialog.flush_pending_save())
+                self._assert_reads_back_as_shown(dialog)
+                self.assertEqual(self._written(), [written])
+
+    def test_every_order_reached_by_several_saves_reads_back_as_shown(self):
+        for sequences in ((0, 1, 2, 3), (1, 2, 3, 4), (3, 7, 8, 20), (0, 0, 0, 0)):
+            with self.subTest(sequences=sequences):
+                dialog = self._dialog(sequences)
+                for name, button in (
+                    ("D", dialog.btn_move_up),
+                    ("A", dialog.btn_move_down),
+                    ("D", dialog.btn_move_up),
+                    ("C", dialog.btn_indent),
+                    ("C", dialog.btn_outdent),
+                    ("B", dialog.btn_move_down),
+                ):
+                    self._select(dialog, name)
+                    self._click(button)
+                    self.assertTrue(dialog.flush_pending_save())
+                    self._assert_reads_back_as_shown(dialog)
+                self.assertEqual(len(self.saves), 6)
+
+    def test_a_new_area_reads_back_where_it_was_added(self):
+        for after, name, written in (
+            (None, "Attic", [("Attic", 4)]),
+            ("A", "Zone", [("B", 3), ("C", 4), ("Zone", 2)]),
+        ):
+            with self.subTest(after=after):
+                dialog = self._dialog((1, 2, 3))
+                self._add(dialog, name, after)
+                self.assertTrue(dialog.flush_pending_save())
+                self._assert_reads_back_as_shown(dialog)
+                self.assertEqual(self._written(), [written])
+                self._add(dialog, "Aisle", name)
+                self.assertTrue(dialog.flush_pending_save())
+                self._assert_reads_back_as_shown(dialog)
+
+    def test_an_area_named_after_other_saves_reads_back_where_it_was_added(self):
+        dialog = self._dialog((0, 10, 20))
+        self._select(dialog, "B")
+        self._click(dialog.btn_new)
+        draft = dialog.tree.currentItem()
+        for name, new_name in (("A", "Hall"), ("Hall", "Main")):
+            self._item(dialog, name).setText(0, new_name)
+            self.assertTrue(dialog.flush_pending_save())
+        self.assertEqual(self._written()[1], [("Main", 0)])
+        self._select(dialog, "B")
+        self._click(dialog.btn_move_up)
+        self.assertTrue(dialog.flush_pending_save())
+        draft.setText(0, "Wing")
+        self.assertTrue(dialog.flush_pending_save())
+        self._assert_reads_back_as_shown(dialog)
+        self._add(dialog, "Annex", "Wing")
+        self.assertTrue(dialog.flush_pending_save())
+        self._assert_reads_back_as_shown(dialog)
+
+    def test_a_rename_writes_only_the_renamed_area(self):
+        for sequences in ((1, 2, 3), (4, 9, 9), (0, 0, 0), (-3, -2, -1)):
+            with self.subTest(sequences=sequences):
+                dialog = self._dialog(sequences)
+                for name, new_name in (("B", "Hall"), ("Hall", "Room")):
+                    self._item(dialog, name).setText(0, new_name)
+                    self.assertTrue(dialog.flush_pending_save())
+                self.assertEqual(
+                    self._written(),
+                    [[("Hall", sequences[1])], [("Room", sequences[1])]],
+                )
+
+    def test_a_refused_move_is_tried_again_with_the_same_places(self):
+        dialog = self._dialog((1, 2, 3, 4))
+        self.refused = True
+        self._select(dialog, "C")
+        self._click(dialog.btn_move_up)
+        with patch("ost_visualizer.presentation.dialogs.areas_dialog.show_warning"):
+            self.assertFalse(dialog.flush_pending_save())
+        self.refused = False
+        self.assertTrue(dialog.flush_pending_save())
+        self.assertEqual(self._written(), [[("C", 2), ("B", 3)]])
+        self._assert_reads_back_as_shown(dialog)
+
+
+class BidAreasDialogStateTests(unittest.TestCase):
+    HELPER = "ost_visualizer.presentation.dialogs.areas_dialog"
+    _item = BidAreasTreeOrderTests._item
+    _select = BidAreasTreeOrderTests._select
+    _click = BidAreasTreeOrderTests._click
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def setUp(self):
+        shown = patch(f"{self.HELPER}.show_warning")
+        self.warning = shown.start()
+        self.addCleanup(shown.stop)
+        self.saves = []
+
+    def _save(self, changes):
+        self.saves.append(changes)
+        return {area.uid: f"{area.uid}-stored" for area in changes.new}
+
+    def _dialog(self, *, picker=False, has_license=True, **callbacks):
+        callbacks = callbacks or {"save_fn": self._save}
+        options = {
+            "bid_areas": [
+                BidArea("a1", "bid-1", "", "Main", 0),
+                BidArea("c1", "bid-1", "a1", "Room", 0),
+                BidArea("a2", "bid-1", "", "North", 1),
+            ],
+            "bid_ref": BidRef("test.mdb", "bid-1"),
+        }
+        icons = _master_data_support_FakeIconProvider()
+        if picker:
+            dialog = _master_data_support_MasterBidAreaPickerDialog(
+                icons, **options, **callbacks
+            )
+        else:
+            dialog = _master_data_support_MasterBidAreasDialog(
+                icons,
+                **options,
+                has_license=has_license,
+                save_callbacks=BidAreasSaveCallbacks(**callbacks),
+            )
+        self.addCleanup(lambda: isValid(dialog) and dialog.deleteLater())
+        self.addCleanup(lambda: isValid(dialog) and dialog.cleanup())
+        return dialog
+
+    def _set_quietly(self, dialog, item, name):
+        with QtCore.QSignalBlocker(dialog.tree):
+            item.setText(0, name)
+
+    def _new(self, dialog, name):
+        self._click(dialog.btn_new)
+        item = dialog.tree.currentItem()
+        item.setText(0, name)
+        return item
+
+    def test_the_window_and_its_default_button(self):
+        for picker, default in ((False, "btn_ok"), (True, "btn_select")):
+            with self.subTest(picker=picker):
+                dialog = self._dialog(picker=picker)
+                self.assertEqual(dialog.windowTitle(), "Bid Areas")
+                self.assertTrue(dialog.isModal())
+                self.assertTrue(dialog.isAncestorOf(dialog.tree))
+                self.assertEqual(dialog.tree.headerItem().text(0), "Area Name")
+                self.assertTrue(getattr(dialog, default).isDefault())
+
+    def test_a_window_without_a_license_never_allows_a_change(self):
+        dialog = self._dialog(has_license=False)
+        for unlock in (False, True):
+            if unlock:
+                dialog.set_interactive(True)
+            self._select(dialog, "North")
+            for button in (
+                dialog.btn_new,
+                dialog.btn_delete,
+                dialog.btn_indent,
+                dialog.btn_move_up,
+            ):
+                self.assertFalse(button.isEnabled())
+            room = self._item(dialog, "Room")
+            room.setText(0, "Hall")
+            self.assertEqual(room.text(0), "Room")
+        self.assertFalse(dialog._save_controller.pending)
+
+    def test_the_picker_belongs_to_its_window_and_checks_the_current_usage(self):
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.deleteLater)
+        used = Mock(return_value={"a2"})
+        dialog = self._dialog(
+            picker=True, parent=window, save_fn=self._save, used_uids_fn=used
+        )
+        self.assertIs(dialog.parent(), window)
+        self._select(dialog, "North")
+        with patch(
+            "ost_visualizer.presentation.utils.messagebox.show_warning"
+        ) as refused:
+            self._click(dialog.btn_delete)
+        used.assert_called_once_with()
+        refused.assert_called_once()
+        self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+        self._item(dialog, "North").setText(0, "South")
+        self.assertTrue(dialog.flush_pending_save())
+        self.assertEqual([area.bid_uid for area in self.saves[0].updated], ["bid-1"])
+
+    def test_the_picker_selects_only_while_changes_are_allowed(self):
+        dialog = self._dialog(picker=True)
+        self.assertFalse(dialog.btn_select.isEnabled())
+        self._select(dialog, "North")
+        for enabled in (False, True):
+            dialog.set_interactive(enabled)
+            self.assertEqual(dialog.btn_select.isEnabled(), enabled)
+            self.assertEqual(dialog.btn_new.isEnabled(), enabled)
+            self.assertEqual(dialog.btn_delete.isEnabled(), enabled)
+        dialog.tree.clearSelection()
+        dialog.set_interactive(True)
+        self.assertFalse(dialog.btn_select.isEnabled())
+
+    def test_a_name_that_is_taken_is_refused_at_the_save_too(self):
+        def renamed(dialog):
+            return self._item(dialog, "Room"), "Room"
+
+        def added(dialog):
+            self._click(dialog.btn_new)
+            self._click(dialog.btn_new)
+            return dialog.tree.currentItem(), ""
+
+        def taken_by_a_sub_area(dialog):
+            self._item(dialog, "Room").setText(0, "NORTH 2")
+            dialog._save_controller.cancel()
+            item = self._item(dialog, "North")
+            self._set_quietly(dialog, item, "north 2")
+            return item, "North"
+
+        for prepare in (renamed, added, taken_by_a_sub_area):
+            with self.subTest(prepare=prepare.__name__):
+                dialog = self._dialog()
+                item, previous = prepare(dialog)
+                if prepare is not taken_by_a_sub_area:
+                    self._set_quietly(dialog, item, "north")
+                dialog._schedule_live_save()
+                self.assertFalse(dialog.flush_pending_save())
+                self.assertEqual(self.saves, [])
+                self.warning.assert_called_once()
+                self.warning.reset_mock()
+                self.assertEqual(item.text(0), previous)
+                dialog._save_controller.cancel()
+
+    def test_new_areas_saved_together_are_told_apart_afterwards(self):
+        dialog = self._dialog()
+        wing = self._new(dialog, "Wing")
+        hall = self._new(dialog, "Hall")
+        self._select(dialog, "Hall")
+        self._click(dialog.btn_indent)
+        self.assertIs(hall.parent(), wing)
+        self.assertTrue(dialog.flush_pending_save())
+        hall.setText(0, "Lobby")
+        self.assertTrue(dialog.flush_pending_save())
+        first, second = self.saves
+        self.assertEqual([area.name for area in first.new], ["Wing", "Hall"])
+        self.assertEqual(first.new[1].parent_uid, first.new[0].uid)
+        self.assertNotEqual(first.new[0].uid, first.new[1].uid)
+        self.assertEqual(second.new, [])
+        self.assertEqual(
+            [(area.uid, area.parent_uid, area.name) for area in second.updated],
+            [(f"{first.new[1].uid}-stored", f"{first.new[0].uid}-stored", "Lobby")],
+        )
+
+    def test_the_ends_of_a_level_and_an_empty_selection_change_nothing(self):
+        dialog = self._dialog()
+        for name, step in (
+            ("Main", dialog._on_move_up),
+            ("North", dialog._on_move_down),
+            ("Main", dialog._on_indent),
+            ("Main", dialog._on_outdent),
+            (None, dialog._on_move_up),
+            (None, dialog._on_indent),
+            (None, dialog._on_outdent),
+            (None, dialog._on_delete),
+        ):
+            with self.subTest(name=name, step=step.__name__):
+                dialog.tree.clearSelection()
+                if name:
+                    self._select(dialog, name)
+                step()
+                self.assertFalse(dialog._save_controller.pending)
+                self.assertEqual(dialog.tree.topLevelItemCount(), 2)
+        self.assertEqual(dialog.tree.topLevelItem(0).text(0), "Main")
+
+    def test_the_buttons_are_off_without_one_selected_area(self):
+        dialog = self._dialog()
+        buttons = (
+            dialog.btn_indent,
+            dialog.btn_outdent,
+            dialog.btn_move_up,
+            dialog.btn_move_down,
+        )
+        self.assertFalse(dialog.btn_delete.isEnabled())
+        for select in (lambda: None, dialog.tree.selectAll):
+            select()
+            self.assertFalse(any(button.isEnabled() for button in buttons))
+        self.assertTrue(dialog.btn_delete.isEnabled())
+
+    def test_a_name_is_edited_with_a_double_click_only_while_unlocked(self):
+        dialog = self._dialog()
+        triggers = QtWidgets.QAbstractItemView.EditTrigger
+        self.assertEqual(dialog.tree.editTriggers(), triggers.DoubleClicked)
+        for enabled, expected in (
+            (False, triggers.NoEditTriggers),
+            (True, triggers.DoubleClicked),
+        ):
+            dialog.set_interactive(enabled)
+            self.assertEqual(dialog.tree.editTriggers(), expected)
+
+    def test_a_queued_new_area_without_its_stored_identity_stays_unsaved(self):
+        dialog = self._dialog(
+            save_async_fn=lambda _changes, completed: completed(True, None) or True
+        )
+        dialog.show()
+        self._new(dialog, "Wing")
+        dialog.accept()
+        self.assertTrue(dialog.isVisible())
+        self.assertTrue(dialog._save_controller.pending)
+        self.assertFalse(dialog.has_saved_changes())
+        self.warning.assert_not_called()
+        dialog._save_controller.cancel()
+
+    def test_a_queued_save_refused_at_once_keeps_the_window_open(self):
+        for picker in (False, True):
+            with self.subTest(picker=picker):
+                outcomes = [False, True]
+
+                def save_async(changes, completed, outcomes=outcomes):
+                    self.saves.append([area.name for area in changes.updated])
+                    completed(outcomes.pop(0), None)
+                    return True
+
+                self.saves.clear()
+                dialog = self._dialog(picker=picker, save_async_fn=save_async)
+                dialog.show()
+                self._item(dialog, "North").setText(0, "South")
+                dialog.accept()
+                self.assertTrue(dialog.isVisible())
+                self.assertFalse(dialog.has_saved_changes())
+                dialog.accept()
+                self.assertFalse(dialog.isVisible())
+                self.assertEqual(self.saves, [["South"]] * 2)
+
+    def test_nothing_is_saved_after_the_cleanup(self):
+        dialog = self._dialog()
+        dialog.cleanup()
+        self._item(dialog, "North").setText(0, "South")
+        dialog._live_save()
+        self.assertEqual(self.saves, [])
+
+    def test_a_window_without_a_save_closes_after_a_change(self):
+        dialog = self._dialog(on_saved_fn=None)
+        dialog.show()
+        self._item(dialog, "North").setText(0, "South")
+        self._click(dialog.btn_ok)
+        self.assertFalse(dialog.isVisible())
+        self.assertFalse(dialog.has_saved_changes())
+
+    def test_a_queued_save_and_on_screen_takeoff_each_keep_the_window_locked(self):
+        running = []
+
+        def started(_changes, completed):
+            running.append(completed)
+            return True
+
+        def ends(success):
+            return lambda dialog: running.pop()(success, None)
+
+        opened = []
+
+        def not_started(_changes, _completed):
+            opened[-1].set_interactive(False)
+            return False
+
+        def failing(_changes, _completed):
+            opened[-1].set_interactive(False)
+            raise OSError
+
+        for picker, success in itertools.product((False, True), repeat=2):
+            for first, second in (
+                (lambda dialog: dialog.set_interactive(True), ends(success)),
+                (ends(success), lambda dialog: dialog.set_interactive(True)),
+            ):
+                with self.subTest(picker=picker, success=success, first=first):
+                    dialog = self._dialog(picker=picker, save_async_fn=started)
+                    accept = dialog.btn_select if picker else dialog.btn_ok
+                    self._select(dialog, "North")
+                    self._item(dialog, "North").setText(0, "South")
+                    dialog.flush_pending_save()
+                    dialog.set_interactive(False)
+                    first(dialog)
+                    self._assert_locked(dialog, accept)
+                    second(dialog)
+                    self.assertTrue(accept.isEnabled())
+                    self.assertTrue(dialog.btn_new.isEnabled())
+                    dialog._save_controller.cancel()
+            for start in (not_started, failing):
+                with self.subTest(picker=picker, start=start.__name__):
+                    dialog = self._dialog(picker=picker, save_async_fn=start)
+                    opened.append(dialog)
+                    self._select(dialog, "North")
+                    self._item(dialog, "North").setText(0, "South")
+                    self.assertFalse(dialog.flush_pending_save())
+                    self._assert_locked(
+                        dialog, dialog.btn_select if picker else dialog.btn_ok
+                    )
+                    dialog._save_controller.cancel()
+
+    def _assert_locked(self, dialog, accept):
+        for button in (accept, dialog.btn_new, dialog.btn_delete, dialog.btn_move_up):
+            self.assertFalse(button.isEnabled())
+        item = dialog.tree.topLevelItem(0)
+        item.setText(0, "Typed while locked")
+        self.assertEqual(item.text(0), "Main")
+
+    def test_the_window_is_locked_while_a_queued_save_runs(self):
+        running = []
+
+        def save_async(changes, completed):
+            self.saves.append(changes)
+            running.append(completed)
+            return True
+
+        dialog = self._dialog(save_async_fn=save_async)
+        self._item(dialog, "North").setText(0, "South")
+        self.assertTrue(dialog.flush_pending_save())
+        self.assertFalse(dialog.btn_new.isEnabled())
+        self.assertFalse(dialog.btn_ok.isEnabled())
+        running.pop()(True, None)
+        self.assertTrue(dialog.btn_new.isEnabled())
+        self.assertTrue(dialog.btn_ok.isEnabled())
+        self.assertTrue(dialog.has_saved_changes())
+        self._item(dialog, "South").setText(0, "East")
+        self.assertTrue(dialog.flush_pending_save())
+        delete(dialog)
+        running.pop()(True, None)
+        self.assertEqual(len(self.saves), 2)

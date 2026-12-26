@@ -1,5 +1,6 @@
 import unittest
 from decimal import Decimal
+from fractions import Fraction
 from unittest import mock
 
 from ost_visualizer.domain.entities.overlay import InitialOverlayPlacement
@@ -352,21 +353,31 @@ class OverlayConversionAndShowTypeTests(unittest.TestCase):
                 full_page_overlay_rect(width, height, 0.125, 12.0)
             self.assertIsInstance(raised.exception.__cause__, OverflowError)
 
-    def test_characterisation_a_non_numeric_page_dimension_leaks_the_raw_error(self):
-        # CHARACTERISATION of current behaviour, not an endorsement (owner question:
-        # should these become ValueError like in serialize_overlay_rect_storage?).
-        # Only OverflowError is converted in full_page_overlay_rect.
-        with self.assertRaises(TypeError):
-            full_page_overlay_rect(None, 30.0, 0.125, 12.0)
-        with self.assertRaises(TypeError):
-            full_page_overlay_rect(42.0, None, 0.125, 12.0)
-        with self.assertRaises(ValueError) as raised:
-            full_page_overlay_rect("abc", 30.0, 0.125, 12.0)
-        self.assertIsNone(raised.exception.__cause__)
-        self.assertNotIn("Page dimensions", str(raised.exception))
-        with self.assertRaises(ValueError) as raised:
-            full_page_overlay_rect(42.0, "abc", 0.125, 12.0)
-        self.assertNotIn("Page dimensions", str(raised.exception))
+    def test_a_non_numeric_page_dimension_is_refused_with_a_clear_error(self):
+        for width, height, cause in (
+            (None, 30.0, TypeError),
+            (42.0, None, TypeError),
+            ("abc", 30.0, ValueError),
+            (42.0, "abc", ValueError),
+        ):
+            with self.subTest(width=width, height=height):
+                with self.assertRaisesRegex(
+                    ValueError, "^Page dimensions must be numeric$"
+                ) as raised:
+                    full_page_overlay_rect(width, height, 0.125, 12.0)
+                self.assertIsInstance(raised.exception.__cause__, cause)
+
+    def test_a_scale_factor_too_large_for_float_is_refused_as_calibration(self):
+        huge = 10**400
+        for factors in ((huge, 12.0), (0.125, huge), (Fraction(huge), 12.0)):
+            with (
+                self.subTest(factors=factors),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "^Overlay calibration must contain finite positive values$",
+                ),
+            ):
+                full_page_overlay_rect(42.0, 30.0, *factors)
 
     def test_an_oversized_number_in_stored_text_is_rejected_as_not_finite(self):
         # float("1" * 400) is inf (no OverflowError for text), so the finite check applies.

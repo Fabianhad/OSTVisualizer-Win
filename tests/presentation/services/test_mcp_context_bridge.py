@@ -10,7 +10,8 @@ import win32api
 import win32con
 import win32file
 import win32security
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtNetwork import QLocalSocket
 
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.mcp_server.bridge_client import McpBridgeClient
@@ -224,6 +225,19 @@ class McpContextBridgeRequestTests(unittest.TestCase):
         self.assertTrue(response["error"])
         self.assertEqual(socket.events, ["write", "flush", "disconnect"])
 
+    def test_json_that_is_not_an_object_is_rejected_and_disconnected(self):
+        for request in (b"[]", b'"get_context"', b"1", b"null"):
+            with self.subTest(request=request):
+                bridge = self._bridge()
+                bridge._ui_state = None
+                socket = _FakeSocket(request)
+                bridge._handle_request(socket)
+                self.assertEqual(
+                    json.loads(socket.written[0].decode("utf-8")),
+                    {"success": False, "error": "unsupported_command"},
+                )
+                self.assertEqual(socket.events, ["write", "flush", "disconnect"])
+
     def test_empty_request_is_treated_as_unsupported_command(self):
         bridge = self._bridge()
         socket = _FakeSocket(b"")
@@ -232,6 +246,68 @@ class McpContextBridgeRequestTests(unittest.TestCase):
             json.loads(socket.written[0].decode("utf-8")),
             {"success": False, "error": "unsupported_command"},
         )
+
+
+class McpContextBridgeSnapshotTests(unittest.TestCase):
+    def test_every_field_of_the_snapshot_comes_from_its_own_source(self):
+        bridge = McpContextBridgeRequestTests._bridge(self, active_view="3d")
+        bridge._main_window.is_takeoff_tab_active = lambda: False
+        for name, value in {
+            "selected_file_path": "C:/jobs/selected.mdb",
+            "is_database_selected": lambda: False,
+            "selected_project_uid": "project-2",
+            "selected_project_uids": ["project-2", "project-3"],
+            "active_page_uid": "page-7",
+            "place_condition_uid": "c8",
+            "place_condition_uids": ["c8", "c9"],
+        }.items():
+            setattr(bridge._ui_state, name, value)
+        bridge._project_data = SimpleNamespace(
+            get_current_bid_ref=lambda: BidRef("C:/jobs/open.mdb", "bid-9"),
+            is_current_bid_locked=lambda: True,
+        )
+        self.assertEqual(
+            bridge._build_snapshot(),
+            {
+                "source": "live_app",
+                "active_tab_index": 1,
+                "active_tab_name": "Tab 1",
+                "active_view": "3d",
+                "is_takeoff_tab_active": False,
+                "selected_file_path": "C:/jobs/selected.mdb",
+                "database_selected": False,
+                "selected_project_uid": "project-2",
+                "selected_project_uids": ["project-2", "project-3"],
+                "selected_bid_ref": {"file_path": "C:/jobs/a.mdb", "bid_uid": "bid-1"},
+                "selected_bid_refs": [
+                    {"file_path": "C:/jobs/a.mdb", "bid_uid": "bid-1"},
+                    {"file_path": "C:/jobs/a.mdb", "bid_uid": "bid-2"},
+                ],
+                "current_bid_ref": {
+                    "file_path": "C:/jobs/open.mdb",
+                    "bid_uid": "bid-9",
+                },
+                "current_bid_locked": True,
+                "selected_page_uids": ["page-1", "page-2"],
+                "mesh_page_uids": ["page-1", "page-2"],
+                "active_page_uid": "page-7",
+                "highlighted_condition_uids": ["c1", "c2"],
+                "place_condition_uid": "c8",
+                "place_condition_uids": ["c8", "c9"],
+                "selected_area_uid": "area-1",
+                "selected_takeoff_uids": ["3d-1"],
+            },
+        )
+
+    def test_a_request_that_is_not_text_gets_an_error_reply(self):
+        bridge = McpContextBridgeRequestTests._bridge(self)
+        socket = _FakeSocket(b'{"command": "\xff"}')
+        bridge._handle_request(socket)
+        self.assertEqual(
+            json.loads(socket.written[0].decode("utf-8")),
+            {"success": False, "error": "unsupported_command"},
+        )
+        self.assertEqual(socket.events, ["write", "flush", "disconnect"])
 
 
 class McpContextBridgePipeTests(unittest.TestCase):
@@ -306,6 +382,27 @@ class McpContextBridgePipeTests(unittest.TestCase):
         self.assertEqual(client.last_status, "live_context")
         self.assertEqual(results[0]["source"], "live_app")
         self.assertEqual(results[0]["selected_takeoff_uids"], ["plan-1"])
+
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 15
+        while not condition() and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.002)
+        self.assertTrue(condition())
+
+    def test_cleanup_closes_a_connection_that_is_still_open(self):
+        client = QLocalSocket()
+        self.addCleanup(client.abort)
+        client.connectToServer(self.server_name)
+        self.wait_until(lambda: self.bridge.findChildren(QLocalSocket))
+        self._cleanup()
+        self.wait_until(
+            lambda: client.state() == QLocalSocket.LocalSocketState.UnconnectedState
+        )
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete
+        )
+        self.assertEqual(self.bridge.findChildren(QLocalSocket), [])
 
 
 if __name__ == "__main__":

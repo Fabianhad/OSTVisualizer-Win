@@ -8,6 +8,8 @@ from ost_visualizer.presentation.utils.scales import (
     ALL_SCALES,
     ARCH_SCALES,
     CIVIL_SCALES,
+    METRIC_SCALES,
+    SCALES_BY_STYLE,
     format_custom_scale,
 )
 
@@ -24,12 +26,28 @@ class ScaleListTests(unittest.TestCase):
         self.assertFalse(page_scale_transform.is_standard_scale(1.125, 12.0))
         self.assertFalse(page_scale_transform.is_standard_scale(1.0, 100.0))
 
-    def test_the_ai_reads_three_more_standard_scales_that_no_dialog_offers(self):
-        offered = {scale[:2] for scale in ALL_SCALES}
-        for ratio in ((6.0, 12.0), (12.0, 12.0), (1.0, 2400.0)):
-            with self.subTest(ratio=ratio):
-                self.assertTrue(page_scale_transform.is_standard_scale(*ratio))
-                self.assertNotIn(ratio, offered)
+    def test_the_dialogs_offer_every_scale_the_ai_reads_and_no_other(self):
+        self.assertIs(SCALES_BY_STYLE[1], page_scale_transform.ARCH_SCALES)
+        self.assertIs(SCALES_BY_STYLE[2], page_scale_transform.CIVIL_SCALES)
+        self.assertEqual(
+            page_scale_transform._STANDARD_SCALES,
+            {scale[:2] for style in (1, 2) for scale in SCALES_BY_STYLE[style]},
+        )
+        self.assertEqual(
+            ARCH_SCALES[-3:],
+            [
+                (3.0, 12.0, '3" = 1\' 0"'),
+                (6.0, 12.0, '6" = 1\' 0"'),
+                (12.0, 12.0, '12" = 1\' 0"'),
+            ],
+        )
+        self.assertEqual(
+            CIVIL_SCALES[-2:],
+            [(1.0, 1200.0, '1" = 100\' 0"'), (1.0, 2400.0, '1" = 200\' 0"')],
+        )
+        for scales in (ARCH_SCALES, CIVIL_SCALES):
+            ratios = [sf1 / sf2 for sf1, sf2, _label in scales]
+            self.assertIn(ratios, (sorted(ratios), sorted(ratios, reverse=True)))
         for ratio in ((1.0, 180.0), (1.25, 12.0)):
             with self.subTest(ratio=ratio):
                 self.assertFalse(page_scale_transform.is_standard_scale(*ratio))
@@ -43,6 +61,22 @@ class ScaleListTests(unittest.TestCase):
                 self.assertEqual(
                     [reading[1:] for reading in parse_scale_label(label)], [(sf1, sf2)]
                 )
+
+    def test_the_metric_style_offers_its_own_ratios_after_the_other_styles(self):
+        self.assertEqual(SCALES_BY_STYLE[3], METRIC_SCALES)
+        self.assertEqual(ALL_SCALES, ARCH_SCALES + CIVIL_SCALES + METRIC_SCALES)
+        ratios = [(sf1, sf2) for sf1, sf2, _label in METRIC_SCALES]
+        self.assertEqual(
+            ratios,
+            [
+                *((1.0, float(real)) for real in (1000, 500, 300, 200, 100, 60, 50)),
+                *((1.0, float(real)) for real in (40, 30, 20, 10, 5, 2, 1)),
+                *((float(drawing), 1.0) for drawing in (10, 20, 50)),
+            ],
+        )
+        for sf1, sf2, label in METRIC_SCALES:
+            with self.subTest(label=label):
+                self.assertEqual(label, f"{sf1:g} : {sf2:g}")
 
 
 class FormatCustomScaleTests(unittest.TestCase):

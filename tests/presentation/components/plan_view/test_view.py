@@ -9212,6 +9212,10 @@ class ViewPreferenceTests(unittest.TestCase):
         view._pdf_width_pts = 0.0
         view._pdf_height_pts = 0.0
         view._current_rotation = 0
+        view._current_flip_x = False
+        view._current_flip_y = False
+        view._background_item = None
+        view._white_canvas_item = None
         view._current_page = Page(
             uid="6420",
             name="S3.0.pdf",
@@ -30342,6 +30346,8 @@ class LoadedPlanViewSqlGeometryTests(input_fixtures._LoadedPlanViewFixture):
         view = self._loaded_view(lines, annotations, center=center)
         view._snap_increments = 20.0
         data = handler_fixtures.FakeProjectData()
+        data.pages["p1"].scale_factor1 = view._current_page.scale_factor1
+        data.pages["p1"].scale_factor2 = view._current_page.scale_factor2
         data.annotations = [
             replace(annotation, position=list(annotation.position))
             for annotation in annotations

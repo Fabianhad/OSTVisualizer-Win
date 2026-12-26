@@ -35,7 +35,7 @@ class FakeWinreg:
         self.tree = {}
         for path, children in tree.items():
             self._add(path, children)
-        self.values = set()
+        self.values = {}
         self.deleted = []
         self.opened = []
         self.closed_keys = []
@@ -48,12 +48,28 @@ class FakeWinreg:
 
     def CreateKeyEx(self, root, key_path, reserved, access):
         self.calls.append(("CreateKeyEx", root, key_path, reserved, access))
-        self.tree.setdefault(key_path, [])
+        parts = key_path.split("\\")
+        for depth in range(3, len(parts) + 1):
+            self.tree.setdefault("\\".join(parts[:depth]), [])
         return key_path
 
     def SetValueEx(self, key, name, reserved, value_type, value):
         self.calls.append(("SetValueEx", key, name, reserved, value_type, value))
-        self.values.add((key, name, value, value_type))
+        self.values.setdefault(key, {})[name] = (value, value_type)
+
+    def QueryValueEx(self, key, name):
+        if name not in self.values.get(key, {}):
+            raise FileNotFoundError(name)
+        return self.values[key][name]
+
+    def DeleteValue(self, key, name):
+        if name not in self.values.get(key, {}):
+            raise FileNotFoundError(name)
+        del self.values[key][name]
+
+    def QueryInfoKey(self, key):
+        subkeys = [path for path in self.tree if path.startswith(key + "\\")]
+        return len(subkeys), len(self.values.get(key, {})), 0
 
     def OpenKey(self, root, key_path, reserved, access):
         self.calls.append(("OpenKey", root, key_path, reserved, access))
@@ -80,6 +96,7 @@ class FakeWinreg:
         if key_path not in self.tree:
             raise FileNotFoundError(key_path)
         del self.tree[key_path]
+        self.values.pop(key_path, None)
         self.deleted.append(key_path)
 
 
@@ -116,7 +133,6 @@ class FileAssociationRegistryTests(unittest.TestCase):
             {extension: prog_id for extension, (prog_id, _) in ASSOCIATIONS.items()},
             {".ost": "OSTVisualizer.ost", ".osp": "OSTVisualizer.osp"},
         )
-        registered_values = dict(registry.values)
         registrar.unregister()
         self.assertEqual(
             registry.deleted,
@@ -127,15 +143,99 @@ class FileAssociationRegistryTests(unittest.TestCase):
                 "Software\\Classes\\OSTVisualizer.osp",
             ],
         )
-        self.assertEqual(registry.values, registered_values)
+        self.assertEqual(registry.values, {})
 
-    def test_unregister_does_not_write_registry_values(self):
+    def test_unregister_without_entries_touches_only_our_own_types(self):
         registry = _startup_import_FakeRegistry()
         FileAssociationRegistrar(
             executable_path=self.EXE, registry=registry
         ).unregister()
         self.assertEqual(registry.values, {})
-        self.assertEqual(len(registry.deleted), 4)
+        self.assertEqual(
+            registry.deleted,
+            [
+                "Software\\Classes\\OSTVisualizer.ost",
+                "Software\\Classes\\OSTVisualizer.osp",
+            ],
+        )
+
+    def test_unregister_keeps_what_another_program_owns(self):
+        winreg = FakeWinreg({})
+        registry = WinRegRegistry(import_module=lambda _name: winreg)
+        registrar = FileAssociationRegistrar(
+            executable_path=self.EXE, registry=registry
+        )
+        registrar.register()
+        classes = "Software\\Classes\\"
+        registry.set_value(f"{classes}.ost", "", "OtherProgram.ost")
+        registry.set_value(f"{classes}.ost\\OtherProgram.ost", "", "theirs")
+        registry.set_value(f"{classes}.osp", "PerceivedType", "document")
+        registry.set_value(f"{classes}.osp\\OpenWithProgids", "Other.osp", "")
+        winreg.closed_keys.clear()
+        registrar.unregister()
+        self.assertEqual(
+            {key: values for key, values in winreg.values.items() if values},
+            {
+                f"{classes}.ost": {"": ("OtherProgram.ost", "REG_SZ")},
+                f"{classes}.ost\\OtherProgram.ost": {"": ("theirs", "REG_SZ")},
+                f"{classes}.osp": {"PerceivedType": ("document", "REG_SZ")},
+                f"{classes}.osp\\OpenWithProgids": {"Other.osp": ("", "REG_SZ")},
+            },
+        )
+        self.assertEqual(
+            sorted(winreg.tree),
+            [
+                f"{classes}.osp",
+                f"{classes}.osp\\OpenWithProgids",
+                f"{classes}.ost",
+                f"{classes}.ost\\OtherProgram.ost",
+            ],
+        )
+        self.assertEqual(sorted(winreg.opened), sorted(winreg.closed_keys))
+
+    def test_unregister_keeps_a_key_that_still_holds_a_value_or_a_subkey(self):
+        extension = "Software\\Classes\\.ost"
+        for key, name in (
+            (extension, "PerceivedType"),
+            (f"{extension}\\ShellNew", ""),
+        ):
+            with self.subTest(key=key, name=name):
+                winreg = FakeWinreg({})
+                registry = WinRegRegistry(import_module=lambda _name, w=winreg: w)
+                registrar = FileAssociationRegistrar(
+                    executable_path=self.EXE, registry=registry
+                )
+                registrar.register()
+                registry.set_value(key, name, "theirs")
+                registrar.unregister()
+                self.assertIn(extension, winreg.tree)
+                self.assertNotIn("", winreg.values.get(extension, {}))
+                self.assertEqual(winreg.values[key][name], ("theirs", "REG_SZ"))
+                self.assertNotIn("Software\\Classes\\.osp", winreg.tree)
+
+    def test_unregister_removes_every_key_it_registered(self):
+        winreg = FakeWinreg({})
+        registry = WinRegRegistry(import_module=lambda _name: winreg)
+        registrar = FileAssociationRegistrar(
+            executable_path=self.EXE, registry=registry
+        )
+        registrar.register()
+        registrar.unregister()
+        self.assertEqual(winreg.tree, {})
+        registrar.unregister()
+        self.assertEqual(winreg.tree, {})
+
+    def test_reading_or_removing_a_missing_value_is_no_error(self):
+        key = "Software\\Classes\\Prog"
+        winreg = FakeWinreg({key: {}})
+        registry = WinRegRegistry(import_module=lambda _name: winreg)
+        for path in (key, f"{key}\\Missing"):
+            with self.subTest(path=path):
+                self.assertIsNone(registry.get_value(path, ""))
+                registry.delete_value(path, "")
+        registry.delete_key_if_empty(f"{key}\\Missing")
+        self.assertEqual(list(winreg.tree), [key])
+        self.assertEqual(winreg.opened, winreg.closed_keys)
 
     def test_registry_command_can_include_development_script(self):
         command = build_open_command(
@@ -165,7 +265,7 @@ class FileAssociationRegistryTests(unittest.TestCase):
         registry.set_value("Software\\Classes\\Prog", "", "Description")
         self.assertEqual(
             winreg.values,
-            {("Software\\Classes\\Prog", "", "Description", "REG_SZ")},
+            {"Software\\Classes\\Prog": {"": ("Description", "REG_SZ")}},
         )
         self.assertEqual(winreg.closed_keys, ["Software\\Classes\\Prog"])
         winreg.closed_keys.clear()
@@ -213,6 +313,23 @@ class FileAssociationRegistryTests(unittest.TestCase):
             ],
         )
 
+    def test_reading_and_removing_a_value_ask_only_for_the_needed_rights(self):
+        key = "Software\\Classes\\Prog"
+        winreg = FakeWinreg({key: {}})
+        registry = WinRegRegistry(import_module=lambda _name: winreg)
+        registry.get_value(key, "")
+        registry.delete_value(key, "")
+        registry.delete_key_if_empty(key)
+        self.assertEqual(
+            winreg.calls,
+            [
+                ("OpenKey", "HKCU", key, 0, 1),
+                ("OpenKey", "HKCU", key, 0, 2),
+                ("OpenKey", "HKCU", key, 0, 1),
+                ("DeleteKey", "HKCU", key),
+            ],
+        )
+
     def test_the_windows_registry_is_used_when_no_registry_is_given(self):
         registry = _startup_import_FakeRegistry()
         with patch.object(
@@ -225,5 +342,6 @@ class FileAssociationRegistryTests(unittest.TestCase):
             )
             self.assertEqual(registry.deleted, [])
             registrar.unregister()
+        self.assertEqual(registry.values, {})
         self.assertEqual(registry.deleted[0], "Software\\Classes\\.ost")
         self.assertEqual(registry_type.call_count, 2)

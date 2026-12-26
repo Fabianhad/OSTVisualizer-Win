@@ -147,3 +147,28 @@ class CompactMenuContinuationTests(unittest.TestCase):
             seen.extend(int(text) for text in page if text not in (PREVIOUS, NEXT))
         self.assertEqual(sorted(set(seen)), list(range(60)))
         self.assertEqual(seen, sorted(seen))
+
+    def _labels(self, menu):
+        return [action.text() for action in menu.actions()]
+
+    def _walk(self, menu, position, text):
+        for _ in range(10):
+            if self._labels(menu)[position] != text:
+                return
+            self._click_overflow(menu, position)
+        self.fail("paging does not end")
+
+    def test_previous_goes_back_one_page_and_not_to_the_first(self):
+        menu = self._populate_and_show(list(range(60)))
+        self._walk(menu, -1, NEXT)
+        self.assertEqual(self._labels(menu), [PREVIOUS, *numbers(41, 60)])
+        self._click_overflow(menu, 0)
+        self.assertEqual(self._labels(menu), [PREVIOUS, *numbers(22, 42), NEXT])
+
+    def test_paging_back_always_ends_at_the_first_item(self):
+        for count in range(23, 90):
+            with self.subTest(count=count):
+                menu = self._populate_and_show(list(range(count)))
+                self._walk(menu, -1, NEXT)
+                self._walk(menu, 0, PREVIOUS)
+                self.assertEqual(self._labels(menu)[0], "0")

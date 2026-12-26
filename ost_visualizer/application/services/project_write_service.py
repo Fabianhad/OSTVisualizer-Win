@@ -371,6 +371,7 @@ _UNKNOWN_PAGE_SCALE = (-1.0, -1.0)
 _PLACEMENT_VALUE_DEPENDENCIES = frozenset({"condition", "takeoff"})
 _PLAN_ITEM_VALUE_DEPENDENCIES = frozenset({"takeoff"})
 _CONDITION_VALUE_DEPENDENCIES = frozenset({"condition"})
+_TAKEOFF_LINK_PROPERTIES = ("BidTakeoffFromUID", "BidTakeoffToUID")
 _TAKEOFF_DELETE_VALUE_DEPENDENCIES = frozenset(
     {"takeoffs_collection", "annotations_collection"}
 )
@@ -2787,6 +2788,21 @@ class ProjectWriteService(DatabaseMutationWriteService):
             bid_lock_exempt=True,
         )
 
+    def _annotations_linked_to(
+        self, database_id: str, bid_uid: int, takeoff_uids: tuple[str, ...]
+    ) -> set[ResourceRef]:
+        if not takeoff_uids or self._active_bid_uid_for(database_id) != bid_uid:
+            return set()
+        deleted = {str(uid) for uid in takeoff_uids}
+        return {
+            ResourceRef("annotation", f"{item.annotation_type}/{item.uid}", bid_uid)
+            for item in self._project_data.get_all_annotations()
+            if any(
+                str(item.properties.get(name)) in deleted
+                for name in _TAKEOFF_LINK_PROPERTIES
+            )
+        }
+
     def _queue_plan_items_delete(
         self,
         database_id: str,
@@ -2838,9 +2854,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             dependencies.add(
                 ResourceRef("annotations_collection", str(bid_uid), bid_value)
             )
+        linked = self._annotations_linked_to(
+            database_id, bid_value, payload.takeoff_uids
+        ).difference(resources)
         checked_resources, existing = _dependency_checks(
             resources,
-            dependencies,
+            (item for item in dependencies if item.resource_type != "annotation"),
             (
                 _TAKEOFF_DELETE_VALUE_DEPENDENCIES
                 if payload.takeoff_uids
@@ -2854,7 +2873,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
             owning_surface=owning_surface,
             resources=resources,
-            dependency_resources=tuple(sorted(dependencies)),
+            dependency_resources=tuple(sorted(dependencies | linked)),
             bid_uid=bid_value,
             page_uid=page_uids[0] if len(page_uids) == 1 else "",
             payload=payload,

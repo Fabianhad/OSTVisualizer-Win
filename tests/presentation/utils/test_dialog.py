@@ -1,8 +1,9 @@
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import DEFAULT, Mock, patch
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.domain.entities.employee import PayClass
@@ -18,10 +19,20 @@ from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
 )
 from ost_visualizer.presentation.texts import (
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
+    UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
 )
-from ost_visualizer.presentation.utils.dialog import BaseListDialog
+from ost_visualizer.presentation.utils.dialog import (
+    BaseListDialog,
+    BasePickerDialog,
+    authoritative_save_is_current,
+    save_result_mapping,
+    save_result_refresh_failed,
+    save_result_succeeded,
+)
 
 _DIALOG_MODULE = "ost_visualizer.presentation.utils.dialog"
+ACCEPTED = QtWidgets.QDialog.DialogCode.Accepted
+REJECTED = QtWidgets.QDialog.DialogCode.Rejected
 
 
 class BasePickerSaveRejectionTests(unittest.TestCase):
@@ -387,3 +398,489 @@ class BaseListDialogCleanupTests(unittest.TestCase):
         finally:
             dialog.close()
             dialog.deleteLater()
+
+
+class _Picker(BasePickerDialog):
+    _window_title = "Records"
+    save_is_current = True
+
+    def __init__(self, *args, **kwargs):
+        self.extra = []
+        super().__init__(*args, **kwargs)
+
+    def _update_extra_button_states(self, visible_selected):
+        self.extra = [item.text(0) for item in visible_selected]
+
+    def _set_extra_interactive(self, enabled):
+        self.extra_interactive = enabled
+
+    def _add_tree_item(self, record):
+        item = QtWidgets.QTreeWidgetItem(self.tree, [record["name"]])
+        item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
+        item.setData(0, self._UID_ROLE, record["uid"])
+        return item
+
+    def _make_new_record(self, uid, name):
+        return {"uid": uid, "name": name, "is_new": True}
+
+    def _async_save_state_is_current(self, state, mapping):
+        return self.save_is_current
+
+
+class SaveResultTests(unittest.TestCase):
+    def test_a_save_is_current_unless_a_changed_record_differs_from_the_submitted(self):
+        previous = {"1": "old"}
+        submitted = {"1": "mine"}
+        for current, changed, expected in (
+            ({"1": "mine"}, (), True),
+            ({"1": "mine"}, ("1",), True),
+            ({"1": "old"}, (), True),
+            ({"1": "old"}, ("1",), False),
+            ({"1": "theirs"}, (), False),
+            ({}, (), False),
+        ):
+            with self.subTest(current=current, changed=changed):
+                self.assertIs(
+                    authoritative_save_is_current(
+                        previous, current, submitted, {}, changed
+                    ),
+                    expected,
+                )
+        self.assertTrue(
+            authoritative_save_is_current(
+                {}, {"7": "mine"}, {"new_0": "mine"}, {"new_0": 7}
+            )
+        )
+        self.assertFalse(
+            authoritative_save_is_current(
+                {}, {"7": "theirs"}, {"new_0": "mine"}, {"new_0": 7}, ("7",)
+            )
+        )
+
+    def test_save_results_of_every_kind_are_read_alike(self):
+        for result, succeeded, mapping in (
+            (None, False, {}),
+            (False, False, {}),
+            (True, True, {}),
+            ({}, True, {}),
+            ({"new_0": "7"}, True, {"new_0": "7"}),
+            (WriteReloadResult(write_success=False), False, {}),
+            (
+                WriteReloadResult(write_success=True, value={"new_0": "7"}),
+                True,
+                {"new_0": "7"},
+            ),
+            (WriteReloadResult(write_success=True, value="text"), True, {}),
+        ):
+            with self.subTest(result=result):
+                self.assertIs(save_result_succeeded(result), succeeded)
+                self.assertEqual(save_result_mapping(result), mapping)
+        self.assertFalse(save_result_refresh_failed({"new_0": "7"}))
+        for reloaded in (True, False):
+            self.assertIs(
+                save_result_refresh_failed(
+                    WriteReloadResult(write_success=True, reload_success=reloaded)
+                ),
+                not reloaded,
+            )
+
+
+class PickerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def setUp(self):
+        self.jobs = []
+
+    def _queue(self, changes, completed):
+        self.jobs.append((changes, completed))
+        return True
+
+    def _dialog(self, **kwargs):
+        kwargs.setdefault(
+            "items",
+            [
+                {"uid": "1", "name": "Alpha", "is_new": False},
+                {"uid": "2", "name": "Beta", "is_new": False},
+            ],
+        )
+        dialog = _Picker(_master_data_support_FakeIconProvider(), **kwargs)
+        self.addCleanup(self._dispose, dialog)
+        return dialog
+
+    @staticmethod
+    def _dispose(dialog):
+        if isValid(dialog):
+            delete(dialog)
+
+    @staticmethod
+    def _names(dialog):
+        return [
+            dialog.tree.topLevelItem(index).text(0)
+            for index in range(dialog.tree.topLevelItemCount())
+        ]
+
+    def _delete(self, dialog, *pairs):
+        for index in range(dialog.tree.topLevelItemCount()):
+            item = dialog.tree.topLevelItem(index)
+            item.setSelected(item.text(0) in [name for name, _uid in pairs])
+        with patch(f"{_DIALOG_MODULE}.confirm_multi_delete", return_value=list(pairs)):
+            dialog._on_delete()
+
+    def test_selected_record_is_preselected_and_returned(self):
+        dialog = self._dialog(selected_uid="2")
+        self.assertEqual(dialog.tree.currentItem().text(0), "Beta")
+        self.assertTrue(dialog.btn_select.isEnabled())
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        dialog.btn_select.click()
+        self.assertEqual(dialog.get_result(), {"selected_uid": "1"})
+        self.assertEqual(dialog.result(), ACCEPTED)
+
+    def test_buttons_follow_the_visible_selection(self):
+        dialog = self._dialog()
+
+        def states():
+            return dialog.btn_select.isEnabled(), dialog.btn_delete.isEnabled()
+
+        dialog.tree.clearSelection()
+        self.assertEqual(states(), (False, False))
+        dialog.tree.topLevelItem(0).setSelected(True)
+        self.assertEqual(states(), (True, True))
+        dialog.tree.topLevelItem(1).setSelected(True)
+        self.assertEqual(states(), (False, True))
+        dialog.edit_find.setText("ALPH")
+        self.assertTrue(dialog.tree.topLevelItem(1).isHidden())
+        self.assertFalse(dialog.tree.topLevelItem(0).isHidden())
+        self.assertEqual(states(), (True, True))
+        dialog.edit_find.setText("nothing")
+        self.assertEqual(states(), (False, False))
+        dialog.edit_find.setText("")
+        self.assertFalse(dialog.tree.topLevelItem(1).isHidden())
+        self.assertEqual(dialog.extra, ["Alpha", "Beta"])
+        dialog.edit_find.setText("alpha")
+        dialog.set_interactive(False)
+        self.assertEqual((*states(), dialog.btn_new.isEnabled()), (False, False, False))
+        self.assertFalse(dialog.extra_interactive)
+        dialog.edit_find.setText("")
+        dialog.tree.topLevelItem(1).setSelected(False)
+        self.assertEqual(states(), (False, False))
+        dialog.set_interactive(True)
+        self.assertEqual((*states(), dialog.btn_new.isEnabled()), (True, True, True))
+        self.assertTrue(dialog.extra_interactive)
+
+    def test_a_refused_queued_delete_keeps_the_row(self):
+        dialog = self._dialog(save_async_fn=self._queue)
+        self._delete(dialog, ("Alpha", "1"))
+        self.assertFalse(dialog.btn_new.isEnabled())
+        self.jobs[0][1](False)
+        self.assertEqual(self._names(dialog), ["Alpha", "Beta"])
+        self.assertEqual(dialog.persisted_deleted_uids, frozenset())
+        self.assertTrue(dialog.btn_new.isEnabled())
+
+    def test_dialog_stays_open_until_the_queued_save_ends(self):
+        dialog = self._dialog(save_async_fn=self._queue, selected_uid="1")
+        finished = []
+        dialog.finished.connect(finished.append)
+        dialog._on_new_with_name("Gamma")
+        dialog._on_new_with_name("  ")
+        dialog.accept()
+        changes, completed = self.jobs[0]
+        self.assertEqual([r["name"] for r in changes["new"]], ["Gamma"])
+        self.assertEqual([r["uid"] for r in changes["updated"]], ["1", "2"])
+        self.assertEqual(changes["deleted_uids"], [])
+        dialog.accept()
+        dialog.reject()
+        event = QtGui.QCloseEvent()
+        dialog.closeEvent(event)
+        self.assertFalse(event.isAccepted())
+        self.assertEqual((len(self.jobs), finished), (1, []))
+        dialog._selected_uid = "new_0"
+        completed(True, {"new_0": 7})
+        self.assertEqual(finished, [int(ACCEPTED.value)])
+        self.assertEqual(
+            [(r["uid"], r["is_new"]) for r in dialog._items],
+            [("1", False), ("2", False), ("7", False)],
+        )
+        self.assertEqual(dialog.get_result(), {"selected_uid": "7"})
+
+    def test_failed_or_refused_queued_save_keeps_the_dialog_usable(self):
+        for name, start in (("failed", True), ("refused", False)):
+            with self.subTest(outcome=name):
+
+                def queue(_changes, completed, *, start=start):
+                    if start:
+                        completed(False)
+                    return start
+
+                dialog = self._dialog(save_async_fn=queue)
+                finished = []
+                dialog.finished.connect(finished.append)
+                dialog.accept()
+                self.assertEqual(finished, [])
+                self.assertTrue(dialog.btn_new.isEnabled())
+                dialog.reject()
+                self.assertEqual(finished, [int(REJECTED.value)])
+
+    def test_queue_that_raises_leaves_the_dialog_usable(self):
+        dialog = self._dialog(save_async_fn=Mock(side_effect=RuntimeError("closed")))
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            dialog.done(ACCEPTED)
+        self.assertTrue(dialog.btn_new.isEnabled())
+        finished = []
+        dialog.finished.connect(finished.append)
+        dialog.reject()
+        self.assertEqual(finished, [int(REJECTED.value)])
+
+    def test_records_changed_by_others_while_saving_keep_the_dialog_open(self):
+        dialog = self._dialog(save_async_fn=self._queue)
+        finished = []
+        dialog.finished.connect(finished.append)
+        dialog.accept()
+        dialog.save_is_current = False
+        with patch(f"{_DIALOG_MODULE}.show_warning") as warning:
+            self.jobs[0][1](True, {})
+        warning.assert_called_once_with(
+            dialog,
+            "Records",
+            UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
+        )
+        self.assertEqual(finished, [])
+
+    def test_queued_save_that_ends_after_the_dialog_is_gone_does_nothing(self):
+        for name, end in (("cleaned up", _Picker.cleanup), ("destroyed", delete)):
+            with self.subTest(dialog=name):
+                self.jobs.clear()
+                dialog = self._dialog(save_async_fn=self._queue)
+                dialog.accept()
+                end(dialog)
+                self.jobs[0][1](True, {"1": "9"})
+                self.assertFalse(dialog._save_done)
+
+    def test_empty_list_queues_only_a_named_first_record(self):
+        for name, queued in ((" ", []), ("Gamma", ["Gamma"])):
+            with self.subTest(name=name):
+                self.jobs.clear()
+                dialog = self._dialog(items=[], save_async_fn=self._queue)
+                dialog._on_new_with_name(name)
+                dialog.accept()
+                self.assertEqual(
+                    [r["name"] for changes, _done in self.jobs for r in changes["new"]],
+                    queued,
+                )
+                if not queued:
+                    self.assertEqual(dialog.result(), ACCEPTED)
+                    self.assertEqual(dialog._items, [])
+
+    def test_initial_name_adds_a_selected_new_record(self):
+        dialog = self._dialog(initial_name="Gamma")
+        self.assertEqual(self._names(dialog), ["Alpha", "Beta", "Gamma"])
+        self.assertEqual(dialog.tree.currentItem().text(0), "Gamma")
+        dialog._on_new_with_name("Delta")
+        self.assertEqual([r["uid"] for r in dialog._items[2:]], ["new_0", "new_1"])
+
+    def test_renamed_record_is_filtered_by_its_new_name(self):
+        dialog = self._dialog()
+        dialog.edit_find.setText("alpha")
+        dialog.tree.topLevelItem(0).setText(0, "Omega")
+        self.assertTrue(dialog.tree.topLevelItem(0).isHidden())
+
+    def test_double_click_edits_only_while_the_dialog_is_interactive(self):
+        dialog = self._dialog()
+        self.assertEqual(
+            dialog.tree.editTriggers(),
+            QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers,
+        )
+        item = dialog.tree.topLevelItem(1)
+        with patch.object(dialog.tree, "editItem") as edit:
+            dialog.tree.itemDoubleClicked.emit(item, 0)
+            edit.assert_called_once_with(item, 0)
+            edit.reset_mock()
+            dialog.tree.itemDoubleClicked.emit(item, 1)
+            dialog.set_interactive(False)
+            dialog.tree.itemDoubleClicked.emit(item, 0)
+            edit.assert_not_called()
+
+    def test_accept_without_selection_and_without_cancel_button(self):
+        dialog = self._dialog(
+            accept_requires_selection=False,
+            show_cancel_button=False,
+            accept_button_text="OK",
+        )
+        dialog.tree.clearSelection()
+        self.assertIsNone(dialog.btn_cancel)
+        self.assertEqual(dialog.btn_select.text(), "OK")
+        self.assertTrue(dialog.btn_select.isEnabled())
+        dialog.btn_select.click()
+        self.assertEqual(dialog.result(), ACCEPTED)
+
+    def test_window_is_modal_titled_and_iconed(self):
+        icons = Mock()
+        dialog = _Picker(icons)
+        self.addCleanup(self._dispose, dialog)
+        self.assertEqual(dialog.windowTitle(), "Records")
+        self.assertTrue(dialog.isModal())
+        icons.set_window_icon.assert_called_once_with(dialog)
+
+    def test_select_is_the_default_button_and_cancel_rejects(self):
+        dialog = self._dialog()
+        self.assertTrue(dialog.btn_select.isDefault())
+        self.assertFalse(dialog.btn_select.isEnabled())
+        self.assertFalse(dialog.btn_delete.isEnabled())
+        finished = []
+        dialog.finished.connect(finished.append)
+        dialog.btn_cancel.click()
+        self.assertEqual(finished, [int(REJECTED.value)])
+
+    def test_idle_dialog_accepts_the_close_event(self):
+        event = QtGui.QCloseEvent()
+        event.ignore()
+        self._dialog().closeEvent(event)
+        self.assertTrue(event.isAccepted())
+
+    def test_select_with_two_rows_keeps_the_former_selection(self):
+        dialog = self._dialog(selected_uid="2")
+        dialog.tree.clearSelection()
+        dialog.tree.topLevelItem(0).setSelected(True)
+        dialog.tree.topLevelItem(1).setSelected(True)
+        dialog._on_select()
+        self.assertEqual(dialog.get_result(), {"selected_uid": "2"})
+
+    def test_ok_without_required_selection_keeps_the_former_selection(self):
+        dialog = self._dialog(selected_uid="2", accept_requires_selection=False)
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        dialog.btn_select.click()
+        self.assertEqual(dialog.get_result(), {"selected_uid": "2"})
+
+    def test_queued_save_keeps_an_existing_record_whose_name_was_cleared(self):
+        dialog = self._dialog(save_async_fn=self._queue)
+        dialog._items[0]["name"] = " "
+        dialog._pre_save = Mock()
+        dialog.accept()
+        dialog._pre_save.assert_called_once_with()
+        changes, completed = self.jobs[0]
+        self.assertEqual([r["uid"] for r in changes["updated"]], ["1", "2"])
+        completed(True)
+        self.assertEqual([r["uid"] for r in dialog._items], ["1", "2"])
+        self.assertEqual(dialog.result(), ACCEPTED)
+
+    def _assert_blocked(self, dialog):
+        self.assertEqual(
+            (
+                dialog.btn_new.isEnabled(),
+                dialog.btn_select.isEnabled(),
+                dialog.btn_delete.isEnabled(),
+                dialog.extra_interactive,
+            ),
+            (False, False, False, False),
+        )
+        with patch.object(dialog.tree, "editItem") as edit:
+            dialog.tree.itemDoubleClicked.emit(dialog.tree.topLevelItem(0), 0)
+        edit.assert_not_called()
+
+    def test_a_save_that_ends_while_on_screen_takeoff_runs_leaves_the_dialog_blocked(
+        self,
+    ):
+        for name, started, error in (
+            ("failed", True, None),
+            ("refused", False, None),
+            ("raised", None, RuntimeError("closed")),
+        ):
+            with self.subTest(outcome=name):
+                queue = Mock(return_value=started)
+                dialog = self._dialog(save_async_fn=queue, selected_uid="1")
+
+                def start(_changes, _completed, *, dialog=dialog, error=error):
+                    dialog.set_interactive(False)
+                    if error is not None:
+                        raise error
+                    return DEFAULT
+
+                queue.side_effect = start
+                if error is not None:
+                    with self.assertRaisesRegex(RuntimeError, "closed"):
+                        dialog.done(ACCEPTED)
+                else:
+                    dialog.accept()
+                if started:
+                    queue.call_args.args[1](False)
+                self._assert_blocked(dialog)
+                dialog.set_interactive(True)
+                self.assertTrue(dialog.btn_new.isEnabled())
+                self.assertTrue(dialog.btn_select.isEnabled())
+
+    def test_a_queued_delete_saved_while_on_screen_takeoff_runs_keeps_the_block(self):
+        dialog = self._dialog(save_async_fn=self._queue)
+        self._delete(dialog, ("Alpha", "1"))
+        dialog.set_interactive(False)
+        self.jobs[0][1](True, {})
+        self.assertEqual(self._names(dialog), ["Beta"])
+        self._assert_blocked(dialog)
+
+    def test_ok_saved_while_on_screen_takeoff_runs_still_closes_the_dialog(self):
+        dialog = self._dialog(save_async_fn=self._queue)
+        dialog.accept()
+        dialog.set_interactive(False)
+        self.jobs[0][1](True, {})
+        self.assertEqual(dialog.result(), ACCEPTED)
+
+    def test_the_end_of_on_screen_takeoff_does_not_unblock_a_running_save(self):
+        dialog = self._dialog(save_async_fn=self._queue, selected_uid="1")
+        dialog.accept()
+        dialog.set_interactive(False)
+        dialog.set_interactive(True)
+        self._assert_blocked(dialog)
+        self.jobs[0][1](False)
+        self.assertTrue(dialog.btn_new.isEnabled())
+        self.assertTrue(dialog.btn_select.isEnabled())
+
+    def test_cancel_does_not_save(self):
+        save = Mock()
+        dialog = self._dialog(save_fn=save)
+        dialog._on_new_with_name("Gamma")
+        dialog.btn_cancel.click()
+        save.assert_not_called()
+        self.assertEqual(dialog.result(), REJECTED)
+
+    def test_direct_save_sends_each_record_once_and_drops_only_blank_new_ones(self):
+        save = Mock(return_value={"new_0": "7"})
+        dialog = self._dialog(save_fn=save)
+        dialog._pre_save = Mock()
+        dialog._items[0]["name"] = " "
+        dialog._on_new_with_name("Gamma")
+        dialog._on_new_with_name(" ")
+        dialog.accept()
+        dialog._pre_save.assert_called_once_with()
+        ((changes,), _options) = save.call_args
+        self.assertEqual([r["name"] for r in changes["new"]], ["Gamma"])
+        self.assertEqual([r["uid"] for r in changes["updated"]], ["1", "2"])
+        self.assertEqual([r["uid"] for r in dialog._items], ["1", "2", "7"])
+
+    def test_new_and_delete_buttons_work_on_the_row(self):
+        dialog = self._dialog()
+        for widget in (
+            dialog.edit_find,
+            dialog.tree,
+            dialog.btn_select,
+            dialog.btn_cancel,
+            dialog.btn_new,
+            dialog.btn_delete,
+        ):
+            self.assertTrue(dialog.isAncestorOf(widget))
+        with patch.object(dialog.tree, "editItem") as edit:
+            dialog.btn_new.click()
+        item = dialog.tree.topLevelItem(2)
+        edit.assert_called_once_with(item, 0)
+        self.assertEqual(item.text(0), "")
+        dialog.edit_find.setText("gam")
+        item.setText(0, "Gamma")
+        self.assertFalse(item.isHidden())
+        item.setText(0, "Omega")
+        self.assertTrue(item.isHidden())
+        dialog.edit_find.setText("")
+        dialog.tree.setCurrentItem(item)
+        with patch(
+            f"{_DIALOG_MODULE}.confirm_multi_delete", return_value=[("Omega", "new_0")]
+        ):
+            dialog.btn_delete.click()
+        self.assertEqual(self._names(dialog), ["Alpha", "Beta"])

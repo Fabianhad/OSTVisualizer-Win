@@ -30,6 +30,7 @@ from .....domain.services.page_image_plane_transform import (
 from ....texts import THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION
 from ....utils.theme import current_theme_scheme
 from ...exporters import ost_pdf_writer
+from ...utils.replaced_files import files_replaced_on_success
 from .adapters.threejs_mesh_adapter import ThreejsMeshAdapter
 from .mesh_processor import process_meshes_for_threejs
 from .tower_crane_scene import build_tower_crane_scene_data
@@ -162,8 +163,8 @@ def visualize_with_threejs(
     if output_path is None:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".html") as temp_file:
             output_path = temp_file.name
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(html_content)
+    with files_replaced_on_success(output_path) as (written_path,):
+        Path(written_path).write_text(html_content, encoding="utf-8")
     if options.auto_open:
         webbrowser.open(Path(output_path).resolve().as_uri())
     return output_path

@@ -20,6 +20,7 @@ from ....application.interfaces.i_uom_service import IUOMService
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
 from ....domain.services.file_error_reasons import describe_write_failure
+from ....domain.utils.file_beside import create_file_beside
 from ....shared.texts import (
     EXPORT_SERVICE_LABEL_BID,
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
@@ -137,12 +138,7 @@ class OspExporter:
                 )
                 _report(4, 4, OSP_EXPORTER_STATUS_PACKAGING_ARCHIVE)
                 output_path = Path(output_file).resolve()
-                temp_fd, temp_output = tempfile.mkstemp(
-                    prefix=".osp-",
-                    suffix=".tmp",
-                    dir=output_path.parent,
-                )
-                os.close(temp_fd)
+                temp_output = create_file_beside(str(output_path), ".osp-")
                 try:
                     if not ost_cab.create_cab_with_names(
                         source_files, archive_names, temp_output

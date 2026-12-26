@@ -36,6 +36,7 @@ from ost_visualizer.shared.texts import (
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
 )
+from tests.helpers.denied_folder import no_new_files
 from tests.helpers.mdb import ost_attribute_order_golden as golden
 from tests.helpers.mdb.import_export_support import (
     _orphan_named_view_hotlink_raw_data as _import_export_support__orphan_named_view_hotlink_raw_data,
@@ -2422,18 +2423,15 @@ class OstExporterFileWriteTests(unittest.TestCase):
 
     def test_temp_file_is_created_next_to_the_destination_and_hidden_by_prefix(self):
         seen = []
-        original_mkstemp = ost_exporter_module.tempfile.mkstemp
+        real_replace = os.replace
 
-        def recording_mkstemp(*args, **kwargs):
-            fd, path = original_mkstemp(*args, **kwargs)
-            seen.append(path)
-            return fd, path
+        def recording_replace(source, destination):
+            seen.append(source)
+            return real_replace(source, destination)
 
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / "target.ost"
-            with patch.object(
-                ost_exporter_module.tempfile, "mkstemp", side_effect=recording_mkstemp
-            ):
+            with patch.object(ost_exporter_module.os, "replace", recording_replace):
                 result = OstExporter(SimpleNamespace()).export(
                     self.RAW, str(output_path)
                 )
@@ -2444,6 +2442,26 @@ class OstExporterFileWriteTests(unittest.TestCase):
         self.assertEqual(temp_path.parent.resolve(), Path(temp_dir).resolve())
         self.assertTrue(temp_path.name.startswith(".target.ost."), temp_path.name)
         self.assertTrue(temp_path.name.endswith(".tmp"), temp_path.name)
+
+    def test_a_folder_that_takes_no_new_files_is_refused_and_the_old_file_kept(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "target.ost"
+            output_path.write_bytes(b"keep me")
+            with (
+                no_new_files(self, temp_dir),
+                self.assertLogs(ost_exporter_module.logger, "ERROR"),
+            ):
+                result = OstExporter(SimpleNamespace()).export(
+                    self.RAW, str(output_path)
+                )
+            self.assertFalse(result.success)
+            self.assertEqual(
+                result.error_message,
+                "The file could not be written. Access to the file was denied. "
+                "Check that you have permission to use the file and its folder.",
+            )
+            self.assertEqual(output_path.read_bytes(), b"keep me")
+            self.assertEqual(os.listdir(temp_dir), ["target.ost"])
 
     def test_relative_destination_is_resolved_against_the_working_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:

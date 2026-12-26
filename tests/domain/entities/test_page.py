@@ -335,6 +335,28 @@ class PageCoordinateConversionTests(unittest.TestCase):
                 self.assertEqual(negative, (-x_only[0], -y_only[1]))
                 self.assertNotEqual(x_only[0], y_only[1])
 
+    def test_view_pixels_run_along_the_unturned_page_and_overlay_units_do_not(self):
+        for rotation, overlay_units in (
+            (0, (48.0, 96.0)),
+            (90, (96.0, 48.0)),
+            (180, (48.0, 96.0)),
+            (270, (96.0, 48.0)),
+        ):
+            with self.subTest(rotation=rotation):
+                page = self.page(rotation=rotation)
+                self.assertEqual(
+                    page.canvas_point_to_ost_page_pixels(50.0, 50.0, 100.0, 100.0),
+                    (48.0, 96.0),
+                )
+                self.assertEqual(
+                    page.ost_page_pixels_to_canvas_point(48.0, 96.0, 100.0, 100.0),
+                    (50.0, 50.0),
+                )
+                self.assertEqual(
+                    page.canvas_point_to_overlay_rect_units(50.0, 50.0, 100.0, 100.0),
+                    overlay_units,
+                )
+
     def test_conversions_round_trip(self):
         page = self.page(scale_factor1=0.25, scale_factor2=24.0)
         for forward, back in (

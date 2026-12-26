@@ -545,6 +545,70 @@ class ScaleTests(unittest.TestCase):
         detail = [line("TYPICAL DETAIL", 200, 900), line('2" = 1\'-0"', 200, 914)]
         self.assertEqual(plan_scale(scale_candidates(detail)).status, "no_plan_view")
 
+    def test_a_decimal_point_or_feet_before_the_inches_are_never_dropped(self):
+        for text, readings in {
+            '.6" = 1\'-0"': [('.6"=1\'-0"', 0.6, 12.0)],
+            '.12" = 1\'-0"': [('.12"=1\'-0"', 0.12, 12.0)],
+            '.3" = 1\'-0"': [('.3"=1\'-0"', 0.3, 12.0)],
+            ".1\" = 20'": [(".1\"=20'", 0.1, 240.0)],
+            "0.1\" = 20'": [("0.1\"=20'", 0.1, 240.0)],
+            "5'-6\" = 1'-0\"": [
+                ("5'-6\"=1'-0\"", 66.0, 12.0),
+                ('6"=1\'-0"', 6.0, 12.0),
+            ],
+            "5' 6\" = 1'-0\"": [
+                ("5'-6\"=1'-0\"", 66.0, 12.0),
+                ('6"=1\'-0"', 6.0, 12.0),
+            ],
+            "5 FT 6 IN = 1 FT": [
+                ("5'-6\"=1'-0\"", 66.0, 12.0),
+                ('6"=1\'-0"', 6.0, 12.0),
+            ],
+            "5'-1/2\" = 1'-0\"": [
+                ("5'-1/2\"=1'-0\"", 60.5, 12.0),
+                ('1/2"=1\'-0"', 0.5, 12.0),
+            ],
+            "5'-1\" = 20'": [
+                ("5'-1\"=20'", 61.0, 240.0),
+                ("1\"=20'", 1.0, 240.0),
+            ],
+        }.items():
+            for prefix in ("", "SCALE: ", "SCALE"):
+                with self.subTest(text=text, prefix=prefix):
+                    self.assertEqual(parse_scale_label(prefix + text), readings)
+                    for title in ("FOUNDATION PLAN", "NOTES"):
+                        plan = plan_scale(
+                            scale_candidates(
+                                [
+                                    line(title, 200, 900),
+                                    line(prefix + text, 200, 914),
+                                ]
+                            )
+                        )
+                        self.assertEqual(
+                            (plan.status, plan.candidate), ("ambiguous", None)
+                        )
+
+    def test_a_decimal_scale_without_its_leading_zero_is_the_same_scale(self):
+        for text in ('.5" = 1\'-0"', '0.5" = 1\'-0"'):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    [reading[1:] for reading in parse_scale_label(text)], [(0.5, 12.0)]
+                )
+
+    def test_dots_feet_and_zero_feet_that_are_no_part_of_the_value_change_nothing(self):
+        six = ('6"=1\'-0"', 6.0, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, readings in {
+            'SCALE...6" = 1\'-0"': [six],
+            "SCALE...1\" = 20'": [twenty],
+            "0'-6\" = 1'-0\"": [six],
+            '1"=20\' 6"=1\'-0"': [six, twenty],
+            "1/8\" = 1' - 1\"=20'": [('1/8"=1\'-0"', 0.125, 12.0), twenty],
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), readings)
+
     def test_text_after_the_feet_that_is_no_inch_value_keeps_the_scale(self):
         twenty = ("1\"=20'", 1.0, 240.0)
         eighth = ('1/8"=1\'-0"', 0.125, 12.0)
@@ -579,6 +643,146 @@ class ScaleTests(unittest.TestCase):
                 )
                 plan = plan_scale(scale_candidates([line(text, 200, 900)]))
                 self.assertEqual((plan.status, plan.candidate), ("ambiguous", None))
+
+    def plan_of(self, text, title):
+        return plan_scale(
+            scale_candidates([line(title, 200, 900), line(text, 200, 914)])
+        )
+
+    def test_a_clear_mixed_number_is_read_with_any_dash(self):
+        for dash in ("-", "\u2011", "\u2013", "\u2014", "\u2212"):
+            for text in (
+                f'1{dash}1/2" = 1\'-0"',
+                f'SCALE: 1 {dash} 1/2" = 1\'-0"',
+                f'1{dash}1/2" = 1\'{dash}0"',
+            ):
+                with self.subTest(text=ascii(text)):
+                    self.assertEqual(
+                        parse_scale_label(text), [('1 1/2"=1\'-0"', 1.5, 12.0)]
+                    )
+            for text in (f'1/8"=1\'{dash}10"', f'1"=20\'{dash}6"'):
+                with self.subTest(text=ascii(text)):
+                    self.assertEqual(parse_scale_label(text), [])
+
+    def test_a_number_directly_before_a_part_of_the_scale_makes_the_app_ask(self):
+        foot, twenty = '" = 1\'-0"', "\" = 20'"
+        for inches, scale in (
+            *(
+                (inches, foot)
+                for inches in (
+                    *("1.1/2", "1. 1/2", "1,1/2", "1, 1/2", "1&1/2", "1 & 1/2"),
+                    *("1 and 1/2", "1 AND 1/2", "1and1/2", "1+1/2", "1_1/2"),
+                    *("1--1/2", "1 -- 1/2", "1/1/2", "0.1/2", "1\u20101/2"),
+                    *("1 .5", "1 .25", "1 0.5", "1-.5", "1-0.5", "1\u2013.5"),
+                    *("1,.5", "1 and .5", "1/.5", "0 .5", "12 .5"),
+                    *("1/1 6", "1 /1 6", "3/1 6", "1/1-6", "1\u204412", "1\u221512"),
+                    *("0,6", "0, 6", "0. 6"),
+                )
+            ),
+            *((i, twenty) for i in ("1/1", "1/2 1", "0,1", "0. 1", "1 .1", "1 0.1")),
+        ):
+            for prefix in ("", "SCALE: ", "SCALE", "Scale"):
+                text = f"{prefix}{inches}{scale}"
+                with self.subTest(text=ascii(text)):
+                    ((label, sf1, sf2),) = parse_scale_label(text)
+                    self.assertEqual((sf1, sf2), (None, None))
+                    written = inches.replace("\u2013", "-")
+                    self.assertTrue(label.startswith(f'{written}"='), label)
+                    for title in ("FOUNDATION PLAN", "NOTES"):
+                        plan = self.plan_of(text, title)
+                        self.assertEqual(
+                            (plan.status, plan.candidate), ("ambiguous", None)
+                        )
+
+    def test_an_unclear_scale_beside_a_clear_one_still_makes_the_app_ask(self):
+        for title in ("FOUNDATION PLAN", "NOTES"):
+            lines = [
+                line(title, 200, 900),
+                line('1.1/2" = 1\'-0"', 200, 914),
+                line(title, 1200, 900),
+                line('1/4" = 1\'-0"', 1200, 914),
+            ]
+            for order in (lines, lines[::-1]):
+                with self.subTest(title=title, first=order[0].text):
+                    plan = plan_scale(scale_candidates(order))
+                    self.assertEqual((plan.status, plan.candidate), ("ambiguous", None))
+
+    def test_common_clear_scales_are_read_without_asking(self):
+        quarter = ('1/4"=1\'-0"', 0.25, 12.0)
+        half = ('1 1/2"=1\'-0"', 1.5, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, hit in (
+            ('1/4" = 1\'-0"', quarter),
+            ("1/4\"=1'", quarter),
+            ("1/4 IN. = 1 FT.", quarter),
+            ("1/4''=1'-0''", quarter),
+            ("1/4\u201d = 1\u2019\u20130\u201d", quarter),
+            ('Scale 1/4" = 1\'-0"', quarter),
+            ('3/32" = 1\'-0"', ('3/32"=1\'-0"', 0.09375, 12.0)),
+            ('1 1/2" = 1\'-0"', half),
+            ('1-1/2" = 1\'-0"', half),
+            ('SCALE: 1 1/2"=1\'-0"', half),
+            ('1.5" = 1\'-0"', ('1.5"=1\'-0"', 1.5, 12.0)),
+            ('0.25" = 1\'-0"', ('0.25"=1\'-0"', 0.25, 12.0)),
+            ("1\"=20'", twenty),
+            ("1\" = 20'", twenty),
+            ('1" = 20\'-0"', twenty),
+            ("1 IN = 20 FT", twenty),
+            ('3" = 1\'-0"', ('3"=1\'-0"', 3.0, 12.0)),
+            ("AT 8' AFF 1/4\" = 1'-0\"", quarter),
+            ("AT 8' AFF 1\" = 20'", twenty),
+            ('24"x36" 1/4" = 1\'-0"', quarter),
+            ('24" X 36" 1/4" = 1\'-0"', quarter),
+            ('24X36 1/4" = 1\'-0"', quarter),
+            ('SHEET A1, 1/4" = 1\'-0"', quarter),
+            ('NO. 3: 1/4" = 1\'-0"', quarter),
+            ('(3) 1/4" = 1\'-0"', quarter),
+            ('SHEET 3 | 1/4" = 1\'-0"', quarter),
+            ('SHEET 3; 1/4" = 1\'-0"', quarter),
+            ("S-101 1\" = 20'", twenty),
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(parse_scale_label(text), [hit])
+                for title, status in (("ROOF PLAN", "resolved"), ("NOTES", "sheet")):
+                    plan = self.plan_of(text, title)
+                    self.assertEqual(
+                        (plan.status, plan.candidate.label), (status, hit[0])
+                    )
+        self.assertEqual(self.plan_of("NTS", "ROOF PLAN").status, "nts")
+        self.assertEqual(self.plan_of("N.T.S.", "NOTES").status, "none")
+
+    def test_several_clear_scales_on_one_line_stay_apart(self):
+        eighth = ('1/8"=1\'-0"', 0.125, 12.0)
+        quarter = ('1/4"=1\'-0"', 0.25, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, hits in (
+            ('1/8" = 1\'-0", 1/4" = 1\'-0"', [eighth, quarter]),
+            ("1/8\" = 1'-0, 1/4\" = 1'-0", [eighth, quarter]),
+            ("1/8\" = 1'-0 / 1/4\" = 1'-0", [eighth, quarter]),
+            ("1/8\" = 1', 1/4\" = 1'", [eighth, quarter]),
+            ("1/8\" = 1'-0, 1\" = 20'", [eighth, twenty]),
+            ('1" = 20\'-0, 1/4" = 1\'-0"', [quarter, twenty]),
+            ('1/8" = 1\'-0" AND 1" = 20\'-0"', [eighth, twenty]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), hits)
+
+    def test_a_number_after_another_scale_is_not_part_of_that_scale(self):
+        self.assertEqual(
+            parse_scale_label('1" = 20\' 2, 1/4" = 1\'-0"'),
+            [('2, 1/4"=1\'-0"', None, None), ("1\"=20'", 1.0, 240.0)],
+        )
+
+    def test_one_scale_text_is_one_candidate(self):
+        for text, hits in (
+            ('1" = 1\'-0"', [('1"=1\'-0"', 1.0, 12.0)]),
+            ('1/1" = 1\'-0"', [('1/1"=1\'-0"', 1.0, 12.0)]),
+            ('0,1" = 1\'-0"', [('0,1"=1\'-0"', None, None)]),
+            ("1\" = 1.0'", [("1\"=1'", 1.0, 12.0)]),
+            ("1\" = 0.5'", [("1\"=0.5'", 1.0, 6.0)]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), hits)
 
     def test_a_number_inside_a_word_is_not_part_of_the_scale(self):
         text = 'FOUNDATION PLAN A1 1/8" = 1\'-0"'
@@ -636,18 +840,32 @@ class ScaleTests(unittest.TestCase):
             [("1\"=20'", 1.0, 240.0), ("1\"=30'", 1.0, 360.0)],
         )
 
+    def test_two_apostrophes_on_the_real_side_are_inches_not_feet(self):
+        for text in (
+            "1'' = 1''",
+            "1\" = 10''",
+            "1\" = 1''",
+            "1/8\" = 1''",
+            "1\"=20 ''",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [])
+        self.assertEqual(parse_scale_label("1''=20'-0''"), [("1\"=20'", 1.0, 240.0)])
+
     def test_reference_notes_are_not_view_titles(self):
-        lines = [
-            line("TYPICAL FOOTING DETAIL", 200, 880, 14),
-            line("SEE FOUNDATION PLAN FOR LOCATIONS", 200, 900, 9),
-            line('SCALE: 3/4"=1\'-0"', 200, 914, 9),
-        ]
-        (candidate,) = scale_candidates(lines)
-        self.assertEqual(
-            (candidate.view_title, candidate.view_kind),
-            ("TYPICAL FOOTING DETAIL", "detail"),
-        )
-        self.assertEqual(plan_scale([candidate]).status, "no_plan_view")
+        for note in ("SEE", "REFER TO", "REF.", "REF:", "ref"):
+            with self.subTest(note=note):
+                lines = [
+                    line("TYPICAL FOOTING DETAIL", 200, 880, 14),
+                    line(f"{note} FOUNDATION PLAN FOR LOCATIONS", 200, 900, 9),
+                    line('SCALE: 3/4"=1\'-0"', 200, 914, 9),
+                ]
+                (candidate,) = scale_candidates(lines)
+                self.assertEqual(
+                    (candidate.view_title, candidate.view_kind),
+                    ("TYPICAL FOOTING DETAIL", "detail"),
+                )
+                self.assertEqual(plan_scale([candidate]).status, "no_plan_view")
 
     def test_an_elevation_value_does_not_make_a_plan_an_elevation_view(self):
 

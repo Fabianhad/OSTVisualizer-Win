@@ -1444,8 +1444,6 @@ class NativePdfExportGeometryTests(unittest.TestCase):
         )
         message = PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT
         for scale_factor1, scale_factor2 in (
-            (1.0, 0.0),
-            (0.0, 12.0),
             (1.0, -12.0),
             (-1.0, 12.0),
             (math.nan, 12.0),

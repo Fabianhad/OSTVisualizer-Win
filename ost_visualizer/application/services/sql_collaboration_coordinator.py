@@ -57,6 +57,7 @@ from ...shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_10_MINUTES_OLD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_USER,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_CHANGED_AGAIN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_WERE_NOT_SAVED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_COLLABORATION_STOPPED_BEFORE_THE_EDIT_LEASE,
@@ -125,9 +126,11 @@ from ..dtos.collaboration_dtos import (
     LEASE_CATCH_UP_SECONDS,
     STALE_WRITE_CATCH_UP_SECONDS,
     AuthoritativeMutationResult,
+    ChangeOperation,
     CollaborationMetrics,
     CollaborationMutationType,
     CollaborationPollingPolicy,
+    CollaborationResourceType,
     CollaborationShutdownState,
     CollaborationStatus,
     ConcurrencyToken,
@@ -145,6 +148,7 @@ from ..dtos.collaboration_dtos import (
     PendingMutationState,
     PendingSqlOperationRecord,
     PresenceMode,
+    ProjectWritePayload,
     QueuedMutationRequest,
     QueuedMutationResult,
     ReconciliationFailureKind,
@@ -506,17 +510,24 @@ class _DatabaseRuntime:
     stale_write_catch_up: bool = False
     queued_sequence: int = 0
     stale_items: dict[tuple[str, str], int] = field(default_factory=dict)
+    deleted_items: set[tuple[str, str]] = field(default_factory=set)
     unconfirmed_items: set = field(default_factory=set)
+    unconfirmed_lists: dict[tuple[str, str], int] = field(default_factory=dict)
+    changed_lists: dict[tuple[str, str], int] = field(default_factory=dict)
+    feed_before_drop: _FeedPosition | None = None
     tokens_before_drop: dict = field(default_factory=dict)
     versions_on_screen: dict = field(default_factory=dict)
     kept_resources: set = field(default_factory=set)
     kept_bases: dict[str, dict] = field(default_factory=dict)
     recovered_items: dict = field(default_factory=dict)
+    recovered_versions: dict = field(default_factory=dict)
+    recovered_lists: set = field(default_factory=set)
     placer_locks: dict = field(default_factory=dict)
     waiting_replay_due: bool = True
     waiting_file_in_use: bool = False
     older_changes_first: bool = False
     overtaken_items: set[tuple[str, str]] = field(default_factory=set)
+    overtaking_items: frozenset[tuple[str, str]] = frozenset()
     drop_started_at: float | None = None
     kept_for_reload: bool = False
     own_operation_ids: deque = field(
@@ -579,6 +590,45 @@ class _QueuedMutation:
     result_validator: Callable[[MutationExecutionResult], str] | None = None
     edit_lease_handle: EditLeaseHandle | None = None
     sequence: int = 0
+
+
+@dataclass(frozen=True)
+class _FeedPosition:
+    version: int
+    epoch: str
+    session_id: str
+
+
+def _is_page_delete_behind(
+    lists: dict[tuple[str, str], int], request: _QueuedMutation, resource: ResourceRef
+) -> bool:
+    return _deletes_pages(request.typed_request) and request.sequence <= lists.get(
+        resource.lease_identity, 0
+    )
+
+
+def _deletes_pages(request: QueuedMutationRequest) -> bool:
+    payload = request.payload
+    return (
+        isinstance(payload, ProjectWritePayload)
+        and payload.write_kind == "delete_pages"
+    )
+
+
+def _linked_annotations(request: QueuedMutationRequest) -> tuple[ResourceRef, ...]:
+    if request.mutation_type != CollaborationMutationType.PLAN_ITEMS_DELETE:
+        return ()
+    return tuple(
+        resource
+        for resource in request.dependency_resources
+        if resource.resource_type == CollaborationResourceType.ANNOTATION.value
+    )
+
+
+def _checked_resources(request: QueuedMutationRequest) -> tuple[ResourceRef, ...]:
+    if _deletes_pages(request):
+        return request.resources + request.dependency_resources
+    return request.resources + _linked_annotations(request)
 
 
 _NO_RECOVERED_VALUE = object()
@@ -1880,6 +1930,7 @@ class SqlCollaborationCoordinator:
                     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_FAILED_SQL_COLLABORATION_WORKER_COULD
                 )
         finally:
+            self._save_waiting_changes_again(runtime.database_id)
             try:
                 self._reset_session(runtime, close_reason=runtime.close_reason)
             except Exception:
@@ -1971,15 +2022,14 @@ class SqlCollaborationCoordinator:
             return False
         if not self._waiting_for_reconnect(runtime):
             self._concurrency_tokens.forget_own_saves(runtime.database_id)
-        open_bids = self._concurrency_tokens.loaded_bid_uids(runtime.database_id)
         with runtime.lock:
-            if not runtime.versions_on_screen:
-                runtime.versions_on_screen = self._concurrency_tokens.versions(
-                    runtime.database_id
-                )
-        self._concurrency_tokens.load_database(runtime.database_id)
-        for bid_uid in open_bids:
-            self._concurrency_tokens.load_bid(runtime.database_id, str(bid_uid))
+            runtime.versions_on_screen = (
+                self._concurrency_tokens.versions(runtime.database_id)
+                | runtime.versions_on_screen
+            )
+        self._concurrency_tokens.load_database(
+            runtime.database_id, with_loaded_bids=True
+        )
 
         if runtime.stop_event.is_set():
             return False
@@ -2024,6 +2074,7 @@ class SqlCollaborationCoordinator:
         now = time.monotonic()
         if now >= loop.next_heartbeat:
             self._heartbeat(runtime)
+            self._save_waiting_changes_again(runtime.database_id)
             loop.next_heartbeat = now + self._polling_policy.heartbeat_seconds
         if runtime.stop_event.is_set():
             return False
@@ -2205,40 +2256,64 @@ class SqlCollaborationCoordinator:
                 return
         self._settle_kept_writes(runtime)
         self._replay_waiting_changes(runtime)
-        if self._older_changes_go_first(runtime):
-            return
-        try:
-            request = runtime.mutation_requests.get_nowait()
-        except queue.Empty:
+        request = self._take_queued_mutation(runtime)
+        if request is None:
             return
         try:
             if not self._drop_queued_behind_stale_write(runtime, request):
-                with runtime.lock:
-                    if runtime.older_changes_first or runtime.waiting_file_in_use:
-                        runtime.overtaken_items.update(
-                            resource.lease_identity for resource in request.resources
-                        )
                 self._execute_queued_mutation(runtime, request)
         finally:
+            with runtime.lock:
+                runtime.overtaken_items -= runtime.overtaking_items
+                runtime.overtaking_items = frozenset()
+            self._save_waiting_changes_again(runtime.database_id)
             if not runtime.mutation_requests.empty():
                 runtime.command_event.set()
             else:
                 runtime.append_wait_deadline = None
                 with runtime.lock:
                     runtime.stale_items.clear()
+                    runtime.deleted_items.clear()
                     runtime.unconfirmed_items.clear()
+                    runtime.unconfirmed_lists.clear()
+                    runtime.changed_lists.clear()
+
+    def _take_queued_mutation(
+        self, runtime: _DatabaseRuntime
+    ) -> _QueuedMutation | None:
+        with self._lock:
+            if self._older_changes_go_first(runtime):
+                return None
+            try:
+                request = runtime.mutation_requests.get_nowait()
+            except queue.Empty:
+                return None
+            with runtime.lock:
+                if (
+                    runtime.older_changes_first or runtime.waiting_file_in_use
+                ) and self._stale_item(runtime, request) is None:
+                    runtime.overtaking_items = frozenset(
+                        resource.lease_identity
+                        for resource in request.resources
+                        if resource.lease_identity not in runtime.overtaken_items
+                    )
+                    runtime.overtaken_items |= runtime.overtaking_items
+            return request
 
     def _older_changes_go_first(self, runtime: _DatabaseRuntime) -> bool:
-        with self._lock:
-            draining = runtime.database_id in self._mutation_drain_callbacks
+        draining = runtime.database_id in self._mutation_drain_callbacks
         with runtime.lock:
             return runtime.older_changes_first and not draining
+
+    def _save_waiting_changes_again(self, database_id: str) -> None:
+        if self._waiting_changes is not None:
+            self._waiting_changes.save_again(database_id)
 
     def _mark_items_changed_remotely(self, runtime: _DatabaseRuntime, batch) -> None:
         with runtime.lock:
             own = set(runtime.own_operation_ids)
         changed = {
-            change.resource.lease_identity
+            change.resource.lease_identity: change.operation
             for change in batch.changes
             if change.transaction_id not in own
         }
@@ -2246,10 +2321,10 @@ class SqlCollaborationCoordinator:
             return
         with runtime.mutation_requests.mutex:
             queued = tuple(runtime.mutation_requests.queue)
-        waiting = changed & {
+        waiting = changed.keys() & {
             resource.lease_identity
             for request in queued
-            for resource in request.resources
+            for resource in _checked_resources(request.typed_request)
             if not appends_to_collection(request.typed_request.mutation_type, resource)
         }
         if not waiting:
@@ -2257,25 +2332,41 @@ class SqlCollaborationCoordinator:
         with runtime.lock:
             for identity in waiting:
                 runtime.stale_items[identity] = runtime.queued_sequence
+                if changed[identity] == ChangeOperation.DELETE:
+                    runtime.deleted_items.add(identity)
 
     @staticmethod
     def _stale_resources(runtime: _DatabaseRuntime, request: _QueuedMutation):
+        linked = _linked_annotations(request.typed_request)
         return (
             resource
-            for resource in request.resources
-            if request.sequence <= runtime.stale_items.get(resource.lease_identity, 0)
+            for resource in _checked_resources(request.typed_request)
+            if (
+                request.sequence <= runtime.stale_items.get(resource.lease_identity, 0)
+                or _is_page_delete_behind(runtime.unconfirmed_lists, request, resource)
+                or _is_page_delete_behind(runtime.changed_lists, request, resource)
+            )
             and not appends_to_collection(request.typed_request.mutation_type, resource)
+            and not (
+                resource in linked and resource.lease_identity in runtime.deleted_items
+            )
         )
+
+    def _stale_item(
+        self, runtime: _DatabaseRuntime, request: _QueuedMutation
+    ) -> ResourceRef | None:
+        if request.typed_request.compares_settings:
+            return None
+        return next(self._stale_resources(runtime, request), None)
 
     def _drop_queued_behind_stale_write(
         self, runtime: _DatabaseRuntime, request: _QueuedMutation
     ) -> bool:
-        if request.typed_request.compares_settings:
-            return False
         with runtime.lock:
-            stale = next(self._stale_resources(runtime, request), None)
-            unconfirmed = (
-                stale is not None and stale.lease_identity in runtime.unconfirmed_items
+            stale = self._stale_item(runtime, request)
+            unconfirmed = stale is not None and (
+                stale.lease_identity in runtime.unconfirmed_items
+                or _is_page_delete_behind(runtime.unconfirmed_lists, request, stale)
             )
 
         if stale is None:
@@ -2696,6 +2787,7 @@ class SqlCollaborationCoordinator:
                     request.typed_request,
                     request.callback,
                 )
+            self._journal_unanswered_write(request.typed_request)
             attempt.failure = DatabaseCatalogError(
                 SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_MUTATION_S_COMMIT_STATUS_MUST_BE_RESOLVED,
                 retryable=True,
@@ -2758,6 +2850,9 @@ class SqlCollaborationCoordinator:
         acquired: list,
         attempt: _MutationAttempt,
     ) -> None:
+        if attempt.result.outcome_status not in _UNSAVED_OUTCOMES:
+            with runtime.lock:
+                runtime.overtaking_items = frozenset()
         if request.edit_lease_handle is None:
             cleanup_failure = self._release_queued_mutation_resources(
                 runtime,
@@ -3052,6 +3147,15 @@ class SqlCollaborationCoordinator:
             dropped_now = runtime.drop_started_at is None
             if dropped_now:
                 runtime.drop_started_at = self._clock()
+                runtime.feed_before_drop = (
+                    _FeedPosition(
+                        runtime.acknowledged_version,
+                        runtime.feed_epoch,
+                        runtime.session.session_id,
+                    )
+                    if runtime.session is not None
+                    else None
+                )
         with runtime.mutation_requests.mutex:
             kept = tuple(runtime.mutation_requests.queue)
         self._record_kept_writes(runtime, kept)
@@ -3065,10 +3169,26 @@ class SqlCollaborationCoordinator:
             self._complete_mutation_drain_if_ready, runtime.database_id
         )
 
+    def _journal_unanswered_write(self, request: QueuedMutationRequest) -> None:
+        if self._waiting_changes is not None:
+            self._waiting_changes.keep(
+                self._database_guid(request.database_id),
+                replace(request, payload=None),
+                self._concurrency_tokens.tokens_for_resources(
+                    request.database_id, request.resources
+                ),
+            )
+
     def _record_kept_writes(
         self, runtime: _DatabaseRuntime, kept: tuple[_QueuedMutation, ...]
     ) -> None:
-        resources = tuple({r for request in kept for r in request.resources})
+        resources = tuple(
+            {
+                resource
+                for request in kept
+                for resource in _checked_resources(request.typed_request)
+            }
+        )
         cached = dict(
             self._concurrency_tokens.tokens_for_resources(
                 runtime.database_id, resources
@@ -3112,7 +3232,10 @@ class SqlCollaborationCoordinator:
                     request.typed_request,
                     tuple(
                         (resource, before[resource])
-                        for resource in request.resources
+                        for resource in (
+                            *request.resources,
+                            *_linked_annotations(request.typed_request),
+                        )
                         if resource in before
                     ),
                 )
@@ -3158,15 +3281,14 @@ class SqlCollaborationCoordinator:
         with runtime.lock:
             runtime.waiting_file_in_use = file_in_use
             runtime.waiting_replay_due = not file_in_use
-            if not file_in_use:
-                runtime.older_changes_first = bool(fresh)
+            runtime.older_changes_first = bool(fresh) and not file_in_use
             overtaken = frozenset(runtime.overtaken_items)
         if file_in_use:
             self._tell_waiting_file_in_use(database_id)
             return
         try:
             lost, stored = self._split_stored_changes(database_id, expired)
-            replays, changed = self._check_waiting_changes(
+            replays, changed, changed_again = self._check_waiting_changes(
                 database_id, fresh, overtaken
             )
         except (DatabaseCatalogError, OSError) as exc:
@@ -3180,19 +3302,20 @@ class SqlCollaborationCoordinator:
             runtime.waiting_replay_due = False
             runtime.older_changes_first = bool(replays)
             runtime.overtaken_items.clear()
-        for change in (*stored, *lost, *changed):
+        for change in (*stored, *lost, *changed, *changed_again):
             keeper.forget(change.operation_id)
         if lost:
             self._dispatcher.dispatch(self._report_expired_waiting_changes, lost)
-        if replays or changed:
+        if replays or changed or changed_again:
             logger.info(
                 "%d waiting SQL changes for %s are sent again, %d are not",
                 len(replays),
                 database_id,
-                len(changed),
+                len(changed) + len(changed_again),
             )
         self._dispatcher.dispatch(
-            self._send_older_changes_first, (runtime, replays, changed)
+            self._send_older_changes_first,
+            (runtime, replays, changed, changed_again),
         )
 
     def _tell_waiting_file_in_use(self, database_id: str) -> None:
@@ -3223,7 +3346,11 @@ class SqlCollaborationCoordinator:
         database_id: str,
         fresh: tuple[WaitingSqlChange, ...],
         overtaken: frozenset[tuple[str, str]],
-    ) -> tuple[tuple[WaitingSqlChangeReplay, ...], tuple[WaitingSqlChange, ...]]:
+    ) -> tuple[
+        tuple[WaitingSqlChangeReplay, ...],
+        tuple[WaitingSqlChange, ...],
+        tuple[WaitingSqlChange, ...],
+    ]:
         asked = tuple(
             change
             for change in fresh
@@ -3243,8 +3370,12 @@ class SqlCollaborationCoordinator:
         checked: set[tuple[str, str]] = set()
         replays = []
         changed = []
+        changed_again = []
         for change in candidates:
             touched = {resource.lease_identity for resource in change.resources}
+            if touched & overtaken:
+                changed_again.append(change)
+                continue
             expected = tuple(
                 (item.resource, item.expected.value.hex())
                 for item in self._concurrency_tokens.after_own_saves(
@@ -3252,17 +3383,20 @@ class SqlCollaborationCoordinator:
                 )
                 if item.resource.lease_identity not in checked
             )
-            if touched & overtaken or any(
-                resource in deleted or server.get(resource) != base
+            if any(
+                resource in change.resources
+                if resource in deleted
+                else server.get(resource) != base
                 for resource, base in expected
             ):
                 changed.append(change)
                 continue
-            checked |= touched
+            if change.payload is not None:
+                checked |= touched
             replays.append(
                 WaitingSqlChangeReplay(change=change, expected_versions=expected)
             )
-        return tuple(replays), tuple(changed)
+        return tuple(replays), tuple(changed), tuple(changed_again)
 
     def _record_saves_of_changes(
         self, database_id: str, stored: tuple[WaitingSqlChange, ...]
@@ -3295,9 +3429,24 @@ class SqlCollaborationCoordinator:
         )
 
     def _send_older_changes_first(self, payload) -> None:
-        runtime, replays, changed = payload
+        runtime, replays, changed, changed_again = payload
+        with runtime.lock:
+            overtaken = frozenset(runtime.overtaken_items)
+        passed = tuple(
+            replay.change
+            for replay in replays
+            if any(
+                resource.lease_identity in overtaken
+                for resource in replay.change.resources
+            )
+        )
+        replays = tuple(replay for replay in replays if replay.change not in passed)
         try:
-            self._send_waiting_changes((runtime.database_id, replays, changed))
+            for change in passed:
+                self._waiting_changes.forget(change.operation_id)
+            self._send_waiting_changes(
+                (runtime.database_id, replays, changed, (*changed_again, *passed))
+            )
             older = {replay.change.operation_id for replay in replays}
             with runtime.mutation_requests.mutex:
                 pending = runtime.mutation_requests.queue
@@ -3309,10 +3458,11 @@ class SqlCollaborationCoordinator:
         finally:
             with runtime.lock:
                 runtime.older_changes_first = False
+                runtime.overtaken_items.clear()
             runtime.command_event.set()
 
     def _send_waiting_changes(self, payload) -> None:
-        database_id, replays, changed = payload
+        database_id, replays, changed, changed_again = payload
         replayer = self._waiting_change_replayer
         not_sent = set(
             replayer(database_id, replays)
@@ -3329,6 +3479,11 @@ class SqlCollaborationCoordinator:
         self._report_waiting_changes(
             SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_USER,
             changed,
+            unsaved_change=False,
+        )
+        self._report_waiting_changes(
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_CHANGED_AGAIN,
+            changed_again,
             unsaved_change=False,
         )
         self._report_waiting_changes(
@@ -3390,31 +3545,11 @@ class SqlCollaborationCoordinator:
         server = dict(
             self._concurrency_tokens.read_server_tokens(runtime.database_id, resources)
         )
+        own = self._record_recovered_saves(runtime)
         with runtime.lock:
-            recovered = dict(runtime.recovered_items)
-        own = self._own_result_versions(
-            runtime.database_id,
-            {
-                recovered[resource.lease_identity]
-                for resource in resources
-                if resource in before and resource.lease_identity in recovered
-            },
-        )
-        unconfirmed = set() if own is not None else set(recovered)
+            unconfirmed = set() if own is not None else set(runtime.recovered_items)
+            lists = set(runtime.recovered_lists)
         own = own or {}
-        self._record_own_save(
-            runtime.database_id,
-            tuple(
-                ExpectedResourceVersion(resource, before[resource])
-                for resource in resources
-                if resource in before
-            ),
-            own,
-        )
-        if self._waiting_changes is not None:
-            self._waiting_changes.follow_own_saves(
-                runtime.database_id, self._concurrency_tokens.after_own_saves
-            )
         changed = [
             resource
             for resource in resources
@@ -3424,13 +3559,21 @@ class SqlCollaborationCoordinator:
         ]
         with runtime.mutation_requests.mutex:
             queued = tuple(runtime.mutation_requests.queue)
+        linked = {
+            resource
+            for request in queued
+            for resource in _linked_annotations(request.typed_request)
+        }
+        _versions, deleted = self._concurrency_tokens.read_server_state(
+            runtime.database_id, tuple(sorted(linked.intersection(changed)))
+        )
         with runtime.lock:
             outdated = {
                 resource: max(
                     (
                         request.sequence
                         for request in queued
-                        if resource in request.resources
+                        if resource in _checked_resources(request.typed_request)
                         and runtime.kept_bases.get(request.operation_id, before).get(
                             resource
                         )
@@ -3438,12 +3581,30 @@ class SqlCollaborationCoordinator:
                     ),
                     default=0,
                 )
-                for resource in changed
+                for resource in resources
             }
+        deletes_pages = any(_deletes_pages(item.typed_request) for item in queued)
+        hidden = {
+            resource
+            for resource in resources
+            if deletes_pages and outdated[resource] and resource.lease_identity in lists
+        }
+        changed_lists = self._lists_changed_since_the_drop(runtime, hidden)
         self._clear_kept_writes(runtime)
         with runtime.lock:
-            for resource, sequence in outdated.items():
+            runtime.deleted_items.update(item.lease_identity for item in deleted)
+            for resource in hidden:
+                if changed_lists is None:
+                    behind = runtime.unconfirmed_lists
+                elif resource in changed_lists:
+                    behind = runtime.changed_lists
+                else:
+                    continue
                 identity = resource.lease_identity
+                behind[identity] = max(outdated[resource], behind.get(identity, 0))
+            for resource in changed:
+                identity = resource.lease_identity
+                sequence = outdated[resource]
                 runtime.stale_items[identity] = max(
                     sequence, runtime.stale_items.get(identity, 0)
                 )
@@ -3451,7 +3612,53 @@ class SqlCollaborationCoordinator:
                     runtime.unconfirmed_items.add(resource.lease_identity)
         self._renew_lost_lease_handles(runtime)
 
-    def _own_result_versions(self, database_id: str, operation_ids: set) -> dict | None:
+    def _lists_changed_since_the_drop(
+        self, runtime: _DatabaseRuntime, lists: set[ResourceRef]
+    ) -> set[ResourceRef] | None:
+        with runtime.lock:
+            position = runtime.feed_before_drop
+        if not lists:
+            return set()
+        if position is None or not position.epoch:
+            return None
+        changed = set()
+        read_through = position.version
+        while True:
+            try:
+                polled = self._store.poll_changes(
+                    runtime.database_id,
+                    read_through,
+                    self._polling_policy.maximum_batch_size,
+                    position.session_id,
+                )
+            except ValueError as exc:
+                logger.info(
+                    "The SQL changes since the drop of %s could not be read (%s)",
+                    runtime.database_id,
+                    type(exc).__name__,
+                )
+                return None
+            batch = polled.observed_batch
+            if batch.feed_epoch != position.epoch or not (
+                batch.minimum_valid_version <= read_through <= batch.high_water_version
+            ):
+                return None
+            for change in polled.remote_batch.batch.changes:
+                changed.update(
+                    item
+                    for item in lists
+                    if item.resource_type == change.resource.resource_type
+                    and change.resource.bid_uid in {None, item.bid_uid}
+                )
+            if batch.delivered_through_version >= batch.high_water_version:
+                return changed
+            if batch.delivered_through_version <= read_through:
+                return None
+            read_through = batch.delivered_through_version
+
+    def _own_result_versions(
+        self, database_id: str, operation_ids: set | frozenset
+    ) -> dict | None:
         changes = []
         for operation_id in sorted(operation_ids):
             try:
@@ -3477,6 +3684,9 @@ class SqlCollaborationCoordinator:
             runtime.kept_resources.clear()
             runtime.kept_bases.clear()
             runtime.recovered_items.clear()
+            runtime.recovered_versions.clear()
+            runtime.recovered_lists.clear()
+            runtime.feed_before_drop = None
 
     def _renew_lost_lease_handles(self, runtime: _DatabaseRuntime) -> None:
         with runtime.mutation_requests.mutex:
@@ -3870,7 +4080,9 @@ class SqlCollaborationCoordinator:
                 operation_id=result.operation_id,
             )
         if result.conflict is not None and trusted:
-            own_resources = pending.request.resources if pending is not None else ()
+            own_resources = (
+                _checked_resources(pending.request) if pending is not None else ()
+            )
             if own_resources and pending.request.compares_settings:
                 own_resources = (*own_resources, result.conflict.resource)
             publish_synchronization_conflict(
@@ -4667,8 +4879,48 @@ class SqlCollaborationCoordinator:
                         (resource.lease_identity, record.operation_id)
                         for resource in callback_entry[0].resources
                     )
+                    runtime.recovered_lists.update(
+                        resource.lease_identity
+                        for resource in callback_entry[0].resources
+                        if appends_to_collection(
+                            callback_entry[0].mutation_type, resource
+                        )
+                    )
 
             self._withdraw_unsaved_write(runtime.database_id, record.operation_id)
+        with runtime.lock:
+            has_recovered_items = bool(runtime.recovered_items)
+        if has_recovered_items:
+            self._record_recovered_saves(runtime)
+
+    def _record_recovered_saves(self, runtime: _DatabaseRuntime) -> dict | None:
+        with runtime.lock:
+            before = {
+                resource: runtime.tokens_before_drop[resource]
+                for resource in runtime.kept_resources
+                if resource in runtime.tokens_before_drop
+            }
+            recovered = dict(runtime.recovered_items)
+        operations = frozenset(
+            recovered[resource.lease_identity]
+            for resource in before
+            if resource.lease_identity in recovered
+        )
+        if operations not in runtime.recovered_versions:
+            runtime.recovered_versions[operations] = self._own_result_versions(
+                runtime.database_id, operations
+            )
+        own = runtime.recovered_versions[operations]
+        self._record_own_save(
+            runtime.database_id,
+            tuple(ExpectedResourceVersion(*item) for item in before.items()),
+            own or {},
+        )
+        if self._waiting_changes is not None:
+            self._waiting_changes.follow_own_saves(
+                runtime.database_id, self._concurrency_tokens.after_own_saves
+            )
+        return own
 
     def _withdraw_unsaved_write(self, database_id: str, operation_id: str) -> None:
         with self._unsaved_lock:
@@ -4954,6 +5206,7 @@ class SqlCollaborationCoordinator:
             )
             return
         started = time.perf_counter()
+        self._mark_items_changed_remotely(runtime, hydrated.batch)
         barrier = RemoteProjectionBarrier(
             database_id=database_id,
             runtime_generation=generation,

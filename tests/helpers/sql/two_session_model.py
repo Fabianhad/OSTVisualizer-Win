@@ -879,11 +879,19 @@ class ModelVersionReader:
                 for key, row in self.database.rows.items()
             }
 
-    def read_database_versions(self, _database_id):
-        return self._all_versions()
+    def _versions_of(self, bid_uid):
+        return {
+            resource: token
+            for resource, token in self._all_versions().items()
+            if resource.bid_uid == bid_uid
+        }
 
-    def read_bid_versions(self, _database_id, _bid_uid):
-        return self._all_versions()
+    def read_database_versions(self, _database_id):
+        """Only the rows without a bid; a bid's rows come with the bid."""
+        return self._versions_of(None)
+
+    def read_bid_versions(self, _database_id, bid_uid):
+        return self._versions_of(int(bid_uid))
 
     def read_resource_versions(self, _database_id, resources):
         with self.database.guard:

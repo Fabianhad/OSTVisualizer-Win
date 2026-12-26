@@ -19,6 +19,7 @@ from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
+    locked_bid_refusal_result,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
     BID_LOCKED_MESSAGE,
@@ -44,6 +45,7 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_NAMED_VIEW,
     BidAnnotation,
+    hex_color_to_int,
 )
 from ost_visualizer.domain.entities.annotation_view import AnnotationView
 from ost_visualizer.domain.entities.bid import Bid
@@ -84,10 +86,6 @@ from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_SELECT,
     CURSOR_MODE_ZOOM,
 )
-from ost_visualizer.presentation.services.annotation_history import (
-    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
-    AnnotationHistoryDependencyError,
-)
 from ost_visualizer.presentation.services.annotation_write_coordinator import (
     AnnotationWriteCoordinator,
 )
@@ -108,7 +106,6 @@ from ost_visualizer.presentation.texts import (
     COMPONENTS_WINDOW_MESSAGE_THE_NAMED_VIEW_COULD_NOT_BE,
     COMPONENTS_WINDOW_MESSAGE_THE_PAGE_COULD_NOT_BE_SHOWN,
     COMPONENTS_WINDOW_TITLE_DELETE_NAMED_VIEW,
-    COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
     COMPONENTS_WINDOW_TITLE_NAMED_VIEW,
     COMPONENTS_WINDOW_TITLE_OPEN_PAGE,
     LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
@@ -131,7 +128,10 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool,
     set_annotation_style_for_tool,
 )
-from ost_visualizer.presentation.utils.plan_edit_saves import PlanEditSaves
+from ost_visualizer.presentation.utils.plan_edit_saves import (
+    _LOADED_VALUES,
+    PlanEditSaves,
+)
 from ost_visualizer.presentation.utils.scales import ALL_SCALES
 from ost_visualizer.presentation.windows.annotation_view_window import (
     _ANNOTATION_WINDOW_CONFIG,
@@ -149,7 +149,7 @@ from ost_visualizer.presentation.windows.view_window import (
 from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
-from tests.helpers.raised import Raised
+from tests.helpers.raised import fail_with
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
     FakeColorService,
@@ -164,6 +164,12 @@ from tests.presentation.coordinators.hotlink_navigation_support import (
     _rect_annotation,
 )
 from tests.presentation.handlers.test_plan_view_action_handler import (
+    _GENERIC_REFUSAL,
+    _LOCKED_REFUSAL,
+    _SCALE_REFUSAL,
+    FakeWriteService,
+    _refuse_every_write,
+    _scale_refused,
     forbid_message_boxes,
     load_plan_items,
     numbered_plan_items,
@@ -194,6 +200,7 @@ from tests.presentation.windows.detached_lifecycle_support import (
 )
 
 _WINDOW_MODULE = "ost_visualizer.presentation.windows.components.window"
+_UNDO_MODULE = "ost_visualizer.presentation.services.undo_redo_service"
 
 
 def _lasting_notice(window):
@@ -261,10 +268,6 @@ def _queue_exploded() -> RuntimeError:
 
 def _delete_exploded() -> RuntimeError:
     return RuntimeError("delete exploded")
-
-
-def _not_a_dependency_failure() -> ValueError:
-    return ValueError("not a dependency failure")
 
 
 def _cleanup_step_failed() -> OSError:
@@ -558,6 +561,7 @@ class _DetachedPageViewManagerLifecycleFixture(_NoMessageBoxTestCase):
         project_write_service=None,
         undo_service=None,
     ):
+        _LOADED_VALUES.clear()
         plan_view = FakeDetachedPlanView(annotations)
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
         window._config = SimpleNamespace(allow_annotation_editing=True)
@@ -605,10 +609,6 @@ class _DetachedPageViewManagerLifecycleFixture(_NoMessageBoxTestCase):
         self, window, write_service, annotations=None
     ):
         project_data = FakeAnnotationProjectData(annotations)
-        FakeWriteService = importlib.import_module(
-            "tests.presentation.handlers.test_plan_view_action_handler"
-        ).FakeWriteService
-
         if window._project_write_svc is None:
             window._project_write_svc = FakeWriteService()
             window._project_write_svc.annotation_write_service = write_service
@@ -847,9 +847,15 @@ class DetachedPageViewManagerLifecycleTests(_DetachedPageViewManagerLifecycleFix
         self._attach_annotation_write_coordinator(window, window._ann_write_svc)
         window._file_path = "bid.mdb"
         window.plan_view = plan_view
+        notices = []
+        window._show_unsaved_change = notices.append
         changes = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
         window._on_annotation_text_properties_flushed(changes)
         self.assertEqual(plan_view.restored_text_properties, [changes])
+        self.assertEqual(
+            notices,
+            ["Your change was not saved. The operation could not be completed."],
+        )
 
     def test_detached_blank_named_view_rename_is_refused_and_restored(self):
         for sql in (False, True):
@@ -2146,9 +2152,15 @@ class DetachedPageViewWindowOnPositionsFlushedTests(
         self._attach_annotation_write_coordinator(window, window._ann_write_svc)
         window._file_path = "bid.mdb"
         window.plan_view = plan_view
+        notices = []
+        window._show_unsaved_change = notices.append
         changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
         window._on_positions_flushed([], changes)
         self.assertEqual(plan_view.restored_positions, [([], changes)])
+        self.assertEqual(
+            notices,
+            ["Your change was not saved. The operation could not be completed."],
+        )
 
 
 class DetachedPageViewWindowOnGeometryEditLeaseRequestedTests(
@@ -3086,26 +3098,14 @@ class DetachedPageViewWindowOnElementsDeletedTests(
         self.assertEqual(plan_view.pending_mutation_uids, set())
 
     def test_detached_annotation_delete_failure_restores_selection(self):
-
         annotation = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
-        plan_view = FakeDetachedPlanView([annotation])
-        window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
-        window._config = SimpleNamespace(allow_annotation_editing=True)
-        window._access_state = _full_plan_surface_access()
-        window.page_data = FakeDetachedPageData()
-        window._is_closing = False
-        window._project_write_svc = None
-        window._ann_write_svc = SimpleNamespace(
-            delete_annotations=lambda *_args, **_kwargs: False
+        window, plan_view, write_service = self._make_annotation_clipboard_window(
+            [annotation]
         )
-        self._attach_annotation_write_coordinator(
-            window, window._ann_write_svc, [annotation]
-        )
-        window._file_path = "bid.mdb"
-        window.plan_view = plan_view
-        window.view = SimpleNamespace(bid_ref=BidRef("bid.mdb", "7"))
+        write_service.delete_annotations = lambda *_args, **_kwargs: False
         window._on_elements_deleted(["a1"])
         self.assertEqual(plan_view.selected_uids, {"a1"})
+        self.assertEqual(_lasting_notice(window), _GENERIC_REFUSAL)
 
     def test_detached_annotation_delete_undo_does_not_replace_new_page_selection(self):
         annotation = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
@@ -3151,20 +3151,11 @@ class DetachedPageViewWindowOnElementsDeletedTests(
                     position=[5.0, 6.0],
                     properties={"BidPageViewUID": "nv1"},
                 )
-                write_service = FakeAnnotationWriteService()
-                plan_view = FakeDetachedPlanView([named_view])
-                window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
-                window._config = SimpleNamespace(allow_annotation_editing=True)
-                window._access_state = _full_plan_surface_access()
-                window.page_data = FakeDetachedPageData()
-                window._is_closing = False
-                window._file_path = None
-                window._project_write_svc = None
-                window._ann_write_svc = write_service
-                window._undo_svc = FakeUndoService()
-                window.plan_view = plan_view
-                window.view = SimpleNamespace(bid_ref=BidRef("bid.mdb", "7"))
-                window._get_db_path = lambda: "bid.mdb"
+                window, plan_view, write_service = (
+                    self._make_annotation_clipboard_window(
+                        [named_view], undo_service=FakeUndoService()
+                    )
+                )
                 window._linked_hotlink_resolver = lambda _uids, *, hotlink=hotlink: [
                     hotlink
                 ]
@@ -8288,7 +8279,11 @@ class DetachedWindowDestroyedOwnerAndHotlinkHistoryTests(
         window.plan_view = None
 
 
-_WARNING_TARGET = "ost_visualizer.presentation.windows.components.window.show_warning"
+_HOTLINK_REFUSAL = (
+    "Your change was not saved. A hotlink cannot be restored because the Named View "
+    "it points to is no longer the same Named View: it was deleted without being "
+    "restored, or another Named View took its place."
+)
 
 
 class DetachedWindowHotlinkHistoryDependencyTests(
@@ -8297,13 +8292,20 @@ class DetachedWindowHotlinkHistoryDependencyTests(
     def _hotlink_window(self, *, queued=None, write_service=None, extra=()):
         view = _named_view_annotation("nv1", "Lobby")
         annotations = [view, *extra]
-        undo = _SpyUndoService()
+        self.published = []
+        undo = UndoRedoService(
+            event_bus=SimpleNamespace(
+                publish=lambda *event, **_values: self.published.append(event)
+            )
+        )
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
         window, plan_view, write = self._make_annotation_clipboard_window(
             annotations,
             write_service=write_service,
             project_write_service=queued,
             undo_service=undo,
         )
+        undo.set_lost_edit_notice(window._show_lost_history_edit)
         window._named_views = [("nv1", "p1", "Page 1", "Lobby")]
         return window, plan_view, write, undo
 
@@ -8314,46 +8316,27 @@ class DetachedWindowHotlinkHistoryDependencyTests(
             item for item in data.annotations if item.annotation_type != "namedview"
         ]
 
-    def _assert_warned(self, warning, window):
-        warning.assert_called_once_with(
-            window,
-            COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY,
-            HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
-            Raised(
-                "AnnotationHistoryDependencyError", HOTLINK_VIEW_UNAVAILABLE_MESSAGE
-            ),
-        )
+    def _assert_told_in_the_window_only(self, window, step):
+        forbid_message_boxes(self)
+        self.published.clear()
+        self.assertEqual(_lasting_notice(window), "")
+        with self.assertLogs("ost_visualizer", "INFO") as logs:
+            step()
+        self.assertEqual(_lasting_notice(window), _HOTLINK_REFUSAL)
+        self.assertEqual(self.published, [])
+        self.assertEqual(len(logs.output), 1, logs.output)
 
-    def test_the_wrapper_warns_once_and_reraises_only_for_a_missing_hotlink_view(self):
-        window, _plan_view, _write, _undo = self._hotlink_window()
-        calls = []
+    def _assert_undo_refused(self, window, undo):
+        self.assertIs(undo.can_undo(), True)
+        self._assert_told_in_the_window_only(window, undo.undo)
+        self.assertEqual((undo.can_undo(), undo.can_redo()), (True, False))
 
-        def action(*args):
-            calls.append(args)
-            return ("done", args)
+    def _assert_redo_refused(self, window, undo):
+        self.assertIs(undo.can_redo(), True)
+        self._assert_told_in_the_window_only(window, undo.redo)
+        self.assertEqual((undo.can_undo(), undo.can_redo()), (False, True))
 
-        wrapped = window._warn_when_history_view_unavailable(action)
-        with patch(_WARNING_TARGET) as warning:
-            self.assertEqual(wrapped(1, 2), ("done", (1, 2)))
-            self.assertEqual(wrapped(), ("done", ()))
-        warning.assert_not_called()
-        self.assertEqual(calls, [(1, 2), ()])
-
-        def unavailable(*_args):
-            raise AnnotationHistoryDependencyError(HOTLINK_VIEW_UNAVAILABLE_MESSAGE)
-
-        def other(*_args):
-            raise _not_a_dependency_failure()
-
-        with patch(_WARNING_TARGET) as warning:
-            with self.assertRaises(AnnotationHistoryDependencyError):
-                window._warn_when_history_view_unavailable(unavailable)()
-            self._assert_warned(warning, window)
-        with patch(_WARNING_TARGET) as warning, self.assertRaises(ValueError):
-            window._warn_when_history_view_unavailable(other)()
-        warning.assert_not_called()
-
-    def test_local_hotlink_placement_history_warns_when_its_named_view_is_gone(self):
+    def test_local_hotlink_placement_history_is_told_when_its_named_view_is_gone(self):
         write_service = FakeAnnotationWriteService()
         window, plan_view, _write, undo = self._hotlink_window(
             write_service=write_service
@@ -8370,20 +8353,13 @@ class DetachedWindowHotlinkHistoryDependencyTests(
             return_value=dialog,
         ):
             window._on_hotlink_placement_requested([5.0, 6.0], "p1")
-        self.assertEqual(len(undo.pushes), 1)
-        undo_command, redo_command = undo.pushes[0]
-        self.assertTrue(undo_command())
+        self.assertIs(undo.undo(), True)
         self._remove_named_view(window)
         inserts = len(write_service.insert_calls)
-        with (
-            patch(_WARNING_TARGET) as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            redo_command()
-        self._assert_warned(warning, window)
+        self._assert_redo_refused(window, undo)
         self.assertEqual(len(write_service.insert_calls), inserts)
 
-    def test_local_hotlink_delete_history_warns_when_its_named_view_is_gone(self):
+    def test_local_hotlink_delete_history_is_told_when_its_named_view_is_gone(self):
         hotlink = _hotlink_annotation("hl1", "nv1")
         write_service = FakeAnnotationWriteService()
         window, plan_view, _write, undo = self._hotlink_window(
@@ -8396,18 +8372,12 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         self.assertEqual(
             write_service.delete_calls, [("bid.mdb", [("hl1", "hotlink")])]
         )
-        undo_command, _redo_command = undo.pushes[0]
         self._remove_named_view(window)
         inserts = len(write_service.insert_calls)
-        with (
-            patch(_WARNING_TARGET) as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            undo_command()
-        self._assert_warned(warning, window)
+        self._assert_undo_refused(window, undo)
         self.assertEqual(len(write_service.insert_calls), inserts)
 
-    def test_local_hotlink_paste_history_warns_when_its_named_view_is_gone(self):
+    def test_local_hotlink_paste_history_is_told_when_its_named_view_is_gone(self):
         hotlink = _hotlink_annotation("hl1", "nv1")
         write_service = FakeAnnotationWriteService()
         window, plan_view, _write, undo = self._hotlink_window(
@@ -8419,19 +8389,13 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         window._on_copy_requested(["hl1"])
         window._on_paste_requested()
         self.assertEqual(len(write_service.insert_calls), 1)
-        undo_command, redo_command = undo.pushes[0]
-        self.assertTrue(undo_command())
+        self.assertIs(undo.undo(), True)
         self._remove_named_view(window)
         inserts = len(write_service.insert_calls)
-        with (
-            patch(_WARNING_TARGET) as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            redo_command()
-        self._assert_warned(warning, window)
+        self._assert_redo_refused(window, undo)
         self.assertEqual(len(write_service.insert_calls), inserts)
 
-    def test_sql_hotlink_placement_history_warns_when_its_named_view_is_gone(self):
+    def test_sql_hotlink_placement_history_is_told_when_its_named_view_is_gone(self):
         queued = FakeQueuedProjectWriteService()
         window, plan_view, _write, undo = self._hotlink_window(queued=queued)
         plan_view.annotation_key_map[("ann-sql", "hotlink")] = "ann-sql_hotlink"
@@ -8459,20 +8423,14 @@ class DetachedWindowHotlinkHistoryDependencyTests(
                 )
             )
         )
-        self.assertEqual(len(undo.async_pushes), 1)
-        undo_command, redo_command = undo.async_pushes[0]
-        undo_command(lambda _result: None)
+        self.assertIs(undo.undo(), True)
         self.assertEqual(len(queued.delete_calls), 1)
+        queued.delete_calls[0][0][4](_committed())
         self._remove_named_view(window)
-        with (
-            patch(_WARNING_TARGET) as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            redo_command(lambda _result: None)
-        self._assert_warned(warning, window)
+        self._assert_redo_refused(window, undo)
         self.assertEqual(len(queued.paste_calls), 1)
 
-    def test_sql_hotlink_delete_history_warns_when_its_named_view_is_gone(self):
+    def test_sql_hotlink_delete_history_is_told_when_its_named_view_is_gone(self):
         hotlink = _hotlink_annotation("hl1", "nv1")
         queued = FakeQueuedProjectWriteService()
         window, plan_view, _write, undo = self._hotlink_window(
@@ -8483,15 +8441,8 @@ class DetachedWindowHotlinkHistoryDependencyTests(
         plan_view.selected_uids = {"hl1"}
         window._on_elements_deleted(["hl1"])
         queued.delete_calls[0][0][4](_committed())
-        self.assertEqual(len(undo.async_pushes), 1)
-        undo_command, _redo_command = undo.async_pushes[0]
         self._remove_named_view(window)
-        with (
-            patch(_WARNING_TARGET) as warning,
-            self.assertRaises(AnnotationHistoryDependencyError),
-        ):
-            undo_command(lambda _result: None)
-        self._assert_warned(warning, window)
+        self._assert_undo_refused(window, undo)
         self.assertEqual(queued.paste_calls, [])
 
 
@@ -9881,23 +9832,22 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         self.assertFalse(plan_view.geometry_edit_refused)
 
     def test_a_gesture_the_writer_refuses_names_the_holder_in_the_status_bar(self):
+        forbid_message_boxes(self)
         held = "This item is being edited by Alice on PC-7."
         window, plan_view, queued, bar, posted = self._refusing_window()
         changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
         window._on_positions_flushed([], changes)
         complete = queued.geometry_calls[-1][0][2]
-        with patch(f"{_WINDOW_MODULE}.show_warning") as warning:
-            complete(
-                QueuedMutationResult(
-                    database_id="bid.mdb",
-                    runtime_generation=2,
-                    operation_id=str(uuid.uuid4()),
-                    outcome_status=MutationOutcomeStatus.CONFLICT,
-                    message=held,
-                    lock_holder=LockHolder("Alice", "PC-7"),
-                )
+        complete(
+            QueuedMutationResult(
+                database_id="bid.mdb",
+                runtime_generation=2,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message=held,
+                lock_holder=LockHolder("Alice", "PC-7"),
             )
-        warning.assert_not_called()
+        )
         self.assertEqual(posted, [held])
         self.assertTrue(plan_view.geometry_edit_refused)
         self.assertEqual(plan_view.selected_uids, {"a1"})
@@ -9905,21 +9855,20 @@ class DetachedWindowScaleAndTakeoffProjectionTests(
         self.assertEqual(bar.currentMessage(), "")
 
     def test_a_gesture_refused_without_a_holder_is_told_as_not_saved(self):
+        forbid_message_boxes(self)
         window, plan_view, queued, _bar, posted = self._refusing_window()
         changes = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
         window._on_positions_flushed([], changes)
         complete = queued.geometry_calls[-1][0][2]
-        with patch(f"{_WINDOW_MODULE}.show_warning") as warning:
-            complete(
-                QueuedMutationResult(
-                    database_id="bid.mdb",
-                    runtime_generation=2,
-                    operation_id=str(uuid.uuid4()),
-                    outcome_status=MutationOutcomeStatus.CONFLICT,
-                    message="This item is being edited by another user.",
-                )
+        complete(
+            QueuedMutationResult(
+                database_id="bid.mdb",
+                runtime_generation=2,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.CONFLICT,
+                message="This item is being edited by another user.",
             )
-        warning.assert_not_called()
+        )
         self.assertEqual(posted, [])
         self.assertEqual(
             _lasting_notice(window),
@@ -13574,6 +13523,33 @@ class DetachedWindowReloadedEditTests(_DetachedPageViewManagerLifecycleFixture):
                         self.answer(len(answers) - 1, _failed())
                         self.assert_one_notice()
 
+    def test_undo_of_a_delete_made_while_an_undo_waits_returns_what_was_stored(self):
+        for kind in self.KINDS:
+            for answer, number in ((_committed, 0), (_failed, 1)):
+                with self.subTest(kind[0], undo=answer.__name__):
+                    self.session()
+                    undo = self.undo_service()
+                    self.edit(kind, 0, 1)
+                    self.refresh(numbered_plan_items(1)[1])
+                    self.answer(0, _committed())
+                    self.assertIs(undo.undo(), True)
+                    (key,) = self.view._current_annotations
+                    self.window._on_elements_deleted([key])
+                    self.answer(1, answer())
+                    ((args, _options),) = self.queued.delete_calls
+                    next(value for value in args if callable(value))(_committed())
+                    self.assertIs(undo.undo(), True)
+                    ((args, _options),) = self.queued.paste_calls
+                    (note,) = args[1].annotation_specs
+                    sent = {
+                        "position": note.position,
+                        "text": note.properties,
+                        "style": {"Width": note.width},
+                    }
+                    self.assertEqual(
+                        sent[kind[0]], kind[1](numbered_plan_items(number)[1])
+                    )
+
     def close(self):
         self.window._is_closing = True
         self.window.plan_view = None
@@ -13667,6 +13643,205 @@ class DetachedWindowReloadedEditTests(_DetachedPageViewManagerLifecycleFixture):
                 ((*_identity, sent),) = keywords.get("annotation_positions") or args[3]
                 self.assertEqual(sent, kind[1](numbered_plan_items(0)[1]))
 
+    def undo_service(self):
+        undo = self.window._undo_svc = UndoRedoService()
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        return undo
+
+    def style(self, old, new):
+        change = ("a1", self.shown().annotation_type)
+        self.view.restore_annotation_styles([(*change, new, old)])
+        self.window._on_annotation_styles_flushed([(*change, old, new)])
+
+    def text(self, old, new):
+        change = ("a1", self.shown().annotation_type)
+        self.view.restore_annotation_text_properties([(*change, new, old)])
+        self.window._on_annotation_text_properties_flushed([(*change, old, new)])
+
+    def answers(self, *results):
+        for index, result in enumerate(results):
+            self.answer(index, result())
+
+    def sent(self, index):
+        calls = [*self.queued.geometry_calls, *self.queued.property_calls]
+        args, keywords = calls[index]
+        ((*_identity, value),) = keywords.get("annotation_positions") or args[3]
+        return value
+
+    def test_a_refused_property_never_returns_after_a_reload_and_another_change(self):
+        for last in (_failed, _committed):
+            with self.subTest(last.__name__):
+                self.session()
+                undo = self.undo_service()
+                self.style({"Width": 1.0}, {"Width": 3.0})
+                self.load(numbered_plan_items(0)[1])
+                self.style({"Color": "#0000ff"}, {"Color": "#00ff00"})
+                self.style({"Width": 3.0}, {"Width": 5.0})
+                self.answers(_failed, _failed, last)
+                if last is _failed:
+                    self.assertEqual(self.shown(), numbered_plan_items(0)[1])
+                    self.assertIs(undo.can_undo(), False)
+                    continue
+                self.assertIs(undo.undo(), True)
+                self.assertEqual(self.sent(3), {"Width": 1.0})
+
+    def test_a_change_there_and_back_over_a_reload_is_refused_to_the_loaded_value(self):
+        for kind in self.KINDS:
+            for last in (_failed, _committed):
+                with self.subTest(kind[0], last=last.__name__):
+                    self.session()
+                    undo = self.undo_service()
+                    self.edit(kind, 0, 1)
+                    self.load(numbered_plan_items(0)[1])
+                    self.edit(kind, 1, 0)
+                    self.answers(_failed, last)
+                    self.assertEqual(self.shown(), numbered_plan_items(0)[1])
+                    if last is _committed:
+                        self.assertIs(undo.undo(), True)
+                        self.assertEqual(
+                            self.sent(2), kind[1](numbered_plan_items(0)[1])
+                        )
+
+    def note(self):
+        annotation = numbered_plan_items(0)[1]
+        annotation.annotation_type = "text"
+        annotation.properties = {
+            "Text": "Note 0",
+            "FontSize": 8,
+            "FontColor": hex_color_to_int(annotation.color),
+        }
+        return annotation
+
+    def test_a_refused_note_colour_never_returns_through_the_other_control(self):
+        shades = ("#0000ff", "#00ff00", "#ff0000")
+        numbers = [hex_color_to_int(shade) for shade in shades]
+        blue_style, blue_text = {"Color": shades[0]}, {"FontColor": numbers[0]}
+        for style_first, sent in ((True, blue_text), (False, blue_style)):
+            for last in (_failed, _committed):
+                with self.subTest(style_first=style_first, last=last.__name__):
+                    self.session()
+                    self.load(self.note())
+                    undo = self.undo_service()
+                    for step in (0, 1):
+                        if style_first == (step == 0):
+                            self.style(
+                                {"Color": shades[step]}, {"Color": shades[step + 1]}
+                            )
+                        else:
+                            self.text(
+                                {"FontColor": numbers[step]},
+                                {"FontColor": numbers[step + 1]},
+                            )
+                    self.answers(_failed, last)
+                    if last is _failed:
+                        self.assertEqual(self.shown(), self.note())
+                        continue
+                    self.assertIs(undo.undo(), True)
+                    self.assertEqual(self.sent(2), sent)
+
+    def test_a_refused_note_colour_leaves_a_text_size_saved_beside_it(self):
+        self.session()
+        self.load(self.note())
+        self.text({"FontSize": 8}, {"FontSize": 20})
+        self.style({"Color": "#0000ff"}, {"Color": "#00ff00"})
+        self.answers(_committed, _failed)
+        expected = self.note()
+        expected.properties["FontSize"] = 20
+        self.assertEqual(self.shown(), expected)
+
+    def test_undo_of_a_delete_puts_the_note_back_as_the_database_had_it(self):
+        for answer, number in ((_failed, 0), (_committed, 1)):
+            with self.subTest(answer.__name__):
+                self.session()
+                undo = self.undo_service()
+                for kind in self.KINDS:
+                    self.edit(kind, 0, 1)
+                self.window._on_elements_deleted(["a1"])
+                self.answers(answer, answer, answer)
+                (delete_args, _keywords) = self.queued.delete_calls[0]
+                next(value for value in delete_args if callable(value))(_committed())
+                self.assertIs(undo.undo(), True)
+                (note,) = self.queued.paste_calls[0][0][1].annotation_specs
+                stored = numbered_plan_items(number)[1]
+                self.assertEqual(note.position, stored.position)
+                self.assertEqual(note.width, stored.width)
+                self.assertEqual(note.properties, stored.properties)
+
+    def test_undo_of_a_change_made_while_an_undo_waited_returns_to_the_undone_value(
+        self,
+    ):
+        for kind in self.KINDS:
+            for answer, number in ((_committed, 0), (_failed, 1)):
+                with self.subTest(kind[0], undo=answer.__name__):
+                    self.session()
+                    undo = self.undo_service()
+                    self.edit(kind, 0, 1)
+                    self.refresh(numbered_plan_items(1)[1])
+                    self.answer(0, _committed())
+                    self.assertIs(undo.undo(), True)
+                    self.edit(kind, 1, 2)
+                    if answer is _committed:
+                        self.refresh(numbered_plan_items(0)[1])
+                    self.answer(1, answer())
+                    self.refresh(numbered_plan_items(2)[1])
+                    self.answer(2, _committed())
+                    self.assertIs(undo.undo(), True)
+                    self.assertEqual(
+                        self.sent(3), kind[1](numbered_plan_items(number)[1])
+                    )
+
+    def test_an_edit_not_yet_answered_when_the_window_closed_keeps_its_value(self):
+        unknown = MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+        for kind in self.KINDS:
+            for answer, number in ((_committed, 1), (_failed, 0)):
+                with self.subTest(kind[0], answer=answer.__name__):
+                    self.session()
+                    self.edit(kind, 0, 1)
+                    self.close()
+                    (stored,) = self.window._test_project_data.annotations
+                    self.answer(0, _failed(unknown))
+                    self.assertEqual(
+                        kind[1](stored), kind[1](numbered_plan_items(1)[1])
+                    )
+                    self.answer(0, answer())
+                    self.assertEqual(
+                        kind[1](stored), kind[1](numbered_plan_items(number)[1])
+                    )
+
+    def test_a_click_on_a_takeoff_label_opens_no_text_toolbar(self):
+        for shared in (True, False):
+            for access in (_full_plan_surface_access(), PlanSurfaceAccessState()):
+                with self.subTest(shared=shared, access=access):
+                    self.session()
+                    self.queued.uses_sql_collaboration_mutations = (
+                        lambda _path, s=shared: s
+                    )
+                    self.window._access_state = access
+                    self.view.geometry_edit_lease_requested.connect(
+                        self.window._on_geometry_edit_lease_requested
+                    )
+                    load_plan_items(self.view, {}, numbered_plan_items(0), 0)
+                    label = QtWidgets.QGraphicsTextItem("Condition")
+                    label.setData(0, "1")
+                    label.setData(2, "condition_label")
+                    self.view._scene.addItem(label)
+                    self.view._select_condition_text_label(label)
+                    self.assertTrue(self.view._condition_text_toolbar.isHidden())
+
+    def test_a_note_keeps_its_text_toolbar_on_an_access_database(self):
+        self.session()
+        self.queued.uses_sql_collaboration_mutations = lambda _path: False
+        self.view.geometry_edit_lease_requested.connect(
+            self.window._on_geometry_edit_lease_requested
+        )
+        self.load(self.note())
+        item = QtWidgets.QGraphicsTextItem("Note 0")
+        item.setData(0, "a1")
+        self.view._scene.addItem(item)
+        self.view._show_text_toolbar_for_item(item, annotation_uid="a1")
+        self.assertFalse(self.view._condition_text_toolbar.isHidden())
+        self.assertIs(self.view._selected_text_item, item)
+
     def test_an_unsent_move_that_the_reload_sends_is_refused_to_the_loaded_place(self):
         self.session()
         self.view.positions_flushed.connect(self.window._on_positions_flushed)
@@ -13695,6 +13870,587 @@ class DetachedWindowReloadedEditTests(_DetachedPageViewManagerLifecycleFixture):
                 self.app.processEvents()
                 self.assertEqual(self.shown(), numbered_plan_items(50)[1])
                 self.assert_one_notice()
+
+
+class DetachedWindowRefusedSaveNoticeTests(_DetachedPageViewManagerLifecycleFixture):
+    """A refused Access save, Undo or Redo is told in the window that made it."""
+
+    CASES = (
+        (
+            "move",
+            lambda window: window._on_positions_flushed(
+                [], [("a1", "text", [1.0, 1.0], [98765.0, 2.0])]
+            ),
+        ),
+        (
+            "text",
+            lambda window: window._on_annotation_text_properties_flushed(
+                [("a1", "text", {"Text": "Old"}, {"Text": "98765"})]
+            ),
+        ),
+        (
+            "style",
+            lambda window: window._on_annotation_styles_flushed(
+                [("a1", "text", {"Width": 1.0}, {"Width": 98765.0})]
+            ),
+        ),
+    )
+    REFUSED = "Your change was not saved. The operation could not be completed."
+
+    def test_a_refused_access_save_is_told_in_the_window_and_logged(self):
+        for name, edit in self.CASES:
+            for saved in (False, True):
+                with self.subTest(name, saved=saved):
+                    write = FakeAnnotationWriteService()
+                    for save in ("positions", "text_properties", "styles"):
+                        setattr(
+                            write,
+                            f"save_annotation_{save}",
+                            lambda *_args, s=saved, **_kwargs: s,
+                        )
+                    undo = FakeUndoService()
+                    window, _view, _write = self._make_annotation_clipboard_window(
+                        [BidAnnotation("a1", "text", "p1", position=[1.0, 1.0])],
+                        write_service=write,
+                        undo_service=undo,
+                    )
+                    if saved:
+                        edit(window)
+                    else:
+                        with self.assertLogs("ost_visualizer", "INFO") as logs:
+                            edit(window)
+                        self.assertEqual(len(logs.output), 1, logs.output)
+                        self.assertNotIn("98765", logs.output[0])
+                    self.assertEqual(
+                        _lasting_notice(window), "" if saved else self.REFUSED
+                    )
+                    self.assertEqual(
+                        [
+                            name
+                            for name, _payload in window.event_bus.events
+                            if name == AppEvents.STATUS_NOTICE
+                        ],
+                        [],
+                    )
+                    self.assertEqual(len(undo.pushes), int(saved))
+
+    def _refused_history(self):
+        published = []
+        undo = UndoRedoService(
+            event_bus=SimpleNamespace(
+                publish=lambda event, **values: published.append((event, values))
+            )
+        )
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        window = _recording_window(self, undo_service=undo)
+        window.set_access_state(_full_plan_surface_access())
+        submitted = []
+        undo.push(submitted.append, submitted.append)
+        self.addCleanup(setattr, window, "_is_closing", False)
+        window.plan_view.undo_requested.emit()
+        return window, undo, submitted, published
+
+    def test_a_refused_undo_or_redo_is_told_in_the_window_only(self):
+        locked = locked_bid_refusal_result("bid.mdb")
+        for redo in (False, True):
+            for result, message in (
+                (
+                    _failed(MutationOutcomeStatus.FAILED_BEFORE_COMMIT),
+                    UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE
+                    if redo
+                    else UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
+                ),
+                (locked, "Your change was not saved. The bid is locked."),
+            ):
+                with self.subTest(redo=redo, message=message):
+                    window, undo, submitted, published = self._refused_history()
+                    if redo:
+                        submitted[-1](_committed())
+                        window.plan_view.redo_requested.emit()
+                    submitted[-1](result)
+                    self.assertEqual(_lasting_notice(window), message)
+                    self.assertEqual(published, [])
+                    self.assertIs(undo.can_undo(), not redo)
+                    self.assertIs(undo.can_redo(), redo)
+
+    def test_an_undo_refused_after_the_window_closed_is_told_on_the_main_window(self):
+        window, _undo, submitted, published = self._refused_history()
+        window._is_closing = True
+        submitted[-1](_failed(MutationOutcomeStatus.FAILED_BEFORE_COMMIT))
+        self.assertEqual(_lasting_notice(window), "")
+        self.assertEqual(
+            published,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {
+                        "message": (
+                            UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE
+                        ),
+                        "unsaved_change": True,
+                    },
+                )
+            ],
+        )
+
+
+class DetachedWindowRefusedAccessHistoryTests(_DetachedPageViewManagerLifecycleFixture):
+    """A refused delete, Undo or Redo on Access is told once in the window."""
+
+    SECRET = 98765.0
+    STEPS = (
+        (
+            "move",
+            True,
+            lambda window, value: window._on_positions_flushed(
+                [], [("a1", "rect", [1.0, 1.0, 2.0, 2.0], [value, 1.0, 2.0, 2.0])]
+            ),
+        ),
+        (
+            "text",
+            False,
+            lambda window, value: window._on_annotation_text_properties_flushed(
+                [("a1", "rect", {"Text": "Old"}, {"Text": str(value)})]
+            ),
+        ),
+        (
+            "style",
+            False,
+            lambda window, value: window._on_annotation_styles_flushed(
+                [("a1", "rect", {"Width": 1.0}, {"Width": value})]
+            ),
+        ),
+        (
+            "delete",
+            True,
+            lambda window, _value: window._on_elements_deleted(["a1"]),
+        ),
+        (
+            "placed annotation",
+            True,
+            lambda window, value: window._on_annotation_created(
+                "rect", [value, 2.0, 5.0, 6.0], "p1"
+            ),
+        ),
+        (
+            "paste",
+            True,
+            lambda window, _value: (
+                window._on_copy_requested(["a1"]),
+                window._on_paste_requested(),
+            ),
+        ),
+    )
+
+    def _session(self):
+        annotation = BidAnnotation(
+            "a1", "rect", "p1", position=[1.0, 1.0, 2.0, 2.0], width=1.0
+        )
+        write = FakeAnnotationWriteService()
+        write.next_uids = ["a8"]
+        project_write = FakeWriteService()
+        project_write.annotation_write_service = write
+        project_write.next_annotation_uids = ["a8"]
+        self.published = []
+
+        def publish(event, **values):
+            if event in (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE):
+                self.published.append((event, values))
+
+        undo = UndoRedoService(event_bus=SimpleNamespace(publish=publish))
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        window, view, _write = self._make_annotation_clipboard_window(
+            [annotation],
+            write_service=write,
+            project_write_service=project_write,
+            undo_service=undo,
+        )
+        window._access_state = _full_plan_surface_access()
+        undo.set_lost_edit_notice(window._show_lost_history_edit)
+        view.annotation_key_map = {("a1", "rect"): "a1", ("a8", "rect"): "a8"}
+        page = Page(uid="p1", name="Page 1", scale_factor1=1.0, scale_factor2=1.0)
+        window.page_data = PageViewDto(page=page, ordered_pages=[page])
+        self.asked = []
+        return window, undo, project_write
+
+    def _refuse(self, window, project_write, reason):
+        _refuse_every_write(project_write, window._ann_write_svc)
+        if reason == "locked":
+
+            def refusal(db_path, bid_uid):
+                self.asked.append((db_path, bid_uid))
+                return locked_bid_refusal_result(db_path)
+
+            project_write.locked_bid_refusal = refusal
+        elif reason == "scale":
+            window.page_data.page.scale_factor2 = 0.0
+            project_write.annotation_specs_at_stored_scale = _scale_refused
+
+    def _assert_told_once(self, window, message, act):
+        told = []
+        show = window._show_unsaved_change
+        window._show_unsaved_change = lambda text: (told.append(text), show(text))
+        with self.assertLogs("ost_visualizer", "INFO") as logs:
+            act()
+        self.assertEqual(told, [message])
+        self.assertEqual(_lasting_notice(window), message)
+        self.assertEqual(self.published, [])
+        self.assertEqual(
+            [
+                event
+                for event, _payload in window.event_bus.events
+                if event in (AppEvents.STATUS_NOTICE, AppEvents.LOCK_REFUSAL_NOTICE)
+            ],
+            [],
+        )
+        self.assertEqual(len(logs.output), 1, logs.output)
+        self.assertNotIn("98765", logs.output[0])
+
+    def test_a_refused_delete_is_told_with_its_reason_and_keeps_the_item(self):
+        for reason, message in (("", _GENERIC_REFUSAL), ("locked", _LOCKED_REFUSAL)):
+            with self.subTest(reason=reason):
+                window, undo, project_write = self._session()
+                self._refuse(window, project_write, reason)
+                self._assert_told_once(
+                    window, message, lambda w=window: w._on_elements_deleted(["a1"])
+                )
+                self.assertEqual(self.asked, [("bid.mdb", "7")] * bool(reason))
+                self.assertEqual(window.plan_view.selected_uids, {"a1"})
+                self.assertEqual(
+                    [item.uid for item in window._test_project_data.annotations],
+                    ["a1"],
+                )
+                self.assertIs(undo.can_undo(), False)
+
+    def _refused_step(self, step, *, redo, reason):
+        window, undo, project_write = self._session()
+        step(window, self.SECRET)
+        if redo:
+            self.assertIs(undo.undo(), True)
+        self.assertEqual((undo.can_undo(), undo.can_redo()), (not redo, redo))
+        self.assertEqual(_lasting_notice(window), "")
+        self._refuse(window, project_write, reason)
+        return window, undo
+
+    def test_a_refused_undo_or_redo_is_told_once_with_its_reason(self):
+        for name, moves, step in self.STEPS:
+            for redo in (False, True):
+                for reason, message in (
+                    ("", _GENERIC_REFUSAL),
+                    ("locked", _LOCKED_REFUSAL),
+                    ("scale", _SCALE_REFUSAL if moves else _GENERIC_REFUSAL),
+                ):
+                    with self.subTest(name, redo=redo, reason=reason):
+                        window, undo = self._refused_step(
+                            step, redo=redo, reason=reason
+                        )
+                        self._assert_told_once(
+                            window, message, undo.redo if redo else undo.undo
+                        )
+                        self.assertEqual(
+                            (undo.can_undo(), undo.can_redo()), (not redo, redo)
+                        )
+
+    def test_a_stored_undo_and_redo_tell_nothing(self):
+        for name, _moves, step in self.STEPS:
+            with self.subTest(name):
+                window, undo, _project_write = self._session()
+                step(window, self.SECRET)
+                self.assertIs(undo.undo(), True)
+                self.assertIs(undo.redo(), True)
+                self.assertEqual(_lasting_notice(window), "")
+                self.assertEqual(self.published, [])
+                self.assertIs(undo.can_undo(), True)
+
+    def test_a_refused_undo_of_a_closing_window_is_told_on_the_main_window(self):
+        for _name, _moves, step in self.STEPS[:1]:
+            window, undo = self._refused_step(step, redo=False, reason="")
+            window._is_closing = True
+            undo.undo()
+            self.assertEqual(_lasting_notice(window), "")
+            self.assertEqual(
+                self.published,
+                [
+                    (
+                        AppEvents.STATUS_NOTICE,
+                        {"message": _GENERIC_REFUSAL, "unsaved_change": True},
+                    )
+                ],
+            )
+
+    def test_the_error_dialog_of_a_failed_undo_or_redo_belongs_to_the_window(self):
+        for redo in (False, True):
+            with self.subTest(redo=redo):
+                undo = UndoRedoService(event_bus=FakeEventBus())
+                undo.set_active_bid(BidRef("bid.mdb", "7"))
+                window = _recording_window(self, undo_service=undo)
+                window.set_access_state(_full_plan_surface_access())
+                self.addCleanup(setattr, window, "_is_closing", False)
+
+                def failing(_done):
+                    fail_with(RuntimeError("submit failed"))
+
+                undo.push(
+                    (lambda done: done(_committed())) if redo else failing, failing
+                )
+                if redo:
+                    window.plan_view.undo_requested.emit()
+                with patch(f"{_UNDO_MODULE}.show_error") as dialog:
+                    signals = window.plan_view
+                    (signals.redo_requested if redo else signals.undo_requested).emit()
+                self.assertEqual(dialog.call_count, 1)
+                self.assertIs(dialog.call_args.args[0], window)
+                self.assertEqual(
+                    dialog.call_args.args[1],
+                    UNDO_REDO_SERVICE_TITLE_REDO
+                    if redo
+                    else UNDO_REDO_SERVICE_TITLE_UNDO,
+                )
+
+
+class DetachedWindowUnusablePageScaleClipboardTests(
+    _DetachedPageViewManagerLifecycleFixture
+):
+    """Copied annotations keep their positions when either page scale cannot be
+    used."""
+
+    USABLE = (0.25, 12.0)
+    POSITION = (100.0, 100.0, 140.0, 180.0)
+
+    def _pasted(
+        self, copied_at, pasted_at, *, repaired=None, drawn_at=None, shown_at=None
+    ):
+        note = BidAnnotation("a1", "rect", "p1", position=list(self.POSITION))
+        window, view, write = self._make_annotation_clipboard_window([note])
+        source, target = (
+            Page(uid=uid, name=uid, scale_factor1=scale[0], scale_factor2=scale[1])
+            for uid, scale in (("p1", copied_at), ("p2", pasted_at))
+        )
+        window._test_project_data.pages = {"p1": source, "p2": target}
+        window.page_data = PageViewDto(page=source, ordered_pages=[source, target])
+        view._current_page = source
+        if drawn_at:
+            view._current_page = Page(
+                uid="p1",
+                name="p1",
+                scale_factor1=drawn_at[0],
+                scale_factor2=drawn_at[1],
+            )
+        view.intelligent_paste_enabled = False
+        window._on_copy_requested(["a1"])
+        if repaired:
+            source.scale_factor1, source.scale_factor2 = repaired
+        view._current_page = target
+        if shown_at:
+            view._current_page = Page(
+                uid="p2",
+                name="p2",
+                scale_factor1=shown_at[0],
+                scale_factor2=shown_at[1],
+            )
+        view.current_page_uid = "p2"
+        window._on_paste_requested()
+        ((_path, _bid, (spec,), _remap),) = write.insert_calls
+        return [value - 1.0 for value in spec.position]
+
+    def test_a_paste_to_or_from_an_unusable_scale_converts_nothing(self):
+        for unusable in ((1.0, 0.0), (0.0, 12.0), (None, None)):
+            for name, copied_at, pasted_at, repaired in (
+                ("to", self.USABLE, unusable, None),
+                ("from", unusable, self.USABLE, None),
+                ("both", unusable, unusable, None),
+                ("repaired after the copy", unusable, self.USABLE, self.USABLE),
+                ("damaged after the copy", self.USABLE, self.USABLE, unusable),
+            ):
+                with self.subTest(name, unusable=unusable):
+                    self.assertEqual(
+                        self._pasted(copied_at, pasted_at, repaired=repaired),
+                        list(self.POSITION),
+                    )
+
+    def test_a_copy_from_a_plan_still_drawn_at_an_unusable_scale_converts_nothing(self):
+        self.assertEqual(
+            self._pasted(self.USABLE, self.USABLE, drawn_at=(1.0, 0.0)),
+            list(self.POSITION),
+        )
+
+    def test_a_paste_to_a_plan_not_redrawn_since_its_scale_changed_keeps_its_size(self):
+        unusable = (1.0, 0.0)
+        for stored, shown in (
+            (self.USABLE, unusable),
+            (unusable, self.USABLE),
+            (self.USABLE, (0.25, 24.0)),
+        ):
+            with self.subTest(stored=stored, shown=shown):
+                pasted = self._pasted(self.USABLE, stored, shown_at=shown)
+                left, top, right, bottom = pasted
+                self.assertAlmostEqual(right - left, 40.0)
+                self.assertAlmostEqual(bottom - top, 80.0)
+
+    def test_a_scale_changed_after_the_copy_still_converts(self):
+        self.assertEqual(
+            self._pasted(self.USABLE, self.USABLE, repaired=(0.25, 24.0)),
+            [2 * value for value in self.POSITION],
+        )
+
+
+class DetachedWindowAccessPlacementScaleTests(_DetachedPageViewManagerLifecycleFixture):
+    """An annotation placed on Access before the plan is redrawn after a scale
+    change is stored at the new page scale, and so is its Redo."""
+
+    PLACEMENTS = (
+        (
+            "rect",
+            lambda window: window._on_annotation_created(
+                "rect", [1.0, 2.0, 3.0, 4.0], "p1"
+            ),
+            4,
+        ),
+        (
+            "text",
+            lambda window: window._on_text_annotation_created(
+                [1.0, 2.0, 3.0, 4.0], "p1", {"Text": "Note"}
+            ),
+            4,
+        ),
+        (
+            "namedview",
+            lambda window: window._on_named_view_created(
+                [1.0, 2.0, 3.0, 4.0], "p1", {"Text": "Lobby"}
+            ),
+            4,
+        ),
+        (
+            "hotlink",
+            lambda window: window._place_hotlink_for_selection(
+                window.view.bid_ref,
+                "p1",
+                [1.0, 2.0],
+                SimpleNamespace(create_new=False, named_view_uid="nv1"),
+            ),
+            2,
+        ),
+    )
+
+    def _stored_positions(self, place, drawn_factor):
+        undo = _SpyUndoService()
+        window, view, write = self._make_annotation_clipboard_window(
+            [_named_view_annotation("nv1", "Hall")], undo_service=undo
+        )
+        window._named_views = []
+        view._current_page = Page(
+            uid="p1", name="p1", scale_factor1=1.0, scale_factor2=drawn_factor
+        )
+        window._test_project_data.pages["p1"].scale_factor2 = 2.0
+        place(window)
+        undo_command, redo_command = undo.pushes[0]
+        self.assertIs(undo_command(), True)
+        self.assertIs(redo_command(), True)
+        return [specs[0].position for _db, _bid, specs, _remap in write.insert_calls]
+
+    def test_a_placement_before_the_plan_is_redrawn_is_stored_at_the_page_scale(self):
+        for name, place, coordinates in self.PLACEMENTS:
+            with self.subTest(name):
+                stale = self._stored_positions(place, 1.0)
+                current = self._stored_positions(place, 2.0)
+                self.assertEqual(len(stale), 2)
+                self.assertEqual(stale[0], stale[1])
+                self.assertEqual(current[0], current[1])
+                self.assertEqual(
+                    stale[0][:coordinates],
+                    [2 * value for value in current[0][:coordinates]],
+                )
+
+    def _window_with_a_note(self, drawn_factor):
+        undo = _SpyUndoService()
+        note = BidAnnotation(
+            uid="a1",
+            annotation_type="rect",
+            page_uid="p1",
+            position=[1.0, 2.0, 3.0, 4.0],
+        )
+        window, view, write = self._make_annotation_clipboard_window(
+            [note], undo_service=undo
+        )
+        view._current_page = Page(
+            uid="p1", name="p1", scale_factor1=1.0, scale_factor2=drawn_factor
+        )
+        window._test_project_data.pages["p1"].scale_factor2 = 2.0
+        return window, write, undo
+
+    def _moved_positions(self, drawn_factor):
+        window, write, undo = self._window_with_a_note(drawn_factor)
+        save = write.save_annotation_positions
+
+        def save_and_redraw(*args, **options):
+            window.plan_view._current_page = Page(
+                uid="p1", name="p1", scale_factor1=1.0, scale_factor2=2.0
+            )
+            return save(*args, **options)
+
+        write.save_annotation_positions = save_and_redraw
+        window._on_positions_flushed(
+            [], [("a1", "rect", [1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0])]
+        )
+        undo_command, redo_command = undo.pushes[0]
+        self.assertIs(undo_command(), True)
+        self.assertIs(redo_command(), True)
+        return [
+            position
+            for call in write.position_calls
+            for _uid, _type, position in call[1]
+        ]
+
+    def test_a_move_before_the_plan_is_redrawn_is_stored_at_the_page_scale(self):
+        moved, old = [5.0, 6.0, 7.0, 8.0], [1.0, 2.0, 3.0, 4.0]
+        self.assertEqual(self._moved_positions(2.0), [moved, old, moved])
+        self.assertEqual(
+            self._moved_positions(1.0),
+            [[2 * value for value in position] for position in (moved, old, moved)],
+        )
+
+    def test_undoing_a_delete_before_the_plan_is_redrawn_keeps_the_page_scale(self):
+        for drawn_factor, restored in (
+            (2.0, [1.0, 2.0, 3.0, 4.0]),
+            (1.0, [2.0, 4.0, 6.0, 8.0]),
+        ):
+            with self.subTest(drawn_factor=drawn_factor):
+                window, write, undo = self._window_with_a_note(drawn_factor)
+                window._on_elements_deleted(["a1"])
+                undo_command, _redo_command = undo.pushes[0]
+                self.assertIs(undo_command(), True)
+                self.assertEqual(
+                    [
+                        specs[0].position
+                        for _db, _bid, specs, _remap in write.insert_calls
+                    ],
+                    [restored],
+                )
+
+
+class DetachedWindowLostChangeTests(_DetachedPageViewManagerLifecycleFixture):
+    """A lost change of the window is told in it, or in the main window when it
+    closed."""
+
+    def test_a_lost_change_is_told_in_the_window_or_after_its_close_on_the_bus(self):
+        locked = "Your change was not saved. The bid is locked."
+        for closing in (False, True):
+            with self.subTest(closing=closing):
+                window, _view, _write = self._make_annotation_clipboard_window()
+                window._is_closing = closing
+                window.event_bus.events.clear()
+                window.tell_lost_change(
+                    locked_bid_refusal_result("bid.mdb"), (("page", "p1"),)
+                )
+                label = window._unsaved_change_label
+                self.assertEqual(
+                    None if label is None else label.text(),
+                    None if closing else locked,
+                )
+                self.assertEqual(
+                    [options["message"] for _event, options in window.event_bus.events],
+                    [locked] if closing else [],
+                )
 
 
 class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):

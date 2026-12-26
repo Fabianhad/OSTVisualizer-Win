@@ -8,6 +8,9 @@ from shiboken6 import delete
 
 from ost_visualizer.domain.entities.version_info import VersionInfo
 from ost_visualizer.presentation.dialogs.update_dialog import UpdateDialog
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
+)
 
 
 class UpdateDialogTests(unittest.TestCase):
@@ -97,6 +100,40 @@ class UpdateDialogTests(unittest.TestCase):
             ).click()
         browser.assert_not_called()
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def _shown_dialog(self, **fields):
+        dialog = UpdateDialog(Mock(), None, VersionInfo("2.5", "1.4", True, **fields))
+        self.addCleanup(delete, dialog)
+        return dialog, [label.text() for label in dialog.findChildren(QtWidgets.QLabel)]
+
+    def test_the_message_names_the_new_and_the_installed_version(self):
+        info = VersionInfo("2.5", "1.4", True)
+        _dialog, texts = self._shown_dialog(release_date="2026-09-30T12:00:00")
+        (message,) = [text for text in texts if "Your version" in text]
+        self.assertIn(f"Your version: {info.your_version}\n", message)
+        self.assertIn(f"Latest version: {info.current_version} (2026-09-30)\n", message)
+
+    def test_the_release_link_is_shown_and_opens_only_when_there_is_one(self):
+        dialog, _texts = self._shown_dialog(release_url="https://example.invalid/r")
+        (link,) = [
+            label
+            for label in dialog.findChildren(QtWidgets.QLabel)
+            if "<a href" in label.text()
+        ]
+        self.assertEqual(
+            link.text(),
+            '<a href="https://example.invalid/r">View full release notes</a>',
+        )
+        self.assertTrue(link.openExternalLinks())
+        _dialog, texts = self._shown_dialog()
+        self.assertEqual([text for text in texts if "<a href" in text], [])
+
+    def test_show_dialog_waits_for_the_answer(self):
+        dialog = UpdateDialog(Mock(), None, VersionInfo("2", "1", True))
+        self.addCleanup(delete, dialog)
+        with patch.object(dialog, "exec") as waited:
+            dialog.show_dialog()
+        waited.assert_called_once_with()
 
 
 _EXAMPLE = (
@@ -266,3 +303,20 @@ class UpdateDialogMarkdownTests(unittest.TestCase):
                     self._browser(**fields).toPlainText(),
                     "No release notes are available for this version.",
                 )
+
+
+class UpdateDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = UpdateDialog(
+            Mock(),
+            None,
+            VersionInfo("2", "1", True, release_url="https://example.invalid/"),
+        )
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self, dialog, "Update Available", ["Update Available", "Changelog"]
+        )

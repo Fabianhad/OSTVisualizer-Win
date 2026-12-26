@@ -22,6 +22,8 @@ ARCH_SCALES: list[tuple[float, float, str]] = [
     (1.0, 12.0, '1" = 1\' 0"'),
     (1.5, 12.0, '1-1/2" = 1\' 0"'),
     (3.0, 12.0, '3" = 1\' 0"'),
+    (6.0, 12.0, '6" = 1\' 0"'),
+    (12.0, 12.0, '12" = 1\' 0"'),
 ]
 CIVIL_SCALES: list[tuple[float, float, str]] = [
     (1.0, 1.0, '1" = 1"'),
@@ -35,11 +37,9 @@ CIVIL_SCALES: list[tuple[float, float, str]] = [
     (1.0, 960.0, '1" = 80\' 0"'),
     (1.0, 1080.0, '1" = 90\' 0"'),
     (1.0, 1200.0, '1" = 100\' 0"'),
+    (1.0, 2400.0, '1" = 200\' 0"'),
 ]
-_STANDARD_SCALES_READ_ONLY_FROM_SHEETS = frozenset(
-    {(6.0, 12.0), (12.0, 12.0), (1.0, 2400.0)}
-)
-_STANDARD_SCALES = _STANDARD_SCALES_READ_ONLY_FROM_SHEETS.union(
+_STANDARD_SCALES = frozenset(
     (sf1, sf2) for sf1, sf2, _label in ARCH_SCALES + CIVIL_SCALES
 )
 

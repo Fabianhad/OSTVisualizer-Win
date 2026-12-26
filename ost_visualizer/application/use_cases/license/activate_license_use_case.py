@@ -60,7 +60,7 @@ class ActivateLicenseUseCase:
             )
         if success and response is not None:
             return self._apply_success_response(cleaned_key, hwid, response)
-        return self._failure_result(response)
+        return self._failure_result(response, cleaned_key)
 
     def _apply_success_response(
         self, cleaned_key: str, hwid: str, response: dict
@@ -72,7 +72,7 @@ class ActivateLicenseUseCase:
             self.logger.warning("License activation response contract failed")
             return contract_error
         if signed_response is None:
-            return self._failure_result(response)
+            return self._failure_result(response, cleaned_key)
         if not self.model.verify_response_signature(
             cleaned_key,
             signed_response.expiry_date_text,
@@ -114,7 +114,9 @@ class ActivateLicenseUseCase:
     def _log_local_verification_failure(self, error: Exception) -> None:
         self.logger.error("License activation local verification failed: %s", error)
 
-    def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
+    def _failure_result(
+        self, response: dict | None, license_key: str
+    ) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
             operation="activate",
@@ -122,6 +124,8 @@ class ActivateLicenseUseCase:
                 ACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONNECT_TO_LICENSE_SERVER_PLEASE
             ),
         )
+        if failure.result.error_code is not None:
+            self.model.end_offline_grace(license_key)
         self.logger.warning(
             "License activation failed: %s (code: %s)",
             failure.server_message,

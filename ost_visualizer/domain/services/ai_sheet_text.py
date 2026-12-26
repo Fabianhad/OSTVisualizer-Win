@@ -20,6 +20,8 @@ LOCATION_REACH = 0.06
 DOMINANT_SHARE = 0.4
 REPEAT_SHARE = 0.5
 SOURCE_LABEL = "label"
+_LABEL_NTS = "NTS"
+_LABEL_GRAPHIC = "graphic"
 SOURCE_TITLE_BLOCK = "title_block"
 VIEW_KINDS = (
     ("schedule", re.compile(r"\bSCHEDULES?\b")),
@@ -35,9 +37,14 @@ _LABEL = r"(?:SHEET|DRAWING|DWG)(?:\s*(?:NO\.?|NUMBER|NUM\.?|#))?\s*:?"
 _LABEL_ONLY = re.compile(rf"^{_LABEL}$")
 _LABEL_WITH_NUMBER = re.compile(rf"^{_LABEL}\s*(\S.*)$")
 _QUOTES = str.maketrans({"”": '"', "″": '"', "\u2019": "'", "\u2032": "'"})
-_FRACTION = r"(?:(\d+)(?:\s+|\s*-\s*))?(\d+)\s*/\s*(\d+)|(\d+(?:\.\d+)?)"
+_SCALE_MARKS = _QUOTES | str.maketrans(
+    dict.fromkeys(("\u2011", "\u2013", "\u2014", "\u2212"), "-")
+)
+_LEADING_POINT = r"(?<!\.)\."
+_DECIMAL = rf"\d+(?:\.\d+)?|{_LEADING_POINT}\d+"
+_FRACTION = rf"(?:(\d+)(?:\s+|\s*-\s*))?(\d+)\s*/\s*(\d+)|({_DECIMAL})"
 _INCH = r"\s*(?:\"|''|IN\.?)"
-_FOOT = r"\s*(?:'|FT\.?)"
+_FOOT = r"\s*(?:'(?!')|FT\.?)"
 _INCH_VALUE_END = r"\s*(?:\"|''|IN(?![A-Z]))(?!\.?\s*[=X\u00d7])"
 _PART = r"(?:\s+|\s*-\s*)\d+\s*/\s*\d+"
 _NOT_ZERO = r"(?=[\d\s/.\-]*[1-9])"
@@ -51,8 +58,18 @@ _NO_ODD_INCHES = (
 _WHOLE_FEET = rf"{_FOOT}{_NO_ODD_INCHES}(?:\s*-?\s*0{_INCH}?)?"
 _ARCH_SCALE = re.compile(rf"(?:{_FRACTION}){_INCH}\s*=\s*1{_WHOLE_FEET}", re.IGNORECASE)
 _ENGINEER_SCALE = re.compile(
-    rf"\b1{_INCH}\s*=\s*(\d+(?:\.\d+)?){_WHOLE_FEET}", re.IGNORECASE
+    rf"(?:\b|(\d+\.|{_LEADING_POINT}))1{_INCH}\s*=\s*(\d+(?:\.\d+)?){_WHOLE_FEET}",
+    re.IGNORECASE,
 )
+_FEET_BEFORE = re.compile(
+    rf"(=\s*)?(?:\b|(?<=SCALE))(\d*[1-9]\d*){_FOOT}\s*-?\s*$", re.IGNORECASE
+)
+_NUMBER_BEFORE = re.compile(
+    rf"(?:=\s*[\d.]+{_FOOT}\s*-?\s*0|(?:(?<![^\W_])|(?<=SCALE))(\d+(?:\s*/\s*\d+)?))"
+    r"((?:AND|_|[^\w\"'=:;|#@%\u00b0()\[\]{}])*)$",
+    re.IGNORECASE,
+)
+_PART_OF_A_NUMBER = re.compile(r"[.,/\u2044\u2215]")
 _SCALE_STARTS = re.compile(r"(?:^|\bSCALE|[:(])\W*$", re.IGNORECASE)
 _NTS = re.compile(r"\bN\.?\s*T\.?\s*S\b\.?|\bNOT\s+TO\s+SCALE\b", re.IGNORECASE)
 _GRAPHIC = re.compile(r"\bGRAPHIC\s+SCALE\b", re.IGNORECASE)
@@ -97,6 +114,10 @@ class ScaleCandidate:
         if not self.sf1 or not self.sf2:
             return None
         return self.sf2 / (72.0 * self.sf1)
+
+    @property
+    def names_a_scale(self) -> bool:
+        return self.label not in (_LABEL_NTS, _LABEL_GRAPHIC)
 
     @property
     def is_standard(self) -> bool:
@@ -288,16 +309,37 @@ def consistent_sheet_numbers(
     ]
 
 
-def _scale_readings(match: re.Match[str]) -> list[tuple[float, str]]:
+def _number_before(match: re.Match[str], label: str) -> str:
+    before = _NUMBER_BEFORE.search(match.string[: match.start()])
+    if before is None or before.group(1) is None:
+        return ""
+    number = "".join(before.groups())
+    return number if _PART_OF_A_NUMBER.search(number + label) else ""
+
+
+def _readings_with_text_before(
+    match: re.Match[str], value: float, label: str
+) -> list[tuple[float | None, str]]:
+    number = _number_before(match, label)
+    if number:
+        return [(None, f"{number}{label}")]
+    feet = _FEET_BEFORE.search(match.string[: match.start()])
+    if feet is None or feet.group(1):
+        return [(value, label)]
+    whole = feet.group(2)
+    return [(float(whole) * 12.0 + value, f"{whole}'-{label}"), (value, label)]
+
+
+def _scale_readings(match: re.Match[str]) -> list[tuple[float | None, str]]:
     whole, numerator, denominator, decimal = match.groups()
     if decimal is not None:
-        return [(float(decimal), decimal)]
+        return _readings_with_text_before(match, float(decimal), decimal)
     if not float(denominator):
         return []
     part = float(numerator) / float(denominator)
     label = f"{numerator}/{denominator}"
     if not whole:
-        return [(part, label)]
+        return _readings_with_text_before(match, part, label)
     before = match.string[: match.start()]
     mixed = (float(whole) + part, f"{whole} {label}")
     if _SCALE_STARTS.search(before):
@@ -307,24 +349,33 @@ def _scale_readings(match: re.Match[str]) -> list[tuple[float, str]]:
     return [mixed, (part, label)]
 
 
+def _scale_hits(
+    readings: list[tuple[float | None, str]], feet: float, feet_text: str
+) -> list[tuple[str, float | None, float | None]]:
+    return [
+        (f'{label}"={feet_text}', value, None if value is None else feet * 12.0)
+        for value, label in readings
+        if value is None or value > 0.0
+    ]
+
+
 def parse_scale_label(text: str) -> list[tuple[str, float | None, float | None]]:
-    normalized = text.translate(_QUOTES)
+    normalized = text.translate(_SCALE_MARKS)
     hits: list[tuple[str, float | None, float | None]] = []
+    ends = set()
     for match in _ARCH_SCALE.finditer(normalized):
-        hits.extend(
-            (f'{label}"=1\'-0"', value, 12.0)
-            for value, label in _scale_readings(match)
-            if value > 0.0
-        )
-    ratios = {(sf1, sf2) for _label, sf1, sf2 in hits}
+        ends.add(match.end())
+        hits.extend(_scale_hits(_scale_readings(match), 1.0, "1'-0\""))
     for match in _ENGINEER_SCALE.finditer(normalized):
-        feet = float(match.group(1))
-        if feet > 0.0 and (1.0, feet * 12.0) not in ratios:
-            hits.append((f"1\"={feet:g}'", 1.0, feet * 12.0))
+        inches = f"{match.group(1) or ''}1"
+        feet = float(match.group(2))
+        if feet > 0.0 and match.end() not in ends:
+            readings = _readings_with_text_before(match, float(inches), inches)
+            hits.extend(_scale_hits(readings, feet, f"{feet:g}'"))
     if _NTS.search(normalized):
-        hits.append(("NTS", None, None))
+        hits.append((_LABEL_NTS, None, None))
     if _GRAPHIC.search(normalized):
-        hits.append(("graphic", None, None))
+        hits.append((_LABEL_GRAPHIC, None, None))
     return hits
 
 
@@ -395,18 +446,18 @@ def scale_candidates(lines: Sequence[TextLine]) -> list[ScaleCandidate]:
 def plan_scale(candidates: Sequence[ScaleCandidate]) -> PlanScale:
     plans = [candidate for candidate in candidates if candidate.view_kind == "plan"]
     if plans:
-        numeric = [candidate for candidate in plans if candidate.sf1]
-        labels = {candidate.label for candidate in numeric}
-        if len(labels) == 1 and numeric[0].is_standard:
-            return PlanScale("resolved", numeric[0])
+        scales = [candidate for candidate in plans if candidate.names_a_scale]
+        labels = {candidate.label for candidate in scales}
+        if len(labels) == 1 and scales[0].is_standard:
+            return PlanScale("resolved", scales[0])
         if labels:
             return PlanScale("ambiguous", None)
-        if any(candidate.label == "NTS" for candidate in plans):
+        if any(candidate.label == _LABEL_NTS for candidate in plans):
             return PlanScale("nts", None)
         return PlanScale("none", None)
     if any(candidate.view_kind for candidate in candidates):
         return PlanScale("no_plan_view", None)
-    loose = [candidate for candidate in candidates if candidate.sf1]
+    loose = [candidate for candidate in candidates if candidate.names_a_scale]
     if not all(candidate.is_standard for candidate in loose):
         return PlanScale("ambiguous", None)
     if len({candidate.label for candidate in loose}) == 1:

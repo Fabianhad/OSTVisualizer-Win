@@ -48,6 +48,9 @@ from ost_visualizer.presentation.components.plan_view.components.graphics_items 
     DIMENSION_LABEL_ITEM_KIND,
     ClippedTextGraphicsItem,
 )
+from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
+    PlacementModeMixin,
+)
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
     MINIMUM_RENDERED_LINEAR_THICKNESS,
@@ -491,6 +494,9 @@ class CtrlDragTests(unittest.TestCase):
         view._uid_to_items["t1"].extend([dimension_label, name_label])
         view.update_drag_handle_positions(
             [0.0, 0.0, 20.0, 0.0, 20.0, 12.0, 0.0, 12.0], "t1"
+        )
+        self.assertEqual(
+            main_item.path().boundingRect(), QtCore.QRectF(0.0, 0.0, 20.0, 12.0)
         )
         dimension_bounds = dimension_label.boundingRect()
         dimension_center = QtCore.QPointF(
@@ -1749,6 +1755,41 @@ class ComputeNewPositionGapTests(unittest.TestCase):
             [5.0, 10.0, 15.0, 10.0],
         )
 
+    def test_a_single_point_snaps_each_axis_with_its_own_coordinate(self):
+        handler = _DragMath(snap_increments=5.0)
+        self.assertPos(
+            handler.compute_new_position([1.0, 8.0], 3.0, 4.0, 0, 0), [5.0, 10.0]
+        )
+        self.assertPos(
+            handler.compute_new_position([12.0, 3.0], 1.0, 1.0, 0, 0), [15.0, 5.0]
+        )
+
+    def test_an_edge_drag_rounds_only_the_moved_coordinate(self):
+        handler = _DragMath(snap_increments=1.0)
+        area = [0.4, 0.3, 10.4, 0.3, 10.4, 10.3, 0.4, 10.3]
+        for handle, delta, expected in (
+            (4, (0.0, 2.0), [0.4, 2.0, 10.4, 2.0, 10.4, 10.3, 0.4, 10.3]),
+            (5, (2.0, 0.0), [0.4, 0.3, 12.0, 0.3, 12.0, 10.3, 0.4, 10.3]),
+            (6, (0.0, 2.0), [0.4, 0.3, 10.4, 0.3, 10.4, 12.0, 0.4, 12.0]),
+            (7, (2.0, 0.0), [2.0, 0.3, 10.4, 0.3, 10.4, 10.3, 2.0, 10.3]),
+        ):
+            for free_mode in (False, True):
+                with self.subTest(handle=handle, free=free_mode):
+                    self.assertEqual(
+                        handler.compute_new_position(
+                            area, *delta, handle, 4, free_mode=free_mode
+                        ),
+                        expected,
+                    )
+
+    def test_a_coordinate_that_moves_only_by_rounding_noise_stays(self):
+        handler = _DragMath(snap_increments=1.0)
+        noisy = [0.4, 0.3, 10.4, 0.3, 10.4 + 5e-10, 10.3, 0.4, 10.3]
+        self.assertEqual(
+            handler.compute_new_position(noisy, 0.0, 2.0, 4, 4),
+            [0.4, 2.0, 10.4, 2.0, *noisy[4:]],
+        )
+
     def test_free_edge_drag_moves_interior_edges_by_corner_index(self):
         handler = _DragMath()
         square = [0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 10.0]
@@ -2430,7 +2471,8 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
             self.assertEqual(kind, e_kind)
             self.assertAlmostEqual(x, e_x, places=6)
             self.assertAlmostEqual(y, e_y, places=6)
-        self.assertEqual(len(view.calls), 1)
+        self.assertEqual([call[0] for call in view.calls], ["pattern", "labels"])
+        self.assertEqual(view.calls[1], ("labels", "t1"))
         name, args = view.calls[0]
         self.assertEqual(name, "pattern")
         self.assertEqual(args[:4], ("t1", path_item, path_item.path(), condition))
@@ -2481,7 +2523,8 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
         self.assertEqual(view.calls, [])
         view.update_drag_handle_positions([0.0, 0.0, 0.002, 0.0], "t1")
         self.assertFalse(path_item.path().isEmpty())
-        self.assertEqual(len(view.calls), 1)
+        self.assertEqual([call[0] for call in view.calls], ["pattern", "labels"])
+        self.assertEqual(view.calls[1], ("labels", "t1"))
 
     def test_curved_linear_takeoff_drags_the_control_handle_and_builds_a_thick_curve(
         self,
@@ -2530,7 +2573,8 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
                 (line, 0.0, 1.0),
             ],
         )
-        self.assertEqual(len(view.calls), 1)
+        self.assertEqual([call[0] for call in view.calls], ["pattern", "labels"])
+        self.assertEqual(view.calls[1], ("labels", "t1"))
 
     def test_curved_linear_takeoff_needs_a_control_handle_and_six_values(self):
         condition = Condition(
@@ -4944,11 +4988,379 @@ class HoleOutlineAndFamilySweepTests(unittest.TestCase):
         )
         check = view._takeoff_children_valid_for_geometry_changes
         self.assertIs(check({"line": [2.0, 2.0, 6.0, 6.0]}), True)
-        # Control: the same stored hole does veto an override of a sibling hole.
+        # Control: the same stored hole does veto a move of its area, while a
+        # sibling hole answers only for itself.
         view._current_takeoffs["good"] = self.h._takeoff(
             "good", "ca", self.h._square(10, 10, 20, 20), parent="p"
         )
-        self.assertIs(check({"good": self.h._square(10, 10, 25, 25)}), False)
+        self.assertIs(check({"good": self.h._square(10, 10, 25, 25)}), True)
+        self.assertIs(check({"p": list(self.h.SQUARE_100)}), False)
+
+
+class ChildOrderTests(unittest.TestCase):
+    """A child that is no hole never ends the check or redraw of the others."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _interaction_support__app()
+
+    def setUp(self):
+        self.h = HierarchyDragTests(
+            "test_has_child_holes_reports_only_children_of_that_parent"
+        )
+
+    def _skipped_children(self):
+        for condition_uid, position in (
+            ("cat", [20.0, 20.0]),
+            ("cl", [1.0, 1.0, 2.0, 2.0]),
+            ("ghost", [1.0, 1.0]),
+            ("ca", [5.0, 5.0]),
+        ):
+            yield (
+                condition_uid,
+                self.h._takeoff("s", condition_uid, position, parent="p"),
+            )
+
+    def test_an_unknown_item_does_not_end_the_check_of_the_others(self):
+        for name in ("unknown", "without a condition"):
+            with self.subTest(name):
+                takeoffs = [
+                    self.h._takeoff("p", "ca", self.h.SQUARE_100),
+                    self.h._takeoff(
+                        1, "ca", self.h._square(10, 10, 20, 20), parent="p"
+                    ),
+                ]
+                if name != "unknown":
+                    takeoffs.append(self.h._takeoff(0, "ghost", [1.0, 1.0]))
+                check = self.h._view(
+                    takeoffs
+                )._takeoff_children_valid_for_geometry_changes
+                for square, valid in (
+                    ((10, 10, 30, 30), True),
+                    ((150, 150, 170, 170), False),
+                ):
+                    hole = self.h._square(*square)
+                    self.assertIs(check({0: [1.0, 1.0], 1: hole}), valid)
+
+    def test_a_smaller_parent_is_checked_against_a_hole_after_any_other_child(self):
+        for name, skipped in self._skipped_children():
+            with self.subTest(name):
+                hole = self.h._takeoff(
+                    "h", "ca", self.h._square(70, 70, 90, 90), parent="p"
+                )
+                view = self.h._view(
+                    [self.h._takeoff("p", "ca", self.h.SQUARE_100), skipped, hole]
+                )
+                contains = view._validate_parent_contains_holes
+                self.assertIs(contains("p", list(self.h.SQUARE_100)), True)
+                self.assertIs(contains("p", self.h._square(0, 0, 60, 60)), False)
+
+    def test_a_moved_hole_is_checked_against_a_hole_after_any_other_child(self):
+        for name, skipped in self._skipped_children():
+            if name == "cat":
+                continue
+            with self.subTest(name):
+                hole = self.h._takeoff(
+                    "h", "ca", self.h._square(10, 10, 20, 20), parent="p"
+                )
+                other = self.h._takeoff(
+                    "o", "ca", self.h._square(50, 50, 70, 70), parent="p"
+                )
+                parent = self.h._takeoff("p", "ca", self.h.SQUARE_100)
+                fits = self.h._view(
+                    [parent, hole, skipped, other]
+                )._validate_hole_position
+                self.assertIs(fits(hole, self.h._square(10, 10, 30, 30)), True)
+                self.assertIs(fits(hole, self.h._square(60, 60, 80, 80)), False)
+
+    def test_a_child_without_a_position_does_not_stop_the_redraw_of_the_area(self):
+        def move_other_hole(view):
+            view._update_parent_hole_path(
+                "p", "other", self.h._rect_path(200, 200, 201, 201)
+            )
+
+        def resize_area(view):
+            view._rebuild_parent_with_holes("p", self.h._rect_path(0, 0, 100, 100))
+
+        for redraw in (move_other_hole, resize_area):
+            for position in ([], [5.0, 5.0]):
+                with self.subTest(redraw=redraw.__name__, position=position):
+                    item = QGraphicsPathItem()
+                    view = self.h._view(
+                        [
+                            self.h._takeoff("p", "ca", self.h.SQUARE_100),
+                            self.h._takeoff("empty", "ca", position, parent="p"),
+                            self.h._takeoff(
+                                "h", "ca", self.h._square(50, 50, 70, 70), parent="p"
+                            ),
+                        ],
+                        items=[item],
+                    )
+                    view._uid_to_items = {"p": [item]}
+                    redraw(view)
+                    self.assertFalse(item.path().contains(QtCore.QPointF(60, 60)))
+                    self.assertTrue(item.path().contains(QtCore.QPointF(20, 20)))
+
+
+class TouchingBackoutsTests(unittest.TestCase):
+    """Backouts of one area may touch; a common part is refused, as in placing."""
+
+    SQUARE: ClassVar[list[float]] = [40.0, 40.0, 60.0, 40.0, 60.0, 60.0, 40.0, 60.0]
+    TRIANGLE: ClassVar[list[float]] = [27.3, 26.7, 53.9, 67.1, 26.2, 75.3]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _interaction_support__app()
+
+    def setUp(self):
+        self.h = HierarchyDragTests(
+            "test_has_child_holes_reports_only_children_of_that_parent"
+        )
+
+    def _pairs(self):
+        box = self.h._square
+        x1, y1, x2, y2 = self.TRIANGLE[:4]
+        slope = [
+            value
+            for part in (0.31, 0.77)
+            for value in (x1 + (x2 - x1) * part, y1 + (y2 - y1) * part)
+        ]
+        return (
+            ("whole edge", self.SQUARE, box(20, 40, 40, 60), True),
+            ("part of an edge", self.SQUARE, box(60, 45, 80, 52), True),
+            ("longer edge", self.SQUARE, box(30, 60, 90, 70), True),
+            ("corner", self.SQUARE, box(60, 60, 80, 80), True),
+            ("corner on an edge", self.SQUARE, [50, 40, 60, 20, 40, 20], True),
+            ("sloped edge", self.TRIANGLE, [x1, y1, x2, y2, 70, 30], True),
+            ("part of a sloped edge", self.TRIANGLE, [*slope, 70, 30], True),
+            ("apart", self.SQUARE, box(70, 40, 80, 60), True),
+            ("small overlap", self.SQUARE, box(20, 40, 40.001, 60), False),
+            ("small corner overlap", self.SQUARE, box(59.99, 59.99, 80, 80), False),
+            ("over a sloped edge", self.TRIANGLE, [*slope, 30, 65], False),
+            ("same place", self.SQUARE, self.SQUARE, False),
+            (
+                "same place, other start",
+                self.SQUARE,
+                [*self.SQUARE[2:], *self.SQUARE[:2]],
+                False,
+            ),
+            ("inside", self.SQUARE, box(45, 45, 55, 55), False),
+            ("inside on an edge", self.SQUARE, box(40, 45, 55, 55), False),
+        )
+
+    def _view_with(self, first, second):
+        hole = self.h._takeoff("h", "ca", second, parent="p")
+        view = self.h._view(
+            [
+                self.h._takeoff("p", "ca", self.h.SQUARE_100),
+                self.h._takeoff("other", "ca", first, parent="p"),
+                hole,
+            ]
+        )
+        return view, hole
+
+    def test_a_moved_backout_may_touch_another_one_as_in_placing(self):
+        for name, one, other, fits in self._pairs():
+            for first, second in ((one, other), (other, one)):
+                with self.subTest(name, first=first):
+                    view, hole = self._view_with(first, [1.0, 1.0, 3.0, 1.0, 1.0, 3.0])
+                    self.assertIs(view._validate_hole_position(hole, second), fits)
+                    self.assertIs(
+                        view._takeoff_children_valid_for_geometry_changes(
+                            {"h": second}
+                        ),
+                        fits,
+                    )
+                    self.assertIs(
+                        PlacementModeMixin._check_hole_overlap(view, second, "p", "h"),
+                        not fits,
+                    )
+
+    def test_an_area_with_touching_backouts_can_be_moved_and_turned(self):
+        for name, first, second, fits in self._pairs():
+            view, _hole = self._view_with(first, second)
+            check = view._takeoff_children_valid_for_geometry_changes
+            stored = {"p": self.h.SQUARE_100, "other": first, "h": second}
+            for degrees, dx, dy in ((0, 0, 0), (0, 313.7, -57.3), (33, 1200.1, 800.7)):
+                with self.subTest(name, degrees=degrees, dx=dx):
+                    angle = math.radians(degrees)
+                    moved = {
+                        uid: [
+                            value
+                            for x, y in zip(position[::2], position[1::2], strict=True)
+                            for value in (
+                                x * math.cos(angle) - y * math.sin(angle) + dx,
+                                x * math.sin(angle) + y * math.cos(angle) + dy,
+                            )
+                        ]
+                        for uid, position in stored.items()
+                    }
+                    self.assertIs(check(moved), fits)
+
+
+class MovedBackoutChecksTests(unittest.TestCase):
+    """Only the backout that is moved is checked, as only the new one in placing."""
+
+    HOLE: ClassVar[list[float]] = [10.0, 10.0, 20.0, 10.0, 20.0, 20.0, 10.0, 20.0]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _interaction_support__app()
+
+    def setUp(self):
+        self.h = HierarchyDragTests(
+            "test_has_child_holes_reports_only_children_of_that_parent"
+        )
+
+    def _view_with(self, *children):
+        hole = self.h._takeoff("h", "ca", self.HOLE, parent="p")
+        view = self.h._view(
+            [
+                self.h._takeoff("p", "ca", self.h.SQUARE_100),
+                *(
+                    self.h._takeoff(uid, condition_uid, position, parent="p")
+                    for uid, condition_uid, position in children
+                ),
+                hole,
+            ]
+        )
+        return view, hole
+
+    def _faults(self):
+        box = self.h._square
+        other = ("other", "ca", box(50, 50, 70, 70))
+        return {
+            "none": (other, ("a", "cat", [35.0, 35.0])),
+            "attachment on another backout": (other, ("a", "cat", [60.0, 60.0])),
+            "attachment on the edge of another": (other, ("a", "cat", [52.0, 71.0])),
+            "attachment beyond the area": (other, ("a", "cat", [99.0, 50.0])),
+            "attachment without a place": (other, ("a", "cat", [])),
+            "two other backouts on each other": (
+                other,
+                ("third", "ca", box(60, 60, 75, 75)),
+            ),
+        }
+
+    def test_a_fault_between_other_children_does_not_block_a_backout(self):
+        position = self.h._square(12, 25, 28, 40)
+        for name, children in self._faults().items():
+            if name == "none":
+                continue
+            with self.subTest(name):
+                view, hole = self._view_with(*children)
+                for place in (self.HOLE, position):
+                    self.assertIs(view._validate_hole_position(hole, place), True)
+                    self.assertIs(
+                        view._takeoff_children_valid_for_geometry_changes({"h": place}),
+                        True,
+                    )
+                    self.assertIs(
+                        PlacementModeMixin._check_hole_overlap(view, place, "p", "h"),
+                        False,
+                    )
+
+    def test_the_moved_backout_is_refused_on_an_attachment_or_backout(self):
+        box = self.h._square
+        for name, children in self._faults().items():
+            for place, target in (
+                (box(30, 30, 40, 40), "a"),
+                (box(55, 60, 80, 65), "a other third"),
+                (box(45, 45, 51, 51), "other"),
+                (box(90, 90, 120, 120), "p"),
+            ):
+                if target == "a" and name != "none":
+                    continue
+                with self.subTest(name, target=target):
+                    view, hole = self._view_with(*children)
+                    self.assertIs(view._validate_hole_position(hole, place), False)
+                    self.assertIs(
+                        view._takeoff_children_valid_for_geometry_changes({"h": place}),
+                        False,
+                    )
+                    self.assertIs(
+                        PlacementModeMixin._check_hole_overlap(view, place, "p", "h"),
+                        True,
+                    )
+
+    def test_an_attachment_moved_with_a_backout_is_checked_at_its_new_place(self):
+        children = (
+            ("other", "ca", self.h._square(50, 50, 70, 70)),
+            ("stuck", "cat", [60.0, 60.0]),
+            ("a", "cat", [35.0, 35.0]),
+        )
+        onto_old_place = self.h._square(30, 30, 40, 40)
+        for place, attachment, rotation, fits in (
+            (onto_old_place, [35.0, 80.0], 0.0, True),
+            (onto_old_place, [35.0, 35.0], 0.0, False),
+            (self.HOLE, [15.0, 15.0], 0.0, False),
+            (self.HOLE, [60.0, 60.0], 0.0, False),
+            (self.HOLE, [99.0, 35.0], 0.0, False),
+            (self.HOLE, [15.0, 23.0], 0.0, True),
+            (self.HOLE, [15.0, 23.0], math.pi / 2.0, False),
+        ):
+            with self.subTest(place=place, attachment=attachment, rotation=rotation):
+                view, _hole = self._view_with(*children)
+                self.assertIs(
+                    view._takeoff_children_valid_for_geometry_changes(
+                        {"h": place, "a": attachment}, {"a": rotation}
+                    ),
+                    fits,
+                )
+
+    def test_a_backout_without_a_shape_is_passed_over_unless_it_moves(self):
+        box = self.h._square
+        for shapeless in ([], [5.0, 5.0], [5.0, 5.0, 9.0, 9.0]):
+            with self.subTest(shapeless=shapeless):
+                view, hole = self._view_with(
+                    ("empty", "ca", shapeless), ("other", "ca", box(50, 50, 70, 70))
+                )
+                fits = view._validate_hole_position
+                self.assertIs(fits(hole, box(12, 12, 30, 30)), True)
+                self.assertIs(fits(hole, box(45, 45, 55, 55)), False)
+                check = view._takeoff_children_valid_for_geometry_changes
+                self.assertIs(check({"h": box(12, 12, 30, 30)}), True)
+                self.assertIs(check({"h": box(45, 45, 55, 55)}), False)
+                self.assertIs(check({"h": self.HOLE, "empty": shapeless}), False)
+
+    def test_an_attachment_may_take_the_place_its_backout_leaves(self):
+        view = self.h._view(
+            [
+                self.h._takeoff("p", "ca", self.h._square(400, 400, 600, 600)),
+                self.h._takeoff(
+                    "h", "ca", self.h._square(420, 470, 480, 530), parent="p"
+                ),
+                self.h._takeoff("a", "cat", [550.0, 500.0], parent="p"),
+            ]
+        )
+        check = view._takeoff_children_valid_for_geometry_changes
+        turned = {
+            "p": self.h._square(400, 400, 600, 600),
+            "h": self.h._square(520, 470, 580, 530),
+            "a": [450.0, 500.0],
+        }
+        self.assertIs(check(turned), True)
+        self.assertIs(check(turned, {"a": math.pi}), True)
+        self.assertIs(check({**turned, "a": [550.0, 500.0]}), False)
+
+    def test_a_moved_area_or_attachment_still_checks_every_child(self):
+        for name, children in self._faults().items():
+            view, _hole = self._view_with(*children)
+            positions = {
+                uid: [value + 5.0 for value in takeoff.position]
+                for uid, takeoff in view._current_takeoffs.items()
+            }
+            check = view._takeoff_children_valid_for_geometry_changes
+            with self.subTest(name, moved="area"):
+                self.assertIs(check(positions), name == "none")
+                self.assertIs(check({"p": self.h.SQUARE_100}), name == "none")
+                self.assertIs(
+                    check({"p": self.h.SQUARE_100, "h": self.HOLE}), name == "none"
+                )
+            with self.subTest(name, moved="attachment"):
+                view._current_takeoffs["free"] = self.h._takeoff(
+                    "free", "cat", [30.0, 80.0], parent="p"
+                )
+                self.assertIs(check({"free": [40.0, 80.0]}), name == "none")
 
 
 class SingleCornerHandleSweepTests(unittest.TestCase):

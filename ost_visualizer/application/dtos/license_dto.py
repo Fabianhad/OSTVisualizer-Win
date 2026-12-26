@@ -24,3 +24,4 @@ class LicenseOperationResultDto:
     message: str
     license_status: LicenseStatus | None = None
     error_code: int | None = None
+    license_file_kept: bool = False

@@ -408,6 +408,9 @@ AREAS_DIALOG_LABEL_SUB_AREAS = "sub-areas"
 AREAS_DIALOG_BUTTON_SELECT = "Select"
 AREAS_DIALOG_BUTTON_CANCEL = "Cancel"
 AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE = "Failed to validate area usage."
+AREAS_DIALOG_MESSAGE_ENTER_A_NAME_FOR_THE_NEW_AREA = (
+    "Enter a name for the new area before you move another area into it."
+)
 AREAS_DIALOG_TITLE_BID_AREAS = "Bid Areas"
 # Dialogs, module dialogs.condition_types_dialog
 CONDITION_TYPES_DIALOG_TITLE_CONDITION_TYPES = "Condition Types"
@@ -490,6 +493,14 @@ COVER_SHEET_DIALOG_MESSAGE_THE_EDIT_LOCK_WAS_LOST_SO = (
 COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE = "Bid Areas Unavailable"
 COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE = (
     "The bid areas could not be loaded. Close and reopen the database, then try again."
+)
+COVER_SHEET_DIALOG_TITLE_PAGES_MISSING = "Pages Missing"
+COVER_SHEET_DIALOG_MESSAGE_SOME_PAGES_COULD_NOT_BE_READ = (
+    "Some pages could not be read and are missing. All other pages were "
+    "added.\n\n{files}"
+)
+COVER_SHEET_DIALOG_LABEL_MISSING_PAGES_OF_FILE = (
+    "{file_name}: {missing_count} of {page_count} pages missing ({pages})"
 )
 # Dialogs, module dialogs.create_database_dialog
 CREATE_DATABASE_DIALOG_TITLE_CREATE_A_DATABASE_FOR_ME = "Create a Database for Me"
@@ -611,6 +622,7 @@ JOB_STATUSES_DIALOG_BUTTON_OK = "OK"
 JOB_STATUSES_DIALOG_BUTTON_SELECT = "Select"
 # Dialogs, module dialogs.layers_dialog
 LAYERS_DIALOG_TITLE_LAYERS = "Layers"
+LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ = "The layers could not be read."
 LAYERS_DIALOG_HEADER_SHOW = "Show"
 LAYERS_DIALOG_HEADER_LAYER = "Layer"
 LAYERS_DIALOG_TITLE_DELETE_LAYER = "Delete Layer"
@@ -940,6 +952,7 @@ COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_JOB_STATUS = (
 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_LOAD_COVER_SHEET_DATA = (
     "Failed to load cover sheet data. {db_locked_hint}"
 )
+COVER_SHEET_HANDLER_MESSAGE_THE_PAGES_COULD_NOT_BE_READ = "The pages could not be read."
 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS = (
     "Failed to verify page contents. {db_locked_hint}"
 )
@@ -977,6 +990,10 @@ EXPORT_HANDLER_FILE_FILTER_PDF_FILES_PDF_ALL_FILES = (
 EXPORT_HANDLER_TITLE_EXPORT_SUMMARY_AS_CSV = "Export Summary as CSV"
 EXPORT_HANDLER_FILE_FILTER_CSV_FILES_CSV_ALL_FILES = (
     "CSV Files (*.csv);;All Files (*.*)"
+)
+EXPORT_HANDLER_TITLE_REPLACE_FILE = "Replace File"
+EXPORT_HANDLER_MESSAGE_ALREADY_EXISTS_DO_YOU_WANT_TO = (
+    "{filename} already exists. Do you want to replace it?"
 )
 EXPORT_HANDLER_TITLE_EXPORT_ERROR = "Export Error"
 EXPORT_HANDLER_FILE_FILTER_FILES_ALL_FILES = (
@@ -1158,7 +1175,6 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
     'character "{character}" ({code_point}). Remove or replace that character, '
     "then try again."
 )
-PLAN_VIEW_ACTION_HANDLER_TITLE_HOTLINK_HISTORY = "Hotlink History"
 PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE = "Paste"
 PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW = "Delete Named View"
 # Handlers, module handlers.project_write_handler
@@ -1264,6 +1280,17 @@ CONDITIONS_SIDEBAR_MESSAGE_FOLDER_ALREADY_EXISTS = "Folder {name} already exists
 LAYERS_SIDEBAR_HEADER_SHOW = "Show"
 LAYERS_SIDEBAR_HEADER_LAYER = "Layer"
 LAYERS_SIDEBAR_TITLE_DELETE_LAYER = "Delete Layer"
+# Panels whose list could not be read
+READABLE_PANEL_MESSAGE_OPEN_IT_AGAIN = (
+    "{message}\nClose this panel and open it again to try again."
+)
+CONDITIONS_SIDEBAR_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ = (
+    "The condition folders could not be read."
+)
+UI_EVENT_COORDINATOR_TITLE_OPEN_BID = "Open Bid"
+UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ = (
+    "The layers could not be read. Hidden layers may be shown on the plan."
+)
 LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER = "Duplicate Layer"
 LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS = "Layer {name} already exists."
 # Components, module components.mesh_view
@@ -1553,6 +1580,9 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT = (
     "The employee changes were saved, but the employee list could not be "
     "refreshed. Reopen the database to see the latest employees."
 )
+UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ = (
+    "The condition types could not be read."
+)
 UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED = (
     "The condition type changes were saved, but the condition type list could not "
     "be refreshed. Reopen the database to see the latest condition types."
@@ -1682,6 +1712,9 @@ MENU_CONTROLLER_MESSAGE_THE_PROJECT_WAS_CREATED_BUT_THE = (
     "the database to see the created project."
 )
 MENU_CONTROLLER_TITLE_NEW_PROJECT = "New Project"
+MENU_CONTROLLER_MESSAGE_THE_SETTINGS_COULD_NOT_BE_READ = (
+    "The settings of the database could not be read."
+)
 MENU_CONTROLLER_MESSAGE_FAILED_TO_CREATE_PROJECT = (
     "Failed to create project. {db_locked_hint}"
 )
@@ -1697,7 +1730,6 @@ AI_UNDO_REFUSAL_NOTICE_MESSAGE_COULD_NOT_BE_UNDONE = (
     "{action_label} could not be undone.\n\n{reason}"
 )
 # Windows, module windows.components.window
-COMPONENTS_WINDOW_TITLE_HOTLINK_HISTORY = "Hotlink History"
 COMPONENTS_WINDOW_TITLE_OPEN_PAGE = "Open Page"
 COMPONENTS_WINDOW_MESSAGE_THE_PAGE_COULD_NOT_BE_SHOWN = (
     "The page could not be shown. Select it again, or close this view and open it "
@@ -1744,6 +1776,10 @@ WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BECAUSE_THE_DATABASE = (
     "reloaded first.\n\nReload keeps OST Visualizer open, reloads the database "
     "and then saves the changes. Close Anyway closes now and the changes are not "
     "saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_THE_CHANGES_THAT_WERE_WAITING_COULD = (
+    "The changes that were waiting could not be saved.\n\nCancel keeps OST "
+    "Visualizer open. Close Anyway closes now."
 )
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD = "Reload"
@@ -1865,6 +1901,7 @@ LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE = (
     "Your change was not saved because the connection to the database was interrupted."
 )
 LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED = "Your change was not saved. {reason}"
+LOCK_REFUSAL_MESSAGE_THE_PAGE_SCALE_CANNOT_BE_USED = "The page scale cannot be used."
 LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED = (
     "The newest changes had not arrived when this editor opened, so some values "
     "may be out of date."
@@ -1875,6 +1912,9 @@ MODAL_EDIT_LEASE_SESSION_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE = (
     "The edit was cancelled while the dialog was closing."
 )
 # Main window.py: main_window
+MAIN_WINDOW_LOG_CLOSING_ANYWAY_NOT_EVERYTHING_WAS_SAVED = (
+    "Closing anyway; not everything was saved: %s"
+)
 MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT = (
     "A critical database setting could not be saved before shutdown."
 )
@@ -2685,8 +2725,6 @@ MCP_SETUP_TAB_STATUS_COPIED_TO_CLIPBOARD = "Copied to clipboard."
 OPTIONS_TAB_TITLE_CROSSHAIR_COLOR = "Crosshair Color"
 # Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_CONDITION = "Failed to save condition."
-# Handlers, module handlers.export_handler
-EXPORT_HANDLER_ITEM_PAGE = "Page"
 # Handlers, module handlers.file_operation_handler
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_COULD_NOT_COMPLETE = (
     "Opening could not complete."
@@ -2817,6 +2855,9 @@ PDF_EXPORTER_MESSAGE_CUTOUTS_ON_PAGE_WERE_LEFT_OUT = (
     "{cutout_count} cutouts on page {page_name} were left out, so the areas around "
     "them are shown larger than they are."
 )
+PDF_EXPORTER_MESSAGE_SOME_CHARACTERS_ON_PAGE_WERE_DRAWN_AS = (
+    'Some characters on page {page_name} are not in the PDF font and were drawn as "?".'
+)
 # Visualization, module visualization.renderers.threejs.threejs_renderer
 THREEJS_RENDERER_TITLE_OST_TAKEOFF_3D_VISUALIZATION = "OST Takeoff 3D Visualization"
 # Visualization, module visualization.renderers.threejs.hover_text
@@ -2845,6 +2886,9 @@ THREEJS_MESH_ADAPTER_LABEL_MESH = "Mesh"
 # Log texts (developer log explanations, not shown to users)
 BOOLEAN_OPERATIONS_LOG_BOOLEAN_OPERATIONS_FAILED_RETURNING_POSITIVE_MESHES = (
     "Boolean operations failed; returning positive meshes unchanged: {error}"
+)
+BOOLEAN_OPERATIONS_LOG_A_NEGATIVE_TAKEOFF_COULD_NOT_BE_CUT = (
+    "A negative takeoff could not be cut from takeoff {uid}; its shape is not closed"
 )
 MESH_FACTORY_LOG_DROP_STUB_UNION_FAILED_FOR_TAKEOFF = (
     "Drop stub union failed for takeoff {uid}; keeping the wall mesh"

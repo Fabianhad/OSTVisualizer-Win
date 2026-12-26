@@ -2,7 +2,6 @@ import contextlib
 import logging
 import os
 import re
-import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from xml.etree.ElementTree import Element, SubElement
@@ -23,6 +22,7 @@ from ....domain.services.uom_service import (
     is_supported_condition_type,
     normalize_uoms_for_calculations,
 )
+from ....domain.utils.file_beside import create_file_beside
 from ....domain.utils.position import parse_position
 from ....shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
@@ -910,15 +910,11 @@ class OstExporter:
             if on_progress:
                 on_progress(1, 1, OST_EXPORTER_LABEL_WRITING_OST)
             output_path = os.path.abspath(output_path)
-            output_dir = os.path.dirname(output_path)
-            fd, temp_path = tempfile.mkstemp(
-                prefix=f".{os.path.basename(output_path)}.",
-                suffix=".tmp",
-                dir=output_dir,
-                text=True,
+            temp_path = create_file_beside(
+                output_path, f".{os.path.basename(output_path)}."
             )
             try:
-                with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                with open(temp_path, "w", encoding="utf-8", newline="") as f:
                     _write_element(f, root)
                     f.flush()
                     os.fsync(f.fileno())

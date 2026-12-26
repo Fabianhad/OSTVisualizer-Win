@@ -197,10 +197,6 @@ def insert_returned_identities_for_requested_s(
     )
 
 
-def cannot_recreate_takeoffs_with_cyclic_parent() -> ValueError:
-    return ValueError("Cannot recreate takeoffs with cyclic parent references")
-
-
 def annotation_restore_returned_annotations_for_requested(
     len_restored, len_saved
 ) -> ValueError:

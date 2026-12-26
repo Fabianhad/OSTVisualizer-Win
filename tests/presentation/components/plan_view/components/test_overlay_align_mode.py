@@ -1,12 +1,27 @@
+import math
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6 import QtCore
-from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPalette
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPalette,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsItem,
+    QGraphicsPixmapItem,
+    QLabel,
+)
 from shiboken6 import delete
 
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.services.dimension_format_service import inches_to_display
 from ost_visualizer.domain.services.overlay_alignment import (
     initial_page_overlay_placement,
     overlay_is_at_initial_placement,
@@ -15,6 +30,9 @@ from ost_visualizer.domain.services.overlay_alignment import (
     solve_overlay_alignment,
 )
 from ost_visualizer.presentation import texts
+from ost_visualizer.presentation.components.plan_view.components.overlay_align_mode import (
+    AlignmentMarkerItem,
+)
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.managers.shortcut_registry import (
     KEY_APPLY_OVERLAY_ALIGNMENT,
@@ -25,6 +43,11 @@ from ost_visualizer.presentation.managers.shortcut_registry import (
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_ALIGN_OVERLAY,
     CURSOR_MODE_SELECT,
+)
+from ost_visualizer.presentation.scene.plan_view_z_order import FOREGROUND_OVERLAY_Z
+from ost_visualizer.presentation.utils.image_show_mode import (
+    SHOW_ORIGINAL,
+    SHOW_OVERLAY,
 )
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
@@ -41,6 +64,9 @@ _WARNING = (
 )
 _RECT = (0.0, 0.0, 768.0, 960.0)
 _PAGE_BOUNDS = (0.0, 0.0, 612.0, 792.0)
+_DRAWING_TINT = (255, 80, 80)
+_OVERLAY_MARKER_COLOR = (40, 40, 230)
+_DRAWING_MARKER_COLOR = (220, 30, 30)
 
 
 def _page(**changes):
@@ -121,6 +147,12 @@ class _AlignFixture(unittest.TestCase):
         self.assertTrue(view.start_overlay_alignment())
         return view, page
 
+    def _start_with_a_pair(self):
+        view, page = self._start()
+        view.add_overlay_alignment_point((100.0, 100.0))
+        view.add_overlay_alignment_point((130.0, 90.0))
+        return view, page
+
     def _expected(self, page, pairs):
         start = page_overlay_placement(page)
         return solve_overlay_alignment(start, pairs, _PAGE_BOUNDS)
@@ -189,6 +221,25 @@ class StartTests(_AlignFixture):
         self.assertEqual(banner.foregroundRole(), QPalette.ColorRole.ToolTipText)
         self.assertTrue(banner.autoFillBackground())
 
+    def test_start_leaves_the_other_tools(self):
+        view, _ = self._view()
+        view._selected_uids.add("t1")
+        view.start_overlay_alignment()
+        self.assertEqual(set(view._selected_uids), set())
+
+    def test_the_drawing_is_tinted_only_during_an_alignment(self):
+        for show_mode in (SHOW_ORIGINAL, SHOW_OVERLAY):
+            with self.subTest(show_mode):
+                view, _ = self._start(
+                    _page(image_path="base.pdf", image_show_mode=show_mode)
+                )
+                requests = view._rendering_service.page_requests
+                self.assertEqual(requests[-1][1]["tint_rgb"], _DRAWING_TINT)
+                view.cancel_overlay_move_mode()
+                view.show_overlay_move_handle()
+                view._start_overlay_move_preview_setup(_RECT)
+                self.assertIsNone(requests[-1][1]["tint_rgb"])
+
 
 class PointOrderTests(_AlignFixture):
     def test_points_alternate_between_the_overlay_and_the_drawing(self):
@@ -240,8 +291,10 @@ class PointOrderTests(_AlignFixture):
         self.assertGreater(result.mean_error, 0.5)
         inches = result.mean_error / 72.0 * 96.0
         self.assertIn(
-            texts.PLAN_VIEW_ALIGN_AVERAGE_ERROR.split("{")[0],
-            view.overlay_alignment_status_text(),
+            texts.PLAN_VIEW_ALIGN_AVERAGE_ERROR.format(
+                length=inches_to_display(inches)
+            ),
+            view.overlay_alignment_status_text().split("\n"),
         )
         self.assertIn(
             texts.PLAN_VIEW_ALIGN_STEP_ALL_POINTS, view.overlay_alignment_status_text()
@@ -286,6 +339,86 @@ class PointOrderTests(_AlignFixture):
         self.assertAlmostEqual(drawing.pos().x(), 260.0)
         self.assertAlmostEqual(drawing.pos().y(), 180.0)
         self.assertNotEqual(marker.color, drawing.color)
+
+    def test_the_banner_shows_the_current_step_after_every_point(self):
+        view, _ = self._start()
+        banner = view._overlay_align_banner
+        self.assertEqual(banner.text(), view.overlay_alignment_status_text())
+        for point in (
+            (100.0, 100.0),
+            (130.0, 90.0),
+            (600.0, 780.0),
+            (530.0, 90.0),
+            (900.0, 100.0),
+            (530.0, 95.0),
+        ):
+            with self.subTest(point):
+                view.add_overlay_alignment_point(point)
+                self.assertEqual(banner.text(), view.overlay_alignment_status_text())
+        view.remove_last_overlay_alignment_point()
+        self.assertEqual(banner.text(), view.overlay_alignment_status_text())
+
+    def test_markers_lie_above_the_drawing_in_the_color_of_their_side(self):
+        view, _ = self._start_with_a_pair()
+        view.add_overlay_alignment_point((530.0, 90.0))
+        items = view._overlay_align_marker_items
+        self.assertEqual(
+            [(item.side, item.number, item.color) for item in items],
+            [
+                ("overlay", 1, QColor(*_OVERLAY_MARKER_COLOR)),
+                ("drawing", 1, QColor(*_DRAWING_MARKER_COLOR)),
+                ("overlay", 2, QColor(*_OVERLAY_MARKER_COLOR)),
+            ],
+        )
+        for item in items:
+            self.assertIs(item.scene(), view._scene)
+            self.assertGreater(item.zValue(), FOREGROUND_OVERLAY_Z)
+            self.assertTrue(
+                item.flags() & QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
+            )
+
+    def test_a_marker_paints_a_cross_and_its_number_inside_its_bounds(self):
+        item = AlignmentMarkerItem("drawing", 2, _DRAWING_MARKER_COLOR)
+        black = QColor(0, 0, 0)
+        image = QImage(100, 100, QImage.Format.Format_RGB32)
+        image.fill(black)
+        painter = QPainter(image)
+        painter.translate(50, 50)
+        item.paint(painter, None)
+        painter.end()
+        painted = [
+            QtCore.QPointF(x - 50, y - 50)
+            for x in range(100)
+            for y in range(100)
+            if image.pixelColor(x, y) != black
+        ]
+        for arm in ((0, 0), (-6, -6), (6, 6), (-6, 6), (6, -6)):
+            self.assertIn(QtCore.QPointF(*arm), painted)
+        bounds = item.boundingRect()
+        self.assertTrue(all(bounds.contains(point) for point in painted))
+        recorder = Mock()
+        item.paint(recorder, None)
+        self.assertEqual(
+            {call.args[-1] for call in recorder.drawText.call_args_list}, {"2"}
+        )
+
+    def test_the_preview_picture_follows_the_fit(self):
+        view, page = self._start()
+        picture = QGraphicsPixmapItem(QPixmap(100, 100))
+        view._scene.addItem(picture)
+        view._overlay_move_preview_overlay_item = picture
+        pairs = [((100.0, 100.0), (120.0, 110.0)), ((500.0, 100.0), (515.0, 150.0))]
+        self._pick_pairs(view, page, pairs)
+        placement = self._expected(page, pairs).placement
+        self.assertGreater(abs(placement.rotation), 0.05)
+        for across, down in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)):
+            with self.subTest(corner=(across, down)):
+                shown = picture.transform().map(
+                    QtCore.QPointF(across * 100, down * 100)
+                )
+                x, y = placement.to_page(across, down)
+                self.assertAlmostEqual(shown.x(), x * 2.0, places=4)
+                self.assertAlmostEqual(shown.y(), y * 2.0, places=4)
 
 
 class RejectionTests(_AlignFixture):
@@ -364,6 +497,73 @@ class RejectionTests(_AlignFixture):
                     len(view._overlay_align_marker_items), 2 * len(pairs) - 2
                 )
 
+    def test_points_on_an_edge_are_added_and_points_past_it_are_not(self):
+        start = page_overlay_placement(_page())
+        for side, width, height in (
+            ("overlay", start.width, start.height),
+            ("drawing", 612.0, 792.0),
+        ):
+            for point, past in (
+                ((0.0, 100.0), (-1, 0)),
+                ((width, 100.0), (1, 0)),
+                ((100.0, 0.0), (0, -1)),
+                ((100.0, height), (0, 1)),
+            ):
+                for distance, added in ((0.4, True), (2.0, False)):
+                    with self.subTest(side=side, past=past, distance=distance):
+                        view, _ = self._start()
+                        if side == "drawing":
+                            view.add_overlay_alignment_point((100.0, 100.0))
+                        count = len(view._overlay_align_marker_items)
+                        x = point[0] + past[0] * distance
+                        y = point[1] + past[1] * distance
+                        self.assertEqual(
+                            view.add_overlay_alignment_point((x, y)), added
+                        )
+                        self.assertEqual(
+                            len(view._overlay_align_marker_items), count + added
+                        )
+
+    def test_a_point_that_is_not_a_position_is_not_added(self):
+        view, _ = self._start()
+        for point in ((math.nan, 1.0), (1.0, math.inf), (None, 1.0), (1.0,)):
+            with self.subTest(point):
+                self.assertFalse(view.add_overlay_alignment_point(point))
+                self.assertIn(
+                    texts.PLAN_VIEW_ALIGN_MESSAGE_THE_POINT_COULD_NOT_BE_READ,
+                    view.overlay_alignment_status_text(),
+                )
+
+    def test_a_refusal_goes_away_with_the_next_good_step(self):
+        view, _ = self._start()
+        outside_overlay = texts.PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_OVERLAY
+        outside_drawing = texts.PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_DRAWING
+        view.add_overlay_alignment_point((600.0, 780.0))
+        self.assertIn(outside_overlay, view.overlay_alignment_status_text())
+        view.add_overlay_alignment_point((100.0, 100.0))
+        self.assertNotIn(outside_overlay, view.overlay_alignment_status_text())
+        view.add_overlay_alignment_point((900.0, 100.0))
+        self.assertIn(outside_drawing, view.overlay_alignment_status_text())
+        view.add_overlay_alignment_point((130.0, 90.0))
+        self.assertNotIn(outside_drawing, view.overlay_alignment_status_text())
+        view.add_overlay_alignment_point((530.0, 90.0))
+        view.add_overlay_alignment_point((900.0, 100.0))
+        self.assertIn(outside_drawing, view.overlay_alignment_status_text())
+        view.remove_last_overlay_alignment_point()
+        self.assertNotIn(outside_drawing, view.overlay_alignment_status_text())
+
+    def test_a_refusal_after_a_fit_replaces_the_error_line(self):
+        view, _ = self._start_with_a_pair()
+        view.add_overlay_alignment_point((600.0, 780.0))
+        self.assertEqual(
+            view.overlay_alignment_status_text().split("\n"),
+            [
+                texts.PLAN_VIEW_ALIGN_STEP_READY.format(number=2),
+                texts.PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_OVERLAY,
+                *texts.PLAN_VIEW_ALIGN_HINT.split("\n"),
+            ],
+        )
+
 
 class RemoveAndCancelTests(_AlignFixture):
     def test_backspace_removes_the_last_point_and_restores_the_preview(self):
@@ -382,6 +582,27 @@ class RemoveAndCancelTests(_AlignFixture):
         self.assertFalse(view.remove_last_overlay_alignment_point())
         self.assertTrue(view.add_overlay_alignment_point((100.0, 100.0)))
         self.assertTrue(view.add_overlay_alignment_point((110.0, 100.0)))
+
+    def test_backspace_after_two_pairs_shows_the_first_pair_again(self):
+        view, _ = self._start_with_a_pair()
+        first_preview = self._preview(view)
+        view.add_overlay_alignment_point((530.0, 90.0))
+        view.add_overlay_alignment_point((530.0, 95.0))
+        removed = view._overlay_align_marker_items[-1]
+        self.assertNotEqual(self._preview(view), first_preview)
+        self.assertTrue(view.remove_last_overlay_alignment_point())
+        self.assertEqual(self._preview(view), first_preview)
+        self.assertIn(
+            texts.PLAN_VIEW_ALIGN_AVERAGE_ERROR_BELOW_A_SIXTEENTH,
+            view.overlay_alignment_status_text(),
+        )
+        items = view._overlay_align_marker_items
+        self.assertEqual(
+            [(item.side, item.number) for item in items],
+            [("overlay", 1), ("drawing", 1), ("overlay", 2)],
+        )
+        self.assertTrue(all(item.scene() is view._scene for item in items))
+        self.assertIsNone(removed.scene())
 
     def test_a_reset_during_an_alignment_ends_it_and_shows_the_added_placement(self):
         view, page = self._start()
@@ -483,6 +704,18 @@ class ApplyTests(_AlignFixture):
                 self.assertTrue(page.overlay_resized)
                 self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
                 self.assertFalse(view.overlay_alignment_active())
+
+    def test_the_mode_change_is_announced_on_start_and_on_apply(self):
+        view, _ = self._view()
+        modes = []
+        view.cursor_mode_change_requested.connect(modes.append)
+        view.start_overlay_alignment()
+        self.assertEqual(modes, [CURSOR_MODE_ALIGN_OVERLAY])
+        view.add_overlay_alignment_point((100.0, 100.0))
+        view.add_overlay_alignment_point((130.0, 90.0))
+        view._force_reload_current_page_visuals = lambda: True
+        view.apply_overlay_alignment()
+        self.assertEqual(modes, [CURSOR_MODE_ALIGN_OVERLAY, CURSOR_MODE_SELECT])
 
     def test_a_translation_only_alignment_keeps_the_size_flag(self):
         view, _ = self._start()
@@ -634,8 +867,174 @@ class MouseTests(_AlignFixture):
         self.assertAlmostEqual(point[0], 100.5)
         self.assertAlmostEqual(point[1], 100.5)
 
+    def _snap_to_line(self, view, layer, hit):
+        calls = []
+
+        def line_snap(x, y, threshold):
+            calls.append((x, y))
+            return hit
+
+        view._pdf_intelligence_source = lambda: layer and (layer, "x.pdf", 0)
+        view._query_takeoff_snap = lambda *_args: None
+        view._query_pdf_line_snap = line_snap
+        return calls
+
+    def _ost_hit(self, view, x, y):
+        ost = view._scene_pos_to_ost(QtCore.QPointF(x, y))
+        return ost.x(), ost.y(), 1
+
+    def _assert_point(self, point, expected):
+        self.assertAlmostEqual(point[0], expected[0], places=6)
+        self.assertAlmostEqual(point[1], expected[1], places=6)
+
+    def test_drawing_points_snap_to_lines_of_the_drawing_only(self):
+        for layer, near, expected in (
+            ("main", True, (130.0, 90.0)),
+            ("main", False, (131.0, 91.5)),
+            ("overlay", True, (131.0, 91.5)),
+            (None, True, (131.0, 91.5)),
+        ):
+            with self.subTest(layer=layer, near=near):
+                view, _ = self._start()
+                view.add_overlay_alignment_point((100.0, 100.0))
+                hit = self._ost_hit(view, 260.0, 180.0) if near else None
+                calls = self._snap_to_line(view, layer, hit)
+                point = view._overlay_align_page_point(QtCore.QPointF(262.0, 183.0))
+                self.assertEqual(len(calls), int(layer == "main"))
+                self._assert_point(point, expected)
+
+    def test_a_takeoff_hit_wins_over_a_line(self):
+        view, _ = self._start()
+        view.add_overlay_alignment_point((100.0, 100.0))
+        calls = self._snap_to_line(view, "main", (0.0, 0.0, 1))
+        hit = self._ost_hit(view, 260.0, 180.0)
+        view._query_takeoff_snap = lambda *_args: (*hit, 0)
+        point = view._overlay_align_page_point(QtCore.QPointF(262.0, 183.0))
+        self.assertEqual(calls, [])
+        self._assert_point(point, (130.0, 90.0))
+
+    def test_overlay_points_snap_to_lines_of_the_moved_overlay(self):
+        for layer, near, expected in (
+            ("overlay", True, (430.0, 140.0)),
+            ("overlay", False, (432.0, 141.0)),
+            ("main", True, (432.0, 141.0)),
+            (None, True, (432.0, 141.0)),
+        ):
+            with self.subTest(layer=layer, near=near):
+                view, _ = self._start_with_a_pair()
+                hit = self._ost_hit(view, 800.0, 300.0) if near else None
+                calls = self._snap_to_line(view, layer, hit)
+                point = view._overlay_align_page_point(QtCore.QPointF(864.0, 282.0))
+                self.assertEqual(len(calls), int(layer == "overlay"))
+                for asked in calls:
+                    unmoved = view._ost_to_scene_pos(*asked)
+                    self._assert_point((unmoved.x(), unmoved.y()), (804.0, 302.0))
+                self._assert_point(point, expected)
+
+    def test_banner_and_magnifier_appear_once_and_let_clicks_through(self):
+        view, _ = self._view()
+        view.show()
+        QApplication.processEvents()
+        view.start_overlay_alignment()
+        banner = view._overlay_align_banner
+        self.assertTrue(banner.isVisible())
+        self.assertTrue(view.viewport().rect().contains(banner.geometry()))
+        for x in (40, 60):
+            view.mousePressEvent(
+                _mouse_event(
+                    QtCore.QEvent.Type.MouseButtonPress,
+                    x,
+                    60,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.MouseButton.LeftButton,
+                )
+            )
+        magnifier = view._overlay_align_magnifier
+        labels = view.viewport().findChildren(
+            QLabel, options=QtCore.Qt.FindChildOption.FindDirectChildrenOnly
+        )
+        self.assertCountEqual(
+            [label for label in labels if label.isVisible()], [banner, magnifier]
+        )
+        for label in (banner, magnifier):
+            self.assertTrue(
+                label.testAttribute(
+                    QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents
+                )
+            )
+
+    def test_the_magnifier_stays_in_the_window_beside_the_cursor(self):
+        view, _ = self._start()
+        view.show()
+        QApplication.processEvents()
+        area = view.viewport().rect()
+        right, bottom = area.width() - 10, area.height() - 10
+        for x, y in ((40, 40), (right, 40), (40, bottom), (right, bottom)):
+            with self.subTest(x=x, y=y):
+                cursor = QtCore.QPoint(x, y)
+                view._update_overlay_align_magnifier(cursor)
+                geometry = view._overlay_align_magnifier.geometry()
+                self.assertTrue(area.contains(geometry))
+                self.assertFalse(geometry.contains(cursor))
+        view._update_overlay_align_magnifier(QtCore.QPoint(-5, 40))
+        self.assertFalse(view._overlay_align_magnifier.isVisible())
+
+    def test_the_magnifier_marks_the_snapped_point_in_the_color_of_the_side(self):
+        view, _ = self._start()
+        view.show()
+        QApplication.processEvents()
+        snapped = view.mapToScene(QtCore.QPoint(44, 37))
+        view._overlay_align_page_point = lambda _scene: (
+            snapped.x() / 2.0,
+            snapped.y() / 2.0,
+        )
+        for color in (_OVERLAY_MARKER_COLOR, _DRAWING_MARKER_COLOR):
+            with self.subTest(color):
+                view._update_overlay_align_magnifier(QtCore.QPoint(40, 40))
+                image = view._overlay_align_magnifier.pixmap().toImage()
+                self.assertEqual(image.pixelColor(80, 20), QColor(*color))
+                self.assertEqual(image.pixelColor(20, 52), QColor(*color))
+                self.assertNotEqual(image.pixelColor(64, 20), QColor(*color))
+                view.add_overlay_alignment_point((100.0, 100.0))
+
+    def test_the_magnifier_enlarges_what_is_under_the_cursor(self):
+        view, _ = self._start()
+        view.show()
+        no_pen = QtCore.Qt.PenStyle.NoPen
+        background, spot = QColor(0, 200, 0), QColor(200, 0, 200)
+        view._scene.addRect(
+            QtCore.QRectF(-5000.0, -5000.0, 10000.0, 10000.0), no_pen, background
+        ).setZValue(1000.0)
+        QApplication.processEvents()
+        view._scene.addRect(
+            QtCore.QRectF(
+                view.mapToScene(QtCore.QPoint(300, 200)),
+                view.mapToScene(QtCore.QPoint(308, 208)),
+            ),
+            no_pen,
+            spot,
+        ).setZValue(1001.0)
+        view._update_overlay_align_magnifier(QtCore.QPoint(300, 200))
+        image = view._overlay_align_magnifier.pixmap().toImage()
+        self.assertEqual(
+            [image.pixelColor(at, at) for at in (50, 80, 90, 110)],
+            [background, spot, spot, background],
+        )
+
 
 class EdgeCaseTests(_AlignFixture):
+    def test_nothing_happens_without_an_alignment(self):
+        view, _ = self._view()
+        with patch(_WARNING) as warning:
+            self.assertFalse(view.apply_overlay_alignment())
+        warning.assert_not_called()
+        self.assertFalse(view.add_overlay_alignment_point((100.0, 100.0)))
+        self.assertFalse(view.remove_last_overlay_alignment_point())
+        self.assertEqual(view.overlay_alignment_status_text(), "")
+        self.assertEqual(view._overlay_align_marker_items, [])
+        view._current_page = None
+        self.assertFalse(view.can_align_overlay_image())
+
     def test_clicks_in_a_zoomed_view_pick_the_same_page_points(self):
         view, _ = self._start()
         view._snap_to_takeoffs_enabled = False

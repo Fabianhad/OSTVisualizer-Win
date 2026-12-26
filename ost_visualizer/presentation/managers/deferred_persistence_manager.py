@@ -1,4 +1,5 @@
 import logging
+from collections import Counter
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 
@@ -123,6 +124,8 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._timer.setInterval(self.DEBOUNCE_MS)
         self._timer.timeout.connect(self.flush)
         self._held_files: set[str] = set()
+        self._given_up_files: set[str] = set()
+        self._ended_waits: Counter[str] = Counter()
         self._after_hold: dict[str, Callable[[], None]] = {}
 
     @property
@@ -198,6 +201,8 @@ class DeferredPersistenceManager(QtCore.QObject):
             bid_uid,
             end=end or _SaveEnd(),
         )
+        if blocks_shutdown and len(key) > 1:
+            self._given_up_files.discard(str(key[1]))
         self._timer.start()
         return True
 
@@ -1353,7 +1358,14 @@ class DeferredPersistenceManager(QtCore.QObject):
     def has_held_settings(self, db_path: str) -> bool:
         return bool(self._held_settings(db_path))
 
+    def gave_up_settings(self, db_path: str) -> bool:
+        return str(db_path) in self._given_up_files
+
+    def ended_waits(self, db_path: str) -> int:
+        return self._ended_waits[str(db_path)]
+
     def give_up_held_saves(self, db_path: str) -> None:
+        self._ended_waits[str(db_path)] += 1
         self._give_up(db_path, self._held_settings(db_path))
 
     def give_up_saves(self, db_path: str) -> None:
@@ -1362,6 +1374,7 @@ class DeferredPersistenceManager(QtCore.QObject):
     def _give_up(self, db_path: str, given_up: list[DeferredPersistenceItem]) -> None:
         if not given_up:
             return
+        self._given_up_files.add(str(db_path))
         for item in given_up:
             self._pending.pop(item.key)
         for item in given_up:

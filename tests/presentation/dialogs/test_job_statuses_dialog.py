@@ -4,7 +4,11 @@ from copy import deepcopy
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
+from unittest.mock import Mock
+
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
+from shiboken6 import delete
 
 from ost_visualizer.domain.entities.cover_sheet import JobStatus
 from ost_visualizer.domain.entities.identity_refs import UsedItems
@@ -15,8 +19,20 @@ from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
 from ost_visualizer.presentation.texts import (
     JOB_STATUSES_DIALOG_BUTTON_MOVE_DOWN,
     JOB_STATUSES_DIALOG_BUTTON_MOVE_UP,
+    JOB_STATUSES_DIALOG_HEADER_DESCRIPTION,
+    JOB_STATUSES_DIALOG_HEADER_LOCK_PROJECT,
 )
-from tests.helpers.workspace_state import with_workspace_state
+from tests.helpers.workspace_state import (
+    with_workspace_state,
+)
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
+)
+from tests.presentation.dialogs.master_data_support import (
+    FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterJobStatusesDialog as _master_data_support_MasterJobStatusesDialog,
+    _app as _master_data_support__app,
+)
 
 JobStatusesDialog = with_workspace_state(JobStatusesDialog)
 
@@ -263,3 +279,174 @@ class JobStatusesDialogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JobStatusesOrderAndLockTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def _dialog(self, *, menu_mode=True, **options):
+        saves = []
+        dialog = _master_data_support_MasterJobStatusesDialog(
+            _master_data_support_FakeIconProvider(),
+            job_statuses=[
+                JobStatus("1", "Open", False, 1),
+                JobStatus("2", "Hidden", True, 2),
+                JobStatus("3", "Open again", False, 3),
+            ],
+            menu_mode=menu_mode,
+            callbacks=JobStatusesDialogCallbacks(
+                save_fn=lambda changes: saves.append(deepcopy(changes)) or {}
+            ),
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        return dialog, saves
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _lock(self, dialog, row):
+        container = dialog.tree.itemWidget(dialog.tree.topLevelItem(row), 0)
+        return container.findChild(QtWidgets.QCheckBox)
+
+    def _moves(self, dialog):
+        return dialog.btn_move_up.isEnabled(), dialog.btn_move_down.isEnabled()
+
+    def _select(self, dialog, row):
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(row))
+
+    def test_the_move_buttons_follow_the_selected_row_and_its_order_is_saved(self):
+        dialog, saves = self._dialog()
+        self.assertEqual(self._moves(dialog), (False, False))
+        for row, moves in ((0, (False, True)), (1, (True, True)), (2, (True, False))):
+            self._select(dialog, row)
+            self.assertEqual(self._moves(dialog), moves)
+        dialog.tree.selectAll()
+        self.assertEqual(self._moves(dialog), (False, False))
+        self._select(dialog, 0)
+        self._click(dialog.btn_move_down)
+        self.assertEqual(dialog.tree.currentItem().text(1), "Open")
+        self.assertEqual(self._moves(dialog), (True, True))
+        self._click(dialog.btn_move_down)
+        self.assertEqual(self._moves(dialog), (True, False))
+        self._click(dialog.btn_select)
+        self.assertEqual(
+            {row["uid"]: row["sequence"] for row in saves[0]["updated"]},
+            {"2": 1, "3": 2, "1": 3},
+        )
+        self.assertEqual(
+            [(status.uid, status.sequence) for status in dialog.get_result().items],
+            [("2", 1), ("3", 2), ("1", 3)],
+        )
+
+    def test_a_move_passes_the_rows_hidden_by_the_filter(self):
+        dialog, _saves = self._dialog()
+        dialog.edit_find.setText("open")
+        self._select(dialog, 0)
+        self.assertEqual(self._moves(dialog), (False, True))
+        self._click(dialog.btn_move_down)
+        self.assertEqual(self._moves(dialog), (True, False))
+        self.assertEqual(
+            [status.uid for status in dialog.get_result().items], ["2", "3", "1"]
+        )
+        self._click(dialog.btn_move_up)
+        self.assertEqual(
+            [status.uid for status in dialog.get_result().items], ["2", "1", "3"]
+        )
+
+    def test_the_lock_box_shows_and_saves_the_lock_also_after_a_move(self):
+        dialog, saves = self._dialog()
+        self.assertEqual(
+            [self._lock(dialog, row).isChecked() for row in range(3)],
+            [False, True, False],
+        )
+        self._lock(dialog, 1).click()
+        self._lock(dialog, 0).click()
+        self._select(dialog, 0)
+        self._click(dialog.btn_move_down)
+        self.assertEqual(
+            [self._lock(dialog, row).isChecked() for row in range(3)],
+            [False, True, False],
+        )
+        self._lock(dialog, 2).click()
+        self._click(dialog.btn_select)
+        self.assertEqual(
+            {row["uid"]: row["locked"] for row in saves[0]["updated"]},
+            {"2": False, "1": True, "3": True},
+        )
+        self.assertEqual(
+            [(status.uid, status.locked) for status in dialog.get_result().items],
+            [("2", False), ("1", True), ("3", True)],
+        )
+
+    def test_a_locked_dialog_changes_no_row_and_opens_again(self):
+        dialog, _saves = self._dialog()
+        self._select(dialog, 1)
+        editable = QtCore.Qt.ItemFlag.ItemIsEditable
+        for enabled in (False, True):
+            dialog.set_interactive(enabled)
+            self.assertEqual(self._moves(dialog), (enabled, enabled))
+            for row in range(3):
+                self.assertEqual(self._lock(dialog, row).isEnabled(), enabled)
+                self.assertEqual(
+                    bool(dialog.tree.topLevelItem(row).flags() & editable), enabled
+                )
+
+    def test_the_picker_opens_on_the_given_status_and_returns_it(self):
+        dialog, _saves = self._dialog(menu_mode=False, selected_uid="3")
+        self.assertEqual(dialog.tree.currentItem().text(1), "Open again")
+        self._click(dialog.btn_select)
+        self.assertEqual(dialog.get_result().selected_uid, "3")
+
+    def test_a_typed_name_opens_as_a_new_selected_row(self):
+        dialog, saves = self._dialog(menu_mode=False, initial_name="Closed")
+        self.assertEqual(dialog.tree.currentItem().text(1), "Closed")
+        self._click(dialog.btn_select)
+        self.assertEqual(
+            [(row["name"], row["sequence"]) for row in saves[0]["new"]],
+            [("Closed", 4)],
+        )
+
+    def test_a_status_in_use_is_not_deleted(self):
+        dialog, saves = self._dialog(selected_uid="1", used_job_status_uids={"1"})
+        with (
+            patch.object(
+                QtWidgets.QMessageBox,
+                "question",
+                return_value=QtWidgets.QMessageBox.StandardButton.Yes,
+            ),
+            patch(
+                "ost_visualizer.presentation.utils.messagebox.show_warning"
+            ) as warning,
+        ):
+            self._click(dialog.btn_delete)
+        warning.assert_called_once()
+        self.assertEqual(saves, [])
+        self.assertEqual(dialog.tree.topLevelItemCount(), 3)
+
+    def test_the_columns_are_named_and_a_header_click_keeps_the_order(self):
+        dialog, _saves = self._dialog()
+        header = dialog.tree.headerItem()
+        self.assertEqual(
+            [header.text(column) for column in range(dialog.tree.columnCount())],
+            [
+                JOB_STATUSES_DIALOG_HEADER_LOCK_PROJECT,
+                JOB_STATUSES_DIALOG_HEADER_DESCRIPTION,
+            ],
+        )
+        self.assertFalse(dialog.tree.isSortingEnabled())
+
+
+class JobStatusesDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = JobStatusesDialog(Mock())
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(self, dialog, "Job Statuses", ["Find:"])

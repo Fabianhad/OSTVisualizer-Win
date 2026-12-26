@@ -336,6 +336,8 @@ class InputHandlerMixin:
         if self._drag_plan_item_uid:
             uids.add(self._drag_plan_item_uid)
         uids.update(self._drag_multi_orig_positions.keys())
+        uids.update(self._drag_child_uids)
+        uids.update(self._drag_uid_orig_items)
         for uid in uids:
             original_items = self._drag_uid_orig_items.get(uid)
             if original_items is not None:
@@ -380,7 +382,7 @@ class InputHandlerMixin:
             orig = self._drag_item_orig_positions.get(id(item))
             if orig is not None:
                 item.setPos(orig)
-        self._restore_dragged_hole_cutout()
+            self._restore_dragged_item_shape(item)
 
     def _restore_dragged_item_shape(self, item) -> None:
         shape = self._drag_item_orig_paths.get(id(item))
@@ -390,17 +392,10 @@ class InputHandlerMixin:
             item.setPath(shape)
         elif isinstance(item, QGraphicsRectItem):
             item.setRect(shape)
+        elif isinstance(item, QGraphicsPolygonItem):
+            item.setPolygon(shape)
         else:
             item.setData(PAGE_TEXT_LAYOUT_DATA, shape)
-
-    def _restore_dragged_hole_cutout(self) -> None:
-        takeoff = self._current_takeoffs.get(self._drag_plan_item_uid)
-        if (
-            takeoff is not None
-            and self._drag_last_valid_new_pos
-            and self._drag_last_valid_new_pos != takeoff.position
-        ):
-            self._update_hole_cutout_preview(takeoff, takeoff.position)
 
     def _clear_drag_tracking(self, restore_preview: bool = False) -> None:
         if (
@@ -416,6 +411,7 @@ class InputHandlerMixin:
         if restore_preview:
             self._restore_drag_preview_positions()
         self._drag_plan_item_uid = None
+        self._drag_child_uids = frozenset()
         self._drag_handle_index = -2
         self._drag_orig_position = []
         self._drag_handle_corner_count = 0
@@ -1081,49 +1077,61 @@ class InputHandlerMixin:
         elif ann and ann.can_resize:
             self._init_annotation_resize_corners(ann, uid)
 
+    def _track_dragged_children(self, uid: str) -> None:
+        self._drag_child_uids = frozenset(
+            self._expanded_takeoff_transform_uids({uid}) - {uid}
+        )
+        for child_uid in self._drag_child_uids:
+            for item in self._uid_to_items.get(child_uid, []):
+                self._drag_item_orig_positions[id(item)] = item.pos()
+
     def _snapshot_drag_item_state(self, uid: str) -> None:
-        self._drag_item_orig_positions = {
-            id(item): item.pos() for item in self._uid_to_items.get(uid, [])
-        }
-        self._drag_item_orig_paths = {
-            id(item): QPainterPath(item.path())
-            if isinstance(item, QGraphicsPathItem)
-            else item.rect()
-            if isinstance(item, QGraphicsRectItem)
-            else item.data(PAGE_TEXT_LAYOUT_DATA)
-            for item in self._uid_to_items.get(uid, [])
-            if isinstance(
-                item, (QGraphicsPathItem, QGraphicsRectItem, QGraphicsTextItem)
-            )
-        }
-        self._drag_item_orig_text_states = {
-            id(item): (
-                item.toPlainText(),
-                item.textWidth(),
-                item.rotation(),
-                item.transformOriginPoint(),
-                item.font(),
-                item.defaultTextColor(),
-                *(
-                    (item.clip_rect(),)
-                    if isinstance(item, ClippedTextGraphicsItem)
-                    else ()
-                ),
-            )
-            for item in self._uid_to_items.get(uid, [])
-            if isinstance(item, QGraphicsTextItem)
-        }
-        self._drag_uid_orig_items = {uid: list(self._uid_to_items.get(uid, []))}
+        self._drag_item_orig_positions = {}
+        self._drag_item_orig_paths = {}
+        self._drag_item_orig_text_states = {}
+        self._drag_uid_orig_items = {}
+        self._snapshot_uid_items(uid)
         for info in self._handle_infos:
             self._drag_item_orig_positions[id(info.item)] = info.item.pos()
         for item in self._selection_items:
             self._drag_item_orig_positions.setdefault(id(item), item.pos())
+            if isinstance(item, QGraphicsPolygonItem):
+                self._drag_item_orig_paths[id(item)] = item.polygon()
+
+    def _snapshot_uid_items(self, uid: str) -> None:
+        items = list(self._uid_to_items.get(uid, []))
+        self._drag_uid_orig_items[uid] = items
+        for item in items:
+            self._drag_item_orig_positions[id(item)] = item.pos()
+            if isinstance(item, QGraphicsPathItem):
+                self._drag_item_orig_paths[id(item)] = QPainterPath(item.path())
+            elif isinstance(item, QGraphicsRectItem):
+                self._drag_item_orig_paths[id(item)] = item.rect()
+            elif isinstance(item, QGraphicsTextItem):
+                self._drag_item_orig_paths[id(item)] = item.data(PAGE_TEXT_LAYOUT_DATA)
+                self._drag_item_orig_text_states[id(item)] = (
+                    item.toPlainText(),
+                    item.textWidth(),
+                    item.rotation(),
+                    item.transformOriginPoint(),
+                    item.font(),
+                    item.defaultTextColor(),
+                    *(
+                        (item.clip_rect(),)
+                        if isinstance(item, ClippedTextGraphicsItem)
+                        else ()
+                    ),
+                )
 
     def _init_area_drag_corners(self, takeoff) -> None:
         condition = self._current_conditions.get(takeoff.condition_uid)
         if condition and condition.is_area:
             self._drag_handle_corner_count = len(takeoff.position) // 2
             self._drag_last_valid_new_pos = list(takeoff.position)
+            if self._drag_handle_index == -1:
+                self._track_dragged_children(takeoff.uid)
+            if takeoff.is_hole:
+                self._snapshot_uid_items(takeoff.parent_uid)
 
     def _init_annotation_resize_corners(self, ann, uid: str) -> None:
         atype = ann.annotation_type
@@ -1298,6 +1306,12 @@ class InputHandlerMixin:
         if transform is not None and is_mirrored(transform):
             return -scene_degrees
         return scene_degrees
+
+    def _model_flip_is_horizontal(self, horizontal: bool) -> bool:
+        transform = self._current_page_transform()
+        if transform is not None and abs(transform.m12()) > abs(transform.m11()):
+            return not horizontal
+        return horizontal
 
     def _turn_rotation_preview_items(self, scene_degrees: float) -> None:
         model_degrees = self._model_rotation_degrees(scene_degrees)
@@ -2356,7 +2370,7 @@ class InputHandlerMixin:
         takeoff = self._current_takeoffs[uid]
         return self._create_rotate_handle(
             {uid},
-            start_angle_degrees=math.degrees(-takeoff.rotation),
+            start_angle_degrees=math.degrees(takeoff.rotation),
             slope_mode=True,
         )
 
@@ -2369,7 +2383,7 @@ class InputHandlerMixin:
         orig_rotation = self._rotation_drag_orig_rotations.get(uid, takeoff.rotation)
         if uid not in self._rotation_before_edit:
             self._rotation_before_edit[uid] = orig_rotation
-        new_rotation = orig_rotation - math.radians(snapped_deg)
+        new_rotation = orig_rotation + math.radians(snapped_deg)
         takeoff.rotation = new_rotation
         self._dirty_rotations[uid] = new_rotation
         self._flush_dirty_rotations()
@@ -2669,6 +2683,7 @@ class InputHandlerMixin:
             return
         center_x, center_y = center
         degrees = self._model_rotation_degrees(degrees)
+        horizontal = self._model_flip_is_horizontal(horizontal)
         affected_uids = self._expanded_takeoff_transform_uids(selected_uids)
         position_overrides = {}
         rotation_overrides = {}

@@ -345,7 +345,8 @@ BEGIN
     )
         THROW 51024, 'Restore target already has pending validation.', 1;
     DECLARE @Sql nvarchar(max) = N'RESTORE VERIFYONLY FROM DISK='
-        + QUOTENAME(@BackupPath, '''') + N' WITH CHECKSUM';
+        + '''' + REPLACE(@BackupPath, '''', '''''') + ''''
+        + N' WITH CHECKSUM';
     EXEC (@Sql);
     INSERT INTO [ostv_it].[PendingRestores] ([DatabaseName], [RunMarker])
     VALUES (@DatabaseName, @RunMarker);

@@ -2,7 +2,7 @@ import dataclasses
 import math
 import os
 import unittest
-from itertools import combinations
+from itertools import combinations, pairwise, permutations
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
@@ -49,6 +49,7 @@ from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.coordinate_transformation_service import (
     OSTCoordinateSystem,
 )
+from ost_visualizer.domain.services.uom_service import CALC_AREA, UOM_SQUARE_FEET
 from ost_visualizer.presentation.components.plan_view.components import (
     input_handler,
     input_handler as input_handler_module,
@@ -104,6 +105,7 @@ from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry im
     MINIMUM_RENDERED_POINT_TAKEOFF_SIZE,
     compute_takeoff_footprint_vertices,
 )
+from ost_visualizer.presentation.visualization.core.mesh_generator import MeshGenerator
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     NAMED_VIEW_LABEL_ITEM_KIND,
     AnnotationItemRenderer,
@@ -327,7 +329,7 @@ class AreaSlopeRotationModeTests(unittest.TestCase):
         condition.run = -12
         self.assertEqual(harness._selected_area_slope_uid(), "a1")
 
-    def test_slope_handle_starts_at_negated_area_rotation_in_slope_mode(self):
+    def test_slope_handle_starts_at_the_area_rotation_in_slope_mode(self):
         harness = SlopeRotationHarness()
         harness._current_takeoffs["a1"].rotation = math.radians(30.0)
         self.assertTrue(harness._create_slope_rotate_handle())
@@ -335,7 +337,7 @@ class AreaSlopeRotationModeTests(unittest.TestCase):
         uids, options = harness.rotate_handle_requests[0]
         self.assertEqual(uids, {"a1"})
         self.assertEqual(set(options), {"start_angle_degrees", "slope_mode"})
-        self.assertAlmostEqual(options["start_angle_degrees"], -30.0)
+        self.assertAlmostEqual(options["start_angle_degrees"], 30.0)
         self.assertIs(options["slope_mode"], True)
 
     def test_slope_handle_is_not_created_for_ineligible_selection(self):
@@ -358,12 +360,12 @@ class AreaSlopeRotationModeTests(unittest.TestCase):
         harness._current_takeoffs["a1"].rotation = 0.5
         harness._apply_slope_rotation("a1", -30.0)
         self.assertAlmostEqual(
-            harness._current_takeoffs["a1"].rotation, 0.5 + math.radians(30.0)
+            harness._current_takeoffs["a1"].rotation, 0.5 - math.radians(30.0)
         )
         self.assertEqual(len(harness.flushed_rotations), 1)
         uid, before, after = harness.flushed_rotations[0]
         self.assertEqual((uid, before), ("a1", 0.5))
-        self.assertAlmostEqual(after, 0.5 + math.radians(30.0))
+        self.assertAlmostEqual(after, 0.5 - math.radians(30.0))
 
     def test_apply_slope_rotation_changes_rotation_without_moving_area(self):
         harness = SlopeRotationHarness()
@@ -374,11 +376,11 @@ class AreaSlopeRotationModeTests(unittest.TestCase):
         self.assertEqual(harness._current_takeoffs["a1"].position, original_position)
         self.assertAlmostEqual(
             harness._current_takeoffs["a1"].rotation,
-            0.25 - math.pi / 2.0,
+            0.25 + math.pi / 2.0,
         )
         self.assertEqual(
             harness.flushed_rotations,
-            [("a1", 0.25, 0.25 - math.pi / 2.0)],
+            [("a1", 0.25, 0.25 + math.pi / 2.0)],
         )
 
 
@@ -16250,6 +16252,8 @@ class _LoadedPlanViewFixture(unittest.TestCase):
                         "labelled",
                         name="Slab",
                         condition_type=Condition.TYPE_AREA,
+                        calc_type1=CALC_AREA,
+                        uom1=UOM_SQUARE_FEET,
                         display_name=True,
                         display_dimension=True,
                     ),
@@ -17150,6 +17154,60 @@ class EscapeCancelsItemDragTests(_LoadedPlanViewFixture):
                     self.assertFalse(view._has_active_drag_interaction())
         self.assertEqual(previewed, set(view._uid_to_items))
 
+    def test_every_item_kind_returns_when_the_plan_loses_the_focus(self):
+        view = self._full_view()
+        previewed = set()
+        for uid in sorted(view._uid_to_items):
+            view.set_selected_uids({uid})
+            view.centerOn(view._uid_to_items[uid][0])
+            for index in range(len(view._handle_infos)):
+                with self.subTest(uid=uid, handle=index):
+                    before = self._state(view)
+                    outlines = self._outline_corners(view)
+                    start = view.mapFromScene(view._handle_infos[index].item.pos())
+                    end = start + QtCore.QPoint(17, 14)
+                    self._press(view, start)
+                    self._move(view, end)
+                    if self._state(view) != before:
+                        previewed.add(uid)
+                    view.focusOutEvent(QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut))
+                    self.assertEqual(self._state(view), before)
+                    self.assertEqual(self._outline_corners(view), outlines)
+                    self._release(view, end)
+                    self.assertEqual(self._state(view), before)
+                    self.assertEqual(self.saved, [])
+        self.assertGreaterEqual(len(previewed), len(view._uid_to_items) - 2)
+
+    @staticmethod
+    def _outline_corners(view):
+        return [
+            [(point.x(), point.y()) for point in item.polygon()]
+            for item in view._selection_items
+            if isinstance(item, QtWidgets.QGraphicsPolygonItem)
+        ]
+
+    def test_an_attachment_moves_with_its_area_during_the_drag(self):
+        view = self._full_view()
+        view.set_selected_uids({"30"})
+        view.centerOn(view._uid_to_items["30"][0])
+        before = {
+            uid: QPointF(view._uid_to_items[uid][0].scenePos()) for uid in ("30", "32")
+        }
+        start = self._viewport_pos(view, (420.0, 530.0))
+        end = start + QtCore.QPoint(60, 40)
+        self._press(view, start)
+        self._move(view, end)
+        moved = {
+            uid: view._uid_to_items[uid][0].scenePos() - before[uid] for uid in before
+        }
+        self.assertGreater(moved["30"].x(), 1.0)
+        self.assertEqual(moved["32"], moved["30"])
+        drawn = view._uid_to_items["32"][0].sceneBoundingRect().center()
+        self._release(view, end)
+        saved = view._ost_to_scene_pos(*view._current_takeoffs["32"].position)
+        self.assertAlmostEqual(drawn.x(), saved.x(), delta=0.01)
+        self.assertAlmostEqual(drawn.y(), saved.y(), delta=0.01)
+
     def test_several_items_with_their_children_return_together(self):
         view = self._full_view()
         uids = {uid for uid in view._uid_to_items if uid not in {"100", "32"}}
@@ -17998,6 +18056,54 @@ class BackedOutAreaLabelGestureTests(_LoadedPlanViewFixture):
         self._move(view, start + QtCore.QPoint(30, 20))
         return start + QtCore.QPoint(30, 20)
 
+    def _quantity(self, view):
+        (label,) = (
+            item
+            for item in view._uid_to_items["30"]
+            if item.data(3) == "display_dimension"
+        )
+        return label.toPlainText()
+
+    def test_the_quantity_changes_while_an_area_or_its_backout_is_resized(self):
+        for uid in ("30", "100"):
+            with self.subTest(uid=uid):
+                view = self._labelled()
+                before = self._quantity(view)
+                self.assertTrue(before)
+                end = self._begin(view, uid, "corner")
+                during = self._quantity(view)
+                self.assertNotEqual(during, before)
+                self._release(view, end)
+                self.assertEqual(len(self.saved), 1)
+                saved = self._labelled(
+                    view._current_takeoffs["30"].position,
+                    view._current_takeoffs["100"].position,
+                )
+                self.assertEqual(during, self._quantity(saved))
+
+    def test_the_quantity_returns_when_a_resize_is_cancelled(self):
+        for uid in ("30", "100"):
+            with self.subTest(uid=uid):
+                view = self._labelled()
+                before = self._quantity(view)
+                end = self._begin(view, uid, "corner")
+                self.assertNotEqual(self._quantity(view), before)
+                self._key(view, Qt.Key.Key_Escape)
+                self.assertEqual(self._quantity(view), before)
+                self._release(view, end)
+                self.assertEqual(self._quantity(view), before)
+                self.assertEqual(self.saved, [])
+
+    def test_an_area_without_a_drawn_quantity_is_still_resized(self):
+        view = self._labelled()
+        items = view._uid_to_items["30"]
+        items[:] = [item for item in items if item.data(3) != "display_dimension"]
+        before = items[0].path().boundingRect()
+        end = self._begin(view, "30", "corner")
+        self.assertNotEqual(items[0].path().boundingRect(), before)
+        self._release(view, end)
+        self.assertEqual(len(self.saved), 1)
+
     def test_the_label_moves_with_the_visible_part_and_is_right_after_the_gesture(self):
         moved = set()
         for uid, gesture in (
@@ -18030,6 +18136,75 @@ class BackedOutAreaLabelGestureTests(_LoadedPlanViewFixture):
             moved,
             {("100", "body"), ("100", "rotate"), ("30", "body"), ("30", "corner")},
         )
+
+    def _hatched(self, uid):
+        view = self._labelled()
+        condition = view._current_conditions["labelled"]
+        condition.pattern, condition.grid = 4, True
+        view.refresh_current_page_overlays(
+            view._current_page,
+            list(view._current_takeoffs.values()),
+            view._current_conditions,
+            view._current_color_map,
+            annotations=[],
+        )
+        view.set_selected_uids({uid})
+        return view, condition
+
+    @staticmethod
+    def _look(view):
+        return {
+            uid: [
+                (
+                    id(item),
+                    item.scene() is view._scene,
+                    item in view._takeoff_items,
+                    item.pos(),
+                    item.sceneBoundingRect(),
+                    *(
+                        (QPainterPath(item.path()), item.pen(), item.brush())
+                        if isinstance(item, QGraphicsPathItem)
+                        else ()
+                    ),
+                )
+                for item in items
+            ]
+            for uid, items in view._uid_to_items.items()
+        }
+
+    def test_the_grid_and_pattern_return_when_a_drag_is_cancelled(self):
+        for uid in ("100", "30"):
+            for gesture in ("body", "corner"):
+                for cancel in ("escape", "focus"):
+                    with self.subTest(uid=uid, gesture=gesture, cancel=cancel):
+                        view, _condition = self._hatched(uid)
+                        before = self._look(view)
+                        self.assertGreater(len(before["30"]), 100)
+                        shown = len(view._scene.items())
+                        end = self._begin(view, uid, gesture)
+                        self.assertNotEqual(self._look(view), before)
+                        if cancel == "escape":
+                            self._key(view, Qt.Key.Key_Escape)
+                        else:
+                            QApplication.sendEvent(
+                                view, QtGui.QFocusEvent(QtCore.QEvent.Type.FocusOut)
+                            )
+                        self._release(view, end)
+                        self.assertEqual(self._look(view), before)
+                        self.assertEqual(len(view._scene.items()), shown)
+                        self.assertEqual(self.saved, [])
+
+    def test_a_resize_keeps_the_pattern_and_grid_of_the_condition(self):
+        for uid in ("30", "100"):
+            with self.subTest(uid=uid):
+                view, condition = self._hatched(uid)
+                before = self._quantity(view)
+                end = self._begin(view, uid, "corner")
+                self.assertNotEqual(self._quantity(view), before)
+                self.assertEqual((condition.pattern, condition.grid), (4, True))
+                self._release(view, end)
+                self.assertIs(view._current_conditions["labelled"], condition)
+                self.assertEqual((condition.pattern, condition.grid), (4, True))
 
     def test_escape_puts_the_label_and_the_marker_back(self):
         for uid in ("100", "30"):
@@ -18245,6 +18420,360 @@ class BackedOutAreaLabelGestureTests(_LoadedPlanViewFixture):
                 else:
                     self.assertAlmostEqual(shown[0], outline[0], places=2)
                     self.assertAlmostEqual(shown[1], outline[1], places=2)
+
+
+class TouchingBackoutGestureTests(_LoadedPlanViewFixture):
+    """Backouts that touch never block a gesture; a common part does."""
+
+    LEFT: ClassVar[list[float]] = [
+        440.0,
+        440.0,
+        480.0,
+        440.0,
+        480.0,
+        480.0,
+        440.0,
+        480.0,
+    ]
+    RIGHT: ClassVar[list[float]] = [
+        480.0,
+        440.0,
+        520.0,
+        440.0,
+        520.0,
+        480.0,
+        480.0,
+        480.0,
+    ]
+
+    def _touching_view(self, left=None, right=None):
+        view = self._loaded_view(
+            [
+                self._area(),
+                *(
+                    Takeoff(uid, "area", "p1", parent_uid="30", position=list(position))
+                    for uid, position in (
+                        ("100", left or self.LEFT),
+                        ("101", right or self.RIGHT),
+                    )
+                ),
+            ]
+        )
+        view._snap_increments = 10.0
+        return view
+
+    @staticmethod
+    def _moved(position, dx, dy):
+        return [
+            value + (dy if index % 2 else dx) for index, value in enumerate(position)
+        ]
+
+    def _drag_by(self, view, start, dx, dy):
+        end = self._viewport_pos(view, (start[0] + dx, start[1] + dy))
+        self._press(view, self._viewport_pos(view, start))
+        self._move(view, end)
+        self._release(view, end)
+
+    def test_an_area_moves_with_its_touching_backouts(self):
+        for uids in ({"30"}, {"30", "101"}):
+            with self.subTest(uids=uids):
+                view = self._touching_view()
+                view.set_selected_uids(uids)
+                self._drag_by(view, (420.0, 500.0), 20.0, 10.0)
+                self.assertEqual(len(self.saved), 1)
+                for uid, position in (
+                    ("30", self.AREA_POSITION),
+                    ("100", self.LEFT),
+                    ("101", self.RIGHT),
+                ):
+                    self.assertEqual(
+                        view._current_takeoffs[uid].position,
+                        self._moved(position, 20.0, 10.0),
+                    )
+
+    def test_an_area_moves_with_its_touching_backouts_by_an_arrow_key(self):
+        view = self._touching_view()
+        view.set_selected_uids({"30"})
+        self._key(view, Qt.Key.Key_Right)
+        self._key_release(view, Qt.Key.Key_Right)
+        moved = view._current_takeoffs["30"].position[0] - self.AREA_POSITION[0]
+        self.assertGreater(moved, 0.0)
+        for uid, position in (("100", self.LEFT), ("101", self.RIGHT)):
+            self.assertEqual(
+                view._current_takeoffs[uid].position, self._moved(position, moved, 0.0)
+            )
+
+    def test_a_backout_moves_up_to_another_one_but_not_over_it(self):
+        for start, dx, dy, fits in (
+            (self._moved(self.RIGHT, 30.0, 0.0), -30.0, 0.0, True),
+            (self._moved(self.RIGHT, 30.0, 0.0), -30.0, 40.0, True),
+            (self.RIGHT, 0.0, 20.0, True),
+            (self._moved(self.RIGHT, 30.0, 0.0), -40.0, 0.0, False),
+            (self._moved(self.RIGHT, 30.0, 0.0), -70.0, 0.0, False),
+        ):
+            with self.subTest(start=start[0], dx=dx, dy=dy):
+                view = self._touching_view(right=start)
+                view.set_selected_uids({"101"})
+                self._drag_by(view, (start[0] + 25.0, start[1] + 15.0), dx, dy)
+                self.assertEqual(
+                    view._current_takeoffs["101"].position,
+                    self._moved(start, dx, dy) if fits else start,
+                )
+                self.assertEqual(len(self.saved), int(fits))
+
+    def test_a_backout_is_resized_up_to_another_one_but_not_over_it(self):
+        start = [490.0, 440.0, 520.0, 440.0, 520.0, 480.0, 490.0, 480.0]
+        for left, fits in ((480.0, True), (470.0, False)):
+            with self.subTest(left=left):
+                view = self._touching_view(right=start)
+                view.set_selected_uids({"101"})
+                self.assertEqual(
+                    view.mapFromScene(view._handle_infos[7].item.pos()),
+                    self._viewport_pos(view, (490.0, 460.0)),
+                )
+                self._drag_by(view, (490.0, 460.0), left - 490.0, 0.0)
+                self.assertEqual(
+                    view._current_takeoffs["101"].position,
+                    [left, *start[1:6], left, start[7]] if fits else start,
+                )
+
+    def test_touching_backouts_turn_alone_and_with_their_area(self):
+        for uids, degrees, fits in (
+            ({"101"}, 90.0, True),
+            ({"101"}, 30.0, False),
+            ({"30"}, 30.0, True),
+            ({"30", "101"}, 90.0, True),
+        ):
+            with self.subTest(uids=uids, degrees=degrees):
+                view = self._touching_view()
+                before = {
+                    uid: list(takeoff.position)
+                    for uid, takeoff in view._current_takeoffs.items()
+                }
+                target = self._begin_rotation(view, uids, degrees)
+                self._release(view, target)
+                self.assertEqual(len(self.saved), int(fits))
+                changed = {
+                    uid
+                    for uid, takeoff in view._current_takeoffs.items()
+                    if takeoff.position != before[uid]
+                }
+                self.assertEqual(
+                    changed,
+                    (uids if uids == {"101"} else set(before)) if fits else set(),
+                )
+
+
+class BackoutBesideAnOverlappedOneTests(_LoadedPlanViewFixture):
+    """An attachment that lies on one backout never blocks a move of another."""
+
+    RIGHT: ClassVar[list[float]] = [
+        540.0,
+        500.0,
+        580.0,
+        500.0,
+        580.0,
+        540.0,
+        540.0,
+        540.0,
+    ]
+
+    def _overlapped_view(self):
+        self.updated = []
+        view = self._loaded_view(
+            [
+                self._area(),
+                self._hole(),
+                Takeoff(
+                    "101", "area", "p1", parent_uid="30", position=list(self.RIGHT)
+                ),
+                Takeoff(
+                    "60", "attachment", "p1", parent_uid="30", position=[560.0, 520.0]
+                ),
+                Takeoff(
+                    "61", "attachment", "p1", parent_uid="30", position=[430.0, 520.0]
+                ),
+            ]
+        )
+        view._snap_increments = 10.0
+        return view
+
+    def _drag_by(self, view, start, dx, dy):
+        end = self._viewport_pos(view, (start[0] + dx, start[1] + dy))
+        self._press(view, self._viewport_pos(view, start))
+        self._move(view, end)
+        self._release(view, end)
+
+    def test_the_other_backout_moves_but_not_onto_an_attachment(self):
+        for dx, dy, fits in ((20.0, 10.0, True), (-30.0, 60.0, False)):
+            for uids in ({"100"}, {"100", "101"}):
+                if uids == {"100", "101"} and fits:
+                    continue
+                with self.subTest(dx=dx, uids=uids):
+                    view = self._overlapped_view()
+                    view.set_selected_uids(uids)
+                    self._drag_by(view, (485.0, 445.0), dx, dy)
+                    self.assertEqual(
+                        view._current_takeoffs["100"].position,
+                        [
+                            value + (dy if index % 2 else dx) * fits
+                            for index, value in enumerate(self.HOLE_POSITION)
+                        ],
+                    )
+                    self.assertEqual(len(self.saved), int(fits))
+
+    def test_the_other_backout_moves_by_an_arrow_key_and_turns(self):
+        view = self._overlapped_view()
+        view.set_selected_uids({"100"})
+        self._key(view, Qt.Key.Key_Right)
+        self._key_release(view, Qt.Key.Key_Right)
+        self.assertGreater(
+            view._current_takeoffs["100"].position[0], self.HOLE_POSITION[0]
+        )
+        view = self._overlapped_view()
+        self._release(view, self._begin_rotation(view, {"100"}, 90.0))
+        self.assertNotEqual(view._current_takeoffs["100"].position, self.HOLE_POSITION)
+        self.assertEqual(len(self.saved), 1)
+
+
+class SlopeDragOnTurnedPagesTests(_LoadedPlanViewFixture):
+    """The slope of an area turns with the mouse, as the page is seen."""
+
+    ORIENTATIONS = tuple(
+        {"rotation": rotation, "flip_x": flip_x, "flip_y": flip_y}
+        for rotation in (0, 90, 180, 270)
+        for flip_x in (False, True)
+        for flip_y in (False, True)
+    )
+    page_options: ClassVar[dict] = {}
+
+    def _page(self, uid="p1"):
+        return dataclasses.replace(super()._page(uid), **self.page_options)
+
+    def _sloped_view(self, options, rotation=0.3):
+        self.page_options = options
+        area = self._area()
+        area.rotation = rotation
+        view = self._loaded_view([area], center=(500.0, 475.0), scale=1)
+        condition = view._current_conditions["area"]
+        condition.rise, condition.run = 3, 12
+        view.set_selected_uids({"30"})
+        self._show_handle(view)
+        return view
+
+    def _show_handle(self, view):
+        self._key(
+            view,
+            Qt.Key.Key_R,
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+        )
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_SLOPE_ROTATE)
+
+    @staticmethod
+    def _difference(first, second):
+        return (first - second + 180.0) % 360.0 - 180.0
+
+    @staticmethod
+    def _handle_angle(view):
+        offset = view._rotate_handle_item.pos() - view._rotate_center_scene
+        return math.degrees(math.atan2(offset.y(), offset.x()))
+
+    def _uphill_on_screen(self, view):
+        page = self._page()
+        coordinates = OSTCoordinateSystem()
+        coordinates.update_page_info(
+            {
+                "rotation": page.rotation,
+                "flip_x": page.flip_x,
+                "flip_y": page.flip_y,
+                "scale_factor1": page.scale_factor1,
+                "scale_factor2": page.scale_factor2,
+                "width": page.width_pts,
+                "height": page.height_pts,
+            }
+        )
+        area = view._current_takeoffs["30"]
+        corners = list(zip(area.position[::2], area.position[1::2], strict=True))
+        mesh = MeshGenerator(coordinates).generate_area_mesh(
+            corners, 1.0, rise=3, run=12, rotation=area.rotation
+        )
+        heights = [
+            max(
+                float(vertex[2])
+                for vertex in mesh.vertices
+                if math.isclose(vertex[0], place[0], abs_tol=1e-6)
+                and math.isclose(vertex[1], place[1], abs_tol=1e-6)
+            )
+            for place in coordinates.transform_vertices_to_3d(corners)
+        ]
+        shown = [view._ost_to_scene_pos(*corner) for corner in corners]
+        first, second = shown[1] - shown[0], shown[3] - shown[0]
+        rises = heights[1] - heights[0], heights[3] - heights[0]
+        area = first.x() * second.y() - first.y() * second.x()
+        return math.degrees(
+            math.atan2(
+                (first.x() * rises[1] - second.x() * rises[0]) / area,
+                (second.y() * rises[0] - first.y() * rises[1]) / area,
+            )
+        )
+
+    def _turn_handle(self, view, degrees):
+        angle = math.radians(self._handle_angle(view) + degrees)
+        center, radius = view._rotate_center_scene, view._rotate_handle_radius
+        end = view.mapFromScene(
+            center + QPointF(radius * math.cos(angle), radius * math.sin(angle))
+        )
+        self._press(view, view.mapFromScene(view._rotate_handle_item.pos()))
+        self._move(view, end)
+        return end
+
+    def test_the_slope_follows_the_mouse_on_every_page(self):
+        for options in self.ORIENTATIONS:
+            for degrees in (30.0, -45.0, 150.0):
+                with self.subTest(page=options, degrees=degrees):
+                    view = self._sloped_view(options)
+                    changes = []
+                    view.rotations_flushed.connect(changes.extend)
+                    before = self._uphill_on_screen(view)
+                    handle = self._handle_angle(view)
+                    end = self._turn_handle(view, degrees)
+                    self.assertAlmostEqual(
+                        self._difference(self._handle_angle(view), handle), degrees
+                    )
+                    dragged = self._handle_angle(view)
+                    self.assertEqual(view._current_takeoffs["30"].rotation, 0.3)
+                    self._release(view, end)
+                    after = self._uphill_on_screen(view)
+                    self.assertAlmostEqual(
+                        self._difference(after, before), degrees, places=3
+                    )
+                    self.assertAlmostEqual(
+                        self._difference(self._handle_angle(view), dragged), 0.0
+                    )
+                    ((uid, old, new),) = changes
+                    self.assertEqual(
+                        (uid, old, new),
+                        ("30", 0.3, view._current_takeoffs["30"].rotation),
+                    )
+                    self.assertAlmostEqual(new, 0.3 + math.radians(degrees))
+                    undone = self._sloped_view(options, old)
+                    self.assertAlmostEqual(self._uphill_on_screen(undone), before)
+                    self.assertAlmostEqual(self._handle_angle(undone), handle)
+
+    def test_the_handle_keeps_its_side_of_the_slope(self):
+        for options in self.ORIENTATIONS:
+            for rotation in (0.0, 0.3, -1.2, 2.5):
+                with self.subTest(page=options, rotation=rotation):
+                    view = self._sloped_view(options, rotation)
+                    self.assertAlmostEqual(
+                        abs(
+                            self._difference(
+                                self._handle_angle(view), self._uphill_on_screen(view)
+                            )
+                        ),
+                        180.0,
+                        places=3,
+                    )
 
 
 class TextOnTurnedPagesTests(_LoadedPlanViewFixture):
@@ -18863,6 +19392,44 @@ class TextOnTurnedPagesTests(_LoadedPlanViewFixture):
         (item,) = again._uid_to_items[_uid]
         self._assert_same_shape(self._drawn_corners(item), expected)
 
+    def test_a_rectangle_is_drawn_around_its_corners_in_every_stored_order(self):
+        for order in permutations(range(4)):
+            for options in self.ORIENTATIONS[::3]:
+                for degrees in (0.0, 37.0):
+                    with self.subTest(order=order, page=options, degrees=degrees):
+                        stored = self._stored_rectangle(order, degrees)
+                        mark = BidAnnotation("mark", "rect", "p1", position=stored)
+                        view = self._turned_view(options, [], [mark])
+                        uid = self._mark(view, "mark")
+                        (item,) = view._uid_to_items[uid]
+                        corners = self._rectangle_corners(
+                            view, self._stored_rectangle(range(4), 0.0), degrees
+                        )
+                        drawn = self._drawn_corners(item)
+                        self.assertEqual(len(drawn), 5)
+                        places = [
+                            min(
+                                range(4),
+                                key=lambda index, point=point: QtCore.QLineF(
+                                    corners[index], point
+                                ).length(),
+                            )
+                            for point in drawn
+                        ]
+                        self._assert_same_places(
+                            drawn, [corners[index] for index in places]
+                        )
+                        self.assertEqual(set(places[:4]), set(range(4)))
+                        self.assertEqual(places[0], places[4])
+                        for first, second in pairwise(places):
+                            self.assertIn(abs(first - second), (1, 3))
+                            side = (corners[first] + corners[second]) / 2.0
+                            self.assertEqual(view.find_takeoffs_at(side), [uid])
+                        self.assertEqual(
+                            view._current_annotations[uid].position,
+                            self._stored_rectangle(order, degrees),
+                        )
+
     def test_escape_restores_a_turned_mark_that_is_being_resized(self):
         for kind in self.TURNED_KINDS:
             for options in self.ORIENTATIONS:
@@ -19034,6 +19601,11 @@ class TextOnTurnedPagesTests(_LoadedPlanViewFixture):
                         view, _uid = self._selected_mark(options, mark)
                         self._assert_same_places(
                             self._handle_places(view)[:4],
+                            self._rectangle_corners(view, mark.position[:4]),
+                        )
+                        (item,) = view._uid_to_items[_uid]
+                        self._assert_same_shape(
+                            self._drawn_corners(item),
                             self._rectangle_corners(view, mark.position[:4]),
                         )
                         self._check_resized_box(view, options, handle)
@@ -19261,6 +19833,51 @@ class TextOnTurnedPagesTests(_LoadedPlanViewFixture):
                                 after[key], self._turned_places(points, center, degrees)
                             )
 
+    def test_a_flip_mirrors_takeoffs_as_seen_on_every_page(self):
+        for options in self.FREE_ORIENTATIONS:
+            for horizontal in (True, False):
+                for names in self.ROTATED_SELECTIONS[:7]:
+                    with self.subTest(page=options, across=horizontal, marks=names):
+                        view = self._rotatable_view(options)
+                        old = self._models(view)
+                        before = self._drawn_outlines(view, names)
+                        view.set_selected_uids(set(names))
+                        center = view._ost_to_scene_pos(
+                            *view._takeoff_transform_center(set(names))
+                        )
+                        changes = []
+                        view.group_rotation_flushed.connect(
+                            lambda *change, changes=changes: changes.append(change)
+                        )
+                        view.flip_selected_takeoffs(horizontal)
+                        after = self._drawn_outlines(
+                            self._rotatable_view(options, self._models(view)), names
+                        )
+                        for key, points in before.items():
+                            self._assert_same_shape(
+                                after[key],
+                                [
+                                    QPointF(2.0 * center.x() - point.x(), point.y())
+                                    if horizontal
+                                    else QPointF(
+                                        point.x(), 2.0 * center.y() - point.y()
+                                    )
+                                    for point in points
+                                ],
+                            )
+                        ((positions, _annotations, rotations),) = changes
+                        for uid, first, _last in positions:
+                            view._current_takeoffs[uid].position = list(first)
+                        for uid, first, _last in rotations:
+                            view._current_takeoffs[uid].rotation = first
+                        for undone, stored in zip(
+                            self._models(view)[0], old[0], strict=True
+                        ):
+                            self.assertEqual(
+                                (undone.position, undone.rotation),
+                                (stored.position, stored.rotation),
+                            )
+
     def test_rotate_left_and_right_undo_each_other_on_every_page(self):
         for options in self.FREE_ORIENTATIONS:
             with self.subTest(page=options):
@@ -19308,6 +19925,22 @@ class TextOnTurnedPagesTests(_LoadedPlanViewFixture):
                     turned.append(list(view._current_takeoffs["40"].position))
                 self.assertEqual(*turned)
                 self.assertNotEqual(turned[0], [420.0, 600.0, 580.0, 640.0])
+
+    def test_the_name_of_a_line_follows_a_resize(self):
+        for options in self.ORIENTATIONS:
+            with self.subTest(page=options):
+                view = self._turned_view(options, marks=[])
+                view.set_selected_uids({"40"})
+                before = self._texts(view)["40 display_name"]
+                end, _moved = self._drag_handle(view, 1)
+                during = self._texts(view)["40 display_name"]
+                self.assertNotEqual(during, before)
+                self._release(view, end)
+                line = dataclasses.replace(view._current_takeoffs["40"])
+                again = self._turned_view(options, [*self._elements()[:2], line], [])
+                self._assert_same_texts(
+                    {"40": during}, {"40": self._texts(again)["40 display_name"]}
+                )
 
     def test_a_dimension_label_that_turns_over_shows_where_it_will_be_saved(self):
         for options in ({}, {"rotation": 90}, {"flip_x": True}):

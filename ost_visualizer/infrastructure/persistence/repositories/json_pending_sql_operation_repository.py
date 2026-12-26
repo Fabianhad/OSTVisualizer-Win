@@ -15,6 +15,7 @@ from ....application.interfaces.i_pending_sql_operation_repository import (
 )
 from ...app_paths import get_app_data_dir
 from ...errors import (
+    invalid_json,
     pending_operation_entry_not_an_object,
     pending_operation_field_not_text,
     pending_operation_resource_identity_not_text,
@@ -108,6 +109,8 @@ class JsonPendingSqlOperationRepository(
             data = self._load_json()
         except FileNotFoundError:
             return ()
+        except RecursionError as exc:
+            raise invalid_json(self._file_path) from exc
         if not isinstance(data, dict) or set(data) != {"version", "operations"}:
             raise pending_sql_operation_data()
         if type(data["version"]) is not int or data["version"] != 1:

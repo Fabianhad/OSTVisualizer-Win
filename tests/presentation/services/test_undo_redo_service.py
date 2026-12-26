@@ -8,6 +8,7 @@ from PySide6 import QtWidgets
 
 from ost_visualizer.application.dtos.active_bid_locked_error import (
     ActiveBidLockedError,
+    locked_bid_refusal_result,
 )
 from ost_visualizer.application.dtos.collaboration_dtos import (
     LockHolder,
@@ -23,13 +24,14 @@ from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
 )
 from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.events.event_bus import EventBus
-from ost_visualizer.presentation.services.selection_commands import (
-    InsertTakeoffsCommand,
-)
 from ost_visualizer.presentation.services.undo_redo_service import (
     AnnotationHistoryTarget,
+    HistoryStepRefusedError,
     HistoryTargetUnavailableError,
+    LocalChangeRefusedError,
+    LocalHistoryAction,
     MutationHistoryState,
     TakeoffHistoryTarget,
     UndoRedoService,
@@ -44,6 +46,15 @@ from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_TITLE_REDO,
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
+from ost_visualizer.presentation.utils.lock_refusal import (
+    local_refusal_result,
+    refused_local_save_result,
+    report_lost_edit,
+)
+from ost_visualizer.shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+)
+from tests.helpers.raised import fail_with
 
 _UNDO_MODULE = "ost_visualizer.presentation.services.undo_redo_service"
 
@@ -583,6 +594,19 @@ class UndoRedoServiceWaitingEditTests(unittest.TestCase):
         self.assertIs(self.service.undo(), False)
         self.assertEqual(self.calls, [])
 
+    def test_undo_and_redo_are_not_offered_while_an_edit_waits_for_its_answer(self):
+        self._push("older")
+        self._push("undone")
+        self.service.undo()
+        self.assertIs(self.service.can_undo(), True)
+        self.assertIs(self.service.can_redo(), True)
+        token = self.service.begin_forward_mutation(self.bid_ref)
+        self.assertIs(self.service.can_undo(), False)
+        self.assertIs(self.service.can_redo(), False)
+        self.service.finish_forward_mutation(token)
+        self.assertIs(self.service.can_undo(), True)
+        self.assertIs(self.service.can_redo(), True)
+
     def test_waiting_edits_stay_untouched_when_the_transition_cannot_start(self):
         pending = []
         self.service.push(pending.append, self.fail)
@@ -827,20 +851,7 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 history = UndoRedoService()
                 history.set_active_bid(BidRef("database", "7"))
                 if backend == "mdb":
-                    view = SimpleNamespace(
-                        clear_selection=lambda: None,
-                        set_selected_uids=lambda _uids: None,
-                    )
-                    command = InsertTakeoffsCommand(
-                        ["1"],
-                        BidRef("database", "7"),
-                        [object()],
-                        None,
-                        view,
-                        insert_takeoffs_fn=lambda _bid, _specs: ["2"],
-                        delete_takeoffs_fn=lambda _path, _uids: False,
-                    )
-                    history.push_local(command.undo, command.redo)
+                    history.push_local(lambda: False, lambda: True)
                 else:
                     history.push(
                         lambda complete: complete(
@@ -1625,6 +1636,299 @@ class RefusedHistoryTransitionTests(unittest.TestCase):
         complete(_history_result(MutationOutcomeStatus.COMMITTED))
         self.assertFalse(self.history.can_redo())
         self.assertEqual(self.recorded.undo_all(), ["a:undo"])
+
+
+class LostHistoryTransitionWindowNoticeTests(unittest.TestCase):
+    """A window tells the refusals of its own history; the main window tells what
+    the window does not take."""
+
+    def setUp(self):
+        self.told = []
+        self.published = []
+        self.takes_it = True
+        self.history = UndoRedoService(
+            event_bus=SimpleNamespace(
+                publish=lambda event, **values: self.published.append((event, values))
+            )
+        )
+        self.history.set_active_bid(_HISTORY_BID)
+        self.history.set_lost_edit_notice(self._tell)
+        self.submitted = []
+        self.history.push(
+            self.submitted.append,
+            self.submitted.append,
+            takeoff_targets=(TakeoffHistoryTarget(_HISTORY_BID, "1", "10"),),
+        )
+
+    def _tell(self, result, resources, wording):
+        self.told.append((result, resources, wording))
+        return self.takes_it
+
+    def test_the_window_gets_the_result_the_items_and_the_wording(self):
+        refusal = _history_result(MutationOutcomeStatus.FAILED_BEFORE_COMMIT)
+        self.history.undo()
+        self.submitted[-1](refusal)
+        self.assertEqual(
+            self.told,
+            [
+                (
+                    refusal,
+                    [("takeoff", "10")],
+                    UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
+                )
+            ],
+        )
+        self.assertEqual(self.published, [])
+
+    def test_what_the_window_does_not_take_is_told_on_the_main_window(self):
+        self.takes_it = False
+        self.history.undo()
+        self.submitted[-1](_history_result(MutationOutcomeStatus.FAILED_BEFORE_COMMIT))
+        self.assertEqual(len(self.told), 1)
+        self.assertEqual(
+            self.published,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {
+                        "message": (
+                            UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE
+                        ),
+                        "unsaved_change": True,
+                    },
+                )
+            ],
+        )
+
+    LOCAL_REFUSAL = "Your change was not saved. The operation could not be completed."
+    LOCKED_REFUSAL = "Your change was not saved. The bid is locked."
+    SCALE_REFUSAL = "Your change was not saved. The page scale cannot be used."
+
+    def _local_step(self, action, *, redo, reason=None, takes_it=True):
+        """Pushes one local change whose Undo or Redo is the given action."""
+        self.setUp()
+        self.takes_it = takes_it
+        self.submitted.clear()
+
+        def run():
+            return action()
+
+        def refusal():
+            if reason == "locked":
+                return locked_bid_refusal_result("database")
+            return refused_local_save_result("database", reason or "")
+
+        step = run if reason is None else LocalHistoryAction(run, refusal)
+        self.history.push_local(
+            (lambda: True) if redo else step,
+            step,
+            takeoff_targets=(TakeoffHistoryTarget(_HISTORY_BID, "1", "10"),),
+        )
+        if redo:
+            self.assertIs(self.history.undo(), True)
+
+    def _messages(self):
+        shown = []
+        for result, resources, wording in self.told:
+            report_lost_edit(result, resources, shown.append, wording)
+        return shown
+
+    def test_a_refused_local_step_is_told_once_with_the_reason_it_knows(self):
+        for action in (lambda: False, lambda: fail_with(LocalChangeRefusedError())):
+            for redo in (False, True):
+                for reason, message in (
+                    (None, self.LOCAL_REFUSAL),
+                    ("", self.LOCAL_REFUSAL),
+                    ("locked", self.LOCKED_REFUSAL),
+                    ("The page scale cannot be used.", self.SCALE_REFUSAL),
+                ):
+                    with self.subTest(redo=redo, reason=reason):
+                        self._local_step(action, redo=redo, reason=reason)
+                        with (
+                            patch(f"{_UNDO_MODULE}.show_error") as dialog,
+                            self.assertNoLogs(_UNDO_MODULE, "WARNING"),
+                        ):
+                            self.assertIs(
+                                self.history.redo() if redo else self.history.undo(),
+                                True,
+                            )
+                        dialog.assert_not_called()
+                        self.assertEqual(
+                            [(told[1], told[2]) for told in self.told],
+                            [([("takeoff", "10")], "")],
+                        )
+                        self.assertEqual(self._messages(), [message])
+                        self.assertEqual(self.published, [])
+                        self.assertIs(self.history.can_undo(), True)
+                        self.assertIs(self.history.can_redo(), redo)
+
+    def test_a_local_refusal_the_window_does_not_take_is_told_on_the_main_window(self):
+        for redo in (False, True):
+            with self.subTest(redo=redo):
+                self._local_step(lambda: False, redo=redo, takes_it=False)
+                self.history.redo() if redo else self.history.undo()
+                self.assertEqual(
+                    self.published,
+                    [
+                        (
+                            AppEvents.STATUS_NOTICE,
+                            {"message": self.LOCAL_REFUSAL, "unsaved_change": True},
+                        )
+                    ],
+                )
+
+    def test_a_local_step_that_fails_is_logged_and_told_with_the_reason_it_knows(self):
+        for redo in (False, True):
+            for reason, message in (
+                (
+                    "",
+                    UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_REDONE
+                    if redo
+                    else UNDO_REDO_SERVICE_MESSAGE_THE_CHANGE_COULD_NOT_BE_UNDONE,
+                ),
+                ("locked", self.LOCKED_REFUSAL),
+                ("The page scale cannot be used.", self.SCALE_REFUSAL),
+            ):
+                with self.subTest(redo=redo, reason=reason):
+                    self._local_step(
+                        lambda: fail_with(_write_failed()), redo=redo, reason=reason
+                    )
+                    with (
+                        patch(f"{_UNDO_MODULE}.show_error") as dialog,
+                        self.assertLogs(_UNDO_MODULE, "ERROR") as logs,
+                    ):
+                        self.history.redo() if redo else self.history.undo()
+                    dialog.assert_not_called()
+                    self.assertEqual(len(logs.records), 1)
+                    self.assertEqual(self._messages(), [message])
+                    self.assertEqual(self.published, [])
+
+    def test_a_step_that_refuses_itself_with_a_reason_is_told_without_a_dialog(self):
+        def refuse(*_done):
+            fail_with(HistoryStepRefusedError("The view is gone."))
+
+        for local in (False, True):
+            for redo in (False, True):
+                for asked in (True, False):
+                    with self.subTest(local=local, redo=redo, asked=asked):
+                        self.setUp()
+                        if local:
+                            self._local_step(refuse, redo=redo)
+                        else:
+                            self.history.push(
+                                (
+                                    lambda done: done(
+                                        _history_result(MutationOutcomeStatus.COMMITTED)
+                                    )
+                                )
+                                if redo
+                                else refuse,
+                                refuse,
+                            )
+                            if redo:
+                                self.history.undo()
+                        run = self.history.redo if redo else self.history.undo
+                        with patch(f"{_UNDO_MODULE}.show_error") as dialog:
+                            for _attempt in range(2):
+                                self.assertIs(run(user_initiated=asked), False)
+                        dialog.assert_not_called()
+                        self.assertEqual(
+                            self._messages(),
+                            ["Your change was not saved. The view is gone."]
+                            * (2 * asked),
+                        )
+                        self.assertEqual(self.published, [])
+                        self.assertIs(self.history.can_redo(), redo)
+                        self.assertIs(self.history.undo_waits_for_save(), False)
+
+    def test_a_refused_local_step_nobody_asked_for_is_told_nowhere(self):
+        for redo in (False, True):
+            with self.subTest(redo=redo):
+                self._local_step(lambda: False, redo=redo)
+                run = self.history.redo if redo else self.history.undo
+                run(user_initiated=False)
+                self.assertEqual((self.told, self.published), ([], []))
+
+    def test_a_shared_step_that_refuses_itself_without_a_reason_is_told_nowhere(self):
+        self.history.undo()
+        self.submitted[-1](_history_result(MutationOutcomeStatus.REJECTED))
+        self.assertEqual((self.told, self.published), ([], []))
+        self.assertIs(self.history.can_undo(), True)
+
+
+class LocalRefusalReasonTests(unittest.TestCase):
+    """The reason of a refused Access change is named only where it is certain."""
+
+    BID = BidRef("bid.mdb", "7")
+    SCALE = "The page scale cannot be used."
+
+    def _reason(self, pages, probe=None, locked=None):
+        self.probed = []
+        self.asked = []
+
+        def convert(db_path, bid_uid, specs):
+            self.probed.append(
+                (db_path, bid_uid, [(spec.page_uid, spec.position) for spec in specs])
+            )
+            return lambda: probe and fail_with(probe)
+
+        def refusal(db_path, bid_uid):
+            self.asked.append((db_path, bid_uid))
+            return locked
+
+        return local_refusal_result(
+            SimpleNamespace(
+                locked_bid_refusal=refusal, annotation_specs_at_stored_scale=convert
+            ),
+            self.BID,
+            pages,
+        )
+
+    @staticmethod
+    def _page(uid, *scale):
+        return Page(uid=uid, name=uid, scale_factor1=scale[0], scale_factor2=scale[1])
+
+    def test_a_locked_bid_is_the_reason_before_any_page_is_asked(self):
+        locked = locked_bid_refusal_result("bid.mdb")
+        self.assertIs(self._reason([self._page("p1", 1.0, 0.0)], locked=locked), locked)
+        self.assertEqual((self.asked, self.probed), ([("bid.mdb", "7")], []))
+
+    def test_a_page_scale_is_the_reason_only_when_the_database_refuses_it(self):
+        refused = RuntimeError(
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT
+        )
+        usable, unusable = self._page("p1", 0.25, 12.0), self._page("p2", 1.0, 0.0)
+        for name, pages, probe, message, probed in (
+            ("no page", [], refused, "", []),
+            ("page that is gone", [None], refused, "", []),
+            ("usable scale", [usable], refused, "", []),
+            ("unusable scale", [unusable], refused, self.SCALE, ["p2"]),
+            ("one of two", [None, usable, unusable], refused, self.SCALE, ["p2"]),
+            ("same scale stored", [unusable], None, "", ["p2"]),
+            ("another error", [unusable], _write_failed(), "", ["p2"]),
+        ):
+            with self.subTest(name):
+                result = self._reason(pages, probe)
+                self.assertEqual(result.message, message)
+                self.assertEqual(
+                    self.probed, [("bid.mdb", "7", [(uid, [])]) for uid in probed]
+                )
+                self.assertEqual(
+                    (
+                        result.database_id,
+                        result.outcome_status,
+                        result.commit_attempted,
+                    ),
+                    ("bid.mdb", MutationOutcomeStatus.REJECTED, False),
+                )
+                self.assertIsNone(result.rejection_reason)
+
+    def test_without_a_write_service_no_reason_is_known(self):
+        result = local_refusal_result(None, self.BID, [self._page("p1", 1.0, 0.0)])
+        self.assertEqual(
+            (result.database_id, result.outcome_status, result.message),
+            ("bid.mdb", MutationOutcomeStatus.REJECTED, ""),
+        )
 
 
 class LostHistoryTransitionNoticeTests(unittest.TestCase):

@@ -79,6 +79,7 @@ from ...domain.services.ai_polygon_simplify import (
     SimplifiedSlab,
     simplify_slab,
     split_at_repeated_corners,
+    split_hole_at_repeated_corners,
 )
 from ...domain.services.ai_sheet_text import parse_dimension_in
 from ...shared.texts import (
@@ -1394,7 +1395,8 @@ class AiTakeoffProposalService:
         polygon = tuple(value * k for point in outer for value in point)
         holes = tuple(
             tuple(value * k for point in hole for value in point)
-            for hole in (*region.holes, *enclosed)
+            for given in (*region.holes, *enclosed)
+            for hole in split_hole_at_repeated_corners(given)
         )
         record = _RegionRecord(
             snapshot.uid,

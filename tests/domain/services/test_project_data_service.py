@@ -8,6 +8,7 @@ from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
     BidAnnotation,
+    hex_color_to_int,
 )
 from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID, BidArea
 from ost_visualizer.domain.entities.bid import Bid
@@ -1811,6 +1812,46 @@ class ProjectDataServiceAnnotationUpdateTests(unittest.TestCase):
         self.assertEqual((self.oval.color, self.oval.width), before)
         self.assertEqual(self.service.update_annotation_styles([]), [])
 
+    def test_the_colour_of_a_text_is_one_value_in_both_of_its_places(self):
+        green, red = hex_color_to_int("#00ff00"), hex_color_to_int("#ff0000")
+        for annotation_type, lettered in (
+            ("text", True),
+            ("dimension", True),
+            ("rect", False),
+            ("namedview", False),
+        ):
+            with self.subTest(annotation_type):
+                key = ("c1", annotation_type)
+                note = BidAnnotation(
+                    *key, page_uid="p1", color="#0000ff", properties={"FontColor": 1}
+                )
+                self.aggregate.add_annotations([note])
+                self.service.update_annotation_styles([(*key, {"Width": 3.0})])
+                self.service.update_annotation_text_properties([(*key, {"Text": "a"})])
+                self.assertEqual(note.color, "#0000ff")
+                self.assertEqual(note.properties, {"FontColor": 1, "Text": "a"})
+                self.service.update_annotation_styles([(*key, {"Color": "#00ff00"})])
+                self.assertEqual(note.color, "#00ff00")
+                self.assertEqual(note.properties["FontColor"], green if lettered else 1)
+                self.service.update_annotation_text_properties(
+                    [(*key, {"FontColor": red})]
+                )
+                self.assertEqual(note.color, "#ff0000" if lettered else "#00ff00")
+                self.assertEqual(note.properties["FontColor"], red)
+                self.service.update_annotation_text_properties(
+                    [(*key, {"FontColor": None})]
+                )
+                self.assertEqual(note.color, "#000000" if lettered else "#00ff00")
+
+    def test_the_same_text_colour_keeps_the_letters_it_was_stored_with(self):
+        note = BidAnnotation("c1", "text", "p1", color="#FF00AB")
+        self.aggregate.add_annotations([note])
+        for colour, expected in (("#ff00ab", "#FF00AB"), ("#ff00ac", "#ff00ac")):
+            self.service.update_annotation_text_properties(
+                [("c1", "text", {"FontColor": hex_color_to_int(colour)})]
+            )
+            self.assertEqual(note.color, expected)
+
     def test_named_view_renames_only_touch_named_views_and_report_each_page_once(self):
         second = BidAnnotation(
             uid="v2",
@@ -2113,6 +2154,23 @@ class ProjectDataServiceTakeoffUpdateTests(unittest.TestCase):
             self.service.get_condition("c1"), self.aggregate.bid_conditions["c1"]
         )
         self.assertIsNone(self.service.get_condition("zz"))
+
+    def test_added_takeoffs_are_known_with_their_stored_columns_until_removed(self):
+        self.aggregate.bid_takeoff_extras = {"t1": {"No": 1}}
+        columns = {"n1": {"Quantity": 3.0}}
+        self.service.add_takeoffs(
+            [Takeoff(uid="n1", condition_uid="c1", page_uid="p1")], columns
+        )
+        columns["n1"]["Quantity"] = 9.0
+        self.service.add_takeoffs(
+            [Takeoff(uid="n2", condition_uid="c1", page_uid="p1")]
+        )
+        self.assertEqual(
+            [self.service.get_takeoff_extras(uid) for uid in ("t1", "n1", "n2")],
+            [{"No": 1}, {"Quantity": 3.0}, {}],
+        )
+        self.service.remove_takeoffs(["n1"])
+        self.assertEqual(self.service.get_takeoff_extras("n1"), {})
 
 
 class CollectedTakeoffsResultTests(unittest.TestCase):

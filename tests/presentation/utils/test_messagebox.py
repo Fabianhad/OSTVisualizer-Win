@@ -14,24 +14,39 @@ from PySide6 import QtCore, QtWidgets
 
 from ost_visualizer.domain.entities.identity_refs import UsedItems
 from ost_visualizer.presentation.texts import (
+    MESSAGEBOX_BUTTON_GO_BACK,
+    MESSAGEBOX_BUTTON_SAVE_ANYWAY,
     MESSAGEBOX_BUTTON_YES_TO_ALL,
     MESSAGEBOX_LOG_NOT_SHOWN_THE_APPLICATION_IS_SHUTTING_DOWN,
+    MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
     MESSAGEBOX_MESSAGE_DELETE_ITEMS,
+    MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM,
     MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEM,
+    MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEMS,
+    MESSAGEBOX_MESSAGE_THE_PAGE_CONTAINS_TAKEOFF_ANNOTATION_OR,
     MESSAGEBOX_TITLE_DELETE,
+    MESSAGEBOX_TITLE_DELETE_VERIFICATION,
 )
 from ost_visualizer.presentation.utils import messagebox
 from ost_visualizer.presentation.utils.messagebox import (
     application_shutting_down,
     confirm_all_or_nothing_delete,
     confirm_delete_conditions,
+    confirm_delete_page_with_contents,
     confirm_multi_delete,
+    confirm_not_found,
     confirm_save_discard_cancel,
+    confirm_save_with_warnings,
     log_user_notice,
+    queued_change_failure_message,
     register_shutdown_probe,
+    save_failure_message,
     show_error,
     show_info,
     show_warning,
+)
+from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
 )
 from tests.helpers.raised import fail_with
 from tests.presentation.utils.dialog_lifecycle_support import (
@@ -367,6 +382,43 @@ class ConfirmMultiDeleteTests(unittest.TestCase):
             ask.call_args.args[2], MESSAGEBOX_MESSAGE_DELETE_ITEMS.format(item_count=2)
         )
         self.assertEqual(ask.call_args.args[4], QtWidgets.QMessageBox.StandardButton.No)
+
+    def test_declining_unused_items_deletes_nothing(self):
+        no = QtWidgets.QMessageBox.StandardButton.No
+        with patch.object(QtWidgets.QMessageBox, "question", return_value=no) as ask:
+            self.assertIsNone(confirm_multi_delete(None, "Delete", self.ITEMS, set()))
+        ask.assert_called_once()
+
+    def test_every_delete_question_offers_yes_and_no_and_counts_the_items(self):
+        buttons = QtWidgets.QMessageBox.StandardButton
+        three = [*self.ITEMS, ("Spare", "3")]
+        for ask, text in (
+            (
+                lambda: confirm_multi_delete(None, "Delete", three, {"1"}),
+                MESSAGEBOX_MESSAGE_DELETE_THE_OTHER_ITEMS.format(
+                    in_use_lines='Cannot delete "Used" because it is in use.',
+                    item_count=2,
+                ),
+            ),
+            (
+                lambda: confirm_multi_delete(None, "Delete", three[:1], set()),
+                MESSAGEBOX_MESSAGE_DELETE_ONE_ITEM.format(item_count=1),
+            ),
+            (
+                lambda: confirm_all_or_nothing_delete(None, "Delete", three, set()),
+                MESSAGEBOX_MESSAGE_DELETE_ITEMS.format(item_count=3),
+            ),
+        ):
+            with (
+                self.subTest(text=text),
+                patch.object(
+                    QtWidgets.QMessageBox, "question", return_value=buttons.Yes
+                ) as question,
+            ):
+                self.assertTrue(ask())
+                question.assert_called_once_with(
+                    None, "Delete", text, buttons.Yes | buttons.No, buttons.No
+                )
 
 
 class ConfirmSaveDiscardCancelTests(unittest.TestCase):
@@ -737,6 +789,13 @@ class ShowErrorTests(unittest.TestCase):
         self.assertFalse(application_shutting_down())
         self.assertEqual(messagebox._shutdown_probes, [])
 
+    def test_a_collected_probe_owner_does_not_hide_a_later_probe(self):
+        released, live = _Probe(False), _Probe(True)
+        register_shutdown_probe(released.check)
+        register_shutdown_probe(live.check)
+        del released
+        self.assertTrue(application_shutting_down())
+
     def test_a_user_notice_is_logged_once_without_any_dialog(self):
         exc = _raised("lock lost")
         with (
@@ -918,3 +977,102 @@ class ConfirmAllOrNothingDeleteTests(unittest.TestCase):
         self.assertFalse(confirmed)
         question.assert_not_called()
         warning.assert_not_called()
+
+
+class ConfirmYesNoTests(unittest.TestCase):
+    def test_only_yes_confirms_and_no_is_the_safe_default(self):
+        buttons = QtWidgets.QMessageBox.StandardButton
+        cases = (
+            (
+                lambda: messagebox.confirm(None, "Title", "Message"),
+                ("Title", "Message"),
+            ),
+            (
+                lambda: confirm_delete_page_with_contents(None, "A-101"),
+                (
+                    MESSAGEBOX_TITLE_DELETE_VERIFICATION,
+                    MESSAGEBOX_MESSAGE_THE_PAGE_CONTAINS_TAKEOFF_ANNOTATION_OR.format(
+                        page_name="A-101"
+                    ),
+                ),
+            ),
+            (
+                lambda: confirm_not_found(None, "Pier"),
+                (
+                    "Not Found",
+                    '"Pier" was not found.\n\nWould you like to add it?',
+                ),
+            ),
+        )
+        for ask, shown in cases:
+            for reply, expected in (
+                (buttons.Yes, True),
+                (buttons.No, False),
+                (buttons.NoButton, False),
+            ):
+                with (
+                    self.subTest(shown=shown[0], reply=reply),
+                    patch.object(
+                        QtWidgets.QMessageBox, "question", return_value=reply
+                    ) as question,
+                ):
+                    self.assertIs(ask(), expected)
+                    question.assert_called_once_with(
+                        None, *shown, buttons.Yes | buttons.No, buttons.No
+                    )
+
+
+class ConfirmSaveWithWarningsTests(unittest.TestCase):
+    def _confirm(self, label):
+        app = _dialog_lifecycle_support__app()
+        owner = QtWidgets.QWidget()
+        self.addCleanup(owner.deleteLater)
+        seen = []
+
+        def pick(box):
+            seen.append(
+                (
+                    box.windowTitle(),
+                    box.text(),
+                    box.icon(),
+                    box.defaultButton().text(),
+                    box.escapeButton().text(),
+                )
+            )
+            next(b for b in box.buttons() if b.text() == label).click()
+            return 0
+
+        with patch.object(QtWidgets.QMessageBox, "exec", pick):
+            result = confirm_save_with_warnings(owner, "Edit", ["First.", "Second."])
+        app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        self.assertEqual(owner.findChildren(QtWidgets.QMessageBox), [])
+        self.assertEqual(
+            seen,
+            [
+                (
+                    "Edit",
+                    "First.\nSecond.",
+                    QtWidgets.QMessageBox.Icon.Warning,
+                    MESSAGEBOX_BUTTON_GO_BACK,
+                    MESSAGEBOX_BUTTON_GO_BACK,
+                )
+            ],
+        )
+        return result
+
+    def test_only_save_anyway_saves_and_go_back_is_the_safe_default(self):
+        self.assertIs(self._confirm(MESSAGEBOX_BUTTON_SAVE_ANYWAY), True)
+        self.assertIs(self._confirm(MESSAGEBOX_BUTTON_GO_BACK), False)
+
+
+class FailureMessageTests(unittest.TestCase):
+    def test_an_unexpected_error_names_the_save_or_the_change_not_the_driver(self):
+        error = RuntimeError("driver text")
+        self.assertEqual(
+            save_failure_message(error),
+            MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
+        )
+        self.assertEqual(
+            queued_change_failure_message(error),
+            SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+        )

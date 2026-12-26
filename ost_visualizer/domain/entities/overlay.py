@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from ..errors import (
     overlay_calibration_must_contain_finite_positive,
     page_dimensions_must_be_finite,
+    page_dimensions_must_be_numeric,
     page_dimensions_must_be_positive,
 )
 
@@ -17,7 +18,7 @@ def overlay_units_per_sheet_inch(
     try:
         sf1 = float(scale_factor1)
         sf2 = float(scale_factor2)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(sf1) or sf1 <= 0.0:
         return None
@@ -47,6 +48,8 @@ def initial_overlay_placement(
         height = float(height_inches)
     except OverflowError as exc:
         raise page_dimensions_must_be_finite() from exc
+    except (TypeError, ValueError) as exc:
+        raise page_dimensions_must_be_numeric() from exc
     if not math.isfinite(width) or not math.isfinite(height):
         raise page_dimensions_must_be_finite()
     if width <= 0.0 or height <= 0.0:

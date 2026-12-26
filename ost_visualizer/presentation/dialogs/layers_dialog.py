@@ -47,6 +47,7 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_LAYERS_WERE_DELETED_BUT_THE_REFRESH,
     LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
     LAYERS_DIALOG_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
+    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
     LAYERS_DIALOG_TITLE_DELETE_LAYER,
     LAYERS_DIALOG_TITLE_DUPLICATE_LAYER,
     LAYERS_DIALOG_TITLE_LAYER_UPDATE,
@@ -312,7 +313,15 @@ class LayersDialog(QtWidgets.QDialog):
         current_uid = current.data(0, self._UID_ROLE) if current is not None else None
         vertical = self.tree.verticalScrollBar().value()
         horizontal = self.tree.horizontalScrollBar().value()
-        self._layers = self._filter_layers_for_mode(list(self._reload_fn()))
+        layers = self._reload_fn()
+        if layers is None:
+            show_warning(
+                self,
+                LAYERS_DIALOG_TITLE_LAYERS,
+                LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+            )
+        else:
+            self._layers = self._filter_layers_for_mode(list(layers))
         with QtCore.QSignalBlocker(self.tree):
             self._populate(select_uid, select_name)
             if select_uid is None and not select_name:

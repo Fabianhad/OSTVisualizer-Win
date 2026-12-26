@@ -26,7 +26,12 @@ from ...domain.services.uom_service import (
 )
 from ...shared.texts import (
     PROJECT_READ_SERVICE_LOG_JOB_STATUS_OF_A_BID_IN,
+    PROJECT_READ_SERVICE_MESSAGE_THE_BID_AREAS_COULD_NOT_BE_READ,
+    PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ,
+    PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ,
 )
+from ..events.app_events import AppEvents
+from ..interfaces.i_event_bus import IEventBus
 from ..interfaces.i_mdb_reader import IMdbReader
 
 
@@ -35,53 +40,73 @@ class ProjectReadService:
         self,
         mdb_reader: IMdbReader,
         logger: logging.Logger | None = None,
+        event_bus: IEventBus | None = None,
     ):
         self._reader = mdb_reader
+        self._event_bus = event_bus
         self.logger = logger or logging.getLogger(__name__)
 
-    def get_merged_bid_layers(self, file_path: str, bid_uid: str) -> list[BidLayer]:
+    def _report_unread_list(self, message: str) -> None:
+        if self._event_bus is not None:
+            self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
+
+    def read_bid_layers(self, file_path: str, bid_uid: str) -> list[BidLayer] | None:
         try:
             all_layers = self._reader.get_bid_layers_for_sidebar(file_path, bid_uid)
         except Exception:
             self.logger.warning("Failed to load bid layers", exc_info=True)
-            return []
+            return None
         return [
             layer
             for layer in merge_layers_for_bid(all_layers)
             if not is_comments_layer_name(layer.name)
         ]
 
+    def get_merged_bid_layers(self, file_path: str, bid_uid: str) -> list[BidLayer]:
+        return self.read_bid_layers(file_path, bid_uid) or []
+
     def get_condition_family(
         self, file_path: str, bid_uid: str
     ) -> tuple[dict[str, Condition], dict[str, BidConditionFolder]]:
         return self._reader.get_condition_family(file_path, bid_uid)
 
-    def get_default_layers(self, file_path: str) -> list[BidLayer]:
+    def get_default_layers(self, file_path: str) -> list[BidLayer] | None:
         try:
             return self._reader.get_default_layers(file_path)
         except Exception:
             self.logger.warning("Failed to load default layers", exc_info=True)
-            return []
+            return None
 
     def get_cdn_types(self, file_path: str) -> dict[str, CdnType]:
+        return self.read_cdn_types(file_path) or {}
+
+    def read_cdn_types(self, file_path: str) -> dict[str, CdnType] | None:
         try:
             return self._reader.get_cdn_types(file_path)
         except Exception:
             self.logger.warning("Failed to load CdnTypes", exc_info=True)
-            return {}
+            return None
 
-    def get_job_statuses(self, file_path: str) -> list[JobStatus]:
+    def get_job_statuses(self, file_path: str) -> list[JobStatus] | None:
+        job_statuses = self.read_job_statuses(file_path)
+        if job_statuses is None:
+            self._report_unread_list(
+                PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ
+            )
+        return job_statuses
+
+    def read_job_statuses(self, file_path: str) -> list[JobStatus] | None:
         try:
             return self._reader.get_job_statuses(file_path)
         except Exception:
             self.logger.warning("Failed to load job statuses", exc_info=True)
-            return []
+            return None
 
     def is_bid_locked(self, file_path: str, bid_status_uid: str | None) -> bool:
         if bid_status_uid is None or bid_status_uid == "":
             return False
         locked = resolve_bid_status_lock(
-            self.get_job_statuses(file_path), bid_status_uid
+            self.read_job_statuses(file_path) or [], bid_status_uid
         )
         if locked is not None:
             return locked
@@ -119,29 +144,42 @@ class ProjectReadService:
 
     def get_employees_and_pay_classes(
         self, file_path: str
-    ) -> tuple[list[Employee], list[PayClass]]:
+    ) -> tuple[list[Employee], list[PayClass]] | None:
+        employees_and_pay_classes = self.read_employees_and_pay_classes(file_path)
+        if employees_and_pay_classes is None:
+            self._report_unread_list(
+                PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ
+            )
+        return employees_and_pay_classes
+
+    def read_employees_and_pay_classes(
+        self, file_path: str
+    ) -> tuple[list[Employee], list[PayClass]] | None:
         try:
             return self._reader.get_employees_and_pay_classes(file_path)
         except Exception:
             self.logger.warning("Failed to load employees", exc_info=True)
-            return [], []
+            return None
 
-    def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea]:
+    def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea] | None:
         try:
             return self._reader.get_bid_areas(file_path, bid_uid)
         except Exception:
             self.logger.warning("Failed to load bid areas", exc_info=True)
-            return []
+            self._report_unread_list(
+                PROJECT_READ_SERVICE_MESSAGE_THE_BID_AREAS_COULD_NOT_BE_READ
+            )
+            return None
 
     def get_area_family(self, file_path: str, bid_uid: str) -> list[BidArea]:
         return self._reader.get_area_family(file_path, bid_uid)
 
-    def get_settings_defaults(self, file_path: str) -> dict:
+    def get_settings_defaults(self, file_path: str) -> dict | None:
         try:
             return self._reader.get_settings_defaults(file_path)
         except Exception:
             self.logger.warning("Failed to load settings defaults", exc_info=True)
-            return {}
+            return None
 
     def get_pages_with_takeoffs(self, file_path: str, bid_uid: str) -> set:
         try:

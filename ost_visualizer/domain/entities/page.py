@@ -70,12 +70,14 @@ class Page:
         )
 
     def _page_coordinate_size(
-        self, units_per_inch: float
+        self, units_per_inch: float, *, unturned: bool = False
     ) -> tuple[float, float] | None:
+        width_pts = self.width_pts if unturned else self.effective_width_pts
+        height_pts = self.height_pts if unturned else self.effective_height_pts
         try:
             coordinate_dpi = float(units_per_inch)
-            page_w = float(self.effective_width_pts) / 72.0 * coordinate_dpi
-            page_h = float(self.effective_height_pts) / 72.0 * coordinate_dpi
+            page_w = float(width_pts) / 72.0 * coordinate_dpi
+            page_h = float(height_pts) / 72.0 * coordinate_dpi
         except (TypeError, ValueError):
             return None
         if (
@@ -94,8 +96,10 @@ class Page:
         canvas_width: float,
         canvas_height: float,
         units_per_inch: float,
+        *,
+        unturned: bool = False,
     ) -> tuple[float, float, float, float] | None:
-        page_size = self._page_coordinate_size(units_per_inch)
+        page_size = self._page_coordinate_size(units_per_inch, unturned=unturned)
         if page_size is None:
             return None
         try:
@@ -124,6 +128,7 @@ class Page:
             canvas_width,
             canvas_height,
             OST_PAGE_COORDINATE_DPI,
+            unturned=True,
         )
         if dimensions is None:
             return None
@@ -148,6 +153,7 @@ class Page:
             canvas_width,
             canvas_height,
             OST_PAGE_COORDINATE_DPI,
+            unturned=True,
         )
         if dimensions is None:
             return None

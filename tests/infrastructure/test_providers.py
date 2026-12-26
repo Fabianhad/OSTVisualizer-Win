@@ -64,12 +64,15 @@ class ProvidersPersistenceTests(unittest.TestCase):
             database_session_registry=object(),
         )
 
-    def test_pdf_page_size_renderer_closes_when_page_read_fails(self):
+    def test_a_page_that_cannot_be_read_keeps_its_place_without_a_size(self):
         service_provider = self._service_provider()
         RecordingPdfRenderer.failing_page = 0
         with self.assertLogs("test", level="ERROR") as captured:
-            self.assertEqual(service_provider.get_pdf_page_sizes("bad.pdf"), [])
-        self.assertIn("bad.pdf", captured.output[0])
+            self.assertEqual(
+                service_provider.get_pdf_page_sizes("bad.pdf"),
+                [(0.0, 0.0, ""), (17.0, 12.0, "A2")],
+            )
+        self.assertIn("page 1 of the PDF bad.pdf", captured.output[0])
         self.assertIn("page failed", captured.output[0])
         (renderer,) = RecordingPdfRenderer.instances
         self.assertEqual(renderer.closed, 1)
@@ -93,6 +96,17 @@ class ProvidersPersistenceTests(unittest.TestCase):
             )
         (renderer,) = RecordingPdfRenderer.instances
         self.assertEqual(renderer.closed, 1)
+
+    def test_a_pdf_that_cannot_be_opened_at_all_gives_no_pages(self):
+        service_provider = self._service_provider()
+        with (
+            patch.object(RecordingPdfRenderer, "open", side_effect=_page_failed()),
+            self.assertLogs("test", level="ERROR") as captured,
+        ):
+            self.assertEqual(service_provider.get_pdf_page_sizes("bad.pdf"), [])
+        self.assertIn("Failed to read PDF page sizes for bad.pdf", captured.output[0])
+        (renderer,) = RecordingPdfRenderer.instances
+        self.assertEqual(renderer.closed, 0)
 
     def test_pdf_page_size_renderer_not_closed_when_open_fails(self):
         service_provider = self._service_provider()

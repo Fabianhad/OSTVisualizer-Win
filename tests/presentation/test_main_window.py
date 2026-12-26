@@ -33,6 +33,7 @@ from ost_visualizer.application.dtos.file_import_args import (
     RejectedProjectFileArg as _A3Rejected,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.base_write_service import BaseWriteService
 from ost_visualizer.application.services.file_loading_service import FileLoadingService
 from ost_visualizer.application.services.project_operations_service import (
     ProjectOperationsService,
@@ -83,6 +84,7 @@ from ost_visualizer.domain.entities.workspace_state import (
     WORKSPACE_ACTIVE_VIEW_3D,
 )
 from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.infrastructure.logging.logger_factory import (
     LoggerFactory as _A3LoggerFactory,
 )
@@ -176,6 +178,7 @@ from ost_visualizer.presentation.texts import (
     MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
+    MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
     MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
     MAIN_WINDOW_MESSAGE_FAILED_TO_CREATE_THE_DATABASE,
     MAIN_WINDOW_MESSAGE_SUCCESSFULLY_IMPORTED_PROJECT_FILES_INTO_THE,
@@ -1288,6 +1291,9 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             flush=lambda: calls.append("workspace_flush"),
             cleanup=lambda: calls.append("workspace_cleanup"),
         )
+        window._saved_files_service = SimpleNamespace(
+            save_kept_changes=lambda: calls.append("kept_changes")
+        )
         window.event_coordinator = SimpleNamespace(
             cleanup=lambda: calls.append("event_cleanup")
         )
@@ -1346,6 +1352,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             calls,
             [
                 "deferred_cleanup",
+                "kept_changes",
                 "workspace_flush",
                 "workspace_cleanup",
                 "event_cleanup",
@@ -1378,6 +1385,9 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window._workspace_state_coordinator = SimpleNamespace(
             flush=lambda: calls.append("workspace_flush"),
             cleanup=lambda: calls.append("workspace_cleanup"),
+        )
+        window._saved_files_service = SimpleNamespace(
+            save_kept_changes=lambda: calls.append("kept_changes")
         )
         window.event_coordinator = SimpleNamespace(
             cleanup=lambda: calls.append("event_cleanup")
@@ -1439,6 +1449,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             calls,
             [
                 "deferred_cleanup",
+                "kept_changes",
                 "workspace_flush",
                 "workspace_cleanup",
                 "event_cleanup",
@@ -1481,6 +1492,9 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         window._workspace_state_coordinator = SimpleNamespace(
             flush=cleanup("workspace_flush", fail=True),
             cleanup=cleanup("workspace_cleanup"),
+        )
+        window._saved_files_service = SimpleNamespace(
+            save_kept_changes=cleanup("kept_changes")
         )
         window.event_coordinator = SimpleNamespace(cleanup=cleanup("event_cleanup"))
         window.handlers = SimpleNamespace(
@@ -1538,6 +1552,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             calls,
             [
                 "deferred_cleanup",
+                "kept_changes",
                 "workspace_flush",
                 "workspace_cleanup",
                 "event_cleanup",
@@ -1562,6 +1577,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
     def test_every_failing_shutdown_step_is_logged_with_its_exact_description(self):
         names = (
             ("deferred_persistence", "clean up deferred persistence"),
+            ("kept_changes", "save kept settings and list of files"),
             ("workspace_flush", "flush workspace state"),
             ("workspace_cleanup", "clean up workspace state"),
             ("event_cleanup", "clean up event coordinator"),
@@ -1594,6 +1610,9 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         )
         window._workspace_state_coordinator = SimpleNamespace(
             flush=failing("workspace_flush"), cleanup=failing("workspace_cleanup")
+        )
+        window._saved_files_service = SimpleNamespace(
+            save_kept_changes=failing("kept_changes")
         )
         window.event_coordinator = SimpleNamespace(cleanup=failing("event_cleanup"))
         window.handlers = SimpleNamespace(
@@ -2161,22 +2180,31 @@ class MainWindowWaitingChangesCloseTests(unittest.TestCase):
         )
         self.assertIs(host._collaboration_shutdown_pending, True)
 
-    def test_close_anyway_does_not_hide_a_save_that_failed(self):
-        host = self.host(waiting=0, closing_anyway=True)
-        self.drain(host, False, "disk full")
-        self.assertEqual(
-            host.events,
-            [
-                "unwatch",
-                "count",
-                "abandon_close_drain",
-                "abort_shutdown",
-                "show",
-                ("error", host, MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE, "disk full"),
-                "resume",
-            ],
-        )
-        self.assertIs(host._closing_anyway, False)
+    def test_close_anyway_closes_at_once_and_logs_what_was_not_saved(self):
+        for waiting, message in ((0, "2 takeoff properties"), (3, "a save"), (0, "")):
+            with self.subTest(waiting=waiting, message=message):
+                host = self.host(waiting=waiting, closing_anyway=True)
+                with self.assertLogs(main_window_module.logger, "WARNING") as logged:
+                    self.drain(host, False, message)
+                self.assertEqual(
+                    host.events,
+                    [
+                        "unwatch",
+                        "count",
+                        "report_running",
+                        ("request_shutdown", host._on_collaboration_shutdown_complete),
+                    ],
+                )
+                self.assertIs(host._collaboration_shutdown_pending, True)
+                [record] = logged.records
+                self.assertEqual(
+                    record.getMessage(),
+                    "Closing anyway; not everything was saved: "
+                    + (
+                        message
+                        or MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT
+                    ),
+                )
 
     def test_a_successful_drain_stops_the_limit_and_closes(self):
         host = self.host(waiting=4)
@@ -5720,13 +5748,12 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
         ):
             return MainWindow._import_project_files_with_progress(window, args)
 
-    def test_the_dialog_is_application_modal_owned_by_the_window_and_released(self):
+    def test_the_dialog_is_owned_by_the_window_and_released(self):
         executed = []
         window = self._window(executed)
         args = self._args("one.ost")
         result = self._run(window, args)
         (dialog,) = _startup_import_FakeStartupProgressDialog.instances
-        self.assertIs(dialog.window_modality, QtCore.Qt.WindowModality.ApplicationModal)
         self.assertIs(dialog.parent, window)
         self.assertEqual(dialog.cleanup_calls, 1)
         self.assertEqual(dialog.delete_later_calls, 1)
@@ -6274,13 +6301,17 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
         )
 
     def test_config_load_projects_a_loaded_catalog_or_asks_for_a_first_database(self):
-        for loaded, has_databases, prompt in (
-            (True, True, False),
-            (False, True, False),
-            (False, False, True),
+        for loaded, has_databases, protected, prompt in (
+            (True, True, False, False),
+            (False, True, False, False),
+            (False, False, False, True),
+            (False, False, True, False),
         ):
-            with self.subTest(loaded=loaded, has_databases=has_databases):
+            with self.subTest(
+                loaded=loaded, has_databases=has_databases, protected=protected
+            ):
                 window = _startup_import__startup_import_window()
+                window._file_state_model.file_is_protected = protected
                 window._needs_create_database_prompt = False
                 synced = []
                 window.app_controller = SimpleNamespace(
@@ -6323,6 +6354,9 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
         )
         window.raise_ = lambda: log.append("raise")
         window.activateWindow = lambda: log.append("activate")
+        window._saved_files_service = SimpleNamespace(
+            report_files_not_read=lambda: log.append("report")
+        )
         window._update_service = object()
         window._needs_create_database_prompt = True
         timers = []
@@ -6332,7 +6366,7 @@ class MainWindowA3ImportCompletionTests(unittest.TestCase):
             side_effect=lambda delay, cb: timers.append((delay, cb)),
         ):
             window._show_main_window()
-        self.assertEqual(log, ["show", "raise", "activate"])
+        self.assertEqual(log, ["show", "raise", "activate", "report"])
         self.assertEqual(
             timers,
             [(0, window._check_for_updates), (0, window._prompt_create_database)],
@@ -7620,7 +7654,7 @@ class MainWindowA3ShellLayoutTests(unittest.TestCase):
         window.update_app_option("show_edges", False)
         self.assertEqual(
             window._config_service.mock_calls,
-            [call.update_app_options({"show_edges": False})],
+            [call.update_app_options({"show_edges": False}, keep_unsaved=True)],
         )
 
     def test_the_toolbar_popup_menu_lists_every_toolbar_and_toggles_the_preference(
@@ -7788,7 +7822,7 @@ class MainWindowA3AnnotationStyleTests(unittest.TestCase):
         self.updates = []
         self.saves = []
 
-        def update_app_options(update):
+        def update_app_options(update, *, keep_unsaved=False):
             return self.updates.append(update)
 
         window._config_service = SimpleNamespace(
@@ -9646,6 +9680,10 @@ def _scope_file(path):
     return import_args_use_case.ParsedProjectFileArg(path=path, extension=".ost")
 
 
+def _view_failure() -> RuntimeError:
+    return RuntimeError("view failed")
+
+
 class MainWindowImportFlowCallArgumentTests(unittest.TestCase):
     """What the import flow hands to its collaborators, and when it defers."""
 
@@ -9850,6 +9888,63 @@ class MainWindowImportFlowCallArgumentTests(unittest.TestCase):
         self.assertIs(selected[0], refreshed)
         self.assertEqual(len(shown), 1)
         self.assertIs(shown[0], refreshed)
+
+    def test_the_result_is_shown_when_the_view_fails_to_refresh_after_an_import(self):
+        def failing_view(**_event):
+            raise _view_failure()
+
+        bus = EventBus()
+        bus.subscribe(AppEvents.DATABASE_REFRESHED, failing_view)
+        use_case = import_args_use_case.ImportProjectFilesFromArgsUseCase(
+            BaseWriteService(lambda path: True, bus), Mock(), Mock(), Mock()
+        )
+        result = import_args_use_case.ProjectFileImportBatchResult(
+            results=[
+                import_args_use_case.ProjectFileImportResult("jobs/1.ost", True, ""),
+                import_args_use_case.ProjectFileImportResult("2.ost", False, "refused"),
+            ],
+            target_db_path="target.mdb",
+            refresh_pending=True,
+        )
+
+        def import_at_once(window):
+            window._pending_project_file_args = [
+                import_args_use_case.ProjectFileArgs(files=[_scope_file("1.ost")])
+            ]
+            window._import_project_files_with_progress = lambda args: result
+            window._run_pending_project_file_imports()
+
+        for route, complete in (
+            ("at once", import_at_once),
+            (
+                "later",
+                lambda window: window._complete_async_project_file_imports(result),
+            ),
+        ):
+            with self.subTest(route):
+                window = self._live_window()
+                window._import_project_files_from_args = use_case
+                window._select_project_file_import_result = Mock()
+                with (
+                    patch.object(QtCore.QTimer, "singleShot"),
+                    patch.object(main_window_module, "show_warning") as warning,
+                    self.assertLogs(main_window_module.logger, "ERROR") as log,
+                ):
+                    complete(window)
+                (shown,) = window._select_project_file_import_result.call_args.args
+                self.assertFalse(shown.refresh_pending)
+                (_parent, title, details) = warning.call_args.args
+                self.assertEqual(title, "Import Complete")
+                self.assertIn(
+                    'Successfully imported "1.ost", but the database view could not '
+                    "be refreshed. Reopen the database to see the imported project.",
+                    details,
+                )
+                self.assertIn("2.ost: refused", details)
+                self.assertEqual(details.count("could not be refreshed"), 1)
+                (record,) = log.records
+                self.assertEqual(str(record.exc_info[1]), "view failed")
+                self.assertFalse(window._project_file_import_running)
 
     def test_an_async_completion_deferred_by_shutdown_later_completes_that_result(
         self,

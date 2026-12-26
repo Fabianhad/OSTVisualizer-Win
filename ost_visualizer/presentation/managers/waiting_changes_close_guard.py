@@ -20,6 +20,7 @@ from ..texts import (
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BECAUSE_THE_DATABASE,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BECAUSE_THE_DATABASE,
+    WAITING_CHANGES_CLOSE_GUARD_MESSAGE_THE_CHANGES_THAT_WERE_WAITING_COULD,
     WAITING_CHANGES_CLOSE_GUARD_TITLE_CHANGES_NOT_SAVED_YET,
 )
 from ..utils.messagebox import log_user_notice
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 CONNECTION_CHECK_INTERVAL_MS = 250
 SHUTDOWN_SAVE_WAIT_MS = 30_000
+_RECONNECTING_STATES = frozenset(
+    {SynchronizationState.CONNECTING, SynchronizationState.CATCHING_UP}
+)
 
 
 class WaitingChangesCloseGuard(QtCore.QObject):
@@ -37,6 +41,14 @@ class WaitingChangesCloseGuard(QtCore.QObject):
         self._collaboration = collaboration
         self._deferred_persistence = deferred_persistence
         self._box: QtWidgets.QMessageBox | None = None
+        self._count = 0
+        self._writes = 0
+        self._ended_waits: dict[str, int] = {}
+        self._databases_with_settings: set[str] = set()
+        self._changes_lost = False
+        self._saved = False
+        self._stay_button: QtWidgets.QPushButton | None = None
+        self._reload_button: QtWidgets.QPushButton | None = None
         self._on_close: Callable[[bool], None] | None = None
         self._connection_timer = QtCore.QTimer(self)
         self._connection_timer.setInterval(CONNECTION_CHECK_INTERVAL_MS)
@@ -69,8 +81,20 @@ class WaitingChangesCloseGuard(QtCore.QObject):
             == SynchronizationState.RECONCILIATION_REQUIRED
         )
 
+    def _note_waiting_databases(self) -> None:
+        for database_id in self._collaboration.databases_waiting_for_reconnect():
+            self._ended_waits.setdefault(
+                database_id, self._deferred_persistence.ended_waits(database_id)
+            )
+            if self._deferred_persistence.held_count(database_id):
+                self._databases_with_settings.add(database_id)
+
     @staticmethod
     def _question(count: int, reload_needed: bool) -> str:
+        if not count:
+            return (
+                WAITING_CHANGES_CLOSE_GUARD_MESSAGE_THE_CHANGES_THAT_WERE_WAITING_COULD
+            )
         if reload_needed:
             one = WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BECAUSE_THE_DATABASE
             several = WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BECAUSE_THE_DATABASE
@@ -90,8 +114,6 @@ class WaitingChangesCloseGuard(QtCore.QObject):
             box.raise_()
             box.activateWindow()
             return
-        reload_needed = bool(self._databases_to_reload())
-        message = self._question(count, reload_needed)
         owner = (
             parent
             if isinstance(parent, QtWidgets.QWidget) and isValid(parent)
@@ -100,56 +122,137 @@ class WaitingChangesCloseGuard(QtCore.QObject):
         box = QtWidgets.QMessageBox(
             QtWidgets.QMessageBox.Icon.Warning,
             WAITING_CHANGES_CLOSE_GUARD_TITLE_CHANGES_NOT_SAVED_YET,
-            message,
+            "",
             QtWidgets.QMessageBox.StandardButton.NoButton,
             owner,
         )
-        stay = box.addButton(
-            WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL
-            if reload_needed
-            else WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT,
+        self._stay_button = box.addButton(
+            WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT,
             QtWidgets.QMessageBox.ButtonRole.RejectRole,
-        )
-        reload = (
-            box.addButton(
-                WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD,
-                QtWidgets.QMessageBox.ButtonRole.AcceptRole,
-            )
-            if reload_needed
-            else None
         )
         close = box.addButton(
             WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
             QtWidgets.QMessageBox.ButtonRole.DestructiveRole,
         )
-        box.setDefaultButton(reload or stay)
-        box.setEscapeButton(stay)
+        box.setEscapeButton(self._stay_button)
         box.buttonClicked.connect(
             lambda button: self._answered(
-                close_anyway=button is close,
-                reload=button is reload,
-                reload_needed=reload_needed,
+                close_anyway=button is close, reload=button is self._reload_button
             )
         )
         box.finished.connect(lambda _result, shown=box: self._dismissed(shown))
+        self._box = box
+        self._on_close = on_close
+        self._databases_with_settings.clear()
+        self._changes_lost = False
+        self._saved = False
+        self._ended_waits.clear()
+        self._note_waiting_databases()
+        self._writes = self._collaboration.writes_waiting_for_reconnect()
+        self._word_question(box, count, reload_needed=self._reload_needed(count))
+        box.open()
+        self._connection_timer.start()
+
+    def _reload_needed(self, count: int) -> bool:
+        return bool(count and self._databases_to_reload())
+
+    def _word_question(
+        self, box: QtWidgets.QMessageBox, count: int, *, reload_needed: bool
+    ) -> None:
+        self._count = count
+        message = self._question(count, reload_needed)
+        box.setText(message)
+        self._stay_button.setText(
+            WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL
+            if reload_needed or not count
+            else WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT
+        )
+        if reload_needed and self._reload_button is None:
+            self._reload_button = box.addButton(
+                WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD,
+                QtWidgets.QMessageBox.ButtonRole.AcceptRole,
+            )
+        elif not reload_needed and self._reload_button is not None:
+            box.removeButton(self._reload_button)
+            delete_later_if_valid(self._reload_button)
+            self._reload_button = None
+        box.setDefaultButton(self._reload_button or self._stay_button)
         log_user_notice(
             logging.WARNING,
             WAITING_CHANGES_CLOSE_GUARD_TITLE_CHANGES_NOT_SAVED_YET,
             message,
             logger=logger,
         )
-        self._box = box
-        self._on_close = on_close
-        box.open()
-        self._connection_timer.start()
+
+    def _wait_ended(self, database_id: str) -> bool:
+        return (
+            self._deferred_persistence.ended_waits(database_id)
+            != self._ended_waits[database_id]
+        )
+
+    def _still_reconnecting(self, left: set[str]) -> bool:
+        return any(
+            self._collaboration.status(database_id).state in _RECONNECTING_STATES
+            and not self._wait_ended(database_id)
+            for database_id in left
+        ) or any(
+            self._deferred_persistence.has_held_settings(database_id)
+            for database_id in left & self._databases_with_settings
+        )
+
+    def _came_back(self, left: set[str]) -> bool:
+        return any(
+            self._collaboration.status(database_id).state
+            == SynchronizationState.HEALTHY
+            and not self._wait_ended(database_id)
+            for database_id in left
+        )
+
+    def _settings_given_up(self) -> bool:
+        return any(
+            self._deferred_persistence.gave_up_settings(database_id)
+            for database_id in self._databases_with_settings
+        )
 
     def refresh(self) -> None:
-        if self.prompt is None:
+        box = self.prompt
+        if box is None:
             self._connection_timer.stop()
             return
-        if not self._collaboration.databases_waiting_for_reconnect():
-            logger.info(WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK)
+        waiting = self._collaboration.databases_waiting_for_reconnect()
+        left = self._ended_waits.keys() - set(waiting)
+        if self._still_reconnecting(left):
+            return
+        came_back = self._came_back(left)
+        for database_id in left:
+            del self._ended_waits[database_id]
+        self._note_waiting_databases()
+        settling = any(
+            self._collaboration.status(database_id).state
+            in {SynchronizationState.HEALTHY, *_RECONNECTING_STATES}
+            for database_id in waiting
+        )
+        writes = self._collaboration.writes_waiting_for_reconnect()
+        count = self.waiting_count()
+        self._saved = not count and (came_back or self._saved)
+        if (
+            self._settings_given_up()
+            or (writes < self._writes and not came_back and not settling)
+            or (waiting and not count and not self._saved and not settling)
+        ):
+            self._changes_lost = True
+        if came_back or not settling:
+            self._writes = writes
+        if not count and not self._changes_lost:
+            if settling:
+                return
+            if self._saved:
+                logger.info(WAITING_CHANGES_CLOSE_GUARD_LOG_THE_CONNECTION_CAME_BACK)
             self._finish(close=True, discard=False)
+            return
+        reload_needed = self._reload_needed(count)
+        if (count, reload_needed) != (self._count, self._reload_button is not None):
+            self._word_question(box, count, reload_needed=reload_needed)
 
     def discard_waiting_changes(self) -> None:
         for database_id in self._collaboration.databases_waiting_for_reconnect():
@@ -177,24 +280,29 @@ class WaitingChangesCloseGuard(QtCore.QObject):
         if on_expired is not None:
             on_expired()
 
-    def _reload(self) -> None:
+    def _reload(self) -> bool:
+        started = False
         for database_id in self._databases_to_reload():
             self._deferred_persistence.hold_file(database_id)
-            self._collaboration.request_reload(database_id)
+            started = self._collaboration.request_reload(database_id) or started
+        return started
 
-    def _answered(
-        self, *, close_anyway: bool, reload: bool, reload_needed: bool
-    ) -> None:
-        if self._box is None:
+    def _answered(self, *, close_anyway: bool, reload: bool) -> None:
+        box = self._box
+        if box is None:
             return
+        reload_needed = self._reload_button is not None
+        owner = box.parentWidget()
+        on_close = self._on_close
         count = self.waiting_count()
         if close_anyway:
-            logger.warning(
-                WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_THE_DATABASE_WAS_NOT
-                if reload_needed
-                else WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED,
-                count,
-            )
+            if count:
+                logger.warning(
+                    WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_THE_DATABASE_WAS_NOT
+                    if reload_needed
+                    else WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED,
+                    count,
+                )
         else:
             logger.info(
                 WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_A_RELOAD
@@ -203,8 +311,12 @@ class WaitingChangesCloseGuard(QtCore.QObject):
                 count,
             )
         self._finish(close=close_anyway, discard=close_anyway)
-        if reload:
-            self._reload()
+        if (
+            reload
+            and not self._reload()
+            and self._collaboration.databases_waiting_for_reconnect()
+        ):
+            self.ask(owner, self.waiting_count(), on_close)
 
     def _dismissed(self, box: QtWidgets.QMessageBox) -> None:
         if self._box is box:
@@ -215,6 +327,8 @@ class WaitingChangesCloseGuard(QtCore.QObject):
         on_close = self._on_close
         self._box = None
         self._on_close = None
+        self._stay_button = None
+        self._reload_button = None
         self._connection_timer.stop()
         if box is not None and isValid(box):
             box.done(0)

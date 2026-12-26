@@ -68,6 +68,7 @@ class LicenseDialog(QtWidgets.QDialog):
         self.status_changed_callback = status_changed_callback
         self._subscriptions = []
         self._cleaned_up = False
+        self._keep_typed_key = False
         self._setup_ui()
         self._setup_event_subscriptions()
         try:
@@ -201,10 +202,13 @@ class LicenseDialog(QtWidgets.QDialog):
             )
         else:
             self.expiry_label.setText(LICENSE_DIALOG_LABEL_EXPIRES_N_A)
-        if view_model.license_key:
-            self.license_key_input.setText(view_model.license_key)
-        elif not has_license:
-            self.license_key_input.clear()
+        if has_license:
+            self._keep_typed_key = False
+        if not self._keep_typed_key:
+            if view_model.license_key:
+                self.license_key_input.setText(view_model.license_key)
+            elif not has_license:
+                self.license_key_input.clear()
         self.license_key_input.setEnabled(not has_license)
         self.action_button.setText(
             LICENSE_DIALOG_LABEL_DEACTIVATE
@@ -253,6 +257,8 @@ class LicenseDialog(QtWidgets.QDialog):
                 )
                 self.license_key_input.clear()
             else:
+                self._keep_typed_key = True
+                self.license_key_input.setText(license_key)
                 show_warning(
                     self,
                     LICENSE_DIALOG_TITLE_ACTIVATION_FAILED,

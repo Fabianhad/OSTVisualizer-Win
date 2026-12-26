@@ -1,7 +1,7 @@
 import logging
 import uuid
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from ...application.dtos.active_bid_locked_error import (
@@ -32,6 +32,7 @@ from ..utils.lock_refusal import (
     is_bid_locked_refusal,
     lost_edit_message,
     publish_lost_edit,
+    refused_local_save_result,
 )
 from ..utils.messagebox import show_error
 
@@ -76,6 +77,23 @@ class HistoryTargetUnavailableError(ValueError):
     """The page or item of a history entry no longer exists, so it cannot replay."""
 
 
+class HistoryStepRefusedError(ValueError):
+    """An Undo or Redo that must not run; its message tells the user why."""
+
+
+class LocalChangeRefusedError(RuntimeError):
+    """The database refused a local change without storing any of it."""
+
+
+@dataclass(frozen=True)
+class LocalHistoryAction:
+    run: Callable[[], bool]
+    refusal: Callable[[], QueuedMutationResult]
+
+    def __call__(self) -> bool:
+        return self.run()
+
+
 class MutationHistoryState(StrEnum):
     READY = "ready"
     UNDO_PENDING = "undo_pending"
@@ -116,6 +134,7 @@ class MutationHistoryEntry:
     label: str = ""
     dependencies: tuple[tuple[str, str], ...] = ()
     tells_refusals: bool = False
+    local: bool = False
 
     def identities(self) -> set[tuple[str, str]]:
         return {
@@ -154,6 +173,7 @@ class UndoRedoService:
         self._before_transition: Callable[[BidRef], bool] | None = None
         self._dialog_parent = None
         self._on_change: Callable[[], None] | None = None
+        self._lost_edit_notice: Callable[..., bool] | None = None
         self._history_transition_pending = False
         self._forward_mutations: dict[str, ForwardMutationToken] = {}
         self._next_forward_sequence = 1
@@ -168,6 +188,9 @@ class UndoRedoService:
 
     def set_dialog_parent(self, parent) -> None:
         self._dialog_parent = parent
+
+    def set_lost_edit_notice(self, notice: Callable[..., bool]) -> None:
+        self._lost_edit_notice = notice
 
     def set_change_callback(self, callback: Callable[[], None] | None) -> None:
         self._on_change = callback
@@ -334,41 +357,59 @@ class UndoRedoService:
             action: Callable[[], bool],
             complete: Callable[[QueuedMutationResult], None],
         ) -> None:
+            bid_ref = self._active_bid_ref
+            database_id = bid_ref.file_path if bid_ref is not None else "local"
+
+            def refusal() -> QueuedMutationResult:
+                if isinstance(action, LocalHistoryAction):
+                    return action.refusal()
+                return refused_local_save_result(database_id)
+
             try:
-                status = (
-                    MutationOutcomeStatus.COMMITTED
-                    if action()
-                    else MutationOutcomeStatus.REJECTED
-                )
-                message = ""
-            except HistoryTargetUnavailableError:
+                saved = action()
+            except (HistoryTargetUnavailableError, HistoryStepRefusedError):
                 raise
+            except LocalChangeRefusedError:
+                saved = False
             except Exception:
                 self.logger.exception("Error during local history mutation")
-                status = MutationOutcomeStatus.FAILED_BEFORE_COMMIT
-                message = (
-                    UNDO_REDO_SERVICE_MESSAGE_THE_LOCAL_HISTORY_MUTATION_FAILED_BEFORE
+                refused = refusal()
+                complete(
+                    refused
+                    if refused.message
+                    else replace(
+                        refused,
+                        outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                        message=UNDO_REDO_SERVICE_MESSAGE_THE_LOCAL_HISTORY_MUTATION_FAILED_BEFORE,
+                    )
                 )
-            bid_ref = self._active_bid_ref
+                return
+            if not saved:
+                complete(refusal())
+                return
             complete(
                 QueuedMutationResult(
-                    database_id=bid_ref.file_path if bid_ref is not None else "local",
+                    database_id=database_id,
                     runtime_generation=0,
                     operation_id=str(uuid.uuid4()),
-                    outcome_status=status,
-                    message=message,
-                    commit_attempted=status == MutationOutcomeStatus.COMMITTED,
+                    outcome_status=MutationOutcomeStatus.COMMITTED,
+                    commit_attempted=True,
                 )
             )
 
-        self.push(
+        bid_ref = self._active_bid_ref
+        if not bid_ref:
+            return
+        entry = self._push_entry(
+            bid_ref,
             lambda complete: submit(undo_action, complete),
             lambda complete: submit(redo_action, complete),
-            takeoff_targets=takeoff_targets,
-            annotation_targets=annotation_targets,
-            label=label,
-            dependencies=dependencies,
+            takeoff_targets,
+            annotation_targets,
+            label,
+            dependencies,
         )
+        entry.local = True
 
     def suspend_deleted_annotations(
         self, bid_ref: BidRef, deleted: tuple[AnnotationHistoryTarget, ...]
@@ -633,6 +674,7 @@ class UndoRedoService:
                 outcome.outcome_status == MutationOutcomeStatus.REJECTED
                 and not outcome.message
                 and not is_bid_locked_refusal(outcome)
+                and not entry.local
             )
             if (
                 not user_initiated
@@ -646,9 +688,12 @@ class UndoRedoService:
                     AppEvents.STATUS_NOTICE, message=outcome.message
                 )
                 return
-            publish_lost_edit(
-                self._event_bus, outcome, sorted(entry.identities()), wording
-            )
+            if entry.local and outcome.outcome_status == MutationOutcomeStatus.REJECTED:
+                wording = ""
+            resources = sorted(entry.identities())
+            notice = self._lost_edit_notice
+            if notice is None or not notice(outcome, resources, wording):
+                publish_lost_edit(self._event_bus, outcome, resources, wording)
 
         def complete(outcome: QueuedMutationResult) -> None:
             nonlocal terminal_delivered
@@ -689,12 +734,12 @@ class UndoRedoService:
 
         try:
             operation(complete)
-        except ActiveBidLockedError:
-            self.logger.warning("History mutation blocked: the active bid is locked")
+        except (ActiveBidLockedError, HistoryStepRefusedError) as error:
+            refusal = self._refused_submission(entry.bid_ref, error)
             self._history_transition_pending = False
             entry.state = MutationHistoryState.READY
             self._notify_change()
-            tell_loss(locked_bid_refusal_result(entry.bid_ref.file_path))
+            tell_loss(refusal)
             return False
         except Exception as exc:
             if user_initiated:
@@ -717,6 +762,14 @@ class UndoRedoService:
             self._notify_change()
             return False
         return True
+
+    def _refused_submission(
+        self, bid_ref: BidRef, error: ActiveBidLockedError | HistoryStepRefusedError
+    ) -> QueuedMutationResult:
+        if isinstance(error, HistoryStepRefusedError):
+            return refused_local_save_result(bid_ref.file_path, str(error))
+        self.logger.warning("History mutation blocked: the active bid is locked")
+        return locked_bid_refusal_result(bid_ref.file_path)
 
     @staticmethod
     def _history_failure_message(undoing: bool, exc: Exception | None = None) -> str:

@@ -191,7 +191,8 @@ class SelectNamedViewDialog(QtWidgets.QDialog):
 
     def _selected_named_view_uid(self) -> str | None:
         current_text = self._named_view_combo.currentText().strip()
-        for index in range(self._named_view_combo.count()):
+        current_index = self._named_view_combo.currentIndex()
+        for index in (current_index, *range(self._named_view_combo.count())):
             if (
                 self._named_view_combo.itemText(index).casefold()
                 == current_text.casefold()

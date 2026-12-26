@@ -21,7 +21,11 @@ from ost_visualizer.application.dtos.render_result_dto import RenderResult
 from ost_visualizer.application.interfaces.i_page_rendering_service import (
     IPageRenderingService,
 )
-from ost_visualizer.application.render_quality import INTERACTIVE_PDF_RENDER_SCALE
+from ost_visualizer.application.render_quality import (
+    INTERACTIVE_PDF_RENDER_SCALE,
+    baseline_render_scale,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
     ImageBackgroundItem,
@@ -42,8 +46,10 @@ from ost_visualizer.presentation.scene.plan_view_z_order import (
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
+    SHOW_ORIGINAL,
     SHOW_OVERLAY,
 )
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.render_priority import (
     RenderPriority,
 )
@@ -72,6 +78,23 @@ _FIXTURE_LOAD_CREDENTIAL = "load-token"
 _FIXTURE_NEW_CREDENTIAL = "new-token"
 
 _VISIBLE_FRAME_MIN_SCALE = 0.54
+
+_BID = BidRef("a.mdb", "1")
+_DRAWING_TINT = (255, 80, 80)
+_PAGE_SCENE_RECT = QtCore.QRectF(0.0, 0.0, 1224.0, 1584.0)
+_TURNED_PAGE_SCENE_RECT = QtCore.QRectF(-180.0, 180.0, 1584.0, 1224.0)
+_OVERLAY = {
+    "overlay_image_path": "overlay.pdf",
+    "overlay_rect": (48.0, 24.0, 384.0, 480.0),
+}
+_OVERLAY_ONLY = {**_OVERLAY, "image_path": "", "image_show_mode": SHOW_OVERLAY}
+_BOTH = {**_OVERLAY, "image_show_mode": SHOW_BOTH}
+
+
+def _white_image(width, height):
+    image = QImage(width, height, QImage.Format.Format_ARGB32)
+    image.fill(0xFFFFFFFF)
+    return image
 
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -1741,3 +1764,922 @@ class PlanViewInteractionTests(unittest.TestCase):
         view.resize(300, 300)
         QApplication.processEvents()
         return item
+
+
+class _SeparateLoadCoordinator(FakeLoadCoordinator):
+    def determine_load_strategy(self, page):
+        strategy = super().determine_load_strategy(page)
+        strategy.load_composite = False
+        strategy.load_main = True
+        return strategy
+
+
+class _PageLoadFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    _make_plan_view = PlanViewInteractionTests._make_plan_view
+
+    def _load(self, *, load_coordinator=None, **changes):
+        values = {
+            "uid": "p1",
+            "name": "P1",
+            "image_path": "base.pdf",
+            "page_index": 3,
+            "width_pts": 612.0,
+            "height_pts": 792.0,
+            "scale_factor1": 0.125,
+            "scale_factor2": 12.0,
+        }
+        values.update(changes)
+        page = Page(**values)
+        view = self._make_plan_view(load_coordinator=load_coordinator)
+        self.addCleanup(view.cleanup)
+        view.resize(400, 300)
+        view.show()
+        QApplication.processEvents()
+        self.service = view._rendering_service
+        view.load_page(page, [], {}, {}, _BID)
+        return view, page
+
+    def _load_apart(self, **changes):
+        return self._load(
+            load_coordinator=_SeparateLoadCoordinator(), **{**_BOTH, **changes}
+        )
+
+    def _answer(self, call, image=None, *, success=True):
+        request_id, options = call
+        if image is None and success:
+            image = _white_image(122, 158)
+        options["callback"](
+            RenderResult(request_id, success, image, None if success else "bad")
+        )
+
+    def _first_request(self):
+        return (
+            self.service.composite_requests
+            or self.service.page_requests
+            or self.service.overlay_requests
+        )[-1]
+
+    def _forget_requests(self, view):
+        view._cancel_optional_base_correction()
+        self.service.page_requests.clear()
+        self.service.overlay_requests.clear()
+
+    def _loaded(self, **changes):
+        view, page = self._load(**changes)
+        self._answer(self._first_request())
+        self._forget_requests(view)
+        return view, page
+
+    def _loaded_apart(self, **changes):
+        view, page = self._load_apart(**changes)
+        self._answer(self.service.page_requests[-1])
+        if self.service.overlay_requests:
+            self._answer(self.service.overlay_requests[-1])
+        self._forget_requests(view)
+        return view, page
+
+    def _corrected(self, **changes):
+        view, page = self._loaded(**changes)
+        view._base_raster_scale = 2.75
+        self._zoom(view, 0.5)
+        return view, page
+
+    def _zoom(self, view, view_m11, center=None):
+        view.setTransform(QtGui.QTransform.fromScale(view_m11, view_m11))
+        if center is not None:
+            view.centerOn(*center)
+        view._update_tile_coverage(view_m11)
+
+    def _answer_frame(self, call):
+        options = call[1]
+        frame = options["frame"]
+        self._answer(
+            call,
+            _white_image(
+                math.ceil(frame.w_pts * options["scale"]),
+                math.ceil(frame.h_pts * options["scale"]),
+            ),
+        )
+
+    def _seen(self, view):
+        return view.mapToScene(view.viewport().rect()).boundingRect()
+
+
+class OverlayPlacementTests(_PageLoadFixture):
+    def test_an_overlay_is_turned_about_its_corner_by_rotation_and_deskew(self):
+        view, page = self._load(
+            overlay_rotation=0.2, deskew_rotation_overlay=0.05, **_OVERLAY_ONLY
+        )
+        self._answer(self.service.overlay_requests[-1], _white_image(200, 100))
+        view._overlay_pdf_width_pts = 300.0
+        view._overlay_pdf_height_pts = 400.0
+        picture = view._overlay_items[0].transform()
+        frame = view._overlay_pdf_tile_transform()
+        x, y, width, height = page.overlay_rect_page_points()
+        self.assertGreater(min(x, y, width, height), 0.0)
+        cosine, sine = math.cos(0.25), math.sin(0.25)
+        for across, down in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            expected_x = 2.0 * (x + across * width * cosine - down * height * sine)
+            expected_y = 2.0 * (y + across * width * sine + down * height * cosine)
+            for name, shown in (
+                ("picture", picture.map(QtCore.QPointF(200 * across, 100 * down))),
+                ("frame", frame.map(QtCore.QPointF(600 * across, 800 * down))),
+            ):
+                with self.subTest(name, corner=(across, down)):
+                    self.assertAlmostEqual(shown.x(), expected_x, places=6)
+                    self.assertAlmostEqual(shown.y(), expected_y, places=6)
+
+    def test_an_overlay_frame_lies_on_the_turned_overlay(self):
+        view, _ = self._loaded(
+            overlay_rotation=0.2, deskew_rotation_overlay=0.05, **_OVERLAY_ONLY
+        )
+        view._overlay_pdf_width_pts = 300.0
+        view._overlay_pdf_height_pts = 400.0
+        self._zoom(view, 4.0)
+        self._answer(self.service.frame_requests[-1])
+        shown = view._visible_frame_item.transform()
+        self.assertEqual(shown, view._overlay_pdf_tile_transform())
+        self.assertFalse(shown.isIdentity())
+
+    def test_an_overlay_placed_elsewhere_is_drawn_again(self):
+        for name, value in (
+            ("overlay_rect", (0.0, 0.0, 384.0, 480.0)),
+            ("overlay_rotation", 0.1),
+            ("deskew_rotation_overlay", 0.1),
+            ("scale_factor1", 0.25),
+        ):
+            with self.subTest(name):
+                view, page = self._loaded(**_OVERLAY_ONLY)
+                reloads = []
+                view._force_reload_current_page_visuals = lambda reloads=reloads: (
+                    reloads.append(1) or True
+                )
+                page.overlay_rect = list(page.overlay_rect)
+                view._update_tile_coverage(1.0)
+                self.assertEqual(reloads, [])
+                setattr(page, name, value)
+                view._update_tile_coverage(1.0)
+                self.assertEqual(reloads, [1])
+
+
+class OverlayWithoutScaleTests(_PageLoadFixture):
+    ZOOMS = (0.25, 1.0, 4.0, 16.0)
+
+    def _assert_no_overlay(self, view):
+        self.assertEqual(view._overlay_items, [])
+        self.assertIsNone(view._visible_frame_item)
+        self.assertEqual(
+            [
+                item
+                for item in view._scene.items()
+                if isinstance(item, (TileGraphicsItem, QGraphicsPixmapItem))
+            ],
+            [],
+        )
+
+    def test_an_overlay_without_a_scale_is_not_shown_at_any_zoom(self):
+        for show_mode in (SHOW_OVERLAY, SHOW_BOTH):
+            for scale in ((0.0, 12.0), (0.125, 0.0), (0.0, 0.0)):
+                view, _ = self._loaded(
+                    **{**_OVERLAY_ONLY, "image_show_mode": show_mode},
+                    scale_factor1=scale[0],
+                    scale_factor2=scale[1],
+                )
+                for view_m11 in (*self.ZOOMS, *reversed(self.ZOOMS)):
+                    with self.subTest(mode=show_mode, scale=scale, zoom=view_m11):
+                        self._zoom(view, view_m11)
+                        self.assertEqual(self.service.frame_requests, [])
+                        self._assert_no_overlay(view)
+
+    def test_an_overlay_without_width_or_height_is_not_shown_at_any_zoom(self):
+        for rect in ((48.0, 24.0, 0.0, 480.0), (48.0, 24.0, 384.0, 0.0)):
+            view, _ = self._loaded(**{**_OVERLAY_ONLY, "overlay_rect": rect})
+            for view_m11 in self.ZOOMS:
+                with self.subTest(rect=rect, zoom=view_m11):
+                    self._zoom(view, view_m11)
+                    self.assertEqual(self.service.frame_requests, [])
+                    self._assert_no_overlay(view)
+
+    def test_an_overlay_returns_at_every_zoom_once_the_page_has_a_scale(self):
+        for view_m11 in self.ZOOMS:
+            with self.subTest(zoom=view_m11):
+                view, page = self._loaded(**_OVERLAY_ONLY, scale_factor1=0.0)
+                view._overlay_pdf_width_pts = 300.0
+                view._overlay_pdf_height_pts = 400.0
+                self._zoom(view, view_m11)
+                page.scale_factor1 = 0.125
+                view._update_tile_coverage(view_m11)
+                self._answer(self.service.overlay_requests[-1])
+                self._zoom(view, view_m11)
+                (picture,) = view._overlay_items
+                self.assertTrue(picture.isVisible())
+                x, y, width, height = page.overlay_rect_page_points()
+                expected = QtCore.QRectF(2 * x, 2 * y, 2 * width, 2 * height)
+                self.assertEqual(picture.sceneBoundingRect(), expected)
+                self.assertEqual(len(self.service.frame_requests), int(view_m11 > 1.0))
+                for call in self.service.frame_requests:
+                    self._answer_frame(call)
+                    self.assertTrue(view._visible_frame_item.isVisible())
+                    self.assertEqual(
+                        view._visible_frame_item.transform(),
+                        view._overlay_pdf_tile_transform(),
+                    )
+
+    def test_a_frame_that_arrives_after_the_scale_was_removed_is_not_shown(self):
+        view, page = self._loaded(**_OVERLAY_ONLY)
+        self._zoom(view, 4.0)
+        call = self.service.frame_requests[-1]
+        page.scale_factor1 = 0.0
+        self._answer_frame(call)
+        self.assertIsNone(view._visible_frame_item)
+        view._update_tile_coverage(4.0)
+        self._answer(self.service.overlay_requests[-1])
+        self._zoom(view, 4.0)
+        self.assertEqual(self.service.frame_requests, [call])
+        self._assert_no_overlay(view)
+
+
+class PageLoadRequestTests(_PageLoadFixture):
+    def test_a_drawing_is_asked_for_with_the_page_settings(self):
+        view, _ = self._load(invert=True, bitonal=True)
+        request_id, options = self.service.page_requests[-1]
+        self.assertEqual(
+            [
+                options[name]
+                for name in ("file_path", "page_index", "rotation", "invert", "bitonal")
+            ],
+            ["base.pdf", 3, 0, True, True],
+        )
+        self.assertIsNone(options["tint_rgb"])
+        self.assertEqual(options["priority"], RenderPriority.REQUIRED_PAGE)
+        self.assertEqual(view._current_render_requests, [request_id])
+
+    def test_a_composite_is_asked_for_and_shown_over_the_whole_page(self):
+        view, page = self._load(**_BOTH)
+        request_id, options = self.service.composite_requests[-1]
+        self.assertIs(options["page"], page)
+        self.assertEqual((options["bid_ref"], options["rotation"]), (_BID, 0))
+        self.assertEqual(options["priority"], RenderPriority.REQUIRED_PAGE)
+        self.assertEqual(view._current_render_requests, [request_id])
+        self.assertIsNone(view._loaded_visual_kind)
+        self._answer((request_id, options))
+        self.assertEqual(view._loaded_visual_kind, VISUAL_KIND_COMPOSITE)
+        self.assertEqual(view._base_raster_scale, options["render_scale"])
+        self.assertIsNone(view._pending_page_data)
+        self.assertEqual(view._background_item.sceneBoundingRect(), _PAGE_SCENE_RECT)
+        self.assertIs(view._background_item.scene(), view._scene)
+        self.assertTrue(view._background_item.isVisible())
+
+    def test_a_page_that_hides_its_overlay_loads_only_the_drawing(self):
+        view, _ = self._load(**_OVERLAY)
+        call = self.service.page_requests[-1]
+        self._answer(call)
+        self.assertEqual(view._loaded_visual_kind, VISUAL_KIND_PAGE)
+        self.assertEqual(self.service.overlay_requests, [])
+        self.assertIsNone(view._pending_page_data)
+        self.assertEqual(view._background_item.sceneBoundingRect(), _PAGE_SCENE_RECT)
+        self.assertEqual(view._base_raster_scale, call[1]["scale"])
+
+    def test_both_drawings_are_loaded_one_after_the_other(self):
+        view, page = self._load_apart()
+        self._answer(self.service.page_requests[-1])
+        self.assertEqual(len(self.service.overlay_requests), 1)
+        request_id, options = self.service.overlay_requests[-1]
+        self.assertIs(options["page"], page)
+        self.assertEqual((options["show_mode"], options["rotation"]), (SHOW_BOTH, 0))
+        self.assertEqual(options["priority"], RenderPriority.REQUIRED_PAGE)
+        self.assertEqual(options["render_scale"], baseline_render_scale(is_pdf=True))
+        self.assertIsNotNone(view._pending_page_data)
+        self._answer((request_id, options))
+        self.assertIsNone(view._pending_page_data)
+        self.assertEqual(len(view._overlay_items), 1)
+        self.assertIs(view._overlay_items[0].scene(), view._scene)
+        self.assertIsNotNone(view._background_item)
+        self.assertEqual(view._loaded_visual_kind, VISUAL_KIND_OVERLAY)
+
+    def test_only_a_drawing_under_a_shown_overlay_is_tinted(self):
+        for changes, tint in (
+            ({}, _DRAWING_TINT),
+            ({"overlay_image_path": ""}, None),
+            ({"image_show_mode": SHOW_ORIGINAL}, None),
+        ):
+            with self.subTest(changes):
+                view, _ = self._load_apart(**changes)
+                self._answer(self.service.page_requests[-1])
+                view._request_optional_base_correction(1.0, 1)
+                self.assertEqual(
+                    [call[1]["tint_rgb"] for call in self.service.page_requests],
+                    [tint, tint],
+                )
+                if tint is None:
+                    self._zoom(view, 4.0)
+                    self.assertIsNone(self.service.frame_requests[-1][1]["tint_rgb"])
+
+    def test_an_image_file_overlay_is_drawn_at_the_scale_of_images(self):
+        view, _ = self._load_apart(overlay_image_path="overlay.png")
+        self._answer(self.service.page_requests[-1])
+        call = self.service.overlay_requests[-1]
+        self.assertEqual(call[1]["render_scale"], baseline_render_scale(is_pdf=False))
+        self.assertNotEqual(
+            baseline_render_scale(is_pdf=False), baseline_render_scale(is_pdf=True)
+        )
+        self._answer(call)
+        self._zoom(view, 4.0)
+        self.assertEqual(
+            [call[1]["file_path"] for call in self.service.frame_requests],
+            ["base.pdf"],
+        )
+
+    def test_an_image_file_page_has_the_size_of_the_image(self):
+        view, _ = self._loaded(image_path="base.png")
+        self.assertEqual(
+            view._background_item.sceneBoundingRect(),
+            QtCore.QRectF(0.0, 0.0, 122.0, 158.0),
+        )
+
+    def test_a_loaded_page_clears_the_missing_file_note(self):
+        for changes in ({}, _OVERLAY_ONLY, _BOTH):
+            with self.subTest(changes):
+                view, _ = self._load(**changes)
+                cleared = []
+                view._clear_missing_page_file_status = lambda cleared=cleared: (
+                    cleared.append(1)
+                )
+                self._answer(self._first_request())
+                self.assertTrue(cleared)
+
+
+class SharpFrameTests(_PageLoadFixture):
+    def test_a_frame_reaches_past_the_view_but_not_past_the_page(self):
+        view, _ = self._loaded()
+        self._zoom(view, 4.0, (600.0, 800.0))
+        context = view._build_visible_frame_context(8.0)
+        seen = self._seen(view)
+        self.assertAlmostEqual(context["visible_x_pts"], seen.x() / 2.0)
+        self.assertAlmostEqual(context["visible_y_pts"], seen.y() / 2.0)
+        self.assertLess(context["frame_x_pts"], seen.left() / 2.0)
+        self.assertLess(context["frame_y_pts"], seen.top() / 2.0)
+        self.assertGreater(
+            context["frame_x_pts"] + context["frame_w_pts"], seen.right() / 2.0
+        )
+        self.assertGreater(
+            context["frame_y_pts"] + context["frame_h_pts"], seen.bottom() / 2.0
+        )
+        self.assertEqual(
+            [
+                context[name]
+                for name in ("kind", "file_path", "page_index", "rotation", "page_uid")
+            ],
+            ["base", "base.pdf", 3, 0, "p1"],
+        )
+        for corner in ((0.0, 0.0), (1224.0, 1584.0)):
+            with self.subTest(corner):
+                view.centerOn(*corner)
+                context = view._build_visible_frame_context(8.0)
+                self.assertGreaterEqual(context["frame_x_pts"], 0.0)
+                self.assertGreaterEqual(context["frame_y_pts"], 0.0)
+                self.assertLessEqual(
+                    context["frame_x_pts"] + context["frame_w_pts"], 612.0 + 1e-9
+                )
+                self.assertLessEqual(
+                    context["frame_y_pts"] + context["frame_h_pts"], 792.0 + 1e-9
+                )
+
+    def test_a_view_beside_the_page_gets_no_frame(self):
+        view, _ = self._loaded()
+        view.setTransform(QtGui.QTransform.fromScale(4.0, 4.0))
+        self.assertIsNone(view._build_visible_frame_context(0.0))
+        view.setSceneRect(-20000.0, -20000.0, 40000.0, 40000.0)
+        view.centerOn(-9000.0, -9000.0)
+        self.assertIsNone(view._build_visible_frame_context(8.0))
+
+    def test_a_frame_of_a_turned_or_mirrored_page_lies_under_the_view(self):
+        for changes in (
+            {"rotation": 90},
+            {"rotation": 180},
+            {"rotation": 270},
+            {"flip_x": True},
+            {"flip_y": True, "rotation": 90},
+        ):
+            with self.subTest(changes):
+                view, _ = self._loaded(**changes)
+                self._zoom(view, 4.0, (300.0, 400.0))
+                call = self.service.frame_requests[-1]
+                self.assertEqual(call[1]["rotation"], 0)
+                self._answer_frame(call)
+                shown = view._visible_frame_item.sceneBoundingRect()
+                page_rect = view._background_item.sceneBoundingRect()
+                self.assertTrue(shown.adjusted(-1, -1, 1, 1).contains(self._seen(view)))
+                self.assertTrue(page_rect.adjusted(-1, -1, 1, 1).contains(shown))
+
+    def test_a_composite_and_its_frame_turn_with_the_page(self):
+        view, _ = self._loaded(rotation=90, **_BOTH)
+        self.assertEqual(
+            view._background_item.sceneBoundingRect(), _TURNED_PAGE_SCENE_RECT
+        )
+        self._zoom(view, 4.0, (1000.0, 300.0))
+        self._answer_frame(self.service.composite_frame_requests[-1])
+        shown = view._visible_frame_item.sceneBoundingRect()
+        self.assertTrue(shown.adjusted(-1, -1, 1, 1).contains(self._seen(view)))
+
+    def test_a_frame_is_asked_for_with_the_page_settings(self):
+        view, _ = self._loaded(invert=True, bitonal=True)
+        self._zoom(view, 4.0)
+        options = self.service.frame_requests[-1][1]
+        self.assertEqual((options["invert"], options["bitonal"]), (True, True))
+
+    def test_zooming_further_in_asks_for_a_sharper_frame(self):
+        view, _ = self._loaded()
+        self._zoom(view, 4.0)
+        self._answer(self.service.frame_requests[-1])
+        self._zoom(view, 8.0)
+        self.assertEqual(
+            [call[1]["scale"] for call in self.service.frame_requests], [8.0, 16.0]
+        )
+
+    def test_leaving_the_covered_area_on_any_side_asks_for_a_new_frame(self):
+        view, _ = self._loaded()
+        self._zoom(view, 4.0, (600.0, 800.0))
+        self._answer(self.service.frame_requests[-1])
+        seen = self._seen(view)
+        for across, down in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            for part, new_frames in ((0.2, 0), (0.35, 1)):
+                with self.subTest(side=(across, down), part=part):
+                    count = len(self.service.frame_requests)
+                    self._zoom(
+                        view,
+                        4.0,
+                        (
+                            600.0 + across * part * seen.width(),
+                            800.0 + down * part * seen.height(),
+                        ),
+                    )
+                    self.assertEqual(
+                        len(self.service.frame_requests) - count, new_frames
+                    )
+                    self._zoom(view, 4.0, (600.0, 800.0))
+                    self.assertIsNone(view._visible_frame_request_id)
+
+    def test_a_frame_at_the_edge_of_the_page_is_used_again(self):
+        view, _ = self._loaded()
+        for corner in ((0.0, 0.0), (1224.0, 1584.0)):
+            with self.subTest(corner):
+                self._zoom(view, 4.0, corner)
+                self._answer(self.service.frame_requests[-1])
+                count = len(self.service.frame_requests)
+                view._update_tile_coverage(4.0)
+                self.assertEqual(len(self.service.frame_requests), count)
+
+    def test_going_back_drops_the_waiting_frame_and_keeps_the_shown_one(self):
+        view, _ = self._loaded()
+        self._zoom(view, 4.0, (600.0, 800.0))
+        self._answer(self.service.frame_requests[-1])
+
+        def state():
+            return (
+                view._visible_frame_key,
+                view._visible_frame_kind,
+                view._visible_frame_scale,
+            )
+
+        shown = state()
+        self._zoom(view, 4.0, (100.0, 100.0))
+        first = view._visible_frame_request_id
+        self._zoom(view, 4.0, (1100.0, 1500.0))
+        second = view._visible_frame_request_id
+        self.assertIn(first, self.service.cancelled_requests)
+        self._zoom(view, 4.0, (600.0, 800.0))
+        self.assertIn(second, self.service.cancelled_requests)
+        self.assertEqual(state(), shown)
+        self.assertFalse(view._render_loading_bar.is_loading)
+
+    def test_a_page_drawn_again_while_zoomed_in_gets_its_frame(self):
+        view, _ = self._loaded()
+        self._zoom(view, 4.0)
+        self._answer(self.service.frame_requests[-1])
+        self.assertTrue(view._force_reload_current_page_visuals())
+        count = len(self.service.frame_requests)
+        self._answer(self.service.page_requests[-1])
+        self.assertEqual(len(self.service.frame_requests), count + 1)
+
+    def test_an_image_file_overlay_alone_gets_no_frame(self):
+        view, _ = self._loaded(**{**_OVERLAY_ONLY, "overlay_image_path": "overlay.png"})
+        self._zoom(view, 4.0)
+        self.assertEqual(self.service.frame_requests, [])
+        self.assertEqual(self.service.overlay_requests, [])
+
+    def test_nothing_sharp_is_asked_for_while_the_overlay_is_moved(self):
+        view, page = self._loaded(**_OVERLAY)
+        self._zoom(view, 4.0)
+        self._answer(self.service.frame_requests[-1])
+        view._overlay_move_original_rect = page.overlay_rect
+        count = len(self.service.frame_requests)
+        self._zoom(view, 8.0)
+        self.assertEqual(len(self.service.frame_requests), count)
+        self.assertIsNone(view._visible_frame_item)
+
+    def _covered_by_a_paint(self, view, covered):
+        covered.clear()
+        viewport = view.viewport()
+        QApplication.sendEvent(viewport, QtGui.QPaintEvent(viewport.rect()))
+        return covered[-1]
+
+    def test_only_a_picture_fully_under_the_sharp_frame_is_skipped(self):
+        for changes in ({}, _OVERLAY_ONLY):
+            with self.subTest(changes):
+                view, _ = self._loaded(**changes)
+                item = (view._overlay_items or [view._background_item])[0]
+                covered = []
+                item.set_covered_widget = covered.append
+                self.assertIsNone(self._covered_by_a_paint(view, covered))
+                self._zoom(view, 4.0, (400.0, 400.0))
+                self.assertIsNone(self._covered_by_a_paint(view, covered))
+                view._overlay_pdf_tile_transform = QtGui.QTransform
+                self._answer_frame(self.service.frame_requests[-1])
+                viewport = view.viewport()
+                self.assertIs(self._covered_by_a_paint(view, covered), viewport)
+                for name in (
+                    "_overlay_move_normal_visuals_hidden",
+                    "_defer_page_visual_reveal",
+                ):
+                    setattr(view, name, True)
+                    self.assertIsNone(self._covered_by_a_paint(view, covered), name)
+                    setattr(view, name, False)
+                view._visible_frame_item.setVisible(False)
+                self.assertIsNone(self._covered_by_a_paint(view, covered))
+                view._visible_frame_item.setVisible(True)
+                self.assertIs(self._covered_by_a_paint(view, covered), viewport)
+                view.centerOn(1000.0, 1000.0)
+                self.assertIsNone(self._covered_by_a_paint(view, covered))
+
+    def test_an_overlay_frame_over_both_drawings_hides_neither(self):
+        view, _ = self._loaded_apart()
+        self._zoom(view, 4.0, (400.0, 400.0))
+        call = self.service.frame_requests[-1]
+        self.assertEqual(call[1]["file_path"], "overlay.pdf")
+        view._overlay_pdf_tile_transform = QtGui.QTransform
+        self._answer_frame(call)
+        self.assertIsNone(view._low_res_layer_covered_by_frame())
+
+
+class PageCorrectionTests(_PageLoadFixture):
+    def test_a_page_picture_in_a_better_scale_is_asked_for_and_shown(self):
+        view, _ = self._corrected(invert=True, bitonal=True)
+        self.assertEqual(len(self.service.page_requests), 1)
+        call = self.service.page_requests[-1]
+        self.assertEqual(
+            [
+                call[1][name]
+                for name in ("file_path", "page_index", "scale", "rotation")
+            ],
+            ["base.pdf", 3, 1.0, 0],
+        )
+        self.assertEqual((call[1]["invert"], call[1]["bitonal"]), (True, True))
+        self.assertEqual(call[1]["priority"], RenderPriority.OPTIONAL_BASE)
+        old = view._background_item
+        self._answer(call)
+        self.assertIsNot(view._background_item, old)
+        self.assertEqual(view._background_item.sceneBoundingRect(), _PAGE_SCENE_RECT)
+        self.assertEqual(view._base_raster_scale, 1.0)
+        self.assertIsNone(view._base_raster_request_id)
+        self._zoom(view, 0.5)
+        self.assertEqual(len(self.service.page_requests), 1)
+
+    def test_a_corrected_picture_turns_with_the_page(self):
+        view, _ = self._corrected(rotation=90)
+        self._answer(self.service.page_requests[-1])
+        self.assertEqual(
+            view._background_item.sceneBoundingRect(), _TURNED_PAGE_SCENE_RECT
+        )
+
+    def test_the_overlay_picture_is_corrected_too(self):
+        view, page = self._corrected(rotation=90, **_OVERLAY_ONLY)
+        self.assertEqual(len(self.service.overlay_requests), 1)
+        call = self.service.overlay_requests[-1]
+        self.assertIs(call[1]["page"], page)
+        self.assertEqual(
+            [call[1][name] for name in ("show_mode", "rotation", "render_scale")],
+            [SHOW_OVERLAY, 90, 1.0],
+        )
+        self.assertEqual(call[1]["priority"], RenderPriority.OPTIONAL_BASE)
+        old = view._overlay_items[0]
+        self._answer(call)
+        self.assertEqual(len(view._overlay_items), 1)
+        self.assertIsNot(view._overlay_items[0], old)
+        self.assertEqual(view._base_raster_scale, 1.0)
+        self._zoom(view, 0.5)
+        self.assertEqual(len(self.service.overlay_requests), 1)
+
+    def test_a_correction_that_is_late_or_failed_is_not_used(self):
+        def replace_load(view):
+            view._current_load_token = _FIXTURE_NEW_CREDENTIAL
+
+        def advance_generation(view):
+            view._advance_render_generation()
+
+        def close_page(view):
+            view._current_page = None
+
+        for name, spoil, success in (
+            ("failed", lambda _view: None, False),
+            ("other load", replace_load, True),
+            ("newer drawing", advance_generation, True),
+            ("page closed", close_page, True),
+        ):
+            for changes in ({}, _OVERLAY_ONLY):
+                with self.subTest(name, changes=changes):
+                    view, _ = self._corrected(**changes)
+                    call = self._first_request()
+                    self.assertEqual(call[0], view._base_raster_request_id)
+                    shown = (view._background_item, *view._overlay_items)
+                    spoil(view)
+                    self._answer(call, success=success)
+                    self.assertEqual(
+                        (view._background_item, *view._overlay_items), shown
+                    )
+                    self.assertEqual(view._base_raster_scale, 2.75)
+                    self.assertIsNone(view._base_raster_request_id)
+                    self.assertEqual(view._base_raster_request_scale, 0.0)
+
+    def test_an_answer_to_a_replaced_correction_is_ignored(self):
+        for changes in ({}, _OVERLAY_ONLY):
+            with self.subTest(changes):
+                view, _ = self._corrected(**changes)
+                first = self._first_request()
+                self._zoom(view, 0.6)
+                second = self._first_request()
+                self.assertNotEqual(first[0], second[0])
+                self.assertIn(first[0], self.service.cancelled_requests)
+                self._answer(first)
+                self.assertEqual(view._base_raster_scale, 2.75)
+                self.assertEqual(view._base_raster_request_id, second[0])
+
+    def test_zooming_in_to_a_sharp_frame_cancels_the_waiting_correction(self):
+        view, _ = self._corrected()
+        waiting = view._base_raster_request_id
+        self.assertIsNotNone(waiting)
+        self._zoom(view, 4.0)
+        self.assertIn(waiting, self.service.cancelled_requests)
+        self.assertIsNone(view._base_raster_request_id)
+        self.assertEqual(len(self.service.frame_requests), 1)
+
+    def test_a_correction_for_a_hidden_layer_stays_hidden(self):
+        view, page = self._corrected()
+        page.layer_visible = False
+        self._answer(self.service.page_requests[-1])
+        self.assertFalse(view._background_item.isVisible())
+
+    def test_without_high_resolution_one_plain_picture_is_kept(self):
+        for changes, scale_name in (({}, "scale"), (_OVERLAY_ONLY, "render_scale")):
+            with self.subTest(changes):
+                view, _ = self._loaded(**changes)
+                requests = (
+                    self.service.overlay_requests
+                    if changes
+                    else self.service.page_requests
+                )
+                view._disable_high_resolution_images = True
+                view._base_raster_scale = 1.0
+                for _ in range(2):
+                    view._update_tile_coverage(4.0)
+                    self.assertEqual(
+                        [call[1][scale_name] for call in requests],
+                        [INTERACTIVE_PDF_RENDER_SCALE],
+                    )
+                    self.assertEqual(self.service.frame_requests, [])
+                    self._answer(requests[-1])
+                    self.assertEqual(
+                        view._base_raster_scale, INTERACTIVE_PDF_RENDER_SCALE
+                    )
+
+    def test_a_composite_page_is_never_replaced_by_the_plain_drawing(self):
+        for plain, scale in ((False, 2.75), (True, 1.0)):
+            with self.subTest(plain=plain):
+                view, _ = self._loaded(**_BOTH)
+                view._disable_high_resolution_images = plain
+                view._base_raster_scale = scale
+                self._zoom(view, 0.5)
+                self.assertEqual(self.service.page_requests, [])
+
+    def test_with_both_drawings_apart_only_the_drawing_is_corrected(self):
+        view, _ = self._loaded_apart()
+        view._base_raster_scale = 2.75
+        self._zoom(view, 0.5)
+        self.assertEqual(len(self.service.page_requests), 1)
+        self.assertEqual(self.service.overlay_requests, [])
+
+    def test_the_sharpness_follows_zoom_and_screen_up_to_a_limit(self):
+        view, _ = self._loaded()
+        for ratio, expected in ((1.0, 1.0), (1.5, 1.5), (0.5, 1.0)):
+            with self.subTest(ratio=ratio):
+                view.viewport = lambda ratio=ratio: SimpleNamespace(
+                    devicePixelRatioF=lambda: ratio
+                )
+                self.assertEqual(view._device_pixel_ratio(), expected)
+        del view.viewport
+        view.setTransform(QtGui.QTransform())
+        for ratio, view_m11, expected in (
+            (1.0, 0.5, 1.0),
+            (1.0, 1.0, 2.0),
+            (1.25, 1.0, 2.5),
+            (1.0, 9.0, 3.0),
+            (1.0, None, 2.0),
+            (1.0, 0.0, 2.0),
+        ):
+            with self.subTest(ratio=ratio, view_m11=view_m11):
+                view._device_pixel_ratio = lambda ratio=ratio: ratio
+                self.assertEqual(
+                    view._target_base_raster_scale(2.0, view_m11=view_m11), expected
+                )
+        view._pdf_width_pts = view._pdf_height_pts = 7200.0
+        limit = PageCache.cacheable_base_render_scale(7200.0, 7200.0, 3.0)
+        self.assertLess(limit, 3.0)
+        self.assertAlmostEqual(
+            view._target_base_raster_scale(2.0, view_m11=9.0), limit, places=3
+        )
+
+    def test_the_sharpness_of_an_overlay_follows_its_own_size_and_the_screen(self):
+        view, _ = self._loaded(**_OVERLAY_ONLY)
+        view._device_pixel_ratio = lambda: 1.25
+        view._base_raster_scale = 2.0
+        for size, expected in (
+            (500.0, 2.5),
+            (7200.0, PageCache.cacheable_base_render_scale(7200.0, 7200.0, 3.0)),
+        ):
+            with self.subTest(size=size):
+                view._overlay_pdf_width_pts = view._overlay_pdf_height_pts = size
+                view._update_optional_overlay_base_coverage(1.0, 1)
+                self.assertAlmostEqual(
+                    self.service.overlay_requests[-1][1]["render_scale"],
+                    expected,
+                    places=3,
+                )
+
+    def test_an_overlay_without_a_known_size_counts_as_large_as_the_page(self):
+        view, _ = self._loaded(**_OVERLAY_ONLY)
+        for width, height in ((0.0, 500.0), (500.0, 0.0)):
+            with self.subTest(width=width, height=height):
+                view._overlay_pdf_width_pts = width
+                view._overlay_pdf_height_pts = height
+                self.assertEqual(view._overlay_tile_raster_dimensions(), (612.0, 792.0))
+
+
+class PageLayerAndCleanupTests(_PageLoadFixture):
+    def test_hiding_the_image_layer_hides_every_picture_but_not_the_paper(self):
+        for changes in ({}, _OVERLAY_ONLY):
+            with self.subTest(changes):
+                view, page = self._loaded(**changes)
+                self._zoom(view, 4.0)
+                self._answer(self.service.frame_requests[-1])
+                items = [
+                    (view._overlay_items or [view._background_item])[0],
+                    view._visible_frame_item,
+                ]
+                for visible in (False, True):
+                    page.layer_visible = visible
+                    view._sync_page_image_layer_visibility()
+                    self.assertEqual(
+                        [item.isVisible() for item in items], [visible, visible]
+                    )
+                    self.assertTrue(view._white_canvas_item.isVisible())
+
+    def test_a_new_load_drops_every_waiting_picture(self):
+        view, _ = self._loaded()
+        self._zoom(view, 4.0, (600.0, 800.0))
+        self._answer(self.service.frame_requests[-1])
+        shown = view._visible_frame_item
+        self._zoom(view, 4.0, (1200.0, 1500.0))
+        waiting = view._visible_frame_request_id
+        self.assertIsNotNone(waiting)
+        view._current_render_requests.append("page-x")
+        view._cancel_pending_renders()
+        self.assertLessEqual({waiting, "page-x"}, set(self.service.cancelled_requests))
+        self.assertEqual(view._current_render_requests, [])
+        self.assertIsNone(shown.scene())
+        self.assertIsNone(view._visible_frame_item)
+        self.assertIsNone(view._visible_frame_request_id)
+        self.assertFalse(view._tiles_active())
+        self.assertFalse(view._render_loading_bar.is_loading)
+
+    def test_a_new_load_forgets_the_deferred_page(self):
+        view, _ = self._load()
+        view.set_page_visual_reveal_deferred(True)
+        self._answer(self.service.page_requests[-1])
+        self.assertIsNotNone(view._pending_page_data)
+        view._cancel_pending_renders()
+        self.assertIsNone(view._pending_page_data)
+        view.reveal_deferred_page_visual()
+        self.assertIsNone(view._loaded_visual_kind)
+
+    def test_a_new_load_ends_the_loading_bar_of_an_unanswered_one(self):
+        view, _ = self._load()
+        self.assertTrue(view._render_loading_bar.is_loading)
+        view._cancel_pending_renders()
+        self.assertFalse(view._render_loading_bar.is_loading)
+
+    def test_a_new_load_cancels_the_waiting_correction(self):
+        view, _ = self._corrected()
+        waiting = view._base_raster_request_id
+        self.assertIsNotNone(waiting)
+        view._cancel_pending_renders()
+        self.assertIn(waiting, self.service.cancelled_requests)
+
+    def test_a_deferred_page_is_shown_when_it_is_revealed(self):
+        for kind, changes in (
+            (VISUAL_KIND_PAGE, {}),
+            (VISUAL_KIND_OVERLAY, _OVERLAY_ONLY),
+            (VISUAL_KIND_COMPOSITE, _BOTH),
+        ):
+            with self.subTest(kind):
+                view, _ = self._load(**changes)
+                view.set_page_visual_reveal_deferred(True)
+                self._answer(self._first_request())
+                self.assertIsNone(view._loaded_visual_kind)
+                self.assertTrue(view._load_geometry_ready)
+                view.reveal_deferred_page_visual()
+                self.assertEqual(view._loaded_visual_kind, kind)
+                self.assertTrue(
+                    (view._overlay_items or [view._background_item])[0].isVisible()
+                )
+                count = len(view._scene.items())
+                view.reveal_deferred_page_visual()
+                self.assertEqual(len(view._scene.items()), count)
+
+    def test_a_deferral_forgets_an_older_deferred_page(self):
+        view, _ = self._load()
+        view.set_page_visual_reveal_deferred(True)
+        self._answer(self.service.page_requests[-1])
+        view.set_page_visual_reveal_deferred(True)
+        view.reveal_deferred_page_visual()
+        self.assertIsNone(view._loaded_visual_kind)
+
+    def test_after_a_reveal_the_marks_and_the_next_page_show_at_once(self):
+        for answered in (False, True):
+            with self.subTest(answered=answered):
+                view, _ = self._load()
+                view.set_page_visual_reveal_deferred(True)
+                marks = []
+                view._set_page_overlay_items_visible = marks.append
+                call = self.service.page_requests[-1]
+                if answered:
+                    self._answer(call)
+                view.reveal_deferred_page_visual()
+                self.assertEqual(marks, [True])
+                if not answered:
+                    self._answer(call)
+                self.assertEqual(view._loaded_visual_kind, VISUAL_KIND_PAGE)
+
+    def test_replaced_pictures_leave_the_scene_and_free_their_image(self):
+        view, _ = self._loaded(**_OVERLAY_ONLY)
+        self._zoom(view, 4.0)
+        self._answer(self.service.frame_requests[-1])
+        item = view._overlay_items[0]
+        frame = view._visible_frame_item
+        self.assertFalse(item.pixmap().isNull())
+        view._clear_overlay_items()
+        view._clear_visible_frame()
+        self.assertTrue(item.pixmap().isNull())
+        self.assertIsNone(item.scene())
+        self.assertEqual(view._overlay_items, [])
+        self.assertTrue(frame._image.isNull())
+        self.assertIsNone(frame.scene())
+
+    def test_the_paper_follows_the_page_size(self):
+        view, _ = self._loaded()
+        canvas = view._white_canvas_item
+        self.assertEqual(canvas.rect(), _PAGE_SCENE_RECT)
+        view._ensure_page_canvas(500.0, 300.0)
+        self.assertIs(view._white_canvas_item, canvas)
+        resized = QtCore.QRectF(0.0, 0.0, 500.0, 300.0)
+        self.assertEqual(canvas.rect(), resized)
+        view._ensure_page_canvas(0.0, 300.0)
+        view._ensure_page_canvas(500.0, 0.0)
+        self.assertEqual(canvas.rect(), resized)
+        view._scene.removeItem(canvas)
+        view._ensure_page_canvas(400.0, 200.0)
+        self.assertIsNot(view._white_canvas_item, canvas)
+        self.assertEqual(
+            view._white_canvas_item.rect(), QtCore.QRectF(0.0, 0.0, 400.0, 200.0)
+        )
+        self.assertIs(view._white_canvas_item.scene(), view._scene)
+
+    def test_a_page_counts_as_shown_while_any_picture_of_it_is(self):
+        view, _ = self._load()
+        self.assertFalse(view._has_loaded_page_visual_items())
+        self._answer(self.service.page_requests[-1])
+        self.assertTrue(view._has_loaded_page_visual_items())
+        view._remove_background_item()
+        self.assertFalse(view._has_loaded_page_visual_items())
+        self._zoom(view, 4.0)
+        self._answer(self.service.frame_requests[-1])
+        self.assertTrue(view._has_loaded_page_visual_items())
+        view._clear_visible_frame()
+        self.assertFalse(view._has_loaded_page_visual_items())
+        view, _ = self._loaded(**_OVERLAY_ONLY)
+        self.assertTrue(view._has_loaded_page_visual_items())
+        view._clear_overlay_items()
+        self.assertFalse(view._has_loaded_page_visual_items())

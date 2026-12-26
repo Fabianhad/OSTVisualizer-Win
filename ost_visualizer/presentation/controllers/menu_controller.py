@@ -15,6 +15,10 @@ from ...domain.entities.config import Config
 from ...domain.entities.cover_sheet import CoverSheetData, CoverSheetPage
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...domain.entities.file_state import normalize_path
+from ...shared.texts import (
+    PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ,
+    PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ,
+)
 from ..actions.action_ids import (
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
@@ -73,6 +77,7 @@ from ..texts import (
     MENU_CONTROLLER_MESSAGE_THE_ACTIVE_PLAN_VIEW_IS_NO,
     MENU_CONTROLLER_MESSAGE_THE_BID_WAS_CREATED_BUT_THE,
     MENU_CONTROLLER_MESSAGE_THE_PROJECT_WAS_CREATED_BUT_THE,
+    MENU_CONTROLLER_MESSAGE_THE_SETTINGS_COULD_NOT_BE_READ,
     MENU_CONTROLLER_TITLE_EMPLOYEES,
     MENU_CONTROLLER_TITLE_JOB_STATUSES,
     MENU_CONTROLLER_TITLE_NEW_DATABASE,
@@ -321,21 +326,21 @@ class MenuController:
         }
 
     def _set_theme(self, theme: str) -> None:
-        self.config_service.update_app_options({"theme": theme})
+        self.config_service.update_app_options({"theme": theme}, keep_unsaved=True)
 
     def _set_takeoff_display_mode_3d(self, display_mode: str) -> None:
         config = self.config_service.get_config_snapshot()
         update = {"display_mode_3d": display_mode}
         if config.display_modes_synced:
             update["display_mode_2d"] = display_mode
-        self.config_service.update_app_options(update)
+        self.config_service.update_app_options(update, keep_unsaved=True)
 
     def _set_takeoff_display_mode_2d(self, display_mode: str) -> None:
         config = self.config_service.get_config_snapshot()
         update = {"display_mode_2d": display_mode}
         if config.display_modes_synced:
             update["display_mode_3d"] = display_mode
-        self.config_service.update_app_options(update)
+        self.config_service.update_app_options(update, keep_unsaved=True)
 
     def _toggle_takeoff_display_modes_sync(self, _checked=False) -> bool:
         config = self.config_service.get_config_snapshot()
@@ -343,13 +348,13 @@ class MenuController:
         update = {"display_modes_synced": next_synced}
         if next_synced:
             update["display_mode_2d"] = config.display_mode_3d
-        self.config_service.update_app_options(update)
+        self.config_service.update_app_options(update, keep_unsaved=True)
         return self.config_service.get_config_snapshot().display_modes_synced
 
     def _toggle_takeoff_grayscale(self, _checked=False) -> bool:
         config = self.config_service.get_config_snapshot()
         self.config_service.update_app_options(
-            {"grayscale_enabled": not config.grayscale_enabled}
+            {"grayscale_enabled": not config.grayscale_enabled}, keep_unsaved=True
         )
         return self.config_service.get_config_snapshot().grayscale_enabled
 
@@ -899,20 +904,37 @@ class MenuController:
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             file_path
         )
-        defaults = (
-            self.project_data.get_settings_defaults_snapshot(file_path)
-            if uses_sql_queue
-            else self._project_read_service.get_settings_defaults(file_path)
-        )
         if uses_sql_queue:
+            defaults = self.project_data.get_settings_defaults_snapshot(file_path)
             job_statuses = self.project_data.get_job_status_snapshot(file_path)
             employees = self.project_data.get_employee_snapshot(file_path)
             pay_classes = self.project_data.get_pay_class_snapshot(file_path)
         else:
-            job_statuses = self._project_read_service.get_job_statuses(file_path)
-            employees, pay_classes = (
-                self._project_read_service.get_employees_and_pay_classes(file_path)
-            )
+            read = self._project_read_service
+            defaults = read.get_settings_defaults(file_path)
+            job_statuses = read.read_job_statuses(file_path)
+            employee_lists = read.read_employees_and_pay_classes(file_path)
+            unread = [
+                message
+                for values, message in (
+                    (defaults, MENU_CONTROLLER_MESSAGE_THE_SETTINGS_COULD_NOT_BE_READ),
+                    (
+                        job_statuses,
+                        PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ,
+                    ),
+                    (
+                        employee_lists,
+                        PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ,
+                    ),
+                )
+                if values is None
+            ]
+            if unread:
+                show_warning(
+                    self.window, MENU_CONTROLLER_TITLE_NEW_PROJECT, "\n".join(unread)
+                )
+                return
+            employees, pay_classes = employee_lists
         sf1 = defaults.get("scale_factor1", 0.125)
         sf2 = defaults.get("scale_factor2", 12.0)
         pw = defaults.get("page_width", 42.0)

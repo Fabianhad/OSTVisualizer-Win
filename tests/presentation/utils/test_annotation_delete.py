@@ -107,6 +107,38 @@ class PlanNamedViewHotlinkDeleteTests(unittest.TestCase):
         self.assertEqual(result.annotations_to_delete, [view])
         confirm.assert_not_called()
 
+    def test_every_linked_view_is_asked_about_after_one_was_accepted(self):
+        accepted, rejected = named_view("accept"), named_view("reject")
+        first, second = hotlink("h1", "accept"), hotlink("h2", "reject")
+        asked = []
+
+        def confirm(view):
+            asked.append(view)
+            return view is accepted
+
+        result = plan_named_view_hotlink_delete(
+            [accepted, rejected], lambda _uids: [first, second], confirm
+        )
+        self.assertEqual(asked, [accepted, rejected])
+        self.assertEqual(result.annotations_to_delete, [first, accepted])
+        self.assertEqual(result.skipped_named_view_uids, {"reject"})
+
+    def test_a_selected_hotlink_sharing_the_uid_of_a_kept_view_is_deleted(self):
+        view, link = named_view("same"), hotlink("same", "other")
+        result = plan_named_view_hotlink_delete(
+            [view, link], lambda _uids: [hotlink("h", "same")], lambda _view: False
+        )
+        self.assertEqual(result.annotations_to_delete, [link])
+        self.assertEqual(result.skipped_named_view_uids, {"same"})
+
+    def test_linked_hotlinks_after_a_selected_one_are_still_added(self):
+        view = named_view("v")
+        selected, linked = hotlink("h1", "v"), hotlink("h2", "v")
+        result = plan_named_view_hotlink_delete(
+            [view, selected], lambda _uids: [selected, linked], lambda _view: True
+        )
+        self.assertEqual(result.annotations_to_delete, [selected, linked, view])
+
 
 class SkippedNamedViewSelectionKeysTests(unittest.TestCase):
     def test_same_raw_uid_in_another_annotation_family_is_not_selected(self):

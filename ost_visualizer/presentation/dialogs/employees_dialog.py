@@ -154,7 +154,10 @@ class EmployeesDialog(QtWidgets.QDialog):
         if {"employees", "pay_classes"}.intersection(
             families
         ) and self._reload_employees_fn is not None:
-            employees, pay_classes = self._reload_employees_fn()
+            reloaded = self._reload_employees_fn()
+            if reloaded is None:
+                return
+            employees, pay_classes = reloaded
             if "employees" in families:
                 self.refresh_employees(employees, pay_classes)
             else:
@@ -203,10 +206,18 @@ class EmployeesDialog(QtWidgets.QDialog):
                     rows[uid].setText(column, text)
         retained_uids = {str(e.uid) for e in retained}
         for uid, record in authoritative.items():
-            if uid not in retained_uids:
+            if uid not in retained_uids and uid not in self._deleted_uids:
                 retained.append(record)
                 self._add_tree_item(record)
         self._employees = retained
+        self._deleted_employees = [
+            record.with_authoritative_updates(
+                self._employee_baselines[str(record.uid)],
+                authoritative[str(record.uid)],
+            )
+            for record in self._deleted_employees
+            if str(record.uid) in authoritative
+        ]
         if self._operation_pending:
             self._pending_authoritative_changes.update(
                 uid
@@ -386,9 +397,9 @@ class EmployeesDialog(QtWidgets.QDialog):
             self._on_change()
 
     def _on_select(self) -> None:
-        selected = self.tree.currentItem()
-        if selected:
-            self._selected_uid = selected.data(0, self._UID_ROLE)
+        selected = self.tree.selectedItems()
+        if len(selected) == 1:
+            self._selected_uid = selected[0].data(0, self._UID_ROLE)
         self.accept()
 
     def _on_accept_clicked(self) -> None:
@@ -412,10 +423,10 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._open_detail_dialog(all_emps, len(all_emps) - 1)
 
     def _on_change(self) -> None:
-        selected = self.tree.currentItem()
-        if not selected:
+        selected = self.tree.selectedItems()
+        if len(selected) != 1:
             return
-        uid = selected.data(0, self._UID_ROLE)
+        uid = selected[0].data(0, self._UID_ROLE)
         current_index = next(
             (i for i, e in enumerate(self._employees) if e.uid == uid), None
         )

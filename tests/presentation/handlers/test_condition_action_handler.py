@@ -270,6 +270,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(4)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -296,6 +297,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(conditions, {}, "Project")
         sidebar.highlight_conditions({deleted_uid})
@@ -467,6 +469,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(1)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -477,6 +480,9 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
 
             def is_allowed(self, feature):
                 return self.allowed and feature == Feature.DELETE_CONDITION
+
+            def is_bid_locked(self):
+                return False
 
         access = Access()
         coordinator = SimpleNamespace(
@@ -524,6 +530,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(5)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -542,6 +549,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(3)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -559,6 +567,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_delete_failed_write_keeps_tool_and_selection(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(3)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -601,6 +610,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(4)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -894,6 +904,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         )
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(_second_pass_delete_qobject, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(4)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -1748,7 +1759,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             self._assert_inline_rename_result(rename, column, original)
         finally:
             sidebar.close()
-            sidebar.deleteLater()
+            _second_pass_delete_qobject(sidebar)
 
     @classmethod
     def setUpClass(cls):
@@ -1802,10 +1813,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 return self.bid
 
         class ReadService:
-            def get_cdn_types(self, _file_path):
+            def read_cdn_types(self, _file_path):
                 return {}
 
-            def get_merged_bid_layers(self, _file_path, _bid_uid):
+            def read_bid_layers(self, _file_path, _bid_uid):
                 return []
 
         class Dialog:
@@ -1956,11 +1967,11 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
 
         class ReadService:
             @staticmethod
-            def get_cdn_types(_file_path):
+            def read_cdn_types(_file_path):
                 return {}
 
             @staticmethod
-            def get_merged_bid_layers(_file_path, _bid_uid):
+            def read_bid_layers(_file_path, _bid_uid):
                 return []
 
         class Dialog:
@@ -2495,8 +2506,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 ),
             ),
             project_read_service=SimpleNamespace(
-                get_cdn_types=lambda _file_path: {},
-                get_merged_bid_layers=lambda _file_path, _bid_uid: [],
+                read_cdn_types=lambda _file_path: {},
+                read_bid_layers=lambda _file_path, _bid_uid: [],
             ),
             project_data=project_data,
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
@@ -2611,8 +2622,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 create_condition_result=create_condition,
             ),
             project_read_service=SimpleNamespace(
-                get_cdn_types=lambda _file_path: {},
-                get_merged_bid_layers=lambda _file_path, _bid_uid: [],
+                read_cdn_types=lambda _file_path: {},
+                read_bid_layers=lambda _file_path, _bid_uid: [],
             ),
             project_data=project_data,
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
@@ -2727,8 +2738,8 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 create_condition_result=create_condition,
             ),
             project_read_service=SimpleNamespace(
-                get_cdn_types=lambda _file_path: {},
-                get_merged_bid_layers=lambda _file_path, _bid_uid: [],
+                read_cdn_types=lambda _file_path: {},
+                read_bid_layers=lambda _file_path, _bid_uid: [],
             ),
             project_data=project_data,
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
@@ -3327,13 +3338,13 @@ class BidLockPermissionTests(unittest.TestCase):
 
 
 class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
-    """Decisions F2 and G3: on a status-locked active Bid the write service refuses every
-    Condition command (Access: a failed result, SQL: ActiveBidLockedError at
-    submission). The handler reacts the same way on both backends: it logs, shows no
-    queued-mutation error, and leaves the sidebar and the pending-operation registry
-    untouched (a folder or Condition rename also refreshes the sidebar so the edited
-    text is reverted). The one presentation difference that remains is Renumber, whose
-    Access failure also opens a warning dialog; the SQL block only logs."""
+    """Decisions F2, G3 and 153: on a status-locked active Bid the write service refuses
+    every Condition command (Access: a failed result, SQL: ActiveBidLockedError at
+    submission). The handler logs on both backends, tells the refusal once in the status
+    bar on SQL only, shows no queued-mutation error, and leaves the sidebar and the
+    pending-operation registry untouched (a folder or Condition rename also refreshes
+    the sidebar so the edited text is reverted). Renumber also differs: its Access
+    failure opens a warning dialog."""
 
     OPERATIONS = ("create folder", "rename folder", "delete folders", "move", "cut")
     CONDITION_OPERATIONS = (
@@ -3355,6 +3366,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
             pending_edits=[],
             completed_cuts=[],
             highlights=[],
+            told=[],
         )
         bid_ref = BidRef("database", "7")
         owner = object()
@@ -3436,6 +3448,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
             present_queued_mutation_error=lambda *args, **_kwargs: record.errors.append(
                 args
             ),
+            tell_bid_locked_before_the_save=lambda: record.told.append(True),
             refresh_conditions_ui=lambda: record.refreshes.append(True),
             highlight_sidebar=lambda *args, **_kwargs: record.highlights.append(args),
             placement=SimpleNamespace(is_active=False, force_exit=lambda: None),
@@ -3502,7 +3515,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
                 )
         return warning
 
-    def test_locked_bid_block_is_silent_and_identical_on_both_backends(self):
+    def test_a_locked_bid_block_opens_no_dialog_and_is_told_once_on_sql(self):
         for operation in self.OPERATIONS:
             for sql in (False, True):
                 with self.subTest(operation=operation, sql=sql):
@@ -3516,6 +3529,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
                     self.assertEqual(len(record.writes), 1)
                     self.assertEqual(len(logs.records), 1)
                     warning.assert_not_called()
+                    self.assertEqual(record.told, [True] if sql else [])
                     self.assertEqual(record.errors, [])
                     self.assertEqual(record.pending_edits, [])
                     self.assertEqual(record.completed_cuts, [])
@@ -3526,7 +3540,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
                         [True] if operation == "rename folder" else [],
                     )
 
-    def test_condition_command_block_is_identical_on_both_backends(self):
+    def test_a_blocked_condition_command_is_told_once_on_sql(self):
         logged = "ost_visualizer.presentation.handlers.condition_action_handler.logger"
         for operation in self.CONDITION_OPERATIONS:
             for sql in (False, True):
@@ -3542,6 +3556,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
                     access_renumber = operation == "renumber conditions." and not sql
                     self.assertEqual(log.call_count, 0 if access_renumber else 1)
                     self.assertEqual(warning.call_count, 1 if access_renumber else 0)
+                    self.assertEqual(record.told, [True] if sql else [])
                     self.assertEqual(record.errors, [])
                     self.assertEqual(record.completed_cuts, [])
                     self.assertEqual(handler._pending_sql_operations, set())
@@ -3565,7 +3580,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
                 self.assertEqual(len(record.writes), 2)
 
     def test_lock_block_is_distinct_from_other_queue_rejections(self):
-        handler, _record = self._handler(sql=True)
+        handler, record = self._handler(sql=True)
         bid_ref = BidRef("database", "7")
         blocked = []
 
@@ -3612,7 +3627,67 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
             Raised("RuntimeError", "The SQL mutation queue is full."),
         )
         self.assertEqual(blocked, [True])
+        self.assertEqual(record.told, [True])
         self.assertEqual(handler._pending_sql_operations, set())
+
+    CONFIRMED = (
+        ("delete conditions.", "confirm_delete_conditions", ["c1"]),
+        ("renumber conditions.", "confirm", True),
+        ("delete folders", "confirm_multi_delete", [("Folder", "f1")]),
+    )
+
+    def _run_while_confirming(self, operation, dialog, answer, *, sql, change):
+        handler, record = self._handler(sql=sql)
+        access = SimpleNamespace(
+            is_allowed=lambda _feature: not access.locked,
+            is_bid_locked=lambda: access.locked,
+            locked=False,
+        )
+        handler._coordinator.ui_access_manager = access
+
+        def confirm(*_args, **_kwargs):
+            change(handler, access)
+            return answer
+
+        with patch(f"{_COND_MODULE}.{dialog}", side_effect=confirm) as asked:
+            if operation == "delete conditions.":
+                handler.on_delete_requested(["c1"])
+            elif operation == "renumber conditions.":
+                handler.on_renumber_requested()
+            else:
+                handler.on_folder_delete_requested(["f1"])
+        asked.assert_called_once()
+        self.assertEqual(record.writes, [])
+        self.assertEqual(handler._pending_sql_operations, set())
+        return record.told
+
+    def test_a_lock_that_arrives_during_the_question_is_told_once_on_sql(self):
+        def lock(_handler, access):
+            access.locked = True
+
+        for operation, dialog, answer in self.CONFIRMED:
+            for sql in (False, True):
+                with self.subTest(operation=operation, sql=sql):
+                    told = self._run_while_confirming(
+                        operation, dialog, answer, sql=sql, change=lock
+                    )
+                    self.assertEqual(told, [True] if sql else [])
+
+    def test_a_question_that_ends_for_another_reason_tells_no_lock(self):
+        def open_a_locked_bid(handler, access):
+            access.locked = True
+            handler._ui_state.get_selected_bid_ref = lambda: BidRef("database", "8")
+
+        def lose_the_permission(_handler, access):
+            access.is_allowed = lambda _feature: False
+
+        for operation, dialog, answer in self.CONFIRMED:
+            for change in (open_a_locked_bid, lose_the_permission):
+                with self.subTest(operation=operation, change=change.__name__):
+                    told = self._run_while_confirming(
+                        operation, dialog, answer, sql=True, change=change
+                    )
+                    self.assertEqual(told, [])
 
 
 class ConditionActionHandlerSameKeyResubmitTests(unittest.TestCase):
@@ -3804,8 +3879,8 @@ class ConditionActionHandlerCommittedCallbackFailureTests(
 class LayerLockedBidHandlerParityTests(unittest.TestCase):
     """Decisions H2 and H3: on a status-locked active Bid the write service refuses the
     Layer dialog commands (Access: a failed result, SQL: ActiveBidLockedError at
-    submission). The handler turns the SQL refusal into a SILENT 'not started' (log
-    only, no dialog, pending key released) so the real Layers dialog restores its
+    submission). The handler turns the SQL refusal into a 'not started' (log and status
+    bar message, no dialog, pending key released) so the real Layers dialog restores its
     optimistic edit exactly like its failed-result path and stays usable for a retry.
     The accepted presentation difference (lock-arrives-while-open race only): the
     Access failure also opens the dialog's own failure warning, the SQL refusal does not.
@@ -3823,7 +3898,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
         self.app.processEvents()
 
     def _handler(self, *, sql):
-        record = SimpleNamespace(writes=[], errors=[])
+        record = SimpleNamespace(writes=[], errors=[], told=[])
 
         def blocked(name):
             def queue(*args, **_kwargs):
@@ -3874,6 +3949,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
                 present_queued_mutation_error=lambda *args, **_kwargs: (
                     record.errors.append(args)
                 ),
+                tell_bid_locked_before_the_save=lambda: record.told.append(True),
                 conditions_sidebar=SimpleNamespace(window=lambda: "window"),
             ),
             project_write_service=WriteService(),
@@ -3888,7 +3964,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
         callbacks = handler._layer_dialog_callbacks(bid_ref, handler._write_service)
         return handler, record, callbacks, layers
 
-    def test_sql_queue_callbacks_report_a_locked_bid_as_not_started_and_silent(self):
+    def test_sql_queue_callbacks_report_a_locked_bid_as_not_started_and_told(self):
         calls = {
             "insert": lambda cb, done: cb["layer_insert_async_fn"]("Streets", 1, done),
             "delete": lambda cb, done: cb["layer_delete_many_async_fn"](["40"], done),
@@ -3914,6 +3990,7 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
                 self.assertEqual(completed, [])
                 self.assertEqual(len(logs.records), 1)
                 warning.assert_not_called()
+                self.assertEqual(record.told, [True])
                 self.assertEqual(record.errors, [])
                 self.assertEqual(handler._pending_sql_operations, set())
 
@@ -4003,7 +4080,10 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
                             self.assertEqual(handler._pending_sql_operations, set())
                             handler_warning.assert_not_called()
                             # Accepted difference: only the Access failure opens the
-                            # dialog's own failure warning; the SQL block is silent.
+                            # dialog's own failure warning; SQL uses the status bar.
+                            self.assertEqual(
+                                record.told, [True] * attempt if sql else []
+                            )
                             self.assertEqual(
                                 (dialog_warning.call_count, log.call_count),
                                 (0, 1) if sql else (1, 0),
@@ -4018,7 +4098,7 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
     """Decision B4 at the Condition handler: a queued SQL Condition write that the SQL
     writer refused with REJECTED / bid_locked behaves like the queue-time refusal of
     ConditionFolderLockedBidHandlerParityTests: no dialog (the real
-    UIEventCoordinator.present_queued_mutation_error stays silent for the reason), the
+    UIEventCoordinator.present_queued_mutation_error tells it in the status bar), the
     pending-operation key is released once, and a folder or Condition rename reverts
     the sidebar's edited text exactly as the queue-time refusal does (refresh, then
     highlight for a Condition). A rejection WITHOUT the reason keeps its dialog and
@@ -4030,7 +4110,7 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
 
     def _handler(self):
         record = SimpleNamespace(
-            callbacks=[], refreshes=[], highlights=[], prepared=[], writes=[]
+            callbacks=[], refreshes=[], highlights=[], prepared=[], writes=[], told=[]
         )
         bid_ref = BidRef("database", "7")
         owner = object()
@@ -4056,10 +4136,15 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
             queue_condition_folder_rename = staticmethod(queued("rename folder"))
             queue_conditions_update = staticmethod(queued("update"))
             queue_conditions_duplicate = staticmethod(queued("duplicate"))
+            queue_conditions_delete = staticmethod(queued("delete"))
+            queue_conditions_renumber = staticmethod(queued("renumber"))
+            queue_condition_folders_delete = staticmethod(queued("delete folders"))
 
         sidebar = SimpleNamespace(
             set_pending_folder_edit=lambda _uid: None,
             set_pending_condition_selection=lambda _uid: None,
+            condition_selection_after_delete=lambda _uids: "c2",
+            collect_ordered_condition_uids=lambda: ["c2", "c1"],
             get_condition_name=lambda uid: f"Name {uid}",
             window=lambda: "window",
         )
@@ -4067,6 +4152,11 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
         presenter._is_cleaning_up = False
         presenter.main_window = "main-window"
         presenter._prepare_for_modal_mutation_error = record.prepared.append
+        presenter._status_panel = SimpleNamespace(
+            show_unsaved_change_notice=lambda message, **_options: record.told.append(
+                message
+            )
+        )
         coordinator = SimpleNamespace(
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             conditions_sidebar=sidebar,
@@ -4134,6 +4224,7 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
             dialog.assert_not_called()
         self.assertEqual(record.refreshes, [True])
         self.assertEqual(record.highlights, [])
+        self.assertEqual(record.told, [_BID_LOCKED_NOTICE])
         self.assertEqual(record.prepared, [])
         self.assertEqual(handler._pending_sql_operations, set())
         # the surface stays usable: the key was released
@@ -4151,11 +4242,18 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(record.highlights, [({"c1"},)])
         self.assertEqual(handler._pending_sql_operations, set())
 
-    def test_other_rejected_condition_commands_are_silent_and_free_their_key(self):
+    def test_every_other_rejected_command_is_told_once_and_frees_its_key(self):
         for operation, written in (
             ("create folder", "create folder"),
             ("change condition layer", "update"),
+            ("change condition type", "update"),
             ("duplicate conditions.", "duplicate"),
+            ("paste-duplicate conditions.", "duplicate"),
+            ("delete conditions.", "delete"),
+            ("renumber conditions.", "renumber"),
+            ("delete folders", "delete folders"),
+            ("move", "update"),
+            ("cut", "update"),
         ):
             with self.subTest(operation=operation):
                 handler, record = self._handler()
@@ -4164,8 +4262,21 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
                 warning, critical, handler_warning = self._deliver_twice(record)
                 for dialog in (warning, critical, handler_warning):
                     dialog.assert_not_called()
+                self.assertEqual(record.told, [_BID_LOCKED_NOTICE])
                 self.assertEqual(record.prepared, [])
                 self.assertEqual(handler._pending_sql_operations, set())
+
+    def test_a_committed_command_tells_nothing(self):
+        handler, record = self._handler()
+        self._run(handler, "rename folder")
+        committed = replace(
+            self._rejection(bid_locked=False),
+            outcome_status=MutationOutcomeStatus.COMMITTED,
+        )
+        for dialog in self._deliver_twice(record, committed):
+            dialog.assert_not_called()
+        self.assertEqual((record.told, record.refreshes), ([], []))
+        self.assertEqual(handler._pending_sql_operations, set())
 
     def test_a_rejection_without_the_reason_keeps_its_dialog_and_skips_the_revert(self):
         handler, record = self._handler()
@@ -4178,10 +4289,12 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
         )
         critical.assert_not_called()
         self.assertEqual(record.prepared, ["database"])
+        self.assertEqual(record.told, [])
         self.assertEqual(record.refreshes, [])
         self.assertEqual(handler._pending_sql_operations, set())
 
 
+_BID_LOCKED_NOTICE = "Your change was not saved. The bid is locked."
 _COND_MODULE = "ost_visualizer.presentation.handlers.condition_action_handler"
 
 
@@ -4263,6 +4376,9 @@ class _SecondPassConditions:
             def has_license(self):
                 return harness.license_ok
 
+            def is_bid_locked(self):
+                return harness.locked
+
         class Placement:
             @property
             def is_active(self):
@@ -4299,6 +4415,9 @@ class _SecondPassConditions:
 
             def present_queued_mutation_error(self, file_path, title, result):
                 harness.events.append(("present_error", file_path, title, result))
+
+            def tell_bid_locked_before_the_save(self):
+                harness.events.append(("told_locked",))
 
             def _is_takeoff_2d_view_active(self):
                 return harness.plan_active
@@ -4375,11 +4494,11 @@ class _SecondPassConditions:
                 return harness.takeoffs
 
         class Read:
-            def get_cdn_types(self, file_path):
+            def read_cdn_types(self, file_path):
                 harness.events.append(("read_cdn_types", file_path))
                 return harness.cdn_types
 
-            def get_merged_bid_layers(self, file_path, bid_uid):
+            def read_bid_layers(self, file_path, bid_uid):
                 harness.events.append(("read_layers", file_path, bid_uid))
                 return harness.layers
 
@@ -4684,7 +4803,7 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
         harness.warning.assert_not_called()
         self.assertEqual(harness.handler._pending_sql_operations, set())
 
-    def test_a_locked_submission_without_a_blocked_callback_is_still_silent(self):
+    def test_a_locked_submission_without_a_blocked_callback_is_told_once(self):
         harness = _SecondPassConditions(sql=True)
 
         def refuse(_callback):
@@ -4698,6 +4817,7 @@ class ConditionActionHandlerSecondPassSubmitTests(unittest.TestCase):
                 False,
             )
         harness.warning.assert_not_called()
+        self.assertEqual(harness.events, [("told_locked",)])
 
     def test_other_refused_submissions_warn_once_with_the_sidebar_window(self):
         for error in (RuntimeError("queue closed"), ValueError("bad value")):
@@ -9923,12 +10043,13 @@ class ConditionActionHandlerReassignmentSubmitFailureTests(unittest.TestCase):
                 self.assertEqual(harness.handler._pending_sql_operations, set())
                 harness.warning.assert_not_called()
 
-    def test_a_locked_bid_still_refuses_silently_and_aborts_once(self):
+    def test_a_locked_bid_refuses_with_one_message_and_aborts_once(self):
         harness = self._fail_queue(ActiveBidLockedError())
         _sp4_duplicate_with_reassignment(harness)
         self.assertEqual(harness.plan_handler.aborted, 1)
         self.assertEqual(harness.handler._pending_sql_operations, set())
         harness.warning.assert_not_called()
+        self.assertEqual(harness.event_names().count("told_locked"), 1)
         harness.callbacks[0](
             harness.result(
                 authoritative_result=AuthoritativeMutationResult(

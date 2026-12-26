@@ -17,7 +17,7 @@ class CleanupDeletedFilesUseCase:
 
     def execute(self, file_entries: list[FileEntry]) -> tuple[list[FileEntry], int]:
         original_count = len(file_entries)
-        cleaned_entries = [entry for entry in file_entries if _entry_exists(entry)]
+        cleaned_entries = _without_deleted_files(file_entries)
         removed_count = original_count - len(cleaned_entries)
         return cleaned_entries, removed_count
 
@@ -30,9 +30,7 @@ class CleanupDeletedFilesUseCase:
         if not file_state.file_entries:
             return 0
         original_count = len(file_state.file_entries)
-        file_state.file_entries = [
-            entry for entry in file_state.file_entries if _entry_exists(entry)
-        ]
+        file_state.file_entries = _without_deleted_files(file_state.file_entries)
         removed_count = original_count - len(file_state.file_entries)
         if removed_count > 0:
             try:
@@ -46,7 +44,24 @@ class CleanupDeletedFilesUseCase:
         self.logger.error("Failed to save file state after cleanup: %s", error)
 
 
-def _entry_exists(entry: FileEntry) -> bool:
-    return entry.backend == DatabaseBackend.SQL_SERVER or os.path.exists(
-        entry.file_path
-    )
+def _without_deleted_files(file_entries: list[FileEntry]) -> list[FileEntry]:
+    reachable_drives: dict[str, bool] = {}
+    return [entry for entry in file_entries if not _is_deleted(entry, reachable_drives)]
+
+
+def _is_deleted(entry: FileEntry, reachable_drives: dict[str, bool]) -> bool:
+    if entry.backend == DatabaseBackend.SQL_SERVER:
+        return False
+    try:
+        os.stat(entry.file_path)
+    except (FileNotFoundError, NotADirectoryError):
+        drive = os.path.splitdrive(entry.file_path)[0]
+        if drive not in reachable_drives:
+            reachable_drives[drive] = not drive or os.path.exists(drive + os.sep)
+        return reachable_drives[drive]
+    except OSError:
+        return False
+    except ValueError:
+        return True
+    else:
+        return False

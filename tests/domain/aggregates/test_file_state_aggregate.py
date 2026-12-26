@@ -49,7 +49,9 @@ class FileStateOwnershipTests(unittest.TestCase):
 
         repository = SimpleNamespace(
             load=load,
-            save=lambda state: persisted.append(FileState.from_dict(state.to_dict())),
+            save=lambda state: persisted.append(
+                FileState.from_saved(state.to_dict())[0]
+            ),
         )
         aggregate = FileStateAggregate(repository)
         caller_entry = FileEntry("C:/projects/active.mdb", is_checked=True)

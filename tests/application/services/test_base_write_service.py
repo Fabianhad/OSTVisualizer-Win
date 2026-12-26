@@ -446,6 +446,33 @@ class UIAccessPlanEditingTests(_BoundaryFixture):
         self.save(takeoff, 1, 2)
         self.assertEqual(self.sent_version(takeoff, 1, 2, checks_only_captured=True), 1)
 
+    def test_the_list_a_placement_adds_to_is_no_own_save_of_that_list(self):
+        self.use_real_tokens()
+        page = ResourceRef("page", "20", 7)
+        takeoffs = ResourceRef("takeoffs_collection", "7", 7)
+        seen = {page: self.version(1), takeoffs: self.version(1)}
+        self.real_tokens.apply_result("sql-db", seen)
+        self.executor.resulting_versions = {
+            page: self.version(3),
+            takeoffs: self.version(3),
+        }
+        self.service()._execute_database_mutation(
+            "sql-db",
+            (page, takeoffs),
+            lambda _recorder: True,
+            mutation_type=CollaborationMutationType.TAKEOFF_PLACEMENT.value,
+        )
+        self.assertEqual(
+            self.real_tokens.after_own_saves(
+                "sql-db",
+                tuple(ExpectedResourceVersion(*item) for item in seen.items()),
+            ),
+            (
+                ExpectedResourceVersion(page, self.version(3)),
+                ExpectedResourceVersion(takeoffs, self.version(1)),
+            ),
+        )
+
     def test_a_compared_write_checks_only_the_versions_it_was_given(self):
         collection = ResourceRef("layers_collection", "7", 7)
         layers = [ResourceRef("layer", uid, 7) for uid in ("41", "42")]

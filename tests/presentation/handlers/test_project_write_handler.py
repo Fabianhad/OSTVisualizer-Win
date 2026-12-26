@@ -1704,8 +1704,9 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
     """Decision Q1: the SQL queue_* move/trash/restore/project-delete entry points raise
     ActiveBidLockedError for the status-locked active Bid. Every project-tree handler
     path (drag move, cut/paste-move, Restore, trash, project delete) treats it as a
-    silent refusal: one warning log, no dialog, no failure presentation or refresh (the
-    SQL tree is never changed optimistically, so there is nothing to roll back), and the
+    refusal told once in the status bar (decision 153): one warning log, no dialog, no
+    failure presentation or refresh (the SQL tree is never changed optimistically, so
+    there is nothing to roll back), and the
     pending key is freed so the same operation can be retried. Fake: write service that
     raises (the real gate is tested in ProjectTreeActiveBidMoveParityTests), recording
     coordinator, patched dialogs."""
@@ -1731,7 +1732,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
             raise self.error
 
     def _handler(self, error):
-        self.refreshes, self.errors = [], []
+        self.refreshes, self.errors, self.told = [], [], []
         self.service = self._RefusingWriteService(error)
         bid_ref = BidRef(self.DATABASE, "other-selected")
         hierarchy = HierarchyData(
@@ -1760,6 +1761,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
             SimpleNamespace(
                 refresh_hierarchy_projection=lambda: self.refreshes.append(True),
                 present_queued_mutation_error=lambda *args: self.errors.append(args),
+                tell_bid_locked_before_the_save=lambda: self.told.append(True),
             )
         )
         return handler
@@ -1789,7 +1791,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
                 self.logged = logged
         return handler, result, warning, critical
 
-    def test_locked_active_bid_refusal_is_silent_and_frees_the_pending_key(self):
+    def test_a_locked_active_bid_refusal_is_told_once_and_frees_the_pending_key(self):
 
         for name in (
             "drag move",
@@ -1806,6 +1808,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
                 warning.assert_not_called()
                 critical.assert_not_called()
                 self.assertEqual((self.errors, self.refreshes), ([], []))
+                self.assertEqual(self.told, [True])
                 self.assertEqual(handler._pending_sql_operations, set())
                 self.assertEqual(len(self.logged.records), 1)
                 self.assertEqual(self.logged.records[0].levelname, "WARNING")
@@ -1814,7 +1817,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
                     self.assertIs(result, False)
 
     def test_other_runtime_errors_still_warn_and_free_the_pending_key(self):
-        # Positive control: only ActiveBidLockedError is silent. A different
+        # Positive control: only ActiveBidLockedError opens no dialog. A different
         # RuntimeError of the same submission keeps the visible warning dialog.
         handler = self._handler(RuntimeError("queue unavailable"))
         with patch(f"{self.MODULE}.show_warning") as warning:
@@ -1825,6 +1828,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
             SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
             Raised("RuntimeError", "queue unavailable"),
         )
+        self.assertEqual(self.told, [])
         self.assertEqual(handler._pending_sql_operations, set())
 
     def test_refused_move_can_be_resubmitted_once_the_lock_is_gone(self):
@@ -1839,6 +1843,7 @@ class ProjectWriteHandlerLockedActiveBidRefusalTests(unittest.TestCase):
 
         self.service.queue_bids_move = accept
         self.assertTrue(handler.move_bids([BidRef(self.DATABASE, "7")], "4"))
+        self.assertEqual(self.told, [True])
         self.assertEqual(len(self.service.requests), 2)
         self.assertEqual(
             handler._pending_sql_operations, {(self.DATABASE, "move_bids", "7")}
@@ -1850,7 +1855,7 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
     project delete) that the SQL writer refused with REJECTED / bid_locked takes the
     handler's normal non-committed branch (projection refresh, failure callback, pending
     key released once) but opens no dialog because the real
-    present_queued_mutation_error is silent for the reason; a rejection WITHOUT the
+    present_queued_mutation_error tells the reason in the status bar; a rejection WITHOUT the
     reason keeps its warning dialog. Real handler and real coordinator method; the
     write service queues, the test delivers."""
 
@@ -1860,7 +1865,7 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
 
     def _handler(self):
 
-        self.callbacks, self.refreshes, self.prepared = [], [], []
+        self.callbacks, self.refreshes, self.prepared, self.told = [], [], [], []
 
         class Service:
             @staticmethod
@@ -1882,6 +1887,11 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
         presenter._is_cleaning_up = False
         presenter.main_window = "main-window"
         presenter._prepare_for_modal_mutation_error = self.prepared.append
+        presenter._status_panel = SimpleNamespace(
+            show_unsaved_change_notice=lambda message, **_options: self.told.append(
+                message
+            )
+        )
         bid_ref = BidRef(self.DATABASE, "other-selected")
         hierarchy = HierarchyData(
             loaded_files=[
@@ -1954,6 +1964,9 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
                 for dialog in (warning, critical, handler_warning, handler_critical):
                     dialog.assert_not_called()
                 self.assertEqual(self.refreshes, [True])
+                self.assertEqual(
+                    self.told, ["Your change was not saved. The bid is locked."]
+                )
                 self.assertEqual(self.prepared, [])
                 self.assertEqual(handler._pending_sql_operations, set())
 
@@ -1965,6 +1978,7 @@ class ProjectWriteHandlerBidLockedRejectionTests(unittest.TestCase):
             self.callbacks[0](self._rejection(bid_locked=False))
         warning.assert_called_once_with("main-window", "Move Bids", "busy")
         self.assertEqual(self.refreshes, [True])
+        self.assertEqual(self.told, [])
         self.assertEqual(self.prepared, [self.DATABASE])
         self.assertEqual(handler._pending_sql_operations, set())
 
@@ -2081,6 +2095,7 @@ class _SecondPassHierarchy:
         self.callbacks = []
         self.script = {}
         self.errors = []
+        self.told = []
         self.refreshes = []
         self.toolbar = []
         self.selection = []
@@ -2269,6 +2284,9 @@ class _SecondPassHierarchy:
             def present_queued_mutation_error(self, database_id, title, result):
                 harness.errors.append((database_id, title, result))
 
+            def tell_bid_locked_before_the_save(self):
+                harness.told.append(True)
+
             def refresh_toolbar(self):
                 harness.toolbar.append(True)
 
@@ -2399,7 +2417,7 @@ class ProjectWriteHandlerSecondPassSubmitTests(unittest.TestCase):
         callbacks[0](_SecondPassHierarchy.result())
         self.assertEqual(committed, [])
 
-    def test_a_locked_submission_is_silent_and_runs_the_failure_callback_with_none(
+    def test_a_locked_submission_is_told_once_and_runs_the_failure_callback_with_none(
         self,
     ):
         harness = _SecondPassHierarchy(sql=True)
@@ -2414,6 +2432,7 @@ class ProjectWriteHandlerSecondPassSubmitTests(unittest.TestCase):
             )
         self.assertIs(started, False)
         self.assertEqual((failed, committed), ([None], []))
+        self.assertEqual(harness.told, [True])
         self.assertEqual(harness.handler._pending_sql_operations, set())
         harness.warning.assert_not_called()
         self.assertEqual(

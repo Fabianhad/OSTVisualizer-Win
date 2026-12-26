@@ -165,8 +165,11 @@ from ..texts import (
     EDIT_CONDITION_DIALOG_TITLE_VALIDATION_ERROR,
     EDIT_CONDITION_DIALOG_TOOLTIP_CONDITION_STYLE_CANNOT_BE_CHANGED_AFTER,
     EDIT_CONDITION_DIALOG_TOOLTIP_DROP_RUN,
+    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+    LAYERS_DIALOG_TITLE_LAYERS,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
     NOTES_TAG_WARNING_TITLE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
 )
 from ..utils.button_policy import apply_no_highlight_button_policy
 from ..utils.messagebox import (
@@ -1243,9 +1246,20 @@ class EditConditionDialog(QtWidgets.QDialog):
             else cond.cdn_type_name
         )
 
-    def _reload_condition_types(self) -> list[CdnType]:
+    def _read_condition_types(self) -> bool:
         values = self._condition_type_reload_fn()
+        if values is None:
+            show_warning(
+                self,
+                EDIT_CONDITION_DIALOG_TITLE_CONDITION_TYPES,
+                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
+            )
+            return False
         self._cdn_types = {cdn.uid: cdn for cdn in values}
+        return True
+
+    def _reload_condition_types(self) -> list[CdnType]:
+        self._read_condition_types()
         return list(self._cdn_types.values())
 
     def _nested_result_is_current(self, condition: Condition | None) -> bool:
@@ -1260,6 +1274,8 @@ class EditConditionDialog(QtWidgets.QDialog):
         )
 
     def _open_condition_types_dialog(self, *_args) -> None:
+        if not self._read_condition_types():
+            return
         condition = self._current_condition()
         current_name = self._type_edit.text().strip()
         dialog = ConditionTypesDialog(
@@ -1371,24 +1387,39 @@ class EditConditionDialog(QtWidgets.QDialog):
             None,
         )
 
-    def _reload_layers(self) -> list[BidLayer]:
-        values = list(self._layer_reload_fn())
+    def _reload_layers(self) -> list[BidLayer] | None:
+        values = self._layer_reload_fn()
+        if values is None:
+            return None
         self._layers = {
             layer.uid: Layer(uid=layer.uid, name=layer.name, visible=layer.show)
             for layer in values
         }
-        return values
+        return list(values)
+
+    def _read_layers(self) -> list[BidLayer] | None:
+        layers = self._reload_layers()
+        if layers is None:
+            show_warning(
+                self,
+                LAYERS_DIALOG_TITLE_LAYERS,
+                LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+            )
+        return layers
 
     def _used_layer_uids(self) -> set:
         return UsedItems.of(self._layer_used_uids_fn())
 
     def _open_layers_dialog(self, *_args) -> None:
+        layers = self._read_layers()
+        if layers is None:
+            return
         condition = self._current_condition()
         current_name = self._layer_edit.text().strip()
         dialog = LayersDialog(
             self._icon_provider,
             parent=self,
-            layers=self._reload_layers(),
+            layers=layers,
             current_name=current_name,
             used_uids_fn=self._used_layer_uids,
             callbacks=LayersDialogCallbacks(
@@ -1431,7 +1462,8 @@ class EditConditionDialog(QtWidgets.QDialog):
         uid = self._find_layer_uid_by_name(layer_name)
         if uid:
             return uid
-        self._reload_layers()
+        if self._read_layers() is None:
+            return False
         uid = self._find_layer_uid_by_name(layer_name)
         if uid:
             return uid

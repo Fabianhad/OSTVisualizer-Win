@@ -70,11 +70,12 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
         project_data = SimpleNamespace(
             get_bid_conditions=lambda: conditions,
             get_bid_condition_folders=lambda: folders or {},
+            are_condition_folders_unread=lambda: False,
             get_bid=lambda _bid_ref: SimpleNamespace(name="Project"),
             set_bid_layer_visibility=lambda _layers: None,
         )
         read_service = SimpleNamespace(
-            get_merged_bid_layers=lambda _file_path, _bid_uid: [],
+            read_bid_layers=lambda _file_path, _bid_uid: [],
             get_cdn_types=lambda _file_path: {},
         )
         coordinator = SidebarCoordinator(read_service, ui_state, project_data)
@@ -94,7 +95,7 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
             ),
         )
         read_service = SimpleNamespace(
-            get_merged_bid_layers=lambda _path, _bid_uid: [],
+            read_bid_layers=lambda _path, _bid_uid: [],
             get_layer_uids_in_use=lambda _path, _bid_uid: set(),
         )
         coordinator = SidebarCoordinator(read_service, ui_state, project_data)
@@ -115,6 +116,62 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(calls, [("clear",), ("clear",)])
         self.assertEqual(visibility_calls, [[]])
 
+    def test_layers_that_cannot_be_read_are_shown_as_unread_and_keep_the_visibility(
+        self,
+    ):
+        calls = []
+        coordinator = SidebarCoordinator(
+            SimpleNamespace(
+                read_bid_layers=lambda _path, _bid_uid: None,
+                get_layer_uids_in_use=lambda _path, _bid_uid: self.fail(
+                    "The layer usage must not be read"
+                ),
+            ),
+            SimpleNamespace(get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")),
+            SimpleNamespace(
+                set_bid_layer_visibility=lambda _layers: self.fail(
+                    "The known layer visibility must be kept"
+                )
+            ),
+        )
+        coordinator.bid_layers_sidebar = SimpleNamespace(
+            show_unread=lambda: calls.append("unread"),
+            load_layers=lambda *_args, **_kwargs: calls.append("load"),
+        )
+        coordinator.load_bid_layers_sidebar()
+        self.assertEqual(calls, ["unread"])
+
+    def test_nothing_is_read_without_a_layers_panel(self):
+        coordinator = SidebarCoordinator(
+            SimpleNamespace(
+                read_bid_layers=lambda _path, _bid_uid: self.fail(
+                    "The layers must not be read"
+                )
+            ),
+            SimpleNamespace(get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")),
+            SimpleNamespace(),
+        )
+        coordinator.load_bid_layers_sidebar()
+        self.assertIsNone(coordinator.bid_layers_sidebar)
+
+    def test_the_conditions_panel_follows_whether_the_folders_were_read(self):
+        coordinator, sidebar, _ui_state = self._make_sidebar_coordinator({})
+        project_data = coordinator._project_data
+        project_data.get_cdn_types = dict
+        project_data.get_bid_layer_snapshot = list
+        coordinator.update_conditions_quantities = lambda: None
+        for load in (
+            coordinator.load_conditions_sidebar,
+            coordinator.refresh_conditions_from_memory,
+        ):
+            for unread in (True, False):
+                with self.subTest(load=load.__name__, unread=unread):
+                    project_data.are_condition_folders_unread = lambda state=unread: (
+                        state
+                    )
+                    load()
+                    self.assertIs(sidebar.is_unread, unread)
+
     def test_the_layer_list_still_loads_when_its_usage_cannot_be_read(self):
         calls = []
         layer = SimpleNamespace(uid="9", name="Walls")
@@ -124,7 +181,7 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
 
         coordinator = SidebarCoordinator(
             SimpleNamespace(
-                get_merged_bid_layers=lambda _path, _bid_uid: [layer],
+                read_bid_layers=lambda _path, _bid_uid: [layer],
                 get_layer_uids_in_use=unreadable,
             ),
             SimpleNamespace(get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")),

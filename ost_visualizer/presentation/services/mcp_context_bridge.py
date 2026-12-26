@@ -67,7 +67,7 @@ class McpContextBridge(QtCore.QObject):
         request = bytes(socket.readAll()).decode("utf-8", errors="replace").strip()
         try:
             payload = json.loads(request) if request else {}
-            if payload.get("command") != "get_context":
+            if not isinstance(payload, dict) or payload.get("command") != "get_context":
                 response = self._error("unsupported_command")
             else:
                 response = {

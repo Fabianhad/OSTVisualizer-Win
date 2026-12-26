@@ -17,10 +17,8 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.presentation.handlers import (
-    plan_view_action_handler as handler_module,
-)
 from ost_visualizer.presentation.services.annotation_history import (
+    HOTLINK_VIEW_UNAVAILABLE_MESSAGE,
     AnnotationHistoryDependencyError,
     capture_hotlink_view_dependencies,
     resolve_hotlink_view_targets,
@@ -67,7 +65,7 @@ class TextAnnotationHistoryTests(unittest.TestCase):
         writer = action_fixtures.FakeAnnotationWriteService()
         write = action_fixtures.FakeWriteService()
         write.sql_collaboration_mutations = sql
-        undo = UndoRedoService()
+        undo = UndoRedoService(event_bus=action_fixtures.FakeEventBus())
         undo.set_active_bid(action_fixtures.FakeUiState().get_selected_bid_ref())
         handler = action_fixtures.PlanViewActionHandlerTests()._paste_handler(
             data=data, plan_view=plan, ann_write=writer, undo=undo, write=write
@@ -576,15 +574,13 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
     reactivates it, on every history path that retains the Hot Link's spec."""
 
     def setUp(self):
-        # A refused restore reports through this dialog; it must not block the run.
-        patcher = patch.object(handler_module, "show_warning")
-        self.warning = patcher.start()
-        self.addCleanup(patcher.stop)
+        action_fixtures.forbid_message_boxes(self)
 
     def make(self, sql=False):
         handler, data, writer, write, undo = TextAnnotationHistoryTests().make_handler(
             sql
         )
+        self.told = action_fixtures.recorded_refusals(undo)
         self.view = BidAnnotation(
             uid="view",
             annotation_type="namedview",
@@ -641,7 +637,7 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
             undo.redo()
             undo.redo()
             self.assertEqual(data.annotations, [])
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
     def test_mdb_delete_history_refuses_hotlink_when_named_view_was_not_restored(
         self,
@@ -664,8 +660,7 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
             )
         )
         undo.undo()
-        self.warning.assert_called_once()
-        self.assertIn("Named View", self.warning.call_args.args[2])
+        self.assertEqual(self.told, [HOTLINK_VIEW_UNAVAILABLE_MESSAGE])
         self.assertEqual(writer.insert_calls, [])
         self.assertEqual([a.uid for a in data.annotations], ["view"])
         self.assertTrue(undo.can_undo())
@@ -723,7 +718,7 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
         self.assertEqual(
             payload.annotation_specs[0].properties["BidPageViewUID"], "view-2"
         )
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
     def test_sql_paste_history_redo_hotlink_follows_restored_named_view(self):
 
@@ -763,7 +758,7 @@ class HotlinkViewLifetimeHistoryTests(unittest.TestCase):
         self.assertEqual(
             payload.annotation_specs[0].properties["BidPageViewUID"], "view"
         )
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
 
 class DetachedHotlinkViewHistoryTests(unittest.TestCase):
@@ -772,14 +767,8 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
 
     def setUp(self):
         DetachedTextHistoryTests.setUp(self)
-        window_module = importlib.import_module(
-            "ost_visualizer.presentation.windows.components.window"
-        )
-
-        # A refused restore reports through this dialog; it must not block the run.
-        patcher = patch.object(window_module, "show_warning")
-        self.warning = patcher.start()
-        self.addCleanup(patcher.stop)
+        action_fixtures.forbid_message_boxes(self)
+        self.told = action_fixtures.recorded_refusals(self.history)
         f = self.fixture
         self.writer = action_fixtures.FakeAnnotationWriteService()
         self.window._ann_write_svc = self.writer
@@ -829,7 +818,7 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
             self.history.redo()
             self.history.redo()
             self.assertEqual(data.annotations, [])
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
     def test_local_delete_history_refuses_hotlink_for_unrelated_reused_uid(self):
         data = self.fixture.data
@@ -852,8 +841,7 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         )
         inserts_before = len(self.writer.insert_calls)
         self.history.undo()
-        self.warning.assert_called_once()
-        self.assertIn("Named View", self.warning.call_args.args[2])
+        self.assertEqual(self.told, [HOTLINK_VIEW_UNAVAILABLE_MESSAGE])
         self.assertEqual(len(self.writer.insert_calls), inserts_before)
         self.assertEqual(self.link_targets(), [])
         self.assertTrue(self.history.can_undo())
@@ -926,7 +914,7 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
             {"BidPageViewUID": "view-2"},
         )
         self.assertEqual(self.link_targets(), [("placed-2", "view-2")])
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
     def restore_view_through_sql_undo(self, new_uid):
         data = self.fixture.data
@@ -961,7 +949,7 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.assertEqual(
             payload.annotation_specs[0].properties["BidPageViewUID"], "view-2"
         )
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
     def test_sql_insert_history_redo_hotlink_follows_restored_named_view(self):
 
@@ -1006,7 +994,7 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.assertEqual(len(self.write.queued_pastes), pastes_before + 1)
         spec = self.write.queued_pastes[-1][1].annotation_specs[0]
         self.assertEqual(spec.properties["BidPageViewUID"], "view-2")
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
     def test_local_paste_redo_hotlink_follows_named_view_restored_by_cascade(self):
         window_module = importlib.import_module(
@@ -1056,7 +1044,7 @@ class DetachedHotlinkViewHistoryTests(unittest.TestCase):
         self.assertEqual(
             sorted(self.link_targets()), [("link-2", "view-2"), ("pasted-3", "view-2")]
         )
-        self.warning.assert_not_called()
+        self.assertEqual(self.told, [])
 
 
 class HotlinkViewDependencyHelperTests(unittest.TestCase):

@@ -1,5 +1,9 @@
+import json
+import subprocess
+import sys
 import unittest
 
+from tests.helpers.child_environment import isolated_child_environment
 from tests.paths import REPO_ROOT
 
 _MCP_SERVER_MODULES = {
@@ -46,6 +50,40 @@ class McpProductionHardeningTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             for token in forbidden:
                 self.assertNotIn(token, text, f"{token} should not appear in {path}")
+
+    def test_a_fresh_interpreter_loads_no_qt_presentation_or_app_graph(self):
+        probe = (
+            "import json, sys\n"
+            "import ost_visualizer.mcp_server.main\n"
+            "print(json.dumps(sorted(sys.modules)))\n"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", probe],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+            env=isolated_child_environment(self),
+        )
+        modules = json.loads(completed.stdout)
+        self.assertIn("ost_visualizer.mcp_server.main", modules)
+        forbidden = (
+            "PySide6",
+            "shiboken6",
+            "ost_visualizer.presentation",
+            "ost_visualizer.config.di_config",
+        )
+        self.assertEqual(
+            [
+                name
+                for name in modules
+                if any(
+                    name == root or name.startswith(root + ".") for root in forbidden
+                )
+            ],
+            [],
+        )
 
     def test_build_script_copies_helper_next_to_desktop_exe(self):
         text = (self.root / "scripts" / "build.ps1").read_text(encoding="utf-8")

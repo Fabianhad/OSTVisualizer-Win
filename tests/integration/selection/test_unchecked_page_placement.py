@@ -21,6 +21,7 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.handlers.plan_view_action_handler import (
     PlanViewActionHandler,
 )
@@ -40,6 +41,10 @@ def _unsupported_fake_property_kind(property_kind) -> AssertionError:
 
 
 class FakePlanView:
+    _current_page = None
+    drawn_scale = TakeoffPlanView.drawn_scale
+    drawn_position_at_scale = TakeoffPlanView.drawn_position_at_scale
+
     def __init__(self, data=None):
         self._is_cleaning_up = False
         self.selected = set()
@@ -221,10 +226,11 @@ class FakeProjectData:
             ),
         }
 
-    def add_takeoffs(self, takeoffs):
+    def add_takeoffs(self, takeoffs, extras=None):
         self.added_takeoffs.extend(takeoffs)
         for takeoff in takeoffs:
             self.takeoffs[takeoff.uid] = takeoff
+        self.extras.update(extras or {})
 
     def add_transient_takeoffs(self, takeoffs):
         self.add_takeoffs(takeoffs)

@@ -71,9 +71,14 @@ class LicenseAggregate:
             self.logger.error("Error saving license: %s", exc, exc_info=True)
             raise
 
-    def clear(self) -> None:
+    def clear(self) -> bool:
+        kept_license = self._license
         self._license = License()
-        self._safe_clear()
+        if self._safe_clear():
+            return True
+        if kept_license.license_key:
+            self._store_refusal(kept_license)
+        return False
 
     def update(
         self,
@@ -171,8 +176,20 @@ class LicenseAggregate:
     def has_valid_license(self) -> bool:
         return self.validate() == LicenseValidationResult.VALID
 
+    def end_offline_grace(self, license_key: str) -> None:
+        if license_key != self._license.license_key:
+            return
+        self._store_refusal(self._license)
+
+    def _store_refusal(self, license_data: License) -> None:
+        license_data.refused_by_server = True
+        try:
+            self.repository.save(license_data)
+        except OSError as exc:
+            self.logger.warning("Unable to store the license refusal: %s", exc)
+
     def can_use_offline_grace(self) -> bool:
-        if not self.has_license():
+        if not self.has_license() or self._license.refused_by_server:
             return False
         if not self._has_canonical_cached_hwid():
             return False
@@ -240,13 +257,15 @@ class LicenseAggregate:
             return True
         return False
 
-    def _safe_clear(self) -> None:
+    def _safe_clear(self) -> bool:
         try:
             self.repository.clear()
         except FileNotFoundError:
-            pass
+            return True
         except OSError as exc:
             self.logger.warning("Unable to clear license cache: %s", exc)
+            return False
+        return True
 
     def _restore_previous_cache(self, previous_license: License) -> None:
         try:

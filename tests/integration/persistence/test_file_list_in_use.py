@@ -1,0 +1,433 @@
+"""The saved list of files survives a file in use, a damaged file and a restart."""
+
+import contextlib
+import hashlib
+import json
+import logging
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
+from ost_visualizer.domain.entities.file_state import FileEntry, FileState
+from ost_visualizer.infrastructure.persistence.repositories import (
+    json_file_state_repository,
+    json_repository_base,
+)
+from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
+    JsonFileStateRepository,
+)
+from tests.helpers import skips
+from tests.helpers.file_in_use import SHARE_NOTHING, SHARE_READING, OtherProgram
+
+LOGGER = "test.file_list_in_use"
+
+
+@skips.requires_windows
+class FileListTestCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.path = self.folder / "file_state.json"
+        self.logger = logging.getLogger(LOGGER)
+        self.logger.propagate = False
+        self.records = []
+        handler = logging.Handler()
+        handler.emit = lambda record: self.records.append(record.getMessage())
+        self.logger.addHandler(handler)
+        self.addCleanup(self.logger.removeHandler, handler)
+        self.seconds_later = 1000.0
+        monotonic = time.monotonic
+        clock = patch.object(
+            json_repository_base.time,
+            "monotonic",
+            lambda: monotonic() + self.seconds_later,
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
+        budget = patch.object(
+            json_repository_base,
+            "_SAVED_FILE_WAITS",
+            json_repository_base._SharedWaits(),
+        )
+        budget.start()
+        self.addCleanup(budget.stop)
+
+    def entry(self, name, checked=True):
+        return FileEntry(str(self.folder / f"{name}.mdb"), is_checked=checked)
+
+    def store(self, *entries):
+        text = json.dumps(FileState(list(entries)).to_dict())
+        self.path.write_text(text, encoding="utf-8")
+        return self.path.read_bytes()
+
+    def lock(self, sharing=SHARE_NOTHING, path=None):
+        program = OtherProgram(path or self.path, sharing)
+        self.addCleanup(program.let_go)
+        return program
+
+    def start(self):
+        self.model = FileStateAggregate(
+            JsonFileStateRepository(self.path, self.logger), self.logger
+        )
+        return self.model
+
+    def start_locked(self):
+        program = self.lock()
+        self.start()
+        self.seconds_later += 2.5
+        return program
+
+    def listed(self, entries):
+        return [(Path(entry.file_path).stem, entry.is_checked) for entry in entries]
+
+    def saved(self):
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        return self.listed(FileState.from_saved(data)[0].file_entries)
+
+    def shown(self):
+        return self.listed(self.model.file_entries)
+
+    def copies(self):
+        return sorted(self.folder.glob("file_state.unreadable-*.json"))
+
+    def copy_path(self, content):
+        name = hashlib.sha256(content).hexdigest()[:12]
+        return self.path.with_name(f"file_state.unreadable-{name}.json")
+
+    @contextlib.contextmanager
+    def waits(self):
+        waited = []
+        with patch.object(json_repository_base.time, "sleep", waited.append):
+            yield waited
+
+
+class FileListInUseTests(FileListTestCase):
+    def test_a_list_released_after_a_moment_is_read_at_the_start(self):
+        text = self.store(self.entry("a"), self.entry("b", False))
+        program = self.lock()
+        release = threading.Timer(0.05, program.let_go)
+        release.start()
+        self.start()
+        release.join()
+        self.assertEqual(self.shown(), [("a", True), ("b", False)])
+        self.assertFalse(self.model.file_is_protected)
+        self.assertEqual(self.records, [])
+        self.assertEqual(self.path.read_bytes(), text)
+
+    def test_a_list_that_stays_in_use_is_never_overwritten(self):
+        text = self.store(self.entry("a"), self.entry("b"))
+        with self.waits() as waited:
+            program = self.lock()
+            self.start()
+            self.assertAlmostEqual(sum(waited), 0.24)
+            self.assertTrue(self.model.file_is_protected)
+            self.model.update_entries([self.entry("new")])
+            self.model.update_entries([self.entry("new"), self.entry("more")])
+            self.assertAlmostEqual(sum(waited), 0.24)
+        self.assertEqual(self.shown(), [("new", True), ("more", True)])
+        program.let_go()
+        self.assertEqual(self.path.read_bytes(), text)
+        self.assertEqual(
+            [path.name for path in self.folder.iterdir()], [self.path.name]
+        )
+
+    def test_a_change_after_the_release_keeps_the_stored_files(self):
+        self.store(self.entry("a"), self.entry("b", False))
+        self.start_locked().let_go()
+        self.model.update_entries([self.entry("new")])
+        expected = [("a", True), ("b", False), ("new", True)]
+        self.assertEqual(self.saved(), expected)
+        self.assertEqual(self.shown(), expected)
+        self.assertFalse(self.model.file_is_protected)
+        self.assertFalse(self.model.has_unsaved_changes)
+
+    def test_changes_made_while_the_list_was_in_use_reach_the_file_later(self):
+        self.store(self.entry("a"))
+        program = self.start_locked()
+        self.model.update_entries([self.entry("x"), self.entry("y"), self.entry("z")])
+        self.model.update_entries([self.entry("x", False), self.entry("y")])
+        self.assertTrue(self.model.has_unsaved_changes)
+        program.let_go()
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("x", False), ("y", True)])
+        self.assertFalse(self.model.has_unsaved_changes)
+
+    def test_an_added_file_removed_again_never_removes_the_stored_one(self):
+        self.store(self.entry("a"))
+        program = self.start_locked()
+        self.model.update_entries([self.entry("a")])
+        self.model.update_entries([])
+        program.let_go()
+        self.assertFalse(self.model.has_unsaved_changes)
+        self.model.update_entries([self.entry("b")])
+        self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_later_steps_of_the_same_action_keep_files_read_meanwhile(self):
+        self.store(self.entry("a"))
+        self.start_locked().let_go()
+        chosen = [self.entry("new")]
+        self.model.update_entries(chosen)
+        self.model.update_entries([self.entry("new", False)])
+        self.assertEqual(self.saved(), [("new", False), ("a", True)])
+        self.model.reload()
+        self.model.update_entries([self.entry("new", False)])
+        self.assertEqual(self.saved(), [("new", False)])
+
+    def test_files_read_late_are_known_until_they_are_forgotten(self):
+        stored = self.entry("a")
+        self.store(stored)
+        self.start_locked().let_go()
+        self.model.reload()
+        self.assertEqual(self.shown(), [("a", True)])
+        self.assertEqual(self.model.database_ids_read_late, {stored.database_id})
+        self.model.forget_files_read_late(frozenset({"another"}))
+        self.assertEqual(self.model.database_ids_read_late, {stored.database_id})
+        self.model.forget_files_read_late(frozenset({stored.database_id}))
+        self.assertEqual(self.model.database_ids_read_late, frozenset())
+
+    def test_a_list_in_use_at_a_later_reading_is_merged_with_the_other_program(self):
+        self.store(self.entry("a"), self.entry("b"))
+        self.start()
+        self.store(self.entry("a"), self.entry("b"), self.entry("other"))
+        program = self.lock()
+        self.model.reload()
+        self.assertEqual(self.shown(), [("a", True), ("b", True)])
+        program.let_go()
+        self.model.update_entries([self.entry("b", False), self.entry("new")])
+        self.assertEqual(self.saved(), [("b", False), ("other", True), ("new", True)])
+
+    def test_a_list_that_can_be_read_but_not_replaced_keeps_the_change_waiting(self):
+        text = self.store(self.entry("a"))
+        self.start_locked().let_go()
+        reader = self.lock(SHARE_READING)
+        with self.waits() as waited:
+            self.model.update_entries([self.entry("new")])
+        self.assertAlmostEqual(sum(waited), 0.24)
+        self.assertTrue(self.model.has_unsaved_changes)
+        self.assertEqual(self.shown(), [("a", True), ("new", True)])
+        reader.let_go()
+        self.assertEqual(self.path.read_bytes(), text)
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("new", True)])
+
+    def test_after_the_merge_a_blocked_save_is_refused_like_any_other(self):
+        self.store(self.entry("a"))
+        self.start_locked().let_go()
+        self.model.reload()
+        self.lock(SHARE_READING)
+        with self.waits(), self.assertRaises(PermissionError):
+            self.model.update_entries([])
+        self.assertEqual(self.shown(), [("a", True)])
+
+    def test_a_reload_takes_changes_of_another_program_without_calling_them_late(self):
+        self.store(self.entry("a"))
+        self.start()
+        self.store(self.entry("a"), self.entry("other"))
+        before = self.path.stat().st_mtime_ns
+        self.model.reload()
+        self.assertEqual(self.shown(), [("a", True), ("other", True)])
+        self.assertEqual(self.model.database_ids_read_late, frozenset())
+        self.assertEqual(self.path.stat().st_mtime_ns, before)
+
+    def test_only_files_that_were_not_in_the_list_count_as_read_late(self):
+        other = self.entry("other")
+        self.store(self.entry("a"))
+        self.start()
+        self.store(self.entry("a", False), other)
+        program = self.lock()
+        self.model.reload()
+        program.let_go()
+        self.seconds_later += 2.5
+        before = self.path.stat().st_mtime_ns
+        self.model.reload()
+        self.assertEqual(self.model.database_ids_read_late, {other.database_id})
+        self.assertEqual(self.path.stat().st_mtime_ns, before)
+
+    def test_only_what_the_person_changed_replaces_the_stored_entry(self):
+        self.store(self.entry("a"), self.entry("b"))
+        self.start()
+        program = self.lock()
+        self.model.reload()
+        self.seconds_later += 2.5
+        self.model.update_entries([self.entry("a"), self.entry("b", False)])
+        program.let_go()
+        self.store(self.entry("a", False), self.entry("b"))
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", False), ("b", False)])
+
+    def test_only_a_change_that_still_waits_is_reported(self):
+        self.store(self.entry("a"))
+        program = self.start_locked()
+        reports = []
+        self.model.on_changes_kept = lambda: reports.append(self.shown())
+        self.model.update_entries([self.entry("new")])
+        self.assertEqual(reports, [[("new", True)]])
+        self.assertEqual(
+            self.records[-1],
+            "Changes to the list of files are kept in memory only, because the saved "
+            "list cannot be read or written (changed entries: 1)",
+        )
+        program.let_go()
+        self.seconds_later += 2.5
+        self.records.clear()
+        self.model.update_entries([self.entry("new"), self.entry("more")])
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(self.records, [])
+
+    def test_a_damaged_list_that_is_then_in_use_is_no_longer_called_damaged(self):
+        self.path.write_bytes(b"{broken")
+        self.copy_path(b"{broken").mkdir()
+        self.start()
+        self.assertTrue(self.model.damaged_file_has_no_copy)
+        self.assertTrue(self.records[0].startswith("Error reading file state: "))
+        self.lock()
+        self.seconds_later += 2.5
+        self.model.reload()
+        self.assertTrue(self.model.file_is_protected)
+        self.assertFalse(self.model.damaged_file_has_no_copy)
+
+    def test_the_settings_folder_is_used_when_no_path_is_given(self):
+        with patch.object(
+            json_file_state_repository, "get_app_data_dir", return_value=self.folder
+        ):
+            repository = JsonFileStateRepository()
+        repository.save(FileState([self.entry("a")]))
+        self.assertEqual(self.saved(), [("a", True)])
+
+    def test_a_waiting_change_is_saved_over_a_list_damaged_meanwhile(self):
+        self.store(self.entry("a"))
+        program = self.start_locked()
+        self.model.update_entries([self.entry("new")])
+        program.let_go()
+        self.path.write_bytes(b"{broken")
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("new", True)])
+        self.assertFalse(self.model.file_is_protected)
+        self.assertEqual([path.read_bytes() for path in self.copies()], [b"{broken"])
+
+    def test_a_list_that_disappeared_is_written_from_memory(self):
+        self.store(self.entry("a"))
+        self.start_locked().let_go()
+        self.path.unlink()
+        self.model.update_entries([self.entry("new")])
+        self.assertEqual(self.saved(), [("new", True)])
+        self.assertFalse(self.model.file_is_protected)
+
+    def test_a_missing_list_starts_empty_and_saves_normally(self):
+        self.start()
+        self.assertEqual(self.shown(), [])
+        self.assertFalse(self.model.file_is_protected)
+        self.model.update_entries([self.entry("new")])
+        self.assertEqual(self.saved(), [("new", True)])
+        self.assertEqual(self.records, [])
+
+    def test_the_log_names_no_file_of_the_list(self):
+        self.store(self.entry("stored-secret"))
+        self.start_locked()
+        self.model.update_entries([self.entry("added-secret")])
+        self.assertTrue(self.records)
+        self.assertNotIn("secret", "\n".join(self.records))
+
+
+class DamagedFileListTests(FileListTestCase):
+    def damaged(self, *entries):
+        data = FileState(list(entries)).to_dict()
+        data["database_entries"].insert(1, {"descriptor": 5, "is_checked": True})
+        content = json.dumps(data).encode()
+        self.path.write_bytes(content)
+        return content
+
+    def test_a_list_that_starts_with_a_byte_order_mark_is_read(self):
+        text = self.store(self.entry("a"))
+        self.path.write_bytes(b"\xef\xbb\xbf" + text)
+        self.start()
+        self.assertEqual(self.shown(), [("a", True)])
+        self.assertEqual(self.copies(), [])
+
+    def test_a_cut_off_list_is_kept_byte_for_byte_before_it_is_replaced(self):
+        text = self.store(self.entry("a"))
+        for content in (text[:-9], b"", b"[1]", b"\xff\xfe{", b"[" * 100_000):
+            with self.subTest(content=content[:9]):
+                self.path.write_bytes(content)
+                self.start()
+                self.assertEqual(self.shown(), [])
+                self.assertEqual(self.copy_path(content).read_bytes(), content)
+                self.model.update_entries([self.entry("new")])
+                self.assertEqual(self.saved(), [("new", True)])
+
+    def test_the_readable_files_of_a_damaged_list_stay_and_a_copy_is_kept(self):
+        content = self.damaged(self.entry("a"), self.entry("b", False))
+        self.start()
+        self.assertEqual(self.shown(), [("a", True), ("b", False)])
+        self.assertEqual(self.copy_path(content).read_bytes(), content)
+        self.model.reload()
+        self.assertEqual(len(self.records), 1)
+        self.assertIn("entry 2", self.records[0])
+        self.assertIn(self.copy_path(content).name, self.records[0])
+        self.model.update_entries([self.entry("a")])
+        self.assertEqual(self.saved(), [("a", True)])
+
+    def test_a_damaged_list_without_a_copy_is_left_alone_until_a_copy_works(self):
+        content = self.damaged(self.entry("a"), self.entry("b"))
+        obstacle = self.copy_path(content)
+        obstacle.mkdir()
+        self.start()
+        self.assertEqual(self.shown(), [("a", True), ("b", True)])
+        self.assertTrue(self.model.damaged_file_has_no_copy)
+        self.seconds_later += 2.5
+        self.model.update_entries([self.entry("b", False), self.entry("new")])
+        self.assertEqual(self.path.read_bytes(), content)
+        self.assertEqual(self.shown(), [("b", False), ("new", True)])
+        obstacle.rmdir()
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("b", False), ("new", True)])
+        self.assertEqual(self.copy_path(content).read_bytes(), content)
+        self.assertFalse(self.model.damaged_file_has_no_copy)
+
+    def test_an_unreadable_list_without_a_copy_is_left_alone_too(self):
+        self.path.write_bytes(b"{broken")
+        self.copy_path(b"{broken").mkdir()
+        self.start()
+        self.model.update_entries([self.entry("new")])
+        self.model.reload()
+        self.assertEqual(self.shown(), [("new", True)])
+        self.assertEqual(self.path.read_bytes(), b"{broken")
+
+    def test_a_copy_in_use_with_the_same_content_counts_as_made(self):
+        self.path.write_bytes(b"{broken")
+        copy = self.copy_path(b"{broken")
+        copy.write_bytes(b"{broken")
+        self.lock(SHARE_READING, copy)
+        self.start()
+        self.assertFalse(self.model.file_is_protected)
+        self.assertIn(copy.name, self.records[0])
+
+    def test_a_copy_in_use_with_other_content_does_not_count(self):
+        self.path.write_bytes(b"{broken")
+        copy = self.copy_path(b"{broken")
+        copy.write_bytes(b"other")
+        self.lock(SHARE_READING, copy)
+        self.start()
+        self.assertTrue(self.model.file_is_protected)
+
+    def test_a_list_damaged_during_the_session_keeps_the_files_in_memory(self):
+        self.store(self.entry("a"))
+        self.start()
+        self.path.write_bytes(b"{broken")
+        self.model.reload()
+        self.assertEqual(self.shown(), [("a", True)])
+        self.assertEqual(self.copy_path(b"{broken").read_bytes(), b"{broken")
+
+
+if __name__ == "__main__":
+    unittest.main()

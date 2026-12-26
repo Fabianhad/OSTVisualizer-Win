@@ -22,10 +22,6 @@ def installed_sql_server_edition() -> RuntimeError:
     )
 
 
-def validated_client_connection_is_not_encrypted() -> RuntimeError:
-    return RuntimeError("The validated client connection is not encrypted.")
-
-
 def change_tracking_collaboration_feed_versions() -> RuntimeError:
     return RuntimeError("Change Tracking collaboration feed versions are unavailable.")
 

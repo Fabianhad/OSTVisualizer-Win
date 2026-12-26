@@ -552,10 +552,6 @@ EXPECTED = {
             RuntimeError, "The validated administrator connection is not encrypted."
         ),
     ),
-    "validated_client_connection_is_not_encrypted": (
-        (),
-        Raised(RuntimeError, "The validated client connection is not encrypted."),
-    ),
     "wireguard_and_docker_subnets": (
         (),
         Raised(RuntimeError, "The WireGuard and Docker subnets must not overlap."),

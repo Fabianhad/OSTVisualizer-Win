@@ -44,8 +44,10 @@ class _CapturingPdfWriter:
     def __init__(self):
         self.pages = []
 
-    def merge_pages_with_annotations(self, pages, _output_path):
+    def merge_pages_with_annotations(self, pages, output_path):
         self.pages = list(pages)
+        with open(output_path, "wb") as output:
+            output.write(b"%PDF-")
         return True
 
     def get_last_error(self):

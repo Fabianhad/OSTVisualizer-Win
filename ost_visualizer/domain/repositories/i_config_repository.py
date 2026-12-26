@@ -2,12 +2,11 @@ from pathlib import Path
 from typing import Protocol
 
 from ..entities.config import Config
+from .damaged_file import DamagedFileNotCopiedError
 
 
-class DamagedSettingsNotCopiedError(OSError):
-    def __init__(self, message: str, readable: Config) -> None:
-        super().__init__(message)
-        self.readable = readable
+class DamagedSettingsNotCopiedError(DamagedFileNotCopiedError):
+    readable: Config
 
 
 class IConfigRepository(Protocol):

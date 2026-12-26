@@ -455,7 +455,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         self._load(self._current_index)
 
     def get_results(self) -> list[EmployeeRecord]:
-        return self._employees
+        return list(self._employees)
 
     def get_current_uid(self) -> str | None:
         if self._employees and not self._employee_removed:
@@ -463,7 +463,7 @@ class EmployeeDetailDialog(QtWidgets.QDialog):
         return None
 
     def get_pay_classes(self) -> list[PayClassRecord]:
-        return self._pay_classes
+        return list(self._pay_classes)
 
     def _open_payroll_class_dialog(self, initial_name: str | None = None) -> None:
         employee_uid = self.get_current_uid()

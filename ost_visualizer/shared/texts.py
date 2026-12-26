@@ -60,6 +60,9 @@ AI_CHANGESET_MESSAGE_THIS_CHANGESET_HAS_NO_SCALE = "This changeset has no scale.
 AI_CHANGESET_MESSAGE_EVERY_HOLE_MUST_LIE_INSIDE_ITS = (
     "Every hole must lie inside its slab outline."
 )
+AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT = (
+    "The holes of a slab must not overlap each other."
+)
 AI_CHANGESET_MESSAGE_EVERY_SLAB_NEEDS_A_THICKNESS_ABOVE = (
     "Every slab needs a thickness above 0 and at most {max_slab_thickness_in:g} in."
 )
@@ -91,6 +94,8 @@ FILE_ERROR_REASONS_MESSAGE_THERE_IS_NOT_ENOUGH_SPACE = (
 FILE_ERROR_REASONS_MESSAGE_THE_NETWORK_LOCATION_IS_NOT_AVAILABLE = (
     "The network location is not available. Check the network connection and try again."
 )
+# Domain, module domain.services.file_names
+FILE_NAMES_LABEL_PAGE = "Page"
 # Domain, module domain.services.uom_service
 UOM_SERVICE_LABEL_AREA = "Area"
 UOM_SERVICE_LABEL_COUNT = "Count"
@@ -853,6 +858,26 @@ SUMMARY_CSV_EXPORT_SERVICE_LABEL_BID = "Bid"
 SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_FILE = "{bid_name} Summary{extension}"
 SUMMARY_CSV_EXPORT_SERVICE_LABEL_TOTAL = "Total"
 SUMMARY_CSV_EXPORT_SERVICE_LABEL_SUMMARY_CSV = "Summary CSV"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_FOLDER = "Folder"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_PAGE = "Page"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_AREA = "Area"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_TYPE = "Type"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_NO = "No."
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_NAME = "Name"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_HEIGHT_IN = "Height (in)"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_HEIGHT_MM = "Height (mm)"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_AREA_TOTAL = "Area Total"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_QUANTITY_1 = "Condition Quantity 1"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_QUANTITY_2 = "Condition Quantity 2"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_QUANTITY_3 = "Condition Quantity 3"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_UOM_1 = "UOM 1"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_UOM_2 = "UOM 2"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_UOM_3 = "UOM 3"
+SUMMARY_CSV_EXPORT_SERVICE_HEADER_NOTES = "Notes"
+SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_REPLACED = (
+    "The file could not be replaced. It may be open in another program. Close it there "
+    "and try again, or check that you have permission to change the file."
+)
 SUMMARY_CSV_EXPORT_SERVICE_MESSAGE_NO_SUMMARY_ROWS_ARE_AVAILABLE_TO = (
     "No summary rows are available to export."
 )
@@ -896,6 +921,10 @@ DEACTIVATE_LICENSE_USE_CASE_MESSAGE_NO_ACTIVE_LICENSE_TO_DEACTIVATE = (
 )
 DEACTIVATE_LICENSE_USE_CASE_MESSAGE_STORED_LICENSE_DATA_IS_INVALID_PLEASE = (
     "Stored license data is invalid. Please contact support."
+)
+DEACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_RELEASED_BUT_THE_LICENSE_FILE = (
+    "The license was released, but the license file on this computer could not be "
+    "removed."
 )
 # Application, module application.use_cases.license.utils.license_use_case
 LICENSE_USE_CASE_LOG_NETWORK_ERROR = "Network error"
@@ -2329,6 +2358,10 @@ SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_US
     "Changes made before the restart were not saved because another user "
     "changed or deleted the same items: {kinds}."
 )
+SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_CHANGED_AGAIN = (
+    "Changes made before the restart were not saved because you changed the "
+    "same items again later: {kinds}."
+)
 SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_10_MINUTES_OLD = (
     "Changes made before the restart were not saved because they were more "
     "than 10 minutes old: {kinds}."
@@ -2365,6 +2398,48 @@ CONFIG_SERVICE_MESSAGE_THE_SETTINGS_FILE_IS_DAMAGED = (
 CONFIG_SERVICE_MESSAGE_THE_SETTINGS_COULD_NOT_BE_SAVED = (
     "The settings could not be saved. Your changes may be lost when you close the "
     "program."
+)
+# Lists of a database
+PROJECT_READ_SERVICE_MESSAGE_THE_BID_AREAS_COULD_NOT_BE_READ = (
+    "The bid areas could not be read."
+)
+PROJECT_READ_SERVICE_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE_READ = (
+    "The employees could not be read."
+)
+PROJECT_READ_SERVICE_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE_READ = (
+    "The job statuses could not be read."
+)
+# Saved list of files
+JSON_FILE_STATE_REPOSITORY_LOG_UNREADABLE_PARTS_ARE_LEFT_OUT = (
+    "Unreadable parts of the saved list of files are left out (%s); %s"
+)
+JSON_FILE_STATE_REPOSITORY_LOG_DAMAGED_LIST_OF_FILES_IS_LEFT = (
+    "The damaged list of files {path} is left as it is, because no copy of it can be "
+    "made ({reason}): {error}"
+)
+FILE_STATE_AGGREGATE_LOG_CHANGES_ARE_KEPT_IN_MEMORY_ONLY = (
+    "Changes to the list of files are kept in memory only, because the saved list "
+    "cannot be read or written (changed entries: %d)"
+)
+SAVED_FILES_SERVICE_MESSAGE_THE_LIST_OF_FILES_COULD_NOT_BE_READ = (
+    "The list of files could not be read. Your changes to it may be lost when you "
+    "close the program."
+)
+SAVED_FILES_SERVICE_MESSAGE_THE_LIST_OF_FILES_COULD_NOT_BE_SAVED = (
+    "The list of files could not be saved. Your changes to it may be lost when you "
+    "close the program."
+)
+SAVED_FILES_SERVICE_MESSAGE_THE_LIST_OF_FILES_IS_DAMAGED = (
+    "The list of files is damaged and no copy of it can be made. Your changes to it "
+    "may be lost when you close the program."
+)
+SAVED_FILES_SERVICE_MESSAGE_THE_WINDOW_LAYOUT_COULD_NOT_BE_READ = (
+    "The window layout could not be read. Changes to it are not saved until you start "
+    "the program again."
+)
+SAVED_FILES_SERVICE_MESSAGE_THE_WINDOW_LAYOUT_IS_DAMAGED = (
+    "The window layout is damaged and no copy of it can be made. Changes to it may be "
+    "lost when you close the program."
 )
 # Workspace state
 WORKSPACE_STATE_LOG_REPLACED = (

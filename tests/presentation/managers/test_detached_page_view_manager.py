@@ -11,6 +11,9 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
 
 import tests.integration.pages.test_set_scale_apply as scale_fixture
+from ost_visualizer.application.dtos.active_bid_locked_error import (
+    locked_bid_refusal_result,
+)
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
@@ -3267,6 +3270,7 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         write_service = SimpleNamespace(
             queue_page_setting_if_sql=lambda *_args, **_kwargs: False,
             save_page_scale=lambda *_args: self.fail("queue rejection is final"),
+            locked_bid_refusal=lambda *_args: None,
         )
         manager, _view, refreshes = self._scale_manager(write_service)
         manager._on_window_scale_changed("page-1", 0.25, 12.0)
@@ -4310,7 +4314,11 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
             PlanSurfaceAccessState(can_edit_page_settings=True)
         )
         page_data = PageViewDto(page=Page(uid="page-1", name="Page 1"), bid_ref=bid_ref)
-        manager._window = SimpleNamespace(page_data=page_data)
+        told = []
+        manager._window = SimpleNamespace(
+            page_data=page_data,
+            tell_lost_change=lambda result, _resources: told.append(result.message),
+        )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_current_bid_ref=lambda: bid_ref)
         manager._refresh_window = lambda: calls.append("refresh")
@@ -4342,6 +4350,125 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(calls, ["refresh"])
         callbacks[0](rejection)
         self.assertEqual(calls, ["refresh", "refresh"])
+        self.assertEqual(told, [BID_LOCKED_MESSAGE] * 2)
+
+    def _scale_change(self, *, queued=True, locked=True, database="sql-database"):
+        bid_ref = BidRef(database, "bid-1")
+        bar = QtWidgets.QStatusBar()
+        self.addCleanup(bar.deleteLater)
+        window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
+        window._is_closing = False
+        window._unsaved_change_label = None
+        window.statusBar = lambda: bar
+        window.page_data = PageViewDto(
+            page=Page(uid="page-1", name="Page 1"), bid_ref=bid_ref
+        )
+        callbacks, refreshes, published = [], [], []
+
+        def queue_page_setting(*_args, callback, **_options):
+            callbacks.append(callback)
+            return queued
+
+        manager = DetachedPageViewManager.__new__(DetachedPageViewManager)
+        manager._write_service = SimpleNamespace(
+            queue_page_setting_if_sql=queue_page_setting,
+            save_page_scale=lambda *_args: False,
+            locked_bid_refusal=lambda _database, _bid_uid=None: (
+                locked_bid_refusal_result(database) if locked else None
+            ),
+        )
+        manager._ui_access_manager = _detached_support_FakePlanSurfaceAccessManager(
+            PlanSurfaceAccessState(can_edit_page_settings=True)
+        )
+        manager._remote_surface_id = "detached-plan:test"
+        manager._window = window
+        window.event_bus = EventBus()
+        window.event_bus.subscribe(
+            AppEvents.STATUS_NOTICE, lambda **options: published.append(options)
+        )
+        view = SimpleNamespace(
+            file_path=database, bid_ref=bid_ref, target_page_uid="page-1"
+        )
+        manager.repository = SimpleNamespace(get_active_view=lambda: view)
+        manager.project_data = SimpleNamespace(get_current_bid_ref=lambda: bid_ref)
+        manager._refresh_window = lambda: refreshes.append("refresh")
+        manager.logger = SimpleNamespace(
+            exception=lambda *args, **_options: self.fail("no error expected")
+        )
+        dialogs = patch.object(
+            QtWidgets.QMessageBox,
+            "exec",
+            side_effect=AssertionError("no dialog expected"),
+        )
+        dialogs.start()
+        self.addCleanup(dialogs.stop)
+        manager._on_window_scale_changed("page-1", 0.25, 12.0)
+        return manager, window, callbacks[0], refreshes, published
+
+    @staticmethod
+    def _told(window):
+        label = window._unsaved_change_label
+        return None if label is None else label.text()
+
+    LOCKED = "Your change was not saved. The bid is locked."
+
+    def test_a_scale_refused_by_a_new_bid_lock_is_told_once_in_its_window(self):
+        _manager, window, complete, refreshes, published = self._scale_change()
+        self.assertIsNone(self._told(window))
+        complete(locked_bid_refusal_result("sql-database"))
+        self.assertEqual(self._told(window), self.LOCKED)
+        self.assertEqual(refreshes, ["refresh"])
+        self.assertEqual(published, [])
+
+    def test_a_scale_refused_by_a_bid_lock_before_it_is_queued_is_told(self):
+        for locked, told in ((True, self.LOCKED), (False, None)):
+            with self.subTest(locked=locked):
+                _manager, window, _complete, refreshes, published = self._scale_change(
+                    queued=False, locked=locked
+                )
+                self.assertEqual(self._told(window), told)
+                self.assertEqual(refreshes, ["refresh"])
+                self.assertEqual(published, [])
+
+    def test_a_scale_not_stored_on_access_is_reverted_without_the_lock_message(self):
+        _manager, window, _complete, refreshes, published = self._scale_change(
+            queued=None, database="file.mdb"
+        )
+        self.assertIsNone(self._told(window))
+        self.assertEqual(refreshes, ["refresh"])
+        self.assertEqual(published, [])
+
+    def test_a_scale_refused_for_another_reason_is_reverted_without_a_message(self):
+        _manager, window, complete, refreshes, published = self._scale_change()
+        complete(
+            QueuedMutationResult(
+                database_id="sql-database",
+                runtime_generation=1,
+                operation_id=str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.REJECTED,
+            )
+        )
+        self.assertIsNone(self._told(window))
+        self.assertEqual(refreshes, ["refresh"])
+        self.assertEqual(published, [])
+
+    def test_a_scale_refused_by_a_bid_lock_after_its_window_closed_is_told(self):
+        manager, window, complete, refreshes, published = self._scale_change()
+        window._is_closing = True
+        manager._window = None
+        complete(locked_bid_refusal_result("sql-database"))
+        self.assertIsNone(self._told(window))
+        self.assertEqual(refreshes, [])
+        self.assertEqual([notice["message"] for notice in published], [self.LOCKED])
+        self.assertIs(published[0]["unsaved_change"], True)
+
+    def test_the_bid_lock_message_of_a_scale_stays_with_the_window_that_made_it(self):
+        manager, window, complete, _refreshes, published = self._scale_change()
+        manager._window = other = SimpleNamespace()
+        complete(locked_bid_refusal_result("sql-database"))
+        self.assertEqual(self._told(window), self.LOCKED)
+        self.assertEqual(vars(other), {})
+        self.assertEqual(published, [])
 
 
 class _WorldProjectData:

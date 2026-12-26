@@ -17,6 +17,9 @@ from ost_visualizer.application.dtos.export_dto import (
     ExportResultDto,
 )
 from ost_visualizer.application.interfaces.i_pdf_exporter import IPDFExporter
+from ost_visualizer.application.services.summary_csv_export_service import (
+    SummaryCsvExportService,
+)
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -49,6 +52,25 @@ from tests.helpers.raised import Raised, fail_with
 
 def _project_data_must_not_be_read(name) -> AssertionError:
     return AssertionError(f"project data must not be read: {name}")
+
+
+def _real_message_box() -> AssertionError:
+    return AssertionError("a test must not open a real message box")
+
+
+def _message_box_must_not_open(*_args, **_options):
+    raise _real_message_box()
+
+
+def setUpModule():
+    for name in ("critical", "warning", "information", "question"):
+        guard = patch.object(
+            export_handler_module.QtWidgets.QMessageBox,
+            name,
+            side_effect=_message_box_must_not_open,
+        )
+        guard.start()
+        unittest.addModuleCleanup(guard.stop)
 
 
 def _database_vanished() -> OSError:
@@ -106,6 +128,12 @@ _INVALID_SAVE_LOCATION = (
         "Cannot save over a selected base or overlay source file.\n"
         "Please choose a different filename or location."
     ),
+)
+
+
+_UNEXPECTED_FAILURE = (
+    "An unexpected error stopped the export of the {name} file. Please try again or "
+    "choose a different destination; if the problem continues, contact support."
 )
 
 
@@ -565,37 +593,173 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                     ),
                 )
 
-    def test_bid_file_export_does_not_report_success_when_dialog_is_rejected(self):
-        class RejectedDialog(_ImmediateProgressDialog):
-            outcome = export_handler_module.QtWidgets.QDialog.DialogCode.Rejected
+    def test_esc_after_a_finished_export_reports_success(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
+        class EscapedDialog(export_handler_module.ProgressDialog):
+            def accept(self):
+                self.reject()
+
+        written = ExportResultDto(success=True, page_count=1)
+        exporter = SimpleNamespace(export=lambda *_args, **_options: written)
+        for run, message in (
+            (
+                lambda handler: handler.export_as_pdf(["page-1"]),
+                "Successfully exported page to output",
+            ),
+            (
+                lambda handler: handler.export_as_ost(),
+                "Successfully exported bid to output",
+            ),
+            (
+                lambda handler: handler.export_as_osp(),
+                "Successfully exported bid to output",
+            ),
+        ):
+            handler = _make_export_handler(
+                project_data_service=_FakeProjectData(["A1"]),
+                pdf_exporter=exporter,
+                ost_exporter=exporter,
+                osp_exporter=exporter,
+                database_reader=SimpleNamespace(
+                    get_raw_bid_data=lambda _path, _uid: RawBidData()
+                ),
+            )
+            with (
+                self.subTest(message=message),
+                patch.object(
+                    export_handler_module.QtWidgets.QFileDialog,
+                    "getSaveFileName",
+                    return_value=("output", ""),
+                ),
+                patch.object(export_handler_module, "ProgressDialog", EscapedDialog),
+                patch.object(export_handler_module, "show_info") as info,
+                patch.object(export_handler_module, "show_error") as error,
+            ):
+                run(handler)
+                error.assert_not_called()
+                info.assert_called_once_with(
+                    None, EXPORT_HANDLER_TITLE_EXPORT_COMPLETE, message
+                )
+        self.assertIsNotNone(app)
+
+    def test_every_proposed_file_name_is_cleaned_the_same_way(self):
+        project_data = _FakeProjectData(["A1: Plan", "A2"])
+        project_data._current_bid.name = "Lot 1/2: Tower"
+        for run, expected in (
+            (
+                lambda handler: handler.export_as_pdf(["page-1"]),
+                "Lot 1_2_ Tower - A1_ Plan.pdf",
+            ),
+            (
+                lambda handler: handler.export_as_pdf(["page-1", "page-2"]),
+                "Lot 1_2_ Tower - 2 Pages.pdf",
+            ),
+            (lambda handler: handler.export_as_ost(), "Lot 1_2_ Tower.ost"),
+            (lambda handler: handler.export_as_osp(), "Lot 1_2_ Tower.osp"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(
+                    export_handler_module.QtWidgets.QFileDialog,
+                    "getSaveFileName",
+                    return_value=("", ""),
+                ) as save_dialog,
+            ):
+                run(_make_export_handler(project_data_service=project_data))
+                self.assertEqual(save_dialog.call_args.args[2], expected)
+
+    def test_a_bid_without_a_usable_name_still_gets_a_usable_file_name(self):
+        project_data = _FakeProjectData(["Plan", "A2"])
+        for bid_name, stem in (("", "Bid"), ("CON", "CON_")):
+            project_data._current_bid.name = bid_name
+            for run, ending in (
+                (
+                    lambda handler: handler.export_as_pdf(["page-1"]),
+                    " - Plan.pdf",
+                ),
+                (
+                    lambda handler: handler.export_as_pdf(["page-1", "page-2"]),
+                    " - 2 Pages.pdf",
+                ),
+                (lambda handler: handler.export_as_ost(), ".ost"),
+                (lambda handler: handler.export_as_osp(), ".osp"),
+            ):
+                with (
+                    self.subTest(bid_name=bid_name, ending=ending),
+                    patch.object(
+                        export_handler_module.QtWidgets.QFileDialog,
+                        "getSaveFileName",
+                        return_value=("", ""),
+                    ) as save_dialog,
+                ):
+                    run(_make_export_handler(project_data_service=project_data))
+                    self.assertEqual(save_dialog.call_args.args[2], f"{stem}{ending}")
+
+    def test_a_bid_name_that_starts_with_a_dot_gets_one_extension(self):
+        project_data = _FakeProjectData(["S-100.pdf", "Plan"])
+        project_data._current_bid.name = ".5 Acre Site"
+        csv_service = SummaryCsvExportService(project_data, SimpleNamespace())
+        for run, expected in (
+            (
+                lambda handler: handler.export_as_pdf(["page-1"]),
+                ".5 Acre Site - S-100.pdf",
+            ),
+            (
+                lambda handler: handler.export_as_pdf(["page-2"]),
+                ".5 Acre Site - Plan.pdf",
+            ),
+            (
+                lambda handler: handler.export_summary_csv(),
+                ".5 Acre Site Summary.csv",
+            ),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.object(
+                    export_handler_module.QtWidgets.QFileDialog,
+                    "getSaveFileName",
+                    return_value=("", ""),
+                ) as save_dialog,
+            ):
+                run(
+                    _make_export_handler(
+                        project_data_service=project_data,
+                        summary_csv_export_service=csv_service,
+                    )
+                )
+                self.assertEqual(save_dialog.call_args.args[2], expected)
+
+    def test_the_osp_package_keeps_the_exact_bid_name(self):
+        bid = SimpleNamespace(name="Lot 1/2")
+        exporter = MagicMock()
+        exporter.export.return_value = ExportResultDto(success=True)
+        raw_data = RawBidData()
         handler = _make_export_handler(
+            project_data_service=SimpleNamespace(
+                get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),
+                get_current_bid=lambda: bid,
+            ),
+            osp_exporter=exporter,
             database_reader=SimpleNamespace(
-                get_raw_bid_data=lambda _path, _uid: RawBidData()
+                get_raw_bid_data=lambda _path, _uid: raw_data
             ),
         )
         with (
             patch.object(
                 export_handler_module.QtWidgets.QFileDialog,
                 "getSaveFileName",
-                return_value=("output.ost", ""),
+                return_value=("output.osp", ""),
             ),
-            patch.object(export_handler_module, "ProgressDialog", RejectedDialog),
-            patch.object(export_handler_module, "show_info") as info,
-            patch.object(export_handler_module, "show_error") as critical,
-            patch.object(export_handler_module.logger, "error"),
+            patch.object(
+                export_handler_module, "ProgressDialog", _ImmediateProgressDialog
+            ),
+            patch.object(export_handler_module, "show_info"),
         ):
-            handler._export_bid_file(
-                "OST",
-                "ost",
-                "Export",
-                lambda _raw, _filename, _name, _reporter: (
-                    lambda: ExportResultDto(success=True)
-                ),
-            )
-        info.assert_not_called()
-        critical.assert_called_once()
-        self.assertEqual(critical.call_args.args[1], EXPORT_HANDLER_TITLE_EXPORT_ERROR)
+            handler.export_as_osp()
+        self.assertEqual(
+            exporter.export.call_args.args, (raw_data, "output.osp", "Lot 1/2")
+        )
 
     def test_bid_file_export_reports_unexpected_reader_failure(self):
         def broken_reader(_path, _uid):
@@ -790,8 +954,12 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 )
 
     def test_single_page_pdf_default_filename_falls_back_for_blank_page_name(self):
-        filename = _capture_pdf_default_filename([""])
-        self.assertEqual(filename, "25-051 Marriott Element, Capel Hill, NC - Page.pdf")
+        for name in ("", " \t"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    _capture_pdf_default_filename([name]),
+                    "25-051 Marriott Element, Capel Hill, NC - Page.pdf",
+                )
 
     def test_pdf_export_warns_when_no_selected_page_has_a_valid_size(self):
         project_data = _FakeProjectData(["A1", "A2"])
@@ -1439,18 +1607,21 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             export_handler_module._path_identity(local_path),
             export_handler_module._path_identity("\\\\?\\" + local_path),
         )
-        self.assertEqual(
-            export_handler_module._path_identity(unc_path),
-            export_handler_module._path_identity(
-                "\\\\?\\UNC\\" + unc_path.removeprefix("\\")
-            ),
-        )
-        self.assertEqual(
-            export_handler_module._path_identity(unc_path),
-            export_handler_module._path_identity(
-                "\\\\?\\unc\\" + unc_path.removeprefix("\\\\")
-            ),
-        )
+        with patch.object(
+            export_handler_module.os.path, "realpath", side_effect=lambda path: path
+        ):
+            self.assertEqual(
+                export_handler_module._path_identity(unc_path),
+                export_handler_module._path_identity(
+                    "\\\\?\\UNC\\" + unc_path.removeprefix("\\")
+                ),
+            )
+            self.assertEqual(
+                export_handler_module._path_identity(unc_path),
+                export_handler_module._path_identity(
+                    "\\\\?\\unc\\" + unc_path.removeprefix("\\\\")
+                ),
+            )
         self.assertEqual(
             export_handler_module._path_identity(local_path),
             export_handler_module._path_identity(local_path.upper()),
@@ -2163,6 +2334,484 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
         self.assertEqual(cancelled_calls, [])
         info.assert_not_called()
         warning.assert_not_called()
+
+
+class ExportDetailTests(unittest.TestCase):
+    def _run(self, handler, run, *, chosen="output", dialog=_ImmediateProgressDialog):
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                return_value=(chosen, ""),
+            ) as self.save_dialog,
+            patch.object(export_handler_module, "ProgressDialog", dialog),
+            patch.object(export_handler_module, "isValid", return_value=True),
+            patch.object(export_handler_module, "show_info") as self.info,
+            patch.object(export_handler_module, "show_warning") as self.warning,
+            patch.object(export_handler_module, "show_error") as self.error,
+        ):
+            run(handler)
+
+    def _summary_handler(self, result, window):
+        window.get_summary_grouping.return_value = ConditionSummaryGrouping()
+        return _make_export_handler(
+            window=window,
+            summary_csv_export_service=SimpleNamespace(
+                default_filename=lambda: "Bid Summary.csv",
+                export_current_summary=lambda *_args, **_options: result,
+            ),
+        )
+
+    def test_progress_of_every_exporter_reaches_the_dialog(self):
+        descriptions = []
+
+        class ListeningDialog(_ImmediateProgressDialog):
+            def __init__(self, filename, run, parent, reporter, label_text):
+                reporter.progress.connect(descriptions.append)
+                super().__init__(filename, run)
+                self.label_texts.append(label_text)
+
+        def export(*_args, on_progress, **_options):
+            on_progress(1, 4, "Writing")
+            return ExportResultDto(success=True)
+
+        exporter = SimpleNamespace(export=export)
+        for run in (
+            lambda handler: handler.export_as_pdf(["page-1"]),
+            lambda handler: handler.export_as_ost(),
+            lambda handler: handler.export_as_osp(),
+        ):
+            descriptions.clear()
+            ListeningDialog.label_texts = []
+            self._run(
+                _make_export_handler(
+                    project_data_service=_FakeProjectData(["A1"]),
+                    pdf_exporter=exporter,
+                    ost_exporter=exporter,
+                    osp_exporter=exporter,
+                    database_reader=SimpleNamespace(
+                        get_raw_bid_data=lambda *_args: RawBidData()
+                    ),
+                ),
+                run,
+                dialog=ListeningDialog,
+            )
+            self.error.assert_not_called()
+            self.assertEqual(descriptions, ["Writing"])
+            self.assertEqual(
+                ListeningDialog.label_texts[-1], "Exporting: <b>{name}</b>..."
+            )
+
+    def test_a_missing_reporter_gives_no_progress_callback(self):
+        self.assertIsNone(export_handler_module._progress_callback(None))
+
+    def test_ost_and_osp_dialogs_name_their_format(self):
+        window = MagicMock()
+        for run, expected in (
+            (
+                lambda handler: handler.export_as_ost(),
+                (
+                    "Export Bid as OST",
+                    "Bid.ost",
+                    "OST Files (*.ost);;All Files (*.*)",
+                ),
+            ),
+            (
+                lambda handler: handler.export_as_osp(),
+                (
+                    "Export Bid as OSP Package",
+                    "Bid.osp",
+                    "OSP Files (*.osp);;All Files (*.*)",
+                ),
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self._run(_make_export_handler(window=window), run, chosen="")
+                self.save_dialog.assert_called_once_with(window, *expected)
+                self.warning.assert_not_called()
+                self.error.assert_not_called()
+
+    def test_the_pdf_exporter_gets_copies_of_the_bid_data(self):
+        data = _FakeProjectData(["A1"])
+        conditions = {"c1": ["condition"]}
+        takeoffs = [["takeoff"]]
+        annotations = [["annotation"]]
+        selections = {"page-1": ["area"]}
+        data.get_bid_conditions = lambda: conditions
+        data.get_page_takeoffs = lambda uid: takeoffs if uid == "page-1" else None
+        data.get_all_annotations = lambda: annotations
+        data.get_page_area_selections = lambda: selections
+        exporter = MagicMock()
+        exporter.export.return_value = ExportResultDto(success=True)
+        self._run(
+            _make_export_handler(project_data_service=data, pdf_exporter=exporter),
+            lambda handler: handler.export_as_pdf(["page-1"]),
+        )
+        self.info.assert_called_once()
+        (page_data,) = exporter.export.call_args.args[0]
+        options = exporter.export.call_args.kwargs
+        for sent, source in (
+            (page_data.bid_conditions, conditions),
+            (page_data.bid_takeoffs, takeoffs),
+            (options["bid_annotations"], annotations),
+            (options["page_area_selections"], selections),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(sent, source)
+                self.assertIsNot(sent, source)
+        self.assertIsNot(page_data.bid_takeoffs[0], takeoffs[0])
+        self.assertIsNot(options["bid_annotations"][0], annotations[0])
+
+    def test_the_pdf_export_owns_its_progress_dialog_and_releases_it(self):
+        failure = OSError("disk unplugged")
+        for result, error in (
+            (ExportResultDto(success=True), None),
+            (None, failure),
+        ):
+            window = MagicMock()
+            dialog = MagicMock(result=result, error=error)
+            dialog_type = MagicMock(return_value=dialog)
+            handler = _make_export_handler(
+                window=window, project_data_service=_FakeProjectData(["A1"])
+            )
+            with (
+                self.subTest(error=error),
+                patch.object(
+                    export_handler_module,
+                    "delete_later_if_valid",
+                    side_effect=lambda released: released.released(),
+                ),
+            ):
+                self._run(
+                    handler,
+                    lambda handler: handler.export_as_pdf(["page-1"]),
+                    dialog=dialog_type,
+                )
+                self.assertEqual(
+                    [call[0] for call in dialog.method_calls],
+                    ["exec", "cleanup", "released"],
+                )
+                self.assertEqual(dialog_type.call_args.args[0], "output")
+                self.assertIs(dialog_type.call_args.kwargs["parent"], window)
+                self.assertIs(self.save_dialog.call_args.args[0], window)
+                if error is None:
+                    self.assertIs(self.info.call_args.args[0], window)
+                    self.error.assert_not_called()
+                    continue
+                self.info.assert_not_called()
+                self.error.assert_called_once_with(
+                    window,
+                    EXPORT_HANDLER_TITLE_EXPORT_ERROR,
+                    _UNEXPECTED_FAILURE.format(name="PDF"),
+                    error,
+                    context="PDF export worker raised: disk unplugged",
+                )
+
+    def test_nothing_is_reported_after_the_window_closed_during_a_pdf_export(self):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = QtWidgets.QDialog()
+
+        class ClosingDialog(_ImmediateProgressDialog):
+            def exec(self):
+                delete(window)
+                return self.outcome
+
+        handler = _make_export_handler(
+            window=window,
+            project_data_service=_FakeProjectData(["A1"]),
+            pdf_exporter=SimpleNamespace(
+                export=lambda *_args, **_options: ExportResultDto(success=True)
+            ),
+        )
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                return_value=("output", ""),
+            ),
+            patch.object(export_handler_module, "ProgressDialog", ClosingDialog),
+            patch.object(export_handler_module, "show_info") as info,
+            patch.object(export_handler_module, "show_error") as error,
+        ):
+            handler.export_as_pdf(["page-1"])
+        self.assertIsNotNone(app)
+        self.assertFalse(isValid(window))
+        info.assert_not_called()
+        error.assert_not_called()
+
+    def test_a_page_that_lost_its_size_while_the_dialog_was_open_is_refused(self):
+        data = _FakeProjectData(["A1"])
+        window = MagicMock()
+        handler = _make_export_handler(window=window, project_data_service=data)
+        check = handler._export_context_is_current
+
+        def lose_the_size(*args):
+            data.get_page("page-1").width_pts = 0.0
+            return check(*args)
+
+        handler._export_context_is_current = lose_the_size
+        self._run(handler, lambda handler: handler.export_as_pdf(["page-1"]))
+        self.warning.assert_called_once_with(
+            window,
+            EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
+            EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
+        )
+        self.error.assert_not_called()
+
+    def test_unusable_pages_are_skipped_wherever_they_stand(self):
+        data = _FakeProjectData(["Broken", "Tiny", "Flat"])
+        data._pages["page-1"].width_pts = 0.0
+        data._pages["page-2"].width_pts = 0.5
+        data._pages["page-2"].height_pts = 0.5
+        data._pages["page-3"].height_pts = 0.0
+        data.get_page = data._pages.get
+        exporter = MagicMock()
+        exporter.export.return_value = ExportResultDto(success=True)
+        self._run(
+            _make_export_handler(project_data_service=data, pdf_exporter=exporter),
+            lambda handler: handler.export_as_pdf(
+                ["page-gone", "page-1", "page-2", "page-3"]
+            ),
+        )
+        self.error.assert_not_called()
+        self.assertTrue(self.save_dialog.call_args.args[2].endswith(" - Tiny.pdf"))
+        self.assertEqual(
+            [sent.page.uid for sent in exporter.export.call_args.args[0]], ["page-2"]
+        )
+
+    def test_a_cancelled_pdf_dialog_says_nothing_about_a_changed_bid(self):
+        data = _FakeProjectData(["A1"])
+        handler = _make_export_handler(project_data_service=data)
+
+        def change_the_bid_and_cancel(*_args):
+            data._bid_ref = BidRef("database-1", "bid-2")
+            return "", ""
+
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                side_effect=change_the_bid_and_cancel,
+            ),
+            patch.object(export_handler_module, "show_warning") as warning,
+        ):
+            handler.export_as_pdf(["page-1"])
+        warning.assert_not_called()
+
+    def test_the_reason_a_service_gives_for_no_data_is_shown(self):
+        window = MagicMock()
+        self._run(
+            self._summary_handler(
+                ExportResultDto(
+                    success=False,
+                    error_message="Nothing here.",
+                    error_code=ExportErrorCode.NO_DATA,
+                ),
+                window,
+            ),
+            lambda handler: handler.export_summary_csv(),
+            chosen="summary.csv",
+        )
+        self.warning.assert_called_once_with(
+            window, EXPORT_HANDLER_TITLE_NO_DATA, "Nothing here."
+        )
+        info = SimpleNamespace(
+            success=False, error="No walls.", error_code=ExportErrorCode.NO_DATA
+        )
+        self._run(
+            _make_export_handler(
+                window=window,
+                export_service=SimpleNamespace(
+                    get_export_dialog_info=lambda *_args: info
+                ),
+            ),
+            lambda handler: handler.export_format("html", ["page-1"]),
+        )
+        self.warning.assert_called_once_with(
+            window, EXPORT_HANDLER_TITLE_NO_DATA, "No walls."
+        )
+
+    def test_nothing_opens_without_pages_or_without_a_bid(self):
+        whole = SimpleNamespace(name="Bid")
+        ref = BidRef("bid.mdb", "bid-1")
+        for bid_ref, bid, pages in (
+            (ref, whole, []),
+            (ref, whole, None),
+            (None, whole, ["page-1"]),
+            (ref, None, ["page-1"]),
+        ):
+            for run in (
+                lambda handler, pages=pages: handler.export_as_pdf(pages),
+                lambda handler, pages=pages: handler.export_format("html", pages),
+                lambda handler: handler.export_summary_csv(),
+            ):
+                service = MagicMock()
+                service.default_filename.return_value = "Bid Summary.csv"
+                handler = _make_export_handler(
+                    export_service=service,
+                    summary_csv_export_service=service,
+                    project_data_service=MagicMock(
+                        **{
+                            "get_current_bid_ref.return_value": bid_ref,
+                            "get_current_bid.return_value": bid,
+                        }
+                    ),
+                )
+                with self.subTest(bid_ref=bid_ref, bid=bid, pages=pages):
+                    self._run(handler, run, chosen="")
+                    if bid_ref is None or bid is None:
+                        self.save_dialog.assert_not_called()
+                        service.default_filename.assert_not_called()
+                    service.get_export_dialog_info.assert_not_called()
+                    self.warning.assert_not_called()
+                    self.error.assert_not_called()
+
+    def test_general_export_counts_pages_and_explains_a_failure_without_text(self):
+        window = MagicMock()
+        for result, shown, title, message in (
+            (
+                ExportResultDto(success=True, format_name="HTML", page_count=3),
+                "info",
+                EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
+                "Successfully exported 3 pages to out.html",
+            ),
+            (
+                ExportResultDto(success=False, format_name="HTML"),
+                "error",
+                EXPORT_HANDLER_TITLE_EXPORT_ERROR,
+                _UNEXPECTED_FAILURE.format(name="HTML"),
+            ),
+        ):
+            with self.subTest(shown=shown):
+                handler = _make_export_handler(
+                    window=window,
+                    export_service=SimpleNamespace(
+                        export=lambda _config, _request, result=result: result
+                    ),
+                )
+                self._run(
+                    handler,
+                    lambda handler: handler._execute_export(
+                        ExportRequestDto(["page-1"], "html", "out.html")
+                    ),
+                )
+                getattr(self, shown).assert_called_once_with(window, title, message)
+
+    def test_summary_failures_without_text_are_explained(self):
+        window = MagicMock()
+        for code, shown, title, message in (
+            (
+                ExportErrorCode.NO_DATA,
+                "warning",
+                EXPORT_HANDLER_TITLE_NO_DATA,
+                "No summary rows are available to export.",
+            ),
+            (
+                ExportErrorCode.UNEXPECTED,
+                "error",
+                EXPORT_HANDLER_TITLE_EXPORT_ERROR,
+                _UNEXPECTED_FAILURE.format(name="Summary CSV"),
+            ),
+        ):
+            with self.subTest(code=code):
+                result = ExportResultDto(
+                    success=False, format_name="Summary CSV", error_code=code
+                )
+                self._run(
+                    self._summary_handler(result, window),
+                    lambda handler: handler.export_summary_csv(),
+                    chosen="summary.csv",
+                )
+                self.assertIs(self.save_dialog.call_args.args[0], window)
+                getattr(self, shown).assert_called_once_with(window, title, message)
+                self.info.assert_not_called()
+
+    def test_the_collision_note_lists_up_to_three_names_without_a_rest(self):
+        note = export_handler_module._elevation_collision_note
+        self.assertEqual(note(()), "")
+        self.assertIn('"A" (2), "B" (2), "C" (3)', note((("A", 2), ("B", 2), ("C", 3))))
+        self.assertNotIn("more", note((("A", 2), ("B", 2), ("C", 3))))
+        self.assertIn(
+            '"C" (3) and 1 more', note((("A", 2), ("B", 2), ("C", 3), ("D", 2)))
+        )
+
+
+class SummaryCsvReplaceQuestionTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.chosen = str(Path(folder.name) / "summary")
+        self.target = Path(f"{self.chosen}.csv")
+        self.bid_ref = BidRef("bid.mdb", "bid-1")
+        self.written = []
+
+    def _export(self, chosen, answer):
+        bid = SimpleNamespace(name="Bid")
+        handler = _make_export_handler(
+            window=SimpleNamespace(get_summary_grouping=ConditionSummaryGrouping),
+            summary_csv_export_service=SimpleNamespace(
+                default_filename=lambda: "Bid Summary.csv",
+                export_current_summary=lambda _grouping, filename, **_options: (
+                    self.written.append(filename)
+                    or ExportResultDto(success=True, format_name="Summary CSV")
+                ),
+            ),
+            project_data_service=SimpleNamespace(
+                get_current_bid_ref=lambda: self.bid_ref,
+                get_current_bid=lambda: bid,
+            ),
+        )
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                return_value=(chosen, ""),
+            ),
+            patch.object(
+                export_handler_module, "confirm", side_effect=answer
+            ) as question,
+            patch.object(export_handler_module, "show_info"),
+            patch.object(export_handler_module, "show_warning") as warning,
+        ):
+            handler.export_summary_csv()
+        return handler, question, warning
+
+    def test_an_existing_file_found_after_adding_csv_is_replaced_only_on_yes(self):
+        self.target.write_bytes(b"old")
+        for answer, written in ((False, []), (True, [str(self.target)])):
+            with self.subTest(answer=answer):
+                handler, question, warning = self._export(
+                    self.chosen, lambda *_args, answer=answer: answer
+                )
+                question.assert_called_once_with(
+                    handler.window,
+                    "Replace File",
+                    f"{self.target} already exists. Do you want to replace it?",
+                )
+                self.assertEqual(self.written, written)
+                warning.assert_not_called()
+
+    def test_no_second_question_when_the_save_dialog_already_asked(self):
+        self.target.write_bytes(b"old")
+        _handler, question, _warning = self._export(str(self.target), None)
+        question.assert_not_called()
+        self.assertEqual(self.written, [str(self.target)])
+
+    def test_no_question_for_a_new_file(self):
+        _handler, question, _warning = self._export(self.chosen, None)
+        question.assert_not_called()
+        self.assertEqual(self.written, [str(self.target)])
+
+    def test_nothing_is_written_when_the_bid_changes_during_the_question(self):
+        self.target.write_bytes(b"old")
+
+        def change_the_bid(*_args):
+            self.bid_ref = BidRef("bid.mdb", "bid-2")
+            return True
+
+        handler, _question, warning = self._export(self.chosen, change_the_bid)
+        self.assertEqual(self.written, [])
+        warning.assert_called_once_with(handler.window, *_CANCELLED_WARNING)
 
 
 def _condition_rows():

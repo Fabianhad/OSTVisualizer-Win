@@ -53,6 +53,16 @@ def _failed(name) -> RuntimeError:
 _SERVICE_NAMES = frozenset(AppControllerServices.__dataclass_fields__)
 
 
+class _FileStateModel:
+    file_is_protected = False
+    database_ids_read_late = frozenset()
+
+    def __init__(self, entries):
+        self.file_entries = entries
+        self.reload = Mock()
+        self.forget_files_read_late = Mock()
+
+
 def _make_controller(**overrides):
     dependencies = {
         "container": ServiceContainer(),
@@ -405,7 +415,7 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
     def test_discovery_is_applied_before_registration_and_load(self):
         original = FileEntry("C:/jobs/original.mdb", is_checked=True)
         discovered = FileEntry("C:/jobs/discovered.mdb", is_checked=True)
-        state = SimpleNamespace(file_entries=[original], reload=Mock())
+        state = _FileStateModel([original])
 
         def update_entries(entries):
             state.file_entries = list(entries)
@@ -446,6 +456,25 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
         self.assertEqual(connected, [discovered.database_id])
         sql.start_database.assert_not_called()
 
+    def test_a_list_of_files_that_could_not_be_read_gets_no_discovered_files(self):
+        state = _FileStateModel([])
+        state.file_is_protected = True
+        state.database_ids_read_late = frozenset({"late"})
+        state.update_entries = Mock()
+        discover = Mock()
+        controller = _make_controller(
+            file_state_model=state,
+            working_directory_service=SimpleNamespace(
+                merge_discovered_into_file_state=discover
+            ),
+        )
+        with self.assertNoLogs(controller.logger, "WARNING"):
+            controller._auto_discover_databases()
+        state.reload.assert_called_once_with()
+        state.forget_files_read_late.assert_called_once_with(frozenset({"late"}))
+        discover.assert_not_called()
+        state.update_entries.assert_not_called()
+
     def test_discovery_failure_and_unchecked_sql_do_not_prevent_access_restore(self):
         entry = FileEntry("C:/jobs/current.mdb", is_checked=True)
         sql_entry = FileEntry.for_descriptor(
@@ -455,9 +484,8 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
             ),
             is_checked=False,
         )
-        state = SimpleNamespace(
-            file_entries=[entry, sql_entry], reload=Mock(), update_entries=Mock()
-        )
+        state = _FileStateModel([entry, sql_entry])
+        state.update_entries = Mock()
         loader = SimpleNamespace(execute=Mock(return_value=[entry.runtime_locator]))
         connected = []
         sql = SimpleNamespace(start_database=Mock())
@@ -774,3 +802,32 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
             self.assertFalse(AppController.unload_file(controller, active_access))
         self.assertEqual(closed_visualizations, [])
         controller.event_bus.publish.assert_not_called()
+
+
+class AppControllerFileListTests(unittest.TestCase):
+    def test_a_created_database_is_added_checked_after_the_ones_already_listed(self):
+        listed = [
+            FileEntry("C:/jobs/first.mdb", is_checked=True),
+            FileEntry("C:/jobs/second.mdb", is_checked=False),
+        ]
+        created = Path("C:/jobs/new.mdb")
+        state = SimpleNamespace(
+            file_entries=list(listed),
+            contains_path=Mock(return_value=False),
+            update_entries=Mock(),
+        )
+        controller = _make_controller(
+            working_directory_service=SimpleNamespace(
+                create_database=Mock(return_value=created)
+            ),
+            file_state_model=state,
+        )
+        self.assertEqual(controller.create_new_database(), str(created))
+        state.contains_path.assert_called_once_with(str(created))
+        ((entries,), _options) = state.update_entries.call_args
+        self.assertEqual(entries[:2], listed)
+        self.assertEqual(
+            [(entry.file_path, entry.is_checked) for entry in entries[2:]],
+            [(FileEntry(str(created)).file_path, True)],
+        )
+        self.assertEqual(state.file_entries, listed)

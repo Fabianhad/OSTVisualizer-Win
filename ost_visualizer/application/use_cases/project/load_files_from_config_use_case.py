@@ -1,8 +1,8 @@
 import logging
 import os
 
+from ....domain.aggregates.file_state_aggregate import FileStateAggregate
 from ....domain.entities.database_descriptor import DatabaseBackend
-from ....domain.repositories.i_file_state_repository import IFileStateRepository
 from .load_file_use_case import LoadFileUseCase
 
 
@@ -10,30 +10,19 @@ class LoadFilesFromConfigUseCase:
     def __init__(
         self,
         load_file_use_case: LoadFileUseCase,
-        file_state_repository: IFileStateRepository,
+        file_state_model: FileStateAggregate,
         logger: logging.Logger | None = None,
     ):
         self.load_file_use_case = load_file_use_case
-        self.file_state_repository = file_state_repository
+        self.file_state_model = file_state_model
         self.logger = logger or logging.getLogger(__name__)
 
     def execute(self, backends: set[DatabaseBackend]) -> list[str]:
-        try:
-            file_state = self.file_state_repository.load()
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError) as exc:
-            self.logger.warning("Could not load file state from config: %s", exc)
-            return []
-        if not file_state.file_entries:
-            return []
         entries_to_load = [
             entry
-            for entry in file_state.file_entries
+            for entry in self.file_state_model.file_entries
             if entry.is_checked and entry.backend in backends
         ]
-        if not entries_to_load:
-            return []
         successfully_loaded = []
         for entry in entries_to_load:
             locator = entry.runtime_locator

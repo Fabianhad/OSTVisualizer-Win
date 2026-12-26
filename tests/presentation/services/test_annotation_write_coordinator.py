@@ -755,6 +755,26 @@ class AnnotationWriteCoordinatorProjectionTests(unittest.TestCase):
         )
         self.assertEqual(self.ctx.write.calls, [])
 
+    def test_new_annotations_are_in_the_model_when_the_change_is_announced(self):
+        self.ctx.write.insert_result = ["n1"]
+        insert = self.ctx.coordinator.insert_annotations
+        project = self.ctx.coordinator.project_inserted_annotations
+        for name, add in (
+            ("insert", lambda: insert(BID, [_spec()])),
+            ("project", lambda: project(["n1"], [_spec()])),
+        ):
+            with self.subTest(name):
+                self.ctx.seed()
+                seen = []
+
+                def record(seen=seen, **_payload):
+                    seen.append(sorted(self.ctx.stored()))
+
+                self.ctx.bus.subscribe(AppEvents.ANNOTATIONS_CHANGED, record)
+                add()
+                self.ctx.bus.unsubscribe(AppEvents.ANNOTATIONS_CHANGED, record)
+                self.assertEqual(seen, [[("n1", "rect")]])
+
     def test_project_inserted_with_no_uids_is_a_no_op(self):
         self.ctx.coordinator.project_inserted_annotations([], [_spec()])
         self.assertEqual(self.ctx.stored(), {})
@@ -906,6 +926,17 @@ class AnnotationWriteCoordinatorInsertSavedTests(unittest.TestCase):
         self.assertEqual(link.properties, {"BidPageViewUID": "view"})
         self.assertEqual(self.ctx.write.calls, [])
 
+    def test_a_restored_mark_with_the_uid_of_a_view_leaves_the_link_alone(self):
+        rect, link = _rect("5"), _link("6", "5")
+        self.ctx.seed(_view("5"))
+        result = self.committed([("rect/5", "50"), ("hotlink/6", "60")])
+        restored = self.ctx.coordinator.insert_saved_annotations(
+            BID, [rect, link], execute_paste=self.execute(result)
+        )
+        self.assertEqual(restored[1].properties["BidPageViewUID"], "5")
+        stored = self.ctx.stored()[("60", "hotlink")]
+        self.assertEqual(stored.properties["BidPageViewUID"], "5")
+
     def test_unavailable_outcomes_return_nothing_and_project_nothing(self):
         for status in MutationOutcomeStatus:
             if status == MutationOutcomeStatus.COMMITTED:
@@ -942,6 +973,20 @@ class AnnotationWriteCoordinatorInsertSavedTests(unittest.TestCase):
             )
         self.assertEqual(self.ctx.stored(), {})
         self.assertEqual(self.ctx.events, [])
+
+    def test_the_default_layer_is_part_of_the_submitted_restore(self):
+        submitted = []
+
+        def execute_paste(_file_path, payload, **_kwargs):
+            submitted.extend(spec.layer_uid for spec in payload.annotation_specs)
+            return MutationExecutionResult(
+                outcome_status=MutationOutcomeStatus.REJECTED
+            )
+
+        self.ctx.coordinator.insert_saved_annotations(
+            BID, [_link("link", "view")], execute_paste=execute_paste
+        )
+        self.assertEqual(submitted, ["L-ann"])
 
     def test_restore_does_not_resolve_a_layer_for_already_layered_annotations(self):
         saved = [_rect("a1")]
@@ -1047,6 +1092,15 @@ class AnnotationWriteCoordinatorFilterCopyableTests(unittest.TestCase):
             self.filter(sources),
             ["copied", "to-copied", "to-live", "no-target", "zero-target", "plain"],
         )
+
+    def test_a_copied_mark_with_the_uid_of_a_missing_view_does_not_keep_the_link(self):
+        rect, link = _rect("5"), _link("6", "5")
+        self.ctx.seed(rect, link)
+        coordinator = self.ctx.coordinator
+        specs = coordinator.annotation_specs_from_saved([rect, link])
+        kept, kept_specs = coordinator.filter_copyable_annotations([rect, link], specs)
+        self.assertEqual(kept, [rect])
+        self.assertEqual(kept_specs, specs[:1])
 
     def test_a_non_hotlink_with_a_dangling_view_property_is_kept(self):
         item = _rect("plain")
@@ -1195,6 +1249,48 @@ class AnnotationWriteCoordinatorHistoryTests(unittest.TestCase):
             binding.targets[("v-own", "namedview")],
             AnnotationHistoryTarget(BID, "p1", "namedview", "v-own"),
         )
+
+    def test_a_mark_with_the_uid_of_a_view_does_not_hide_the_view(self):
+        rect, link = _rect("5"), _link("6", "5")
+        self.ctx.seed(_view("5"), rect, link)
+        coordinator = self.ctx.coordinator
+        from_saved = coordinator.history_from_saved(BID, [rect, link], self.undo)
+        from_specs = coordinator.history_from_specs(
+            BID,
+            coordinator.annotation_specs_from_saved([rect, link]),
+            ["5", "6"],
+            self.undo,
+            source_uids=[
+                annotation_resource_id("rect", "5"),
+                annotation_resource_id("hotlink", "6"),
+            ],
+        )
+        view = AnnotationHistoryTarget(BID, "p1", "namedview", "5")
+        for name, binding in (("saved", from_saved), ("specs", from_specs)):
+            with self.subTest(name):
+                self.assertEqual(binding.view_dependencies, (None, view))
+
+    def test_supplied_scales_reach_the_history_of_saved_and_new_annotations(self):
+        rect = _rect("a2", "p2")
+        self.ctx.seed(rect)
+        coordinator = self.ctx.coordinator
+        scales = {"p2": (1.0, 1.0)}
+        from_saved = coordinator.history_from_saved(
+            BID, [rect], self.undo, captured_scales=scales
+        )
+        from_specs = coordinator.history_from_specs(
+            BID,
+            coordinator.annotation_specs_from_saved([rect]),
+            ["a2"],
+            self.undo,
+            captured_scales=scales,
+        )
+        for name, binding in (("saved", from_saved), ("specs", from_specs)):
+            with self.subTest(name):
+                self.assertEqual(
+                    binding.positions([("a2", "rect", [10, 10, 20, 20])]),
+                    [("a2", "rect", [20.0, 20.0, 40.0, 40.0])],
+                )
 
     def test_binding_suspend_and_rebind_drive_the_undo_service_with_identities(self):
         specs = [_spec("p1", "rect"), _spec("p2", "text")]

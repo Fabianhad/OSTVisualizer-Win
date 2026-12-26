@@ -353,6 +353,7 @@ class ServiceBuilderRegistrationTests(unittest.TestCase):
             [
                 "file_loading_service",
                 "config_service",
+                "saved_files_service",
                 "database_maintenance_service",
                 "visualization_service",
                 "page_visualization_metadata_service",
@@ -561,9 +562,17 @@ class ServiceBuilderArgumentWiringTests(unittest.TestCase):
         self.container = ServiceContainer()
         for name in ("project_read_service", "project_write_service"):
             self.container.register_instance(name, SimpleNamespace())
+        self.file_list = SimpleNamespace(on_changes_kept=None)
+        self.window_layout = _Marker("window layout")
+        self.container.register_instance("file_state_model", self.file_list)
+        self.container.register_instance("workspace_state_model", self.window_layout)
+        self.reloads = []
         self.container.register_instance(
             "reload_database_use_case",
-            SimpleNamespace(execute=lambda: None, execute_after_write=lambda _id: None),
+            SimpleNamespace(
+                execute=lambda: None,
+                execute_after_write=lambda path: self.reloads.append(path) or True,
+            ),
         )
         ServiceBuilder(
             container=self.container,
@@ -586,6 +595,22 @@ class ServiceBuilderArgumentWiringTests(unittest.TestCase):
         config = self.container.get("config_service")
         self.assertIs(config.config_model, self.config_model)
         self.assertIs(config.event_bus, self.event_bus)
+
+    def test_the_saved_files_service_gets_each_kept_file_in_its_own_place(self):
+        saved = self.container.get("saved_files_service")
+        self.assertIs(saved._config_service, self.container.get("config_service"))
+        self.assertIs(saved._file_state_model, self.file_list)
+        self.assertIs(saved._workspace_state_model, self.window_layout)
+        self.assertIs(saved._event_bus, self.event_bus)
+
+    def test_an_import_reloads_the_database_and_refreshes_the_view(self):
+        published = []
+        self.event_bus.publish = lambda event, **values: published.append(
+            (event, values["file_path"])
+        )
+        self.assertTrue(self.container.get("import_service").reload_and_notify("a.mdb"))
+        self.assertEqual(self.reloads, ["a.mdb"])
+        self.assertEqual(published, [(AppEvents.DATABASE_REFRESHED, "a.mdb")])
 
     def test_the_visualization_service_gets_every_collaborator_including_the_scene_notifier(
         self,

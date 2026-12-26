@@ -62,6 +62,16 @@ WORKSPACE_SELECTED_NODE_KINDS = frozenset(
         WORKSPACE_NODE_KIND_BID,
     }
 )
+_PARTS_CHECKED_ELSEWHERE = frozenset(
+    {WORKSPACE_KEY_SCHEMA_VERSION, WORKSPACE_KEY_DOCK_LAYOUTS, "annotation_styles"}
+)
+_PARTS_WITHOUT_UNKNOWN_ENTRIES = frozenset(
+    {
+        WORKSPACE_KEY_DIALOG_SIZES,
+        WORKSPACE_KEY_DIALOG_MAXIMIZED,
+        f"{WORKSPACE_KEY_TAKEOFF_WORKSPACE}.dropdown_popup_sizes",
+    }
+)
 _FULLY_CONFIG_OWNED_ANNOTATION_STYLE_KEYS = frozenset(
     {
         ANNOTATION_TYPE_DIMENSION,
@@ -217,6 +227,34 @@ def _load_workspace_annotation_styles(value) -> dict[str, AnnotationStyle]:
             style = AnnotationStyle(text_align=style.text_align)
         styles[key] = style
     return styles
+
+
+def _is_same_kind(saved: object, kept: object) -> bool:
+    if saved is None:
+        return True
+    if kept is None:
+        return isinstance(saved, (str, list, dict))
+    if isinstance(kept, bool) or isinstance(saved, bool):
+        return isinstance(kept, bool) and isinstance(saved, bool)
+    if isinstance(kept, int):
+        return isinstance(saved, (int, float))
+    return isinstance(saved, type(kept))
+
+
+def _unreadable_parts(saved: dict, kept: dict, parent: str = "") -> list[str]:
+    unreadable = []
+    for key, value in saved.items():
+        if key in _PARTS_CHECKED_ELSEWHERE:
+            continue
+        name = f"{parent}.{key}" if parent else key
+        if key not in kept:
+            if parent in _PARTS_WITHOUT_UNKNOWN_ENTRIES and parent not in unreadable:
+                unreadable.append(parent)
+        elif not _is_same_kind(value, kept[key]):
+            unreadable.append(name)
+        elif isinstance(value, dict) and isinstance(kept[key], dict):
+            unreadable.extend(_unreadable_parts(value, kept[key], name))
+    return unreadable
 
 
 @dataclass
@@ -619,6 +657,11 @@ class WorkspaceState:
             WORKSPACE_KEY_DIALOG_MAXIMIZED: _coerce_bool_dict(self.dialog_maximized),
             WORKSPACE_KEY_DOCK_LAYOUTS: dict(self.dock_layouts),
         }
+
+    @classmethod
+    def from_saved(cls, data: dict) -> tuple[WorkspaceState, tuple[str, ...]]:
+        state = cls.from_dict(data)
+        return state, tuple(_unreadable_parts(data, state.to_dict()))
 
     @classmethod
     def from_dict(cls, data: dict) -> WorkspaceState:

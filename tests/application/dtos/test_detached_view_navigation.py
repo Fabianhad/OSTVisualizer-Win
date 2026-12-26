@@ -2,6 +2,7 @@ import ast
 import unittest
 
 from ost_visualizer.application.dtos.detached_view_navigation import (
+    NAMED_VIEW_FOCUS_SOURCES,
     USER_NAVIGATION_SOURCES,
     DetachedViewNavigationSource,
 )
@@ -115,6 +116,17 @@ class NoCallerPassesAnUnknownSourceTests(unittest.TestCase):
                             f"navigation_source=DetachedViewNavigationSource.{member}",
                             site,
                         )
+
+
+class NamedViewFocusSourceTests(unittest.TestCase):
+    def test_paging_and_refreshing_never_move_the_focus_to_a_named_view(self):
+        self.assertEqual(
+            set(DetachedViewNavigationSource) - NAMED_VIEW_FOCUS_SOURCES,
+            {
+                DetachedViewNavigationSource.PAGE_COMBO,
+                DetachedViewNavigationSource.REFRESH,
+            },
+        )
 
 
 if __name__ == "__main__":

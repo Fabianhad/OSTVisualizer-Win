@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 from PySide6 import QtCore
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -8,9 +9,11 @@ from PySide6.QtWidgets import (
     QGraphicsPathItem,
     QGraphicsPolygonItem,
     QGraphicsRectItem,
+    QGraphicsScene,
     QGraphicsTextItem,
 )
 
+from .....domain.entities import pattern as pattern_values
 from .....domain.entities.annotation import (
     ANNOTATION_TYPE_ARROW,
     ANNOTATION_TYPE_CLOUD,
@@ -41,7 +44,7 @@ from .geometry_utils import (
     BoxTurn,
     annotation_box_turn,
     attachment_fits_area,
-    path_intersects_any,
+    attachment_overlaps_path,
     path_is_inside,
     polygon_is_valid,
     position_polygon_path,
@@ -55,6 +58,7 @@ from .graphics_items import (
     place_text_on_page,
     set_text_layout,
 )
+from .placement_mode import PlanOutline
 
 _NO_TURN = BoxTurn()
 _PARALLEL_DETERMINANT_EPSILON = 1e-12
@@ -72,6 +76,7 @@ _TWO_POINT_POSITION_LENGTH = 4
 _TEXT_BOX_POSITION_LENGTH = 4
 _BOX_CORNER_COUNT = 4
 _MIN_SEGMENT_LENGTH = 0.001
+_QUANTITY_LABEL_KIND = "display_dimension"
 
 
 def _line_line_intersect(
@@ -140,6 +145,8 @@ def _annotation_line_preview_path(ann, tx: list[float]) -> QPainterPath:
 
 
 class DragHandlerMixin:
+    _drag_child_uids: frozenset[str] = frozenset()
+
     def _build_area_annotation_path(
         self, annotation_type: str, area_pts: list[tuple[float, float]]
     ) -> QPainterPath:
@@ -349,6 +356,11 @@ class DragHandlerMixin:
             return val
         return round(val / self._snap_increments) * self._snap_increments
 
+    def _snap_if_moved(self, old: float, new: float) -> float:
+        if math.isclose(old, new, rel_tol=0.0, abs_tol=_DEGENERATE_LENGTH_EPSILON):
+            return old
+        return self.snap_ost(new)
+
     def intelligent_paste_guided_axes(self) -> tuple[bool, bool]:
         return False, False
 
@@ -428,10 +440,10 @@ class DragHandlerMixin:
         ci1 = (edge_i + 1) % corner_count
         if free_mode or corner_count < _MIN_POLYGON_POINTS:
             snapped_dx, snapped_dy = self._snap_angle(0.0, 0.0, ost_dx, ost_dy)
-            pos[ci0 * 2] = self.snap_ost(pos[ci0 * 2] + snapped_dx)
-            pos[ci0 * 2 + 1] = self.snap_ost(pos[ci0 * 2 + 1] + snapped_dy)
-            pos[ci1 * 2] = self.snap_ost(pos[ci1 * 2] + snapped_dx)
-            pos[ci1 * 2 + 1] = self.snap_ost(pos[ci1 * 2 + 1] + snapped_dy)
+            for corner in (ci0, ci1):
+                x, y = pos[corner * 2], pos[corner * 2 + 1]
+                pos[corner * 2] = self._snap_if_moved(x, x + snapped_dx)
+                pos[corner * 2 + 1] = self._snap_if_moved(y, y + snapped_dy)
             return pos
         return self._constrained_edge_resize(
             pos, ost_dx, ost_dy, ci0, ci1, corner_count
@@ -539,12 +551,11 @@ class DragHandlerMixin:
             ex,
             ey,
         )
-        if new_c0:
-            pos[ci0 * 2] = self.snap_ost(new_c0[0])
-            pos[ci0 * 2 + 1] = self.snap_ost(new_c0[1])
-        if new_c1:
-            pos[ci1 * 2] = self.snap_ost(new_c1[0])
-            pos[ci1 * 2 + 1] = self.snap_ost(new_c1[1])
+        for corner, moved in ((ci0, new_c0), (ci1, new_c1)):
+            if moved:
+                x, y = pos[corner * 2], pos[corner * 2 + 1]
+                pos[corner * 2] = self._snap_if_moved(x, moved[0])
+                pos[corner * 2 + 1] = self._snap_if_moved(y, moved[1])
         return pos
 
     def update_drag_handle_positions(
@@ -683,7 +694,46 @@ class DragHandlerMixin:
         self._set_area_drag_handle_positions(area_pts, n_h)
         self._drag_last_valid_new_pos = list(new_pos)
         if is_area_vertex_drag:
+            self._refresh_area_quantity_text(
+                takeoff.parent_uid if takeoff.is_hole else uid, {uid: new_pos}
+            )
             self._apply_area_vertex_drag_path(uid, takeoff, condition, area_pts)
+
+    def _refresh_area_quantity_text(
+        self, area_uid: str, positions: dict[str, list[float]]
+    ) -> None:
+        area = self._current_takeoffs.get(area_uid)
+        condition = self._current_conditions.get(area.condition_uid) if area else None
+        if condition is None or not (condition.is_area and condition.display_dimension):
+            return
+        label = self._condition_label_text_item(area_uid, _QUANTITY_LABEL_KIND)
+        if label is None:
+            return
+        family = [
+            replace(takeoff, position=positions.get(takeoff.uid, takeoff.position))
+            for takeoff in self._current_takeoffs.values()
+            if area_uid in (takeoff.uid, takeoff.parent_uid)
+        ]
+        plain_condition = replace(condition, pattern=pattern_values.SOLID, grid=False)
+        scene = QGraphicsScene()
+        _items, drawn = self._scene_builder.add_takeoff_overlays(
+            scene,
+            family,
+            {**self._current_conditions, condition.uid: plain_condition},
+            self._current_color_map,
+            {},
+            inactive_object_color=self._inactive_object_color,
+        )
+        label.setPlainText(
+            next(
+                (
+                    item.toPlainText()
+                    for item in drawn.get(area_uid, [])
+                    if item.data(3) == _QUANTITY_LABEL_KIND
+                ),
+                "",
+            )
+        )
 
     def _apply_area_vertex_drag_path(
         self,
@@ -779,6 +829,7 @@ class DragHandlerMixin:
             self._refresh_takeoff_pattern_preview(
                 uid, path_item, new_path, condition, pattern_angle
             )
+            self._refresh_condition_text_labels_for_takeoff(uid)
 
     def _curved_linear_drag_path(
         self, new_pos: list[float], cs, thickness_px: float
@@ -844,10 +895,11 @@ class DragHandlerMixin:
         else:
             sdx, sdy = scene_dx, scene_dy
         delta = QtCore.QPointF(sdx, sdy)
-        for item in self._uid_to_items.get(uid, []):
-            orig = self._drag_item_orig_positions.get(id(item))
-            if orig is not None:
-                item.setPos(orig + delta)
+        for moved_uid in (uid, *self._drag_child_uids):
+            for item in self._uid_to_items.get(moved_uid, []):
+                orig = self._drag_item_orig_positions.get(id(item))
+                if orig is not None:
+                    item.setPos(orig + delta)
         if (
             condition is not None
             and condition.is_area
@@ -1176,6 +1228,21 @@ class DragHandlerMixin:
             backout_positions,
         )
 
+    def _backout_overlaps_attachment(
+        self, parent_uid: str, backout_path: QPainterPath, moved_uids=frozenset()
+    ) -> bool:
+        cs = self._scene_builder.get_coordinate_system()
+        return any(
+            child.parent_uid == parent_uid
+            and child.uid not in moved_uids
+            and (condition := self._current_conditions.get(child.condition_uid))
+            is not None
+            and attachment_overlaps_path(
+                cs, condition, child.position, child.rotation, backout_path
+            )
+            for child in self._current_takeoffs.values()
+        )
+
     def _takeoff_children_valid_for_geometry_changes(
         self,
         position_overrides: dict,
@@ -1183,7 +1250,9 @@ class DragHandlerMixin:
     ) -> bool:
         rotation_overrides = rotation_overrides or {}
         affected_parent_uids = set()
-        for uid in position_overrides.keys() | rotation_overrides.keys():
+        moved_uids = position_overrides.keys() | rotation_overrides.keys()
+        moved_backout_parent_uids = set()
+        for uid in moved_uids:
             takeoff = self._current_takeoffs.get(uid)
             if takeoff is None:
                 continue
@@ -1196,10 +1265,12 @@ class DragHandlerMixin:
                 affected_parent_uids.add(takeoff.parent_uid)
             if condition.is_area:
                 affected_parent_uids.add(takeoff.uid)
+                if takeoff.is_hole and takeoff.parent_uid not in moved_uids:
+                    moved_backout_parent_uids.add(takeoff.parent_uid)
         if not affected_parent_uids:
             return True
         cs = self._scene_builder.get_coordinate_system()
-        sibling_paths: dict[str, list] = {}
+        sibling_outlines: dict[str, list[tuple[PlanOutline, bool]]] = {}
         for child in self._current_takeoffs.values():
             if child.parent_uid not in affected_parent_uids:
                 continue
@@ -1216,25 +1287,45 @@ class DragHandlerMixin:
                 or (parent_condition is None or not parent_condition.is_area)
             ):
                 return False
+            is_backout_move = parent.uid in moved_backout_parent_uids
+            is_checked = child.uid in moved_uids or not is_backout_move
             if condition.is_area:
                 position = position_overrides.get(child.uid, child.position)
                 child_path = position_polygon_path(cs, position)
+                if child_path.isEmpty() and not is_checked:
+                    continue
                 parent_path = position_polygon_path(
                     cs, position_overrides.get(parent.uid, parent.position)
                 )
-                siblings = sibling_paths.setdefault(parent.uid, [])
-                if not path_is_inside(child_path, parent_path) or path_intersects_any(
-                    child_path, siblings
+                if is_checked and not path_is_inside(child_path, parent_path):
+                    return False
+                if (
+                    is_checked
+                    and is_backout_move
+                    and self._backout_overlaps_attachment(
+                        parent.uid, child_path, moved_uids
+                    )
                 ):
                     return False
-                siblings.append(child_path)
+                outline = PlanOutline(cs.transform_vertices_to_2d(position))
+                siblings = sibling_outlines.setdefault(parent.uid, [])
+                if any(
+                    (is_checked or is_sibling_checked) and outline.overlaps(sibling)
+                    for sibling, is_sibling_checked in siblings
+                ):
+                    return False
+                siblings.append((outline, is_checked))
                 continue
-            if condition.is_attachment and not self._attachment_position_valid(
-                child,
-                position_overrides.get(child.uid, child.position),
-                position_overrides.get(child.parent_uid),
-                takeoff_positions=position_overrides,
-                rotation=rotation_overrides.get(child.uid, child.rotation),
+            if (
+                condition.is_attachment
+                and is_checked
+                and not self._attachment_position_valid(
+                    child,
+                    position_overrides.get(child.uid, child.position),
+                    position_overrides.get(child.parent_uid),
+                    takeoff_positions=position_overrides,
+                    rotation=rotation_overrides.get(child.uid, child.rotation),
+                )
             ):
                 return False
         return True
@@ -1280,21 +1371,9 @@ class DragHandlerMixin:
         new_hole_path = position_polygon_path(cs, new_pos)
         if not path_is_inside(new_hole_path, parent_path):
             return False
-        position_overrides = {takeoff.uid: new_pos}
-        for child in self._current_takeoffs.values():
-            child_condition = self._current_conditions.get(child.condition_uid)
-            if (
-                child.parent_uid == takeoff.parent_uid
-                and child_condition is not None
-                and child_condition.is_attachment
-                and not self._attachment_position_valid(
-                    child,
-                    child.position,
-                    takeoff_positions=position_overrides,
-                )
-            ):
-                return False
-        sibling_paths = []
+        if self._backout_overlaps_attachment(takeoff.parent_uid, new_hole_path):
+            return False
+        new_outline = PlanOutline(cs.transform_vertices_to_2d(new_pos))
         for sibling in self._current_takeoffs.values():
             if sibling.parent_uid != takeoff.parent_uid:
                 continue
@@ -1306,5 +1385,6 @@ class DragHandlerMixin:
             sib_pos = cs.parse_position(sibling.position)
             if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
-            sibling_paths.append(position_polygon_path(cs, sib_pos))
-        return not path_intersects_any(new_hole_path, sibling_paths)
+            if new_outline.overlaps(PlanOutline(cs.transform_vertices_to_2d(sib_pos))):
+                return False
+        return True

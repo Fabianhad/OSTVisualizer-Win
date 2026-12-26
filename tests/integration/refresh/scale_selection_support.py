@@ -6,6 +6,9 @@ from ost_visualizer.presentation.components.page_combo import PageComboBox
 
 
 class _RefreshSidebar:
+    bid_layers_sidebar = None
+    conditions_sidebar = None
+
     def __init__(self, page_combo: PageComboBox, refreshed_bid: Bid) -> None:
         self._page_combo = page_combo
         self._refreshed_bid = refreshed_bid

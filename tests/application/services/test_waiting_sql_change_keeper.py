@@ -4,6 +4,7 @@ against, at most 64 of them, forgets a change once it is settled, and on the
 next start hands back the ones at most 10 minutes old; an unusable journal is
 kept aside with one WARNING that names no change data."""
 
+import json
 import logging
 import msvcrt
 import tempfile
@@ -64,6 +65,7 @@ class _BrokenJournal:
         self.journal = journal
         self.broken = False
         self.refused = set()
+        self.marked = []
 
     def _use(self, operation, database_id):
         if operation in self.refused and database_id == _DATABASE:
@@ -77,6 +79,11 @@ class _BrokenJournal:
         if self.broken:
             raise OSError(28, "disk full")
         self.journal.save(journal)
+
+    def mark_forgotten(self, database_id, operation_ids):
+        self._use("mark_forgotten", database_id)
+        self.marked.append({_name(item) for item in operation_ids})
+        self.journal.mark_forgotten(database_id, operation_ids)
 
     def remove(self, database_id):
         self.journal.remove(database_id)
@@ -549,6 +556,153 @@ class UnmovedWaitingSqlChangeFileTests(WaitingSqlChangeKeeperFixture):
         self.assertFalse(self.keeper.file_in_use("sql:other"))
 
 
+class ChangeSettledWhileTheFileIsHeldTests(WaitingSqlChangeKeeperFixture):
+    """2026-12-24: a change cancelled while another program held the file
+    stayed in it and was saved after the next restart."""
+
+    def setUp(self):
+        super().setUp()
+        for name, uid in (("op-1", "1001"), ("op-2", "1002")):
+            self.keeper.keep(_GUID, _request(name, uid), ())
+        self.journal.broken = True
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.forget(_id("op-1"))
+        self.journal.refused = {"load"}
+
+    def names_in_file(self):
+        document = json.loads(self.journal.journal._path(_DATABASE).read_bytes())
+        return [_name(change["operation_id"]) for change in document["changes"]]
+
+    def test_a_restart_before_the_file_is_free_does_not_bring_it_back(self):
+        """2026-12-25, owner answer 182: the file still holds the settled
+        change when the app has closed; its id is noted beside the file."""
+        self.assertEqual(self.names_in_file(), ["op-1", "op-2"])
+        restarted = self.restarted()
+        (change,) = restarted.restore(_DATABASE, _GUID)[0]
+        self.assertEqual(_name(change.operation_id), "op-2")
+        self.assertEqual(self.names_in_file(), ["op-2"])
+        self.assertEqual(len(list(self.folder.iterdir())), 1)
+
+    def test_only_ids_the_file_still_holds_are_noted_and_only_once(self):
+        self.assertEqual(self.journal.marked, [{"op-1"}])
+        self.keeper.save_again(_DATABASE)
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.keep(_GUID, _request("op-3", "1003"), ())
+            self.keeper.forget(_id("op-3"))
+            self.assertEqual(self.journal.marked, [{"op-1"}])
+            self.keeper.forget(_id("op-2"))
+        self.assertEqual(self.journal.marked, [{"op-1"}, {"op-1", "op-2"}])
+        self.journal.broken = False
+        self.keeper.save_again(_DATABASE)
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.keeper.keep(_GUID, _request("op-1", "1001"), ())
+        self.journal.broken = True
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.forget(_id("op-1"))
+        self.assertEqual(self.journal.marked[2:], [{"op-1"}])
+
+    def test_a_note_that_could_not_be_written_is_tried_again(self):
+        self.journal.refused.add("mark_forgotten")
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.forget(_id("op-2"))
+        self.assertEqual(self.journal.marked, [{"op-1"}])
+        self.journal.refused.discard("mark_forgotten")
+        self.keeper.save_again(_DATABASE)
+        self.assertEqual(self.journal.marked, [{"op-1"}, {"op-1", "op-2"}])
+
+    def test_a_change_read_from_the_file_is_noted_as_well(self):
+        restarted = self.restarted()
+        restarted.restore(_DATABASE, _GUID)
+        restarted._journal.broken = True
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            restarted.forget(_id("op-2"))
+        self.assertEqual(restarted._journal.marked, [{"op-2"}])
+        self.assertEqual(self.restarted().restore(_DATABASE, _GUID), ((), ()))
+
+    def test_a_change_read_while_nothing_can_be_written_is_noted_as_well(self):
+        restarted = self.restarted()
+        restarted._journal.broken = True
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            restarted.restore(_DATABASE, _GUID)
+            restarted.forget(_id("op-2"))
+        self.assertEqual(self.restarted().restore(_DATABASE, _GUID), ((), ()))
+
+    def test_the_same_change_is_noted_again_after_the_file_was_written(self):
+        self.journal.broken = False
+        self.journal.refused = set()
+        self.keeper.save_again(_DATABASE)
+        self.keeper.keep(_GUID, _request("op-1", "1001"), ())
+        self.journal.broken = True
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.forget(_id("op-1"))
+        self.assertEqual(self.journal.marked, [{"op-1"}, {"op-1"}])
+
+    def test_the_file_is_written_again_as_soon_as_it_is_free(self):
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            self.keeper.save_again(_DATABASE)
+            self.assertEqual(self.names_in_file(), ["op-1", "op-2"])
+            self.journal.broken = False
+            self.journal.refused = set()
+            self.keeper.save_again("sql:other")
+            self.assertEqual(self.names_in_file(), ["op-1", "op-2"])
+            self.keeper.save_again(_DATABASE)
+        self.assertEqual(self.names_in_file(), ["op-2"])
+        self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+
+    def test_it_is_not_read_back_from_the_file(self):
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            for _session in range(2):
+                self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+        self.assertTrue(self.keeper.file_in_use(_DATABASE))
+        self.journal.broken = False
+        self.journal.refused = set()
+        self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+        self.assertEqual(self.names_in_file(), ["op-2"])
+
+    def test_a_change_settled_after_the_file_could_not_be_read_stays_settled(self):
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            for _session in range(2):
+                self.keeper.restore(_DATABASE, _GUID)
+            self.assertTrue(self.keeper.file_in_use(_DATABASE))
+            self.keeper.forget(_id("op-2"))
+        self.assertEqual(self.journal.marked[-1], {"op-1", "op-2"})
+        self.journal.broken = False
+        self.journal.refused = set()
+        self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_trying_again_says_nothing_while_the_file_stays_in_use(self):
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            for _session in range(2):
+                self.keeper.restore(_DATABASE, _GUID)
+        self.assertTrue(self.keeper.file_in_use(_DATABASE))
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            self.keeper.save_again(_DATABASE)
+        self.assertTrue(self.keeper.file_in_use(_DATABASE))
+
+    def test_a_damaged_file_that_cannot_be_moved_is_left_to_the_next_change(self):
+        self.journal.broken = False
+        self.journal.refused = {"keep_aside"}
+        path = self.journal.journal._path(_DATABASE)
+        path.write_bytes(b"damaged")
+        keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            keeper.keep(_GUID, _request("op-2", "1002"), ())
+            keeper.forget(_id("op-2"))
+        with self.assertNoLogs(waiting_sql_change_keeper.logger):
+            keeper.save_again(_DATABASE)
+        self.assertEqual(path.read_bytes(), b"damaged")
+
+    def test_a_file_that_is_up_to_date_is_not_written_again(self):
+        self.journal.broken = False
+        self.journal.refused = set()
+        self.keeper.save_again(_DATABASE)
+        saved = []
+        self.journal.save = saved.append
+        self.keeper.save_again(_DATABASE)
+        self.assertEqual(saved, [])
+
+
 class _CountingJournal(_BrokenJournal):
     def __init__(self, journal):
         super().__init__(journal)
@@ -714,6 +868,25 @@ class KeptBeforeTheFirstRestoreTests(WaitingSqlChangeKeeperFixture):
         self.assertEqual(self.path.read_bytes(), before)
         fresh, expired = self.keeper.restore(_DATABASE, _GUID)
         self.assertEqual((len(fresh), expired), (WAITING_SQL_CHANGES_MAX_COUNT, ()))
+
+    def test_more_changes_than_the_bound_are_not_called_too_old(self):
+        for index in range(WAITING_SQL_CHANGES_MAX_COUNT - 1):
+            self.assertTrue(self.keeper.keep(_GUID, _request(f"n-{index}"), ()))
+        self.journal.refused = {"load"}
+        keeper = WaitingSqlChangeKeeper(self.journal, clock=self.clock)
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            keeper.restore(_DATABASE, _GUID)
+            self.assertTrue(keeper.keep(_GUID, _request("op-1"), ()))
+        self.journal.refused = set()
+        keeper.keep(_GUID, _request("op-2", "1002"), ())
+        fresh, expired = self.restored(self.restarted())
+        self.assertEqual(expired, [])
+        self.assertEqual(len(fresh), WAITING_SQL_CHANGES_MAX_COUNT + 2)
+        self.assertEqual(fresh[-2:], ["op-1", "op-2"])
+
+    def test_following_no_own_save_leaves_the_older_file_alone(self):
+        self.keeper.follow_own_saves(_DATABASE, lambda _database_id, versions: versions)
+        self.assertEqual(self.path.read_bytes(), self.original)
 
     def test_the_file_is_read_once_for_every_keep_and_the_first_restore(self):
         for name in ("op-1", "op-2"):

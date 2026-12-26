@@ -11,12 +11,21 @@ from ost_visualizer.presentation.dialogs.rename_page_dialog import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from unittest.mock import Mock
+
+from PySide6 import QtCore
+from PySide6.QtTest import QTest
+
 from ost_visualizer.domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ost_visualizer.presentation.texts import (
     RENAME_PAGE_DIALOG_MESSAGE_FAILED_TO_RENAME_PAGE,
+    RENAME_PAGE_DIALOG_MESSAGE_PAGE_NAME_CANNOT_BE_EMPTY,
     RENAME_PAGE_DIALOG_MESSAGE_PAGE_NAME_CANNOT_BE_LONGER_THAN,
     RENAME_PAGE_DIALOG_TITLE_SAVE_FAILED,
     RENAME_PAGE_DIALOG_TITLE_VALIDATION_ERROR,
+)
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
 )
 
 
@@ -242,3 +251,179 @@ class RenamePageNameLengthTests(unittest.TestCase):
             dialog._on_ok()
             self.assertEqual(warning.call_count, 1)
         self.assertEqual(saved, [("page-1", "N" * PAGE_NAME_MAX_LENGTH)])
+
+
+class RenamePageSaveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def setUp(self):
+        patcher = patch(
+            "ost_visualizer.presentation.dialogs.rename_page_dialog.show_warning"
+        )
+        self.warning = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _dialog(self, *, current="b", saves=True, pages=("a", "b", "c"), **options):
+        self.saved = []
+        dialog = RenamePageDialog(
+            None,
+            None,
+            [PageRenameTarget(uid, f"Page {uid.upper()}") for uid in pages],
+            current,
+            lambda uid, name: self.saved.append((uid, name)) or saves,
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        return dialog
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _state(self, dialog):
+        return (
+            dialog._old_name_edit.text(),
+            dialog._new_name_edit.text(),
+            dialog._previous_btn.isEnabled(),
+            dialog._next_btn.isEnabled(),
+        )
+
+    def test_the_page_buttons_walk_the_pages_and_the_new_name_goes_to_that_page(self):
+        dialog = self._dialog()
+        self.assertEqual(self._state(dialog), ("Page B", "Page B", True, True))
+        self._click(dialog._next_btn)
+        self.assertEqual(self._state(dialog), ("Page C", "Page C", True, False))
+        self._click(dialog._previous_btn)
+        self._click(dialog._previous_btn)
+        self.assertEqual(self._state(dialog), ("Page A", "Page A", False, True))
+        dialog._new_name_edit.setText("  Site plan ")
+        self._click(dialog._ok_btn)
+        self.assertEqual(self.saved, [("a", "Site plan")])
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        self.warning.assert_not_called()
+
+    def test_an_unknown_current_page_opens_the_first_page(self):
+        dialog = self._dialog(current="gone")
+        self.assertEqual(self._state(dialog), ("Page A", "Page A", False, True))
+
+    def test_a_single_page_has_no_other_page_to_go_to(self):
+        dialog = self._dialog(current="a", pages=("a",))
+        self.assertEqual(self._state(dialog), ("Page A", "Page A", False, False))
+
+    def test_two_pages_can_be_walked_and_previous_goes_back_one_page(self):
+        dialog = self._dialog(pages=("a", "b"), current="a")
+        self.assertEqual(self._state(dialog), ("Page A", "Page A", False, True))
+        self._click(dialog._next_btn)
+        self.assertEqual(self._state(dialog), ("Page B", "Page B", True, False))
+        dialog = self._dialog(current="c")
+        self._click(dialog._previous_btn)
+        self.assertEqual(self._state(dialog), ("Page B", "Page B", True, True))
+        self.assertTrue(dialog._old_name_edit.isReadOnly())
+
+    def test_a_locked_dialog_takes_no_name_and_the_window_x_closes_it(self):
+        dialog = self._dialog()
+        for enabled in (False, True, False):
+            dialog.set_interactive(enabled)
+            self.assertEqual(dialog._new_name_edit.isEnabled(), enabled)
+            self.assertEqual(dialog._ok_btn.isEnabled(), enabled)
+        dialog.close()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+        self.assertEqual(self.saved, [])
+
+    def test_an_empty_name_is_refused_before_saving(self):
+        dialog = self._dialog()
+        dialog._new_name_edit.setText("   ")
+        self._click(dialog._ok_btn)
+        self.warning.assert_called_once_with(
+            dialog,
+            RENAME_PAGE_DIALOG_TITLE_VALIDATION_ERROR,
+            RENAME_PAGE_DIALOG_MESSAGE_PAGE_NAME_CANNOT_BE_EMPTY,
+            validation=True,
+        )
+        self.assertEqual(self.saved, [])
+        self.assertTrue(dialog.isVisible())
+
+    def test_an_unchanged_name_closes_without_a_save(self):
+        dialog = self._dialog()
+        self._click(dialog._ok_btn)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        self.assertFalse(dialog.isVisible())
+
+    def test_a_refused_save_is_told_and_keeps_the_typed_name(self):
+        dialog = self._dialog(saves=False)
+        dialog._new_name_edit.setText("Renamed")
+        self._click(dialog._ok_btn)
+        self.assertEqual(self.saved, [("b", "Renamed")])
+        self.warning.assert_called_once_with(
+            dialog,
+            RENAME_PAGE_DIALOG_TITLE_SAVE_FAILED,
+            RENAME_PAGE_DIALOG_MESSAGE_FAILED_TO_RENAME_PAGE,
+        )
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog._new_name_edit.text(), "Renamed")
+
+    def test_cancel_closes_without_a_save(self):
+        dialog = self._dialog()
+        dialog._new_name_edit.setText("Renamed")
+        self._click(dialog._cancel_btn)
+        self.assertEqual(self.saved, [])
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+    def test_the_dialog_cannot_close_while_a_queued_save_is_open(self):
+        callbacks = []
+        dialog = self._dialog(
+            save_async_fn=lambda _uid, _name, done: callbacks.append(done) or True
+        )
+        dialog._new_name_edit.setText("Renamed")
+        self._click(dialog._ok_btn)
+        self._click(dialog._cancel_btn)
+        self.assertTrue(dialog.isVisible())
+        self.assertFalse(dialog.close())
+        self.assertTrue(dialog.isVisible())
+        dialog.set_interactive(True)
+        self.assertFalse(dialog._ok_btn.isEnabled())
+        callbacks[0](True)
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(self.saved, [])
+
+    def test_a_save_that_does_not_start_leaves_the_dialog_usable(self):
+        def failing(_uid, _name, _completed):
+            raise ValueError(_name)
+
+        for name, save_async in (
+            ("refused", lambda _uid, _name, _completed: False),
+            ("failing", failing),
+        ):
+            with self.subTest(save=name):
+                dialog = self._dialog(save_async_fn=save_async)
+                dialog._new_name_edit.setText("Renamed")
+                if name == "failing":
+                    with self.assertRaises(ValueError):
+                        dialog._on_ok()
+                else:
+                    dialog._on_ok()
+                self.assertTrue(dialog.isVisible())
+                self.assertTrue(dialog._ok_btn.isEnabled())
+                self.assertTrue(dialog._new_name_edit.isEnabled())
+                self._click(dialog._cancel_btn)
+                self.assertFalse(dialog.isVisible())
+
+
+class RenamePageDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = RenamePageDialog(
+            None, None, [PageRenameTarget("a", "Page A")], "a", Mock()
+        )
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self, dialog, "Rename Page", ["Old name:", "New name:"]
+        )

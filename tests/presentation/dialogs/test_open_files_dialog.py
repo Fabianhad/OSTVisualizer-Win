@@ -3,15 +3,18 @@ import os
 import secrets
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
 from shiboken6 import delete, isValid
 
 from ost_visualizer.application.interfaces.i_database_catalog import (
+    DatabaseCatalogError,
     SqlDatabaseCatalogEntry,
 )
 from ost_visualizer.domain.aggregates.workspace_state_aggregate import (
@@ -39,11 +42,16 @@ from ost_visualizer.presentation.dialogs.sql_database_dialog import (
     SqlDatabasePropertiesResult,
 )
 from ost_visualizer.presentation.texts import (
+    OPEN_FILES_DIALOG_MESSAGE_ARE_YOU_SURE_YOU_WANT_TO,
+    OPEN_FILES_DIALOG_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
     OPEN_FILES_DIALOG_MESSAGE_THE_SAVED_SQL_SERVER_CONNECTION_WAS,
+    OPEN_FILES_DIALOG_MESSAGE_THE_SQL_SERVER_CONNECTION_COULD_NOT,
     OPEN_FILES_DIALOG_MESSAGE_THIS_FILE_IS_ALREADY_IN_THE,
+    OPEN_FILES_DIALOG_MESSAGE_THIS_REMOVES_ONLY_THE_SAVED_CONNECTION,
     OPEN_FILES_DIALOG_TITLE_CONFIRM_REMOVAL,
     OPEN_FILES_DIALOG_TITLE_DATABASE_CONNECTION_UPDATED,
     OPEN_FILES_DIALOG_TITLE_FILE_ALREADY_ADDED,
+    OPEN_FILES_DIALOG_TITLE_SQL_SERVER,
 )
 from tests.helpers.sql.database_foundation_support import (
     OpenFilesDialog as _database_foundation_support_OpenFilesDialog,
@@ -55,6 +63,10 @@ from tests.helpers.sql.database_foundation_support import (
 )
 from tests.helpers.startup_database import (
     StartupOpenFilesDialog as _startup_database_StartupOpenFilesDialog,
+)
+from tests.helpers.workspace_state import make_workspace_state_model
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
 )
 from tests.presentation.utils.header_support import (
     _app as _header_support__app,
@@ -672,3 +684,482 @@ class OpenFilesStartupStateTests(unittest.TestCase):
         self.assertIsNone(dialog.table)
         self.assertIsNone(dialog.close_button)
         self.assertIsNone(dialog.remove_button)
+
+
+_MODULE = "ost_visualizer.presentation.dialogs.open_files_dialog"
+
+
+class OpenFilesTableTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _database_foundation_support__app()
+
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.folder = Path(temp_dir.name)
+
+    def _file(self, name, size=0):
+        path = self.folder / name
+        path.write_bytes(bytes(size))
+        return path
+
+    def _dialog(self, entries, working_directory_service=None, **options):
+        dialog = _database_foundation_support_OpenFilesDialog(
+            _database_foundation_support__IconProvider(),
+            None,
+            entries,
+            working_directory_service,
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        return dialog
+
+    def _texts(self, dialog, row):
+        item = dialog.table.topLevelItem(row)
+        return [item.text(column) for column in range(1, 6)]
+
+    def test_the_rows_show_type_place_date_and_size(self):
+        path = self._file("Alpha.mdb", 2048)
+        moment = datetime(2024, 3, 5, 14, 7, 9)
+        os.utime(path, (moment.timestamp(), moment.timestamp()))
+        odd = self._file("Beta.mdb", 1536)
+        os.utime(odd, (moment.timestamp(), moment.timestamp()))
+        server = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="srv-1", database="Shared"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        dialog = self._dialog(
+            [
+                FileEntry.for_descriptor(server),
+                FileEntry(str(self.folder / "Gone.mdb")),
+                FileEntry(str(odd)),
+                FileEntry(str(path)),
+            ]
+        )
+        shown = "03/05/2024 02:07:09 PM"
+        self.assertEqual(
+            [self._texts(dialog, row) for row in range(4)],
+            [
+                ["Access", "Alpha", str(path), shown, "2 KB"],
+                ["Access", "Beta", str(odd), shown, "1.50 KB"],
+                ["Access", "Gone", str(self.folder / "Gone.mdb"), "N/A", "N/A"],
+                ["SQL Server", server.display_name, "srv-1", "", ""],
+            ],
+        )
+
+    def test_the_box_of_a_sorted_row_opens_that_database(self):
+        entries = [
+            FileEntry(str(self._file("Zulu.mdb")), is_checked=False),
+            FileEntry(str(self._file("Alpha.mdb")), is_checked=True),
+        ]
+        dialog = self._dialog(entries)
+        first = dialog.table.topLevelItem(0)
+        self.assertEqual(first.text(2), "Alpha")
+        box = dialog.table.itemWidget(first, 0).findChild(QtWidgets.QCheckBox)
+        self.assertTrue(box.isChecked())
+        box.click()
+        second = dialog.table.topLevelItem(1)
+        dialog.table.itemWidget(second, 0).findChild(QtWidgets.QCheckBox).click()
+        self.assertEqual(
+            {
+                Path(entry.file_path).name: entry.is_checked
+                for entry in dialog.get_file_entries()
+            },
+            {"Zulu.mdb": True, "Alpha.mdb": False},
+        )
+        self.assertEqual([entry.is_checked for entry in entries], [False, True])
+
+    def test_a_database_of_the_working_directory_cannot_be_removed(self):
+        inside = self._file("Inside.mdb")
+        (self.folder / "other").mkdir()
+        outside = self._file("other/Outside.mdb")
+        server = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="srv-1", database="Shared"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        dialog = self._dialog(
+            [
+                FileEntry(str(inside)),
+                FileEntry(str(outside)),
+                FileEntry.for_descriptor(server),
+            ],
+            SimpleNamespace(working_dir=self.folder),
+        )
+        self.assertFalse(dialog.remove_button.isEnabled())
+        removable = {}
+        for row in range(3):
+            item = dialog.table.topLevelItem(row)
+            dialog.table.setCurrentItem(item)
+            removable[item.text(2)] = dialog.remove_button.isEnabled()
+        self.assertEqual(
+            removable,
+            {"Inside": False, "Outside": True, server.display_name: True},
+        )
+
+    def test_the_close_button_and_the_window_x_both_keep_the_list(self):
+        for close in (
+            lambda dialog: QTest.mouseClick(
+                dialog.close_button, QtCore.Qt.MouseButton.LeftButton
+            ),
+            lambda dialog: dialog.close(),
+        ):
+            dialog = self._dialog([FileEntry(str(self._file("Alpha.mdb")))])
+            close(dialog)
+            self.assertFalse(dialog.isVisible())
+            self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+            self.assertEqual(len(dialog.get_file_entries()), 1)
+
+    def test_a_cancelled_file_choice_adds_nothing(self):
+        dialog = self._dialog([])
+        with patch.object(
+            QtWidgets.QFileDialog, "getOpenFileName", return_value=("", "")
+        ):
+            dialog._open_access_file_picker()
+        self.assertEqual(dialog.get_file_entries(), [])
+
+
+class OpenFilesSqlConnectionTests(unittest.TestCase):
+    GUID = "00000000-0000-0000-0000-000000000123"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _database_foundation_support__app()
+
+    def setUp(self):
+        self.store = _database_foundation_support__CredentialStore()
+        self.password = secrets.token_urlsafe(24)
+        for name in ("show_warning", "show_info"):
+            patcher = patch(f"{_MODULE}.{name}")
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def _location(self, mode):
+        sql_login = mode == SqlAuthenticationMode.SQL_SERVER
+        return SqlServerDatabaseLocation(
+            server="localhost",
+            database="OSTV_TEST_123",
+            authentication_mode=mode,
+            username="test-user" if sql_login else "",
+            database_guid=self.GUID,
+        )
+
+    def _dialog(self, entries=(), **options):
+        options = {
+            "sql_catalog": Mock(),
+            "credential_store": self.store,
+            "sql_database_creator": _database_foundation_support__SqlDatabaseCreator(),
+            **options,
+        }
+        dialog = _database_foundation_support_OpenFilesDialog(
+            _database_foundation_support__IconProvider(),
+            None,
+            list(entries),
+            None,
+            **options,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        return dialog
+
+    def _sql_login_entry(self):
+        descriptor = DatabaseDescriptor.for_sql_server(
+            self._location(SqlAuthenticationMode.SQL_SERVER),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        target = credential_target_for(descriptor.database_id)
+        self.store.write_password(target, "test-user", self.password)
+        return FileEntry.for_descriptor(descriptor), target
+
+    def _connect(self, dialog, *, connection=True, properties=None):
+        accepted = QtWidgets.QDialog.DialogCode.Accepted
+        rejected = QtWidgets.QDialog.DialogCode.Rejected
+        location = self._location(SqlAuthenticationMode.WINDOWS)
+        with (
+            patch(f"{_MODULE}.SqlConnectionDialog") as connection_dialog,
+            patch(f"{_MODULE}.SqlDatabasePropertiesDialog") as properties_dialog,
+        ):
+            connection_dialog.return_value.exec.return_value = (
+                accepted if connection else rejected
+            )
+            connection_dialog.return_value.result_data.return_value = (
+                SqlConnectionDialogResult(location, "")
+            )
+            properties_dialog.return_value.exec.return_value = (
+                accepted if properties else rejected
+            )
+            properties_dialog.return_value.result_data.return_value = properties
+            dialog._open_sql_server_connection()
+        return connection_dialog, properties_dialog
+
+    def test_without_sql_support_the_dialog_says_so_and_asks_nothing(self):
+        for missing in ("sql_catalog", "credential_store", "sql_database_creator"):
+            with self.subTest(missing=missing):
+                self.show_warning.reset_mock()
+                dialog = self._dialog(**{missing: None})
+                connection_dialog, _ = self._connect(dialog)
+                connection_dialog.assert_not_called()
+                self.show_warning.assert_called_once_with(
+                    dialog,
+                    OPEN_FILES_DIALOG_TITLE_SQL_SERVER,
+                    OPEN_FILES_DIALOG_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
+                )
+
+    def test_a_cancel_in_either_step_adds_no_database(self):
+        dialog = self._dialog()
+        _, properties_dialog = self._connect(dialog, connection=False)
+        properties_dialog.assert_not_called()
+        dialog._sql_catalog.list_databases.assert_not_called()
+        _, properties_dialog = self._connect(dialog)
+        properties_dialog.assert_called_once()
+        self.assertEqual(dialog.get_file_entries(), [])
+        self.show_warning.assert_not_called()
+
+    def test_a_server_that_cannot_be_read_is_told_and_adds_no_database(self):
+        catalog_error = DatabaseCatalogError("The login was refused.")
+        system_error = OSError("driver detail")
+        for error, message in (
+            (catalog_error, "The login was refused."),
+            (
+                system_error,
+                OPEN_FILES_DIALOG_MESSAGE_THE_SQL_SERVER_CONNECTION_COULD_NOT,
+            ),
+        ):
+            with self.subTest(error=error):
+                self.show_warning.reset_mock()
+                dialog = self._dialog()
+                dialog._sql_catalog.list_databases.side_effect = error
+                self._connect(dialog)
+                self.show_warning.assert_called_once_with(
+                    dialog, OPEN_FILES_DIALOG_TITLE_SQL_SERVER, message, error
+                )
+                self.assertEqual(dialog.get_file_entries(), [])
+
+    def test_changing_to_windows_login_drops_the_password_until_cancelled(self):
+        windows = SqlDatabasePropertiesResult(
+            self._location(SqlAuthenticationMode.WINDOWS), SQL_SCHEMA_V1.version, ""
+        )
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                entry, target = self._sql_login_entry()
+                dialog = self._dialog([entry])
+                self._connect(dialog, properties=windows)
+                self.assertNotIn(target, self.store.passwords)
+                (updated,) = dialog.get_file_entries()
+                self.assertEqual(
+                    updated.descriptor.sql_location.authentication_mode,
+                    SqlAuthenticationMode.WINDOWS,
+                )
+                if committed:
+                    self.assertEqual(
+                        dialog.commit_credential_changes(), {entry.database_id}
+                    )
+                dialog.cleanup()
+                self.assertEqual(
+                    self.store.passwords.get(target),
+                    None if committed else ("test-user", self.password),
+                )
+
+    def test_a_password_that_cannot_be_restored_does_not_stop_the_closing(self):
+        entry, _target = self._sql_login_entry()
+        dialog = self._dialog([entry])
+        dialog._save_sql_result(
+            SqlDatabasePropertiesResult(
+                self._location(SqlAuthenticationMode.SQL_SERVER),
+                SQL_SCHEMA_V1.version,
+                secrets.token_urlsafe(24),
+            )
+        )
+        with (
+            patch.object(self.store, "write_password", side_effect=OSError("locked")),
+            self.assertLogs(_MODULE, "ERROR") as logs,
+        ):
+            dialog.cleanup()
+        self.assertEqual(len(logs.records), 1)
+        self.assertIsNone(dialog.table)
+
+
+class OpenFilesMaintenanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _database_foundation_support__app()
+
+    def setUp(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.folder = Path(temp_dir.name)
+        self.entries = []
+        for name in ("Alpha.mdb", "Beta.mdb"):
+            path = self.folder / name
+            path.write_bytes(bytes(1024))
+            self.entries.append(FileEntry(str(path)))
+        self.server = DatabaseDescriptor.for_sql_server(
+            SqlServerDatabaseLocation(server="srv-1", database="Shared"),
+            schema_version=SQL_SCHEMA_V1.version,
+        )
+        self.entries.append(FileEntry.for_descriptor(self.server))
+
+    def _dialog(self, allowed=lambda entry: entry.file_path):
+        dialog = _database_foundation_support_OpenFilesDialog(
+            _database_foundation_support__IconProvider(),
+            None,
+            self.entries,
+            None,
+            maintenance_allowed_fn=allowed,
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        return dialog
+
+    def _select(self, dialog, row):
+        dialog.table.setCurrentItem(dialog.table.topLevelItem(row))
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _buttons(self, dialog):
+        return dialog.compact_button.isEnabled(), dialog.remove_button.isEnabled()
+
+    def test_compact_is_offered_only_for_a_chosen_database_that_allows_it(self):
+        dialog = self._dialog()
+        requested = []
+        dialog.maintenance_requested.connect(requested.append)
+        self.assertEqual(self._buttons(dialog), (False, False))
+        self.assertIsNone(dialog.maintenance_target())
+        for row, buttons in ((0, (True, True)), (1, (True, True)), (2, (False, True))):
+            self._select(dialog, row)
+            self.assertEqual(self._buttons(dialog), buttons)
+            self._click(dialog.compact_button)
+        self.assertEqual(
+            [entry.file_path for entry in requested],
+            [entry.file_path for entry in self.entries[:2]],
+        )
+        dialog.table.clearSelection()
+        self.assertEqual(self._buttons(dialog), (False, False))
+
+    def test_compact_follows_the_permission_when_it_changes(self):
+        allowed = Mock(return_value=False)
+        dialog = self._dialog(allowed)
+        requested = []
+        dialog.maintenance_requested.connect(requested.append)
+        self._select(dialog, 0)
+        self.assertFalse(dialog.compact_button.isEnabled())
+        allowed.return_value = True
+        dialog.refresh_maintenance_access()
+        self.assertTrue(dialog.compact_button.isEnabled())
+        allowed.return_value = False
+        self._click(dialog.compact_button)
+        self.assertEqual(requested, [])
+
+    def test_without_a_permission_function_nothing_can_be_compacted(self):
+        dialog = self._dialog(None)
+        self._select(dialog, 0)
+        self.assertEqual(self._buttons(dialog), (False, True))
+
+    def test_a_running_compact_locks_the_dialog_until_it_ends(self):
+        dialog = self._dialog()
+        requested = []
+        dialog.maintenance_requested.connect(requested.append)
+        self._select(dialog, 0)
+        controls = (
+            dialog.table,
+            dialog.close_button,
+            dialog.find_button,
+            dialog.remove_button,
+            dialog.compact_button,
+        )
+        dialog.set_maintenance_busy(True)
+        self.assertFalse(any(control.isEnabled() for control in controls))
+        for close in (dialog.close, dialog.reject, dialog.accept):
+            close()
+            self.assertTrue(dialog.isVisible())
+        dialog._on_compact()
+        self.assertEqual(requested, [])
+        dialog.set_maintenance_busy(False)
+        self.assertTrue(all(control.isEnabled() for control in controls))
+        dialog.close()
+        self.assertFalse(dialog.isVisible())
+
+    def test_the_new_size_is_shown_only_for_the_compacted_database(self):
+        dialog = self._dialog()
+        for entry in self.entries[:2]:
+            Path(entry.file_path).write_bytes(bytes(4096))
+        dialog.refresh_database_metadata(self.entries[1].database_id)
+        self.assertEqual(
+            [dialog.table.topLevelItem(row).text(5) for row in range(3)],
+            ["1 KB", "4 KB", ""],
+        )
+        os.utime(self.entries[1].file_path, (0, 0))
+        before = dialog.table.topLevelItem(1).text(4)
+        dialog.refresh_database_metadata(self.entries[1].database_id)
+        self.assertNotEqual(dialog.table.topLevelItem(1).text(4), before)
+
+    def test_remove_asks_first_and_takes_only_the_chosen_database(self):
+        for row, answer, suffix in (
+            (1, False, ""),
+            (1, True, ""),
+            (2, True, OPEN_FILES_DIALOG_MESSAGE_THIS_REMOVES_ONLY_THE_SAVED_CONNECTION),
+        ):
+            with (
+                self.subTest(row=row, answer=answer),
+                patch(f"{_MODULE}.confirm", return_value=answer) as confirm,
+            ):
+                dialog = self._dialog()
+                name = dialog.table.topLevelItem(row).text(2)
+                self._select(dialog, row)
+                self._click(dialog.remove_button)
+                confirm.assert_called_once_with(
+                    dialog,
+                    OPEN_FILES_DIALOG_TITLE_CONFIRM_REMOVAL,
+                    OPEN_FILES_DIALOG_MESSAGE_ARE_YOU_SURE_YOU_WANT_TO.format(
+                        item_name=name
+                    )
+                    + suffix,
+                )
+                left = [
+                    entry.database_id
+                    for index, entry in enumerate(self.entries)
+                    if not (answer and index == row)
+                ]
+                self.assertEqual(
+                    [entry.database_id for entry in dialog.get_file_entries()], left
+                )
+                self.assertEqual(dialog.table.topLevelItemCount(), len(left))
+                self.assertTrue(Path(self.entries[1].file_path).exists())
+
+    def test_find_asks_for_the_kind_of_database(self):
+        dialog = self._dialog()
+        with patch(f"{_MODULE}.SelectDatabaseTypeDialog") as chooser:
+            chooser.return_value.exec.return_value = (
+                QtWidgets.QDialog.DialogCode.Rejected
+            )
+            self._click(dialog.find_button)
+        chooser.assert_called_once()
+        self.assertEqual(len(dialog.get_file_entries()), 3)
+
+    def test_the_columns_are_named_and_rows_cannot_be_edited(self):
+        dialog = self._dialog()
+        header = dialog.table.headerItem()
+        self.assertEqual(
+            [header.text(column) for column in range(dialog.table.columnCount())],
+            ["Open", "Type", "Database", "Location", "Date Modified", "Size"],
+        )
+        for row in range(3):
+            self.assertFalse(
+                dialog.table.topLevelItem(row).flags()
+                & QtCore.Qt.ItemFlag.ItemIsEditable
+            )
+
+
+class OpenFilesDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = OpenFilesDialog(Mock(), None, [], None, make_workspace_state_model())
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(self, dialog, "Open Databases", [])

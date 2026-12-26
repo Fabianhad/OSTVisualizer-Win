@@ -85,6 +85,7 @@ class LoadBidUseCase:
         self.model.bid_areas = dict(bid_data.bid_areas or {})
         self.model.bid_takeoff_extras = bid_data.takeoff_extras
         self.model.bid_condition_folders = bid_data.bid_condition_folders
+        self.model.condition_folders_unread = bid_data.condition_folders_unread
         self.model.page_area_selections = bid_data.page_area_selections
         self.model.bid_layers = list(bid_data.bid_layers or [])
         self.model.bid_layer_visibility = {}

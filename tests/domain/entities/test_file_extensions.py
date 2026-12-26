@@ -69,6 +69,13 @@ class FileExtensionHelperTests(unittest.TestCase):
                 self.assertIs(is_pdf_suffix(value), False)
                 self.assertIs(is_csv_suffix(value), False)
 
+    def test_a_file_name_that_starts_with_a_dot_uses_its_last_suffix(self):
+        self.assertIs(is_pdf_suffix(".5 Plan.pdf"), True)
+        self.assertIs(is_csv_suffix(".5 Acre Site Summary.CSV"), True)
+        for value in (".5 Plan", ".5 Plan.csv", ".pdf.csv", ".pdf.bak"):
+            with self.subTest(value=value):
+                self.assertIs(is_pdf_suffix(value), False)
+
     def test_path_objects_are_accepted(self):
 
         self.assertIs(is_pdf_suffix(PurePath("plans") / "A1.PDF"), True)

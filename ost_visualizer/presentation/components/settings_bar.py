@@ -173,7 +173,9 @@ class SettingsBar(QtWidgets.QWidget):
             areas = []
             if self._load_areas_fn:
                 try:
-                    areas = self._load_areas_fn(bid_ref.file_path, bid_ref.bid_uid)
+                    areas = (
+                        self._load_areas_fn(bid_ref.file_path, bid_ref.bid_uid) or []
+                    )
                 except Exception:
                     logger.exception("Failed to load bid areas for bar")
         signals_were_blocked = self.area_combo.blockSignals(True)
@@ -347,6 +349,8 @@ class SettingsBar(QtWidgets.QWidget):
                 exc,
                 context="Failed to load bid areas for picker",
             )
+            return
+        if areas is None:
             return
         prev_area_uid = self.area_combo.get_current_area_uid()
         session = _AreaPickerSession(bid_ref, self._area_projection_revision)

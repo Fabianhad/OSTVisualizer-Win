@@ -208,6 +208,17 @@ class ColorMappingTests(unittest.TestCase):
             ["#6f6f6f"],
         )
 
+    def test_grayscale_keeps_white_black_and_every_gray(self):
+        self.takeoffs = [Takeoff(uid="t1", condition_uid="c1")]
+        for level in range(256):
+            with self.subTest(level=level):
+                self.conditions["c1"].color_fill = level * 0x010101
+                result = self.mapping(Config.DISPLAY_MODE_SOLID, grayscale=True)
+                self.assertEqual(
+                    result.condition_color_map["c1"].hex,
+                    f"#{level:02x}" + f"{level:02x}" * 2,
+                )
+
     def test_extra_condition_uids_add_known_conditions_only(self):
         result = self.mapping(
             Config.DISPLAY_MODE_SOLID, extra_condition_uids={"c4", "unknown"}

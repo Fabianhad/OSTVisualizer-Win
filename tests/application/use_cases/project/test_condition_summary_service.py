@@ -217,6 +217,40 @@ class ConditionSummaryServiceTests(unittest.TestCase):
         self.assertEqual(row.values.area, "L-0 FDN")
         self.assertIsNone(_first_descendant(root, SUMMARY_NODE_MULTI_AREA_TOTAL))
 
+    def test_conditions_of_a_damaged_folder_tree_are_shown_at_the_top_level(self):
+        for parents in (
+            {"f1": "f1"},
+            {"f1": "f2", "f2": "f1"},
+            {"f1": "f2", "f2": "f3", "f3": "f2"},
+        ):
+            with self.subTest(parents=parents):
+                self.folders = {
+                    uid: BidConditionFolder(uid=uid, name=uid, parent_uid=parent)
+                    for uid, parent in parents.items()
+                }
+                self.folders["good"] = BidConditionFolder(uid="good", name="good")
+                self.conditions["c2"] = Condition(
+                    uid="c2",
+                    name="Other",
+                    condition_type=Condition.TYPE_COUNT,
+                    folder_uid="good",
+                    uom1=UOM_EACH,
+                    calc_type1=CALC_COUNT,
+                    ref_no=2,
+                )
+                self.takeoffs.append(
+                    Takeoff(uid="tk3", condition_uid="c2", page_uid="p1", area_uid="a1")
+                )
+                root = self._build()
+                good, *top_level = root.children
+                self.assertEqual(good.folder_uid, "good")
+                self.assertEqual(_condition_row_uids(good), ["c2"])
+                self.assertEqual(
+                    [uid for node in top_level for uid in _condition_row_uids(node)],
+                    ["c1"],
+                )
+                self.takeoffs.pop()
+
     def test_folder_with_only_unused_conditions_is_hidden(self):
         self.conditions = {
             "c2": Condition(uid="c2", name="Unused", folder_uid="f2", ref_no=2)
@@ -497,6 +531,67 @@ class ConditionSummaryServiceTests(unittest.TestCase):
             [child.values.number for child in root.children], ["2", "2", "5"]
         )
 
+    def test_pages_and_areas_with_one_sequence_sort_by_name_without_case(self):
+        self.pages = [
+            Page(uid="p1", name="Zone", sequence=1),
+            Page(uid="p2", name="annex", sequence=1),
+        ]
+        self.areas = [
+            BidArea(uid="a1", bid_uid="b1", parent_uid="", name="Zone", sequence=1),
+            BidArea(uid="a2", bid_uid="b1", parent_uid="", name="annex", sequence=1),
+        ]
+        takeoffs = [
+            Takeoff(uid="tk1", condition_uid="c1", page_uid="p1", area_uid="a1"),
+            Takeoff(uid="tk2", condition_uid="c1", page_uid="p2", area_uid="a2"),
+        ]
+        for grouping, level in (
+            (ConditionSummaryGrouping(by_page=True), SUMMARY_GROUP_PAGE),
+            (ConditionSummaryGrouping(by_area=True), SUMMARY_GROUP_AREA),
+        ):
+            with self.subTest(level=level):
+                root = self._build(grouping, takeoffs=takeoffs)
+                self.assertEqual(_group_labels(root, level), ["annex", "Zone"])
+
+    def test_an_area_without_a_sequence_comes_before_sequence_one(self):
+        self.areas[0].name = "A"
+        self.areas[1].name = "Z"
+        for sequence in (0, None):
+            self.areas[1].sequence = sequence
+            with self.subTest(sequence=sequence):
+                root = self._build(ConditionSummaryGrouping(by_area=True))
+                self.assertEqual(_group_labels(root, SUMMARY_GROUP_AREA), ["Z", "A"])
+
+    def test_an_area_without_a_name_reads_unassigned(self):
+        for name in ("", None):
+            self.areas[0].name = name
+            with self.subTest(name=name):
+                root = self._build(ConditionSummaryGrouping(by_area=True))
+                self.assertEqual(
+                    _group_labels(root, SUMMARY_GROUP_AREA), ["(unassigned)", "L-2 FDN"]
+                )
+
+    def test_a_condition_without_a_name_or_notes_shows_both_cells_blank(self):
+        for blank in ("", None):
+            self.condition.name = blank
+            self.condition.notes = blank
+            with self.subTest(blank=blank):
+                root = self._build(takeoffs=[self.takeoffs[0]])
+                row = _first_descendant(root, SUMMARY_NODE_CONDITION)
+                self.assertEqual((row.values.name, row.values.notes), ("", ""))
+
+    def test_a_condition_without_a_number_comes_before_number_one(self):
+        self.folders = {}
+        self.conditions = {
+            "c1": Condition(uid="c1", name="A", ref_no=1, calc_type1=CALC_COUNT),
+            "c2": Condition(uid="c2", name="Z", ref_no=0, calc_type1=CALC_COUNT),
+        }
+        takeoffs = [
+            Takeoff(uid=f"tk-{uid}", condition_uid=uid, page_uid="p1")
+            for uid in ("c1", "c2")
+        ]
+        root = self._build(takeoffs=takeoffs)
+        self.assertEqual(_condition_row_uids(root), ["c2", "c1"])
+
     def test_unassigned_takeoffs_form_their_own_area_detail_row(self):
         takeoffs = [
             Takeoff(uid="tk1", condition_uid="c1", page_uid="p1", area_uid="a1"),
@@ -582,6 +677,19 @@ class ConditionSummaryServiceTests(unittest.TestCase):
         self.assertIn(SUMMARY_UNASSIGNED_LABEL, _group_labels(grouped))
         grouped_row = _first_descendant(grouped, SUMMARY_NODE_CONDITION)
         self.assertEqual(grouped_row.values.type_name, SUMMARY_UNASSIGNED_LABEL)
+
+    def test_a_type_without_a_name_reads_unassigned_in_its_row_and_group(self):
+        self.condition.cdn_type_uid = "5"
+        self.condition.cdn_type_name = ""
+        root = self._build(
+            grouping=ConditionSummaryGrouping(by_type=True),
+            takeoffs=[self.takeoffs[0]],
+        )
+        self.assertEqual(
+            _group_labels(root, SUMMARY_GROUP_TYPE), [SUMMARY_UNASSIGNED_LABEL]
+        )
+        row = _first_descendant(root, SUMMARY_NODE_CONDITION)
+        self.assertEqual(row.values.type_name, SUMMARY_UNASSIGNED_LABEL)
 
     def test_a_dangling_type_keeps_the_name_the_loader_gave_it(self):
         self.condition.cdn_type_uid = "t404"
@@ -740,6 +848,18 @@ class ConditionSummaryServiceTests(unittest.TestCase):
             _group_labels(root, SUMMARY_GROUP_PAGE),
             ["S-200.pdf", "Page p1", "Items Without Page"],
         )
+
+    def test_a_page_without_a_sequence_comes_before_sequence_one(self):
+        self.pages = [
+            Page(uid="p1", name="A", sequence=1),
+            Page(uid="p2", name="Z", sequence=0),
+        ]
+        takeoffs = [
+            Takeoff(uid=f"tk-{page_uid}", condition_uid="c1", page_uid=page_uid)
+            for page_uid in ("p1", "p2")
+        ]
+        root = self._build(ConditionSummaryGrouping(by_page=True), takeoffs=takeoffs)
+        self.assertEqual(_group_labels(root, SUMMARY_GROUP_PAGE), ["Z", "A"])
 
     def test_a_condition_without_number_or_height_shows_both_cells_blank(self):
         self.condition.ref_no = 0

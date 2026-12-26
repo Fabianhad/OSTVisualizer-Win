@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 from dataclasses import dataclass
 
@@ -164,10 +165,11 @@ class FileOperationHandler:
         self._cleanup_deleted_files_use_case.execute_and_save()
         self._file_state_model.reload()
         original_entries = list(self._file_state_model.file_entries)
+        read_late = self._file_state_model.database_ids_read_late
         old_checked_files = {
             entry.database_id: entry
             for entry in self._file_state_model.file_entries
-            if entry.is_checked
+            if entry.is_checked and not self._waits_to_be_opened(entry)
         }
         self._register_entries(original_entries)
         dialog = OpenFilesDialog(
@@ -243,11 +245,22 @@ class FileOperationHandler:
                     delete_later_if_valid(dialog)
         if file_entries is None:
             return
+        self._file_state_model.forget_files_read_late(read_late)
         self._prepare_open_files_changes(
             file_entries,
             old_checked_files,
             original_entries,
             reconfigured_database_ids,
+        )
+
+    def _waits_to_be_opened(self, entry: FileEntry) -> bool:
+        return (
+            entry.database_id in self._file_state_model.database_ids_read_late
+            and not self._file_loading_service.is_loaded(entry.runtime_locator)
+            and (
+                entry.backend == DatabaseBackend.SQL_SERVER
+                or os.path.exists(entry.file_path)
+            )
         )
 
     @property

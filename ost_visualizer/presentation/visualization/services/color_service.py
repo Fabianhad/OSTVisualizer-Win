@@ -62,7 +62,7 @@ def hex_to_rgb_int(hex_color: str) -> list[int]:
 def _as_grayscale(hex_color: str) -> str:
     r, g, b = parse_hex_color(hex_color)
     gray = 0.299 * r + 0.587 * g + 0.114 * b
-    gray_int = int(gray * 255)
+    gray_int = round(gray * 255)
     return f"#{gray_int:02x}{gray_int:02x}{gray_int:02x}"
 
 

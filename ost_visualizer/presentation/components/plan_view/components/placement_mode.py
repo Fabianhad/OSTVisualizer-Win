@@ -6,7 +6,7 @@ import os
 import weakref
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from functools import partial
+from functools import cached_property, partial
 from typing import NamedTuple
 
 from PySide6 import QtCore
@@ -86,6 +86,7 @@ from .geometry_utils import (
     polygon_is_valid,
     polyline_self_intersects,
     position_polygon_path,
+    visible_area_anchor,
 )
 from .graphics_items import apply_page_transform
 from .handle_style import apply_takeoff_handle_style
@@ -107,7 +108,6 @@ _COINCIDENT_POINT_TOLERANCE = 1e-9
 _MIN_SEGMENT_POINTS = 2
 _POINT_COORDINATE_COUNT = 2
 _TWO_POINT_POSITION_LENGTH = 4
-_MIN_SELF_INTERSECTING_POINTS = 4
 _MIN_AREA_POSITION_LENGTH = 6
 _MIN_POLYGON_POINTS = 3
 _ANNOTATION_CLOSE_SNAP_PX = 12.0
@@ -127,7 +127,16 @@ class PlanOutline:
             (coordinates[i], coordinates[i + 1])
             for i in range(0, len(coordinates) - 1, 2)
         ]
-        self._path = closed_polygon_path(coordinates)
+        self.path = closed_polygon_path(coordinates)
+
+    @cached_property
+    def _bounds(self) -> tuple[float, float, float, float]:
+        xs, ys = zip(*self._points, strict=True)
+        return min(xs), min(ys), max(xs), max(ys)
+
+    @cached_property
+    def _inner_point(self) -> tuple[float, float] | None:
+        return visible_area_anchor(self.path)
 
     def _edges(self) -> list[tuple[tuple[float, float], tuple[float, float]]]:
         return list(itertools.pairwise([*self._points, self._points[0]]))
@@ -138,11 +147,19 @@ class PlanOutline:
             for start, end in self._edges()
         )
 
-    def covers(self, x: float, y: float) -> bool:
-        return self._path.contains(QtCore.QPointF(x, y)) or self._has_on_edge(x, y)
+    def _encloses(self, x: float, y: float) -> bool:
+        sides_to_the_right = sum(
+            x < x1 + (x2 - x1) * (y - y1) / (y2 - y1)
+            for (x1, y1), (x2, y2) in self._edges()
+            if (y1 > y) != (y2 > y)
+        )
+        return sides_to_the_right % 2 == 1
 
-    def _surrounds(self, x: float, y: float) -> bool:
-        return self._path.contains(QtCore.QPointF(x, y)) and not self._has_on_edge(x, y)
+    def covers(self, x: float, y: float) -> bool:
+        return self._encloses(x, y) or self._has_on_edge(x, y)
+
+    def surrounds(self, x: float, y: float) -> bool:
+        return self._encloses(x, y) and not self._has_on_edge(x, y)
 
     def _edge_middles_between(self, other: "PlanOutline") -> Iterator[tuple]:
         for start, end in self._edges():
@@ -163,12 +180,83 @@ class PlanOutline:
     def is_inside(self, other: "PlanOutline") -> bool:
         return all(other.covers(*point) for point in self._edge_middles_between(other))
 
+    def _bounds_share_area_with(self, other: "PlanOutline") -> bool:
+        left, top, right, bottom = self._bounds
+        other_left, other_top, other_right, other_bottom = other._bounds
+        return (
+            left < other_right
+            and other_left < right
+            and top < other_bottom
+            and other_top < bottom
+        )
+
     def overlaps(self, other: "PlanOutline") -> bool:
-        return any(
-            outer._surrounds(*point)
+        if not self._bounds_share_area_with(other):
+            return False
+        if any(
+            outer.surrounds(*point)
             for inner, outer in ((self, other), (other, self))
             for point in inner._edge_middles_between(outer)
+        ):
+            return True
+        return self._inner_point is not None and other.surrounds(*self._inner_point)
+
+
+class _PastedShape(NamedTuple):
+    outline: PlanOutline
+    is_symbol: bool
+
+    def collides_with(self, others: "Sequence[_PastedShape]") -> bool:
+        return any(
+            path_intersects_any(self.outline.path, [other.outline.path])
+            if self.is_symbol or other.is_symbol
+            else self.outline.overlaps(other.outline)
+            for other in others
         )
+
+
+def _is_same_point(first: tuple[float, float], second: tuple[float, float]) -> bool:
+    return math.dist(first, second) <= _COINCIDENT_POINT_TOLERANCE
+
+
+def _outline_is_blocked(points: list[tuple[float, float]]) -> bool:
+    return (
+        polyline_self_intersects(points)
+        or _runs_straight_back(points)
+        or _ends_on_earlier_side(points)
+    )
+
+
+def _ends_on_earlier_side(points: list[tuple[float, float]]) -> bool:
+    return any(
+        point_to_segment_distance(*points[-1], *start, *corner)
+        <= _OUTLINE_EDGE_TOLERANCE
+        for start, corner in itertools.pairwise(points[:-2])
+    )
+
+
+def _runs_straight_back(points: list[tuple[float, float]]) -> bool:
+    if len(points) < _MIN_POLYGON_POINTS:
+        return False
+    start, corner, end = points[-3:]
+    return not _is_same_point(corner, end) and (
+        point_to_segment_distance(*end, *start, *corner) <= _OUTLINE_EDGE_TOLERANCE
+        or point_to_segment_distance(*start, *corner, *end) <= _OUTLINE_EDGE_TOLERANCE
+    )
+
+
+def _point_takeoff_corners(
+    takeoff: Takeoff, condition: Condition
+) -> list[tuple[float, float]]:
+    shape_id, width, depth = resolve_point_takeoff_shape(condition)
+    return compute_count_vertices(
+        float(takeoff.position[0]),
+        float(takeoff.position[1]),
+        shape_id,
+        width,
+        depth,
+        takeoff.rotation,
+    )
 
 
 def _point_on_segment_line(
@@ -398,6 +486,7 @@ class _PlacePreviewContext:
     cx: float
     cy: float
     snap_kind: object
+    cursor: QtCore.QPoint
     page_transform: object
 
 
@@ -672,18 +761,7 @@ class PlacementModeMixin:
         def add_count_border_segments(takeoff, condition) -> None:
             if len(takeoff.position) < _POINT_COORDINATE_COUNT:
                 return
-            cx = float(takeoff.position[0])
-            cy = float(takeoff.position[1])
-            shape_id, width_ost, depth_ost = resolve_point_takeoff_shape(condition)
-            points = compute_count_vertices(
-                cx,
-                cy,
-                shape_id,
-                width_ost,
-                depth_ost,
-                takeoff.rotation,
-            )
-            add_polygon_segments(points)
+            add_polygon_segments(_point_takeoff_corners(takeoff, condition))
 
         for takeoff in self._current_takeoffs.values():
             condition = self._current_conditions.get(takeoff.condition_uid)
@@ -1390,24 +1468,23 @@ class PlacementModeMixin:
             self.update_annotation_place_preview(scene_pos)
             event.accept()
             return True
-        if self._is_annotation_close_to_first(scene_pos):
-            position = [v for point in self._annotation_place_points for v in point]
-            self._commit_annotation_placement(self._annotation_place_type, position)
-            event.accept()
-            return True
+        target = (ost_x, ost_y)
         last_x, last_y = self._annotation_place_points[-1]
         ost_x, ost_y = self._snap_angle_for_placement(
             last_x, last_y, ost_x, ost_y, snap_kind
         )
-        candidate = [*self._annotation_place_points, (ost_x, ost_y)]
-        is_repeated = (
-            event.type() == QtCore.QEvent.Type.MouseButtonDblClick
-            or self._repeats_outline_end(self._annotation_place_points, ost_x, ost_y)
-        )
-        if not is_repeated and (
-            len(candidate) < _MIN_SELF_INTERSECTING_POINTS
-            or not polyline_self_intersects(candidate)
+        if self._is_annotation_close_to_first(scene_pos) or self._returns_to_first(
+            self._annotation_place_points, target, (ost_x, ost_y)
         ):
+            position = [v for point in self._annotation_place_points for v in point]
+            self._commit_annotation_placement(self._annotation_place_type, position)
+            event.accept()
+            return True
+        candidate = [*self._annotation_place_points, (ost_x, ost_y)]
+        is_repeated = event.type() == QtCore.QEvent.Type.MouseButtonDblClick or (
+            _is_same_point(self._annotation_place_points[-1], (ost_x, ost_y))
+        )
+        if not is_repeated and not _outline_is_blocked(candidate):
             self._annotation_place_points.append((ost_x, ost_y))
         self.update_annotation_place_preview(scene_pos)
         event.accept()
@@ -1644,6 +1721,7 @@ class PlacementModeMixin:
             cx=cx,
             cy=cy,
             snap_kind=snap_kind,
+            cursor=self.mapFromScene(cursor_scene),
             page_transform=self._current_page_transform(),
         )
         cond_type = condition.condition_type
@@ -1723,13 +1801,21 @@ class PlacementModeMixin:
     ) -> tuple[float, float] | None:
         if self._backout_rect_fits(x1, y1, x2, y2):
             return x2, y2
+        minimum = self._backout_rect_minimum()
+        if not any(
+            _meets_placement_minimum(abs(size), minimum) for size in (x2 - x1, y2 - y1)
+        ):
+            return None
         last_valid = self._backout_last_valid_ost
         if last_valid is not None and self._backout_rect_fits(x1, y1, *last_valid):
             return last_valid
         return None
 
+    def _backout_rect_minimum(self) -> float:
+        return self._snap_increments if self._snap_increments > 0 else 1e-6
+
     def _backout_rect_fits(self, x1: float, y1: float, x2: float, y2: float) -> bool:
-        minimum = self._snap_increments if self._snap_increments > 0 else 1e-6
+        minimum = self._backout_rect_minimum()
         position = self._rectangle_position_from_corners(x1, y1, x2, y2)
         return (
             _meets_placement_minimum(abs(x2 - x1), minimum)
@@ -1808,7 +1894,17 @@ class PlacementModeMixin:
         )
         snapped_end = (snapped_scene[0], snapped_scene[1])
         polyline_pts = [*scene_pts, snapped_end]
-        is_invalid = polyline_self_intersects(polyline_pts)
+        end = (endpoint.final_x, endpoint.final_y)
+        outline = [*pts, end]
+        is_invalid = (
+            polyline_self_intersects(polyline_pts)
+            or _runs_straight_back(outline)
+            or (
+                _ends_on_earlier_side(outline)
+                and not self._is_near_first_corner(cs, context.cursor)
+                and not self._returns_to_first(pts, (context.ost_x, context.ost_y), end)
+            )
+        )
         path = QPainterPath()
         path.moveTo(scene_pts[0][0], scene_pts[0][1])
         for sx, sy in scene_pts[1:]:
@@ -1941,29 +2037,22 @@ class PlacementModeMixin:
     def _continue_area_placement(
         self, event, scene_pos, cs, active_uid, ost_x, ost_y, snap_kind
     ) -> None:
-        first_ost_x, first_ost_y = self._place_points[0]
-        factor = cs.scale_ratio / (72.0 * cs.view_scale)
-        first_scene = self._pt_to_scene(first_ost_x / factor, first_ost_y / factor)
-        first_vp = self.mapFromScene(first_scene)
-        cur_vp = event.position().toPoint()
-        dist = (
-            (cur_vp.x() - first_vp.x()) ** 2 + (cur_vp.y() - first_vp.y()) ** 2
-        ) ** 0.5
-        if (
-            dist <= _POLYGON_CLOSE_SNAP_PX
-            and len(self._place_points) >= _MIN_POLYGON_POINTS
-        ):
+        if self._is_near_first_corner(cs, event.position().toPoint()):
             self._close_area_placement()
             return
         last_ox, last_oy = self._place_points[-1]
         endpoint = self._area_final_endpoint_for_placement(
             last_ox, last_oy, ost_x, ost_y, snap_kind
         )
+        target = (ost_x, ost_y)
         ost_x, ost_y = endpoint.final_x, endpoint.final_y
-        if self._repeats_outline_end(self._place_points, ost_x, ost_y):
+        if self._returns_to_first(self._place_points, target, (ost_x, ost_y)):
+            self._close_area_placement()
+            return
+        if _is_same_point(self._place_points[-1], (ost_x, ost_y)):
             return
         candidate = [*self._place_points, (ost_x, ost_y)]
-        if polyline_self_intersects(candidate):
+        if _outline_is_blocked(candidate):
             flash_hex, _ = self._condition_preview_color_and_opacity(active_uid)
             self._flash_invalid_preview(QColor(flash_hex))
         elif not self._backout_parent_uid or (
@@ -1973,12 +2062,24 @@ class PlacementModeMixin:
             self._place_points.append((ost_x, ost_y))
             self.update_place_preview(scene_pos)
 
-    def _repeats_outline_end(
-        self, points: list[tuple[float, float]], x: float, y: float
+    def _is_near_first_corner(self, cs, cursor: QtCore.QPoint) -> bool:
+        first_ost_x, first_ost_y = self._place_points[0]
+        factor = cs.scale_ratio / (72.0 * cs.view_scale)
+        first_scene = self._pt_to_scene(first_ost_x / factor, first_ost_y / factor)
+        first_vp = self.mapFromScene(first_scene)
+        dist = (
+            (cursor.x() - first_vp.x()) ** 2 + (cursor.y() - first_vp.y()) ** 2
+        ) ** 0.5
+        return (
+            dist <= _POLYGON_CLOSE_SNAP_PX
+            and len(self._place_points) >= _MIN_POLYGON_POINTS
+        )
+
+    def _returns_to_first(
+        self, points: list[tuple[float, float]], *targets: tuple[float, float]
     ) -> bool:
-        return any(
-            math.dist((x, y), end) <= _COINCIDENT_POINT_TOLERANCE
-            for end in (points[0], points[-1])
+        return len(points) >= _MIN_POLYGON_POINTS and any(
+            _is_same_point(points[0], target) for target in targets
         )
 
     def _close_area_placement(self) -> None:
@@ -2247,8 +2348,7 @@ class PlacementModeMixin:
         if not self._backout_parent_uid:
             return False
         cs = self._scene_builder.get_coordinate_system()
-        pt_tx = cs.transform_vertices_to_2d([ost_x, ost_y])
-        pt = QtCore.QPointF(pt_tx[0], pt_tx[1])
+        point = cs.transform_vertices_to_2d([ost_x, ost_y])
         for sibling in self._current_takeoffs.values():
             if sibling.parent_uid != self._backout_parent_uid:
                 continue
@@ -2258,9 +2358,8 @@ class PlacementModeMixin:
             sib_pos = cs.parse_position(sibling.position)
             if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
                 continue
-            sib_tx = cs.transform_vertices_to_2d(sib_pos)
-            sib_path = closed_polygon_path(sib_tx)
-            if sib_path.contains(pt):
+            sibling_outline = PlanOutline(cs.transform_vertices_to_2d(sib_pos))
+            if sibling_outline.surrounds(*point):
                 return True
         return False
 
@@ -2274,58 +2373,38 @@ class PlacementModeMixin:
         if not parent_uid:
             return False
         cs = self._scene_builder.get_coordinate_system()
-        new_path = position_polygon_path(cs, pos_flat)
         new_outline = PlanOutline(cs.transform_vertices_to_2d(pos_flat))
         parent = self._current_takeoffs.get(parent_uid)
         if parent is None:
             return True
         parent_pos = cs.parse_position(parent.position)
-        if parent_pos and len(parent_pos) >= _MIN_AREA_POSITION_LENGTH:
-            parent_outline = PlanOutline(cs.transform_vertices_to_2d(parent_pos))
-            if not new_outline.is_inside(parent_outline):
-                return True
-        sibling_paths = []
-        for sibling in self._current_takeoffs.values():
-            if sibling.parent_uid != parent_uid:
-                continue
-            if exclude_uid and sibling.uid == exclude_uid:
-                continue
-            sibling_condition = self._current_conditions.get(sibling.condition_uid)
-            if sibling_condition is None or not sibling_condition.is_area:
-                continue
-            sib_pos = cs.parse_position(sibling.position)
-            if not sib_pos or len(sib_pos) < _MIN_AREA_POSITION_LENGTH:
-                continue
-            sibling_paths.append(position_polygon_path(cs, sib_pos))
-            if new_outline.overlaps(PlanOutline(cs.transform_vertices_to_2d(sib_pos))):
-                return True
-        if path_intersects_any(new_path, sibling_paths):
+        if len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
             return True
-        backout_positions = [pos_flat]
-        backout_positions.extend(
-            sibling.position
-            for sibling in self._current_takeoffs.values()
-            if sibling.parent_uid == parent_uid
-            and sibling.uid != exclude_uid
-            and (
-                sibling_condition := self._current_conditions.get(sibling.condition_uid)
-            )
-            is not None
-            and sibling_condition.is_area
-        )
-        for attachment in self._current_takeoffs.values():
-            if attachment.parent_uid != parent_uid:
+        parent_outline = PlanOutline(cs.transform_vertices_to_2d(parent_pos))
+        if not new_outline.is_inside(parent_outline):
+            return True
+        for child in self._current_takeoffs.values():
+            condition = self._current_conditions.get(child.condition_uid)
+            if (
+                child.parent_uid != parent_uid
+                or child.uid == exclude_uid
+                or condition is None
+            ):
                 continue
-            condition = self._current_conditions.get(attachment.condition_uid)
-            if condition is None or not condition.is_attachment:
-                continue
-            if not attachment_fits_area(
-                cs,
-                condition,
-                attachment.position,
-                attachment.rotation,
-                parent.position,
-                backout_positions,
+            child_pos = cs.parse_position(child.position)
+            if condition.is_attachment and len(child_pos) == _POINT_COORDINATE_COUNT:
+                corners = _point_takeoff_corners(child, condition)
+                footprint = position_polygon_path(
+                    cs, [value for corner in corners for value in corner]
+                )
+                if path_intersects_any(new_outline.path, [footprint]):
+                    return True
+            elif (
+                condition.is_area
+                and len(child_pos) >= _MIN_AREA_POSITION_LENGTH
+                and new_outline.overlaps(
+                    PlanOutline(cs.transform_vertices_to_2d(child_pos))
+                )
             ):
                 return True
         return False
@@ -2341,7 +2420,11 @@ class PlacementModeMixin:
             if parent.is_hole:
                 continue
             parent_condition = self._current_conditions.get(parent.condition_uid)
-            if parent_condition is None or not parent_condition.is_area:
+            if (
+                parent_condition is None
+                or not parent_condition.is_area
+                or not parent_condition.layer_visible
+            ):
                 continue
             parent_position = cs.parse_position(parent.position)
             if not parent_position or len(parent_position) < _MIN_AREA_POSITION_LENGTH:
@@ -2484,7 +2567,7 @@ class PlacementModeMixin:
             ordered.extend(batch)
             remaining = [index for index in remaining if index not in batch]
         cs = self._scene_builder.get_coordinate_system()
-        pending_paths = {}
+        pending_shapes: dict[object, list[_PastedShape]] = {}
         accepted_paths = {}
         for index in ordered:
             pos = translated_list[index]
@@ -2494,11 +2577,14 @@ class PlacementModeMixin:
             is_symbol = condition is not None and not condition.is_area
             parent_uid = ""
             polygon = self._pasted_child_polygon(source, pos)
-            candidate = position_polygon_path(cs, polygon)
             geometry_valid = len(polygon) % 2 == 0 and polygon_is_valid(
                 self._points_from_position(polygon)
             )
             if geometry_valid:
+                shape = _PastedShape(
+                    PlanOutline(cs.transform_vertices_to_2d(polygon)), is_symbol
+                )
+                candidate = shape.outline.path
                 internal_parent = source.get("parent_uid")
                 if internal_parent in source_indexes:
                     parent_path = accepted_paths.get(internal_parent)
@@ -2507,14 +2593,11 @@ class PlacementModeMixin:
                         not is_attachment
                         and parent_path is not None
                         and path_is_inside(candidate, parent_path)
-                        and not path_intersects_any(
-                            candidate,
-                            [path for path, _attachment in pending_paths.get(key, ())],
-                        )
+                        and not shape.collides_with(pending_shapes.get(key, ()))
                     ):
                         results[index] = (internal_parent, True)
                         accepted_paths[source["uid"]] = candidate
-                        pending_paths.setdefault(key, []).append((candidate, is_symbol))
+                        pending_shapes.setdefault(key, []).append(shape)
                     continue
                 for parent in self._current_takeoffs.values():
                     parent_condition = self._current_conditions.get(
@@ -2524,6 +2607,7 @@ class PlacementModeMixin:
                         parent.is_hole
                         or parent_condition is None
                         or not parent_condition.is_area
+                        or not parent_condition.layer_visible
                     ):
                         continue
                     if is_symbol:
@@ -2548,17 +2632,15 @@ class PlacementModeMixin:
                             continue
                     elif self._check_hole_overlap(pos, parent_uid=parent.uid):
                         continue
-                    exclusions = [
-                        path
-                        for path, attachment in pending_paths.get(parent.uid, ())
-                        if not is_symbol or not attachment
+                    obstacles = [
+                        other
+                        for other in pending_shapes.get(parent.uid, ())
+                        if not (is_symbol and other.is_symbol)
                     ]
-                    if path_intersects_any(candidate, exclusions):
+                    if shape.collides_with(obstacles):
                         continue
                     parent_uid = parent.uid
-                    pending_paths.setdefault(parent_uid, []).append(
-                        (candidate, is_symbol)
-                    )
+                    pending_shapes.setdefault(parent_uid, []).append(shape)
                     break
             results[index] = (parent_uid, bool(parent_uid))
             if parent_uid and source.get("uid"):

@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from types import SimpleNamespace
+
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
 
@@ -145,3 +147,69 @@ class DialogLifecycleTests(unittest.TestCase):
             self.assertIsNone(notifier._current_dialog)
         finally:
             parent.deleteLater()
+
+
+class MessageNotifierDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _notifier(self, **kwargs):
+        notifier = QtMessageNotifier(**kwargs)
+        self.addCleanup(notifier.cleanup)
+        return notifier
+
+    def _parent(self):
+        parent = QtWidgets.QDialog()
+        parent.show()
+        self.addCleanup(parent.deleteLater)
+        return parent
+
+    def test_message_is_visible_above_its_parent_with_the_window_icon(self):
+        iconed = []
+        notifier = self._notifier(
+            icon_provider=SimpleNamespace(set_window_icon=iconed.append)
+        )
+        parent = self._parent()
+        notifier.set_parent(parent)
+        notifier.post_message("Notice", "shown")
+        dialog = notifier._current_dialog
+        self.assertTrue(dialog.isVisible())
+        self.assertIs(dialog.parent(), parent)
+        self.assertEqual(iconed, [dialog])
+
+    def test_message_without_a_parent_is_shown(self):
+        notifier = self._notifier()
+        notifier.post_message("Notice", "no parent")
+        self.assertTrue(notifier._current_dialog.isVisible())
+        self.assertEqual(notifier._current_dialog.text(), "no parent")
+
+    def test_message_after_a_destroyed_dialog_is_still_shown(self):
+        notifier = self._notifier()
+        notifier.set_parent(self._parent())
+        notifier.post_message("First", "destroyed")
+        delete(notifier._current_dialog)
+        notifier.post_message("Second", "shown")
+        self.assertTrue(notifier._current_dialog.isVisible())
+        self.assertEqual(notifier._current_dialog.windowTitle(), "Second")
+
+    def test_nothing_is_shown_while_no_message_waits(self):
+        notifier = self._notifier()
+        notifier.set_parent(self._parent())
+        notifier._maybe_show_next()
+        self.assertIsNone(notifier._current_dialog)
+
+    def test_message_is_shown_once_its_hidden_parent_becomes_visible(self):
+        parent = QtWidgets.QDialog()
+        self.addCleanup(parent.deleteLater)
+        notifier = self._notifier()
+        notifier.set_parent(parent)
+        retries = []
+        with patch.object(
+            QtCore.QTimer, "singleShot", lambda _delay, retry: retries.append(retry)
+        ):
+            notifier.post_message("Hidden", "later")
+        self.assertIsNone(notifier._current_dialog)
+        parent.show()
+        retries[0]()
+        self.assertEqual(notifier._current_dialog.windowTitle(), "Hidden")

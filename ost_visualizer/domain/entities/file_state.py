@@ -129,33 +129,43 @@ class FileState:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> FileState:
-        state = cls()
+    def from_saved(cls, data: dict) -> tuple[FileState, tuple[str, ...]]:
         if not data:
-            return state
-        entries_data = data.get("database_entries")
-        if isinstance(entries_data, list):
-            if data.get("version") != _DATABASE_ENTRIES_VERSION:
-                raise saved_database_entries_use_an_unsupported()
-            if any(not isinstance(entry, dict) for entry in entries_data):
-                raise saved_database_entries_use_an_unsupported_2()
-        else:
-            entries_data = data.get("file_entries")
-        if isinstance(entries_data, list):
-            raw = [
-                (
-                    FileEntry.from_dict(entry)
-                    if isinstance(entry, dict)
-                    else FileEntry(file_path=str(entry))
-                )
-                for entry in entries_data
-            ]
-            state.file_entries = deduplicate_entries(raw)
-        return state
+            return cls(), ()
+        unreadable = []
+        key = "database_entries" if "database_entries" in data else "file_entries"
+        if key == "database_entries":
+            try:
+                _require_supported_version(data)
+            except ValueError as exc:
+                unreadable.append(str(exc))
+        saved_entries = data.get(key)
+        if not isinstance(saved_entries, list):
+            return cls(), (*unreadable, key)
+        entries = []
+        for number, saved_entry in enumerate(saved_entries, start=1):
+            try:
+                entries.append(_saved_entry(saved_entry, key))
+            except (TypeError, ValueError):
+                unreadable.append(f"entry {number}")
+        return cls(deduplicate_entries(entries)), tuple(unreadable)
 
     def contains_path(self, file_path: str) -> bool:
         norm = normalize_path(file_path)
         return any(e.normalized_path == norm for e in self.file_entries)
+
+
+def _require_supported_version(data: dict) -> None:
+    if data.get("version") != _DATABASE_ENTRIES_VERSION:
+        raise saved_database_entries_use_an_unsupported()
+
+
+def _saved_entry(saved_entry: object, key: str) -> FileEntry:
+    if isinstance(saved_entry, dict):
+        return FileEntry.from_dict(saved_entry)
+    if key == "file_entries" and isinstance(saved_entry, str):
+        return FileEntry(file_path=saved_entry)
+    raise saved_database_entries_use_an_unsupported_2()
 
 
 def _saved_checked(data: dict) -> bool:

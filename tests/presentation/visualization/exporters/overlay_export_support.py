@@ -68,6 +68,9 @@ class _FakeWriter:
         self.merge_calls += 1
         self.output_paths.append(output_path)
         self.pages = list(pages)
+        if self.merge_result:
+            with open(output_path, "wb") as output:
+                output.write(b"%PDF-")
         return self.merge_result
 
     def get_last_error(self):

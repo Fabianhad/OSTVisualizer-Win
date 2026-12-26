@@ -35,7 +35,7 @@ def make_condition_color_icon(
     g = (color_int >> 8) & 0xFF
     b = (color_int >> 16) & 0xFF
     if grayscale:
-        gray = int(0.299 * r + 0.587 * g + 0.114 * b)
+        gray = round(0.299 * r + 0.587 * g + 0.114 * b)
         r, g, b = gray, gray, gray
     fill_rgb = QtGui.QColor(r, g, b).rgb()
     bg_rgb = QtGui.QColor(255, 255, 255).rgb()

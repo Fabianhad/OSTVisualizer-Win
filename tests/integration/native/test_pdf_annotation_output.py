@@ -28,7 +28,10 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
 )
 from ost_visualizer.infrastructure.mdb.xml_documents import parse_xml_text
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
+from ost_visualizer.presentation.visualization.exporters.pdf_exporter import (
+    PDFExporter,
+    _is_drawn_with_question_marks,
+)
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     calculate_highlight_quad_path,
@@ -723,6 +726,34 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self.assertEqual(
             self._decoded_string(fields["/Contents"]), "Revisi\u00f3n \u4e2d"
         )
+
+    def test_the_exporter_knows_which_characters_are_drawn_as_question_marks(self):
+        characters = [
+            chr(code)
+            for code in (*range(1, 0xD800), *range(0xE000, 0x10000), 0x1F600)
+            if chr(code) not in "?\r\n"
+        ]
+        takeoff = self._native_takeoff(
+            10.0, caption_lines=["\u00e9" + "".join(characters)], measurement_types=1
+        )
+        _fields, _appearance, stream = self._export_single(takeoffs=[takeoff])
+        drawn = self._decoded_string(stream[stream.index("Tm (") + 3 :])[1:]
+        self.assertGreaterEqual(len(drawn), len(characters))
+        differences = [
+            hex(ord(character))
+            for character, glyph in zip(characters, drawn, strict=False)
+            if (glyph == "?") != _is_drawn_with_question_marks("\u00e9" + character)
+        ]
+        self.assertEqual(differences, [])
+
+    def test_control_characters_in_plain_ascii_text_are_not_question_marks(self):
+        text = "a\x18\x1f\x7fb"
+        takeoff = self._native_takeoff(10.0, caption_lines=[text], measurement_types=1)
+        _fields, _appearance, stream = self._export_single(takeoffs=[takeoff])
+        drawn = self._decoded_string(stream[stream.index("Tm (") + 3 :])
+        self.assertNotIn("?", drawn)
+        self.assertFalse(_is_drawn_with_question_marks(text))
+        self.assertTrue(_is_drawn_with_question_marks("\u00e9" + text))
 
     def test_native_pdf_export_lays_out_accented_text_like_plain_text(self):
         for plain, accented in (

@@ -189,7 +189,7 @@ def _outer_boundary(filled: bytearray, width: int, height: int) -> list[Point]:
                 break
             loop.append(nxt)
             current = nxt
-        if len(loop) > len(best):
+        if abs(ring_area(loop)) > abs(ring_area(best)):
             best = [(float(x), float(y)) for x, y in loop]
     return best
 

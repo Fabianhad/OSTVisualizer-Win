@@ -154,6 +154,7 @@ class BasePickerDialog(BaseListDialog):
         super().__init__(icon_provider, parent, save_fn, save_async_fn)
         self._items: list[ItemRecord] = list(items or [])
         self._selected_uid: str | None = selected_uid or None
+        self._interactive_requested: bool = True
         self._interactive: bool = True
         self._used_uids: set[str] = UsedItems.of(used_uids or ())
         self._used_uids_fn = options.get("used_uids_fn")
@@ -398,6 +399,11 @@ class BasePickerDialog(BaseListDialog):
         pass
 
     def set_interactive(self, enabled: bool) -> None:
+        self._interactive_requested = enabled
+        self._apply_interactivity()
+
+    def _apply_interactivity(self) -> None:
+        enabled = self._interactive_requested and not self._operation_pending
         self._interactive = enabled
         self.btn_new.setEnabled(enabled)
         if enabled:
@@ -463,13 +469,13 @@ class BasePickerDialog(BaseListDialog):
             return
         save_state = self._capture_async_save_state(changes)
         self._operation_pending = True
-        self.set_interactive(False)
+        self._apply_interactivity()
 
         def completed(success: bool, mapping=None) -> None:
             if not isValid(self) or self._save_async_fn is None:
                 return
             self._operation_pending = False
-            self.set_interactive(True)
+            self._apply_interactivity()
             if success:
                 uid_map = mapping if isinstance(mapping, dict) else {}
                 if not self._async_save_state_is_current(save_state, uid_map):
@@ -485,11 +491,11 @@ class BasePickerDialog(BaseListDialog):
             started = self._save_async_fn(changes, completed)
         except Exception:
             self._operation_pending = False
-            self.set_interactive(True)
+            self._apply_interactivity()
             raise
         if not started:
             self._operation_pending = False
-            self.set_interactive(True)
+            self._apply_interactivity()
 
     def done(self, result: int) -> None:
         if self._operation_pending:

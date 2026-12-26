@@ -139,10 +139,12 @@ from .services.mcp_context_bridge import McpContextBridge
 from .texts import (
     FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD,
     FILE_OPERATION_HANDLER_TITLE_ERROR_LOADING_FILE,
+    IMPORT_HANDLER_MESSAGE_SUCCESSFULLY_IMPORTED_BUT_THE_DATABASE_VIEW,
     MAIN_TOOLBAR_LABEL,
     MAIN_WINDOW_ACTION_SELECT_ALL,
     MAIN_WINDOW_ACTION_STATUS_BAR,
     MAIN_WINDOW_LABEL_AI_SESSION_FOLDER,
+    MAIN_WINDOW_LOG_CLOSING_ANYWAY_NOT_EVERYTHING_WAS_SAVED,
     MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
     MAIN_WINDOW_MESSAGE_AI_TAKEOFF_IS_TURNED_OFF_OR,
     MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
@@ -334,6 +336,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "working_directory_service"
         )
         self._config_service = app_controller.get_service("config_service")
+        self._saved_files_service = app_controller.get_service("saved_files_service")
         self._workspace_state_model = app_controller.get_service(
             "workspace_state_model"
         )
@@ -866,6 +869,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._workspace_state_coordinator.show_main_window()
         self.raise_()
         self.activateWindow()
+        self._saved_files_service.report_files_not_read()
         if self._update_service:
             QtCore.QTimer.singleShot(0, self._check_for_updates)
         if self._needs_create_database_prompt:
@@ -1017,7 +1021,10 @@ class MainWindow(QtWidgets.QMainWindow):
         loaded_files = self.app_controller.load_files_from_config()
         if loaded_files:
             self.handlers.ui_event.sync_after_startup_load()
-        elif not self.app_controller.has_any_databases():
+        elif (
+            not self._file_state_model.file_is_protected
+            and not self.app_controller.has_any_databases()
+        ):
             self._needs_create_database_prompt = True
         QtCore.QTimer.singleShot(0, self._restore_deferred_workspace_state)
         self._startup_load_complete = True
@@ -1082,9 +1089,7 @@ class MainWindow(QtWidgets.QMainWindow):
             ):
                 return
             if result.refresh_pending:
-                result = self._import_project_files_from_args.refresh_import_result(
-                    result
-                )
+                result = self._refreshed_project_file_import_result(result)
             if self._defer_during_application_shutdown(
                 "complete_project_file_imports",
                 lambda: self._complete_async_project_file_imports(result),
@@ -1137,7 +1142,6 @@ class MainWindow(QtWidgets.QMainWindow):
             parent=self,
             label_text=PROGRESS_DIALOG_LABEL_IMPORTING,
         )
-        progress.setWindowModality(QtCore.Qt.WindowModality.ApplicationModal)
         try:
             rc = progress.exec()
             result = progress.result
@@ -1170,9 +1174,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         try:
             if result.refresh_pending:
-                result = self._import_project_files_from_args.refresh_import_result(
-                    result
-                )
+                result = self._refreshed_project_file_import_result(result)
             if self._defer_during_application_shutdown(
                 "complete_project_file_imports",
                 lambda: self._complete_async_project_file_imports(result),
@@ -1183,6 +1185,30 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             self._project_file_import_running = False
             self._schedule_pending_project_file_imports()
+
+    def _refreshed_project_file_import_result(
+        self, result: ProjectFileImportBatchResult
+    ) -> ProjectFileImportBatchResult:
+        try:
+            return self._import_project_files_from_args.refresh_import_result(result)
+        except Exception:
+            logger.exception("Error refreshing after project file import")
+        return replace(
+            result,
+            results=[
+                replace(
+                    item,
+                    message=IMPORT_HANDLER_MESSAGE_SUCCESSFULLY_IMPORTED_BUT_THE_DATABASE_VIEW.format(
+                        filename=Path(item.source_path).name
+                    ),
+                    outcome_status=MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+                )
+                if item.success
+                else item
+                for item in result.results
+            ],
+            refresh_pending=False,
+        )
 
     @staticmethod
     def _project_file_import_progress_label(args: ProjectFileArgs) -> str:
@@ -1816,7 +1842,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _get_project_tree_job_statuses(self, file_path: str) -> list:
         if self._project_write_service.uses_sql_collaboration_mutations(file_path):
             return self._project_data_service.get_job_status_snapshot(file_path)
-        return self._project_read_service.get_job_statuses(file_path)
+        return self._project_read_service.get_job_statuses(file_path) or []
 
     def _update_project_tree_bid_job_status(self, bid_ref, job_status_uid: str) -> None:
         if not self.ui_access_manager.can_edit_bid_job_status(bid_ref):
@@ -1925,12 +1951,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 ),
             )
             if config_update is not None:
-                self._config_service.update_app_options(config_update)
+                self._config_service.update_app_options(
+                    config_update, keep_unsaved=True
+                )
             self._request_workspace_state_save()
         return style
 
     def update_app_option(self, key: str, value) -> None:
-        self._config_service.update_app_options({key: value})
+        self._config_service.update_app_options({key: value}, keep_unsaved=True)
 
     def _config_update_for_annotation_style(
         self,
@@ -2665,6 +2693,10 @@ class MainWindow(QtWidgets.QMainWindow):
                 "clean up deferred persistence",
                 self._deferred_persistence_manager.cleanup,
             ),
+            (
+                "save kept settings and list of files",
+                self._saved_files_service.save_kept_changes,
+            ),
             ("flush workspace state", self._workspace_state_coordinator.flush),
             ("clean up workspace state", self._workspace_state_coordinator.cleanup),
             ("clean up event coordinator", self.event_coordinator.cleanup),
@@ -2761,7 +2793,7 @@ class MainWindow(QtWidgets.QMainWindow):
             guard.stop_watching_shutdown()
             waiting = 0 if success else guard.waiting_count()
         collaboration = self.app_controller.get_service("sql_collaboration_coordinator")
-        if not success and not (waiting and self._closing_anyway):
+        if not success and not self._closing_anyway:
             self._collaboration_shutdown_pending = False
             self._closing_anyway = False
             collaboration.abandon_close_drain()
@@ -2779,6 +2811,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._resume_shutdown_deferred_callbacks()
             return
         if not success:
+            logger.warning(
+                MAIN_WINDOW_LOG_CLOSING_ANYWAY_NOT_EVERYTHING_WAS_SAVED,
+                message or MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+            )
             guard.report_saves_left_running()
         if collaboration.shutdown_state == CollaborationShutdownState.CLOSED:
             self._on_collaboration_shutdown_complete(True, "")

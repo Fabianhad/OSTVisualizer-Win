@@ -1,3 +1,5 @@
+import errno
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +9,7 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.exporters.obj_exporter import OBJExporter
+from tests.helpers.denied_folder import no_new_files
 from tests.presentation.visualization.exporters.boolean_rule_support import (
     POSITIVE_SPAN,
     SAME_TYPE_CUT_SPAN,
@@ -177,3 +180,78 @@ class OBJExporterCommentTests(unittest.TestCase):
         self.assertIn(f"# {name}", obj_lines)
         self.assertIn(f"usemtl {name}", obj_lines)
         self.assertIn(f"newmtl {name}", mtl_lines)
+
+
+class OBJExporterSaveFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(
+            self.enterContext(tempfile.TemporaryDirectory()), "Jos\u00e9"
+        )
+        self.folder.mkdir()
+        self.path = self.folder / "\u00c1rea.obj"
+        self.materials = self.path.with_suffix(".mtl")
+
+    def _write_old_files(self):
+        self.path.write_bytes(b"old obj")
+        self.materials.write_bytes(b"old mtl")
+
+    def _assert_old_files_only(self):
+        self.assertEqual(self.path.read_bytes(), b"old obj")
+        self.assertEqual(self.materials.read_bytes(), b"old mtl")
+        self.assertEqual(
+            sorted(self.folder.iterdir()), sorted([self.path, self.materials])
+        )
+
+    def _full_disk(self):
+        def write_mesh(_writer, file, *_arguments):
+            file.write("v 1 2 3\n")
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        return patch(
+            "ost_visualizer.presentation.visualization.exporters.obj_exporter."
+            "OBJMeshWriter.write_mesh",
+            write_mesh,
+        )
+
+    def test_a_write_that_stops_half_way_keeps_both_old_files(self):
+        self._write_old_files()
+        with self._full_disk(), self.assertRaises(OSError):
+            export_obj(same_type_negative_takeoffs(), self.path)
+        self._assert_old_files_only()
+
+    def test_a_write_that_stops_half_way_leaves_no_new_file(self):
+        with self._full_disk(), self.assertRaises(OSError):
+            export_obj(same_type_negative_takeoffs(), self.path)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
+    def test_either_file_in_use_by_another_program_keeps_both_old_files(self):
+        self._write_old_files()
+        for held in (self.path, self.materials):
+            with (
+                self.subTest(held=held.suffix),
+                open(held, "rb"),
+                self.assertRaises(PermissionError),
+            ):
+                export_obj(same_type_negative_takeoffs(), self.path)
+            self._assert_old_files_only()
+
+    def test_a_folder_that_refuses_new_files_keeps_both_old_files(self):
+        self._write_old_files()
+        with (
+            no_new_files(self, self.folder),
+            self.assertRaises(PermissionError),
+        ):
+            export_obj(same_type_negative_takeoffs(), self.path)
+        self._assert_old_files_only()
+
+    def test_a_finished_export_replaces_both_old_files(self):
+        self._write_old_files()
+        self.assertTrue(export_obj(same_type_negative_takeoffs(), self.path))
+        self.assertEqual(obj_x_span(self.path), SAME_TYPE_CUT_SPAN)
+        self.assertIn(
+            "mtllib \u00c1rea.mtl", self.path.read_text(encoding="utf-8").splitlines()
+        )
+        self.assertIn("newmtl", self.materials.read_text(encoding="utf-8"))
+        self.assertEqual(
+            sorted(self.folder.iterdir()), sorted([self.path, self.materials])
+        )

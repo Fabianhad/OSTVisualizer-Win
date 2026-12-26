@@ -69,7 +69,7 @@ Test runs and checks are on demand, except the cheap guards, which run after eve
 - The cheap guards run after every change: `python tools\check_architecture.py`, `python tools\check_ui_texts.py` (which includes the error-dialog guard), `python tools\check_text_wording.py`, `python tools\check_dependencies.py`, `ruff check .` and `ruff format --check .` (when ruff is installed), `compileall` with `PYTHONPYCACHEPREFIX` in the scratch folder (never bytecode in the repository), `git diff --check` (`AGENTS.md` keeps CRLF blocks in the repository, so an edited CRLF line is reported as trailing whitespace; `git -c core.whitespace=cr-at-eol diff --check` checks it without that false finding) and the stray-folder check below, plus `.\venv\Scripts\python.exe -m unittest discover -s tests/architecture -t .` (about a minute; it pins the test layout and the source contracts). A new guard joins this list only if it takes under about a minute; slower checks stay out.
 - Whenever tests are added, changed, renamed or removed, update `tests/quality_review.json` (the module notes, `changes_<date>`, `removed_tests`, `production_fixes` and a `latest_validation` round naming the suites that ran) and regenerate `tests/quality_inventory.json` with `python tools\inventory_test_quality.py --output <scratch>\inventory.json --discover`; both files keep CRLF. When the full suite did not run, the round records `"full_suite": "not run, by rule"` instead of totals. Update `AGENTS.md` and `CHANGELOG.md` as the documentation rules below require.
 - Hash the real database files (`C:\OCS Documents\OST\*.mdb`) and the real settings (`%USERPROFILE%\.ost_visualizer\*.json` and `app.log`) before and after a run that includes the full suite or any test touching persistence, Access, SQL or settings, and report whether they changed; other runs may skip the hashes. Tests and scripts never open a real database or the real settings, whatever ran.
-- A test that starts a child process passes `env=isolated_child_environment(self, ...)` from `tests/helpers/child_environment.py` to every `subprocess` call, directly or through a variable assigned from it in the same function; `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, asyncio subprocesses and `QProcess` are not used in tests. The child gets its own temporary `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, and every variable part that points into the real profile (found through Windows, not `USERPROFILE`) is dropped, except the repository, the Python installation and the temp folder. Drop a variable with `remove=`, set one with a keyword, give a home the test prepared with `profile=`, and pass the test class from `setUpClass` or a classmethod. Worker pools (`multiprocessing`, `ProcessPoolExecutor`) appear only in the files `WORKER_POOL_FILES` lists with the reason they cannot reach the profile. `tests/architecture/test_child_process_isolation.py` enforces this. A test that calls startup, config, license-cache or log code in its own process patches `Path.home` (or passes explicit paths) first.
+- A test that starts a child process passes `env=isolated_child_environment(self, ...)` from `tests/helpers/child_environment.py` to every `subprocess` call, directly or through a variable assigned from it in the same function; `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, asyncio subprocesses and `QProcess` are not used in tests. The child gets its own temporary `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP`, and every variable part that points into the real profile (found through Windows, not `USERPROFILE`) is dropped, except the repository, the Python installation and the temp folder. Drop a variable with `remove=`, set one with a keyword, give a home the test prepared with `profile=`, and pass the test class from `setUpClass` or a classmethod. Worker pools (`multiprocessing`, `ProcessPoolExecutor`) appear only in the files `WORKER_POOL_FILES` lists with the reason they cannot reach the profile. `tests/architecture/test_child_process_isolation.py` enforces this, also for aliases of these calls, `subprocess.getoutput`, `os.startfile` and `QtCore.QProcess`. A test that calls startup, config, license-cache or log code in its own process patches `Path.home` (or passes explicit paths) first.
 - Reports name exactly which suites ran (focused, affected or full) and say "full suite not run, by rule" when it was skipped.
 - Mutation checks stay in memory and are scoped to the changed code and its new tests; run them as "Mutation sweeps and probes" below describes.
 
@@ -94,7 +94,7 @@ Installer: `build-msi.ps1` runs `tools\build_msi.py`, which generates the WiX 6 
 
 Version information: `APPLICATION_VERSION` in `ost_visualizer/application/dtos/application_info.py` is the one version source. `build-msi.ps1` reads it for the MSI, and every Nuitka build script (`build.ps1`, `build-visualizer.ps1`, `build-mcp.ps1`, `build-takeoff-mcp.ps1`) gets its exe's Windows version information from `Get-NuitkaVersionInfoArguments` in `scripts/nuitka-version-info.psm1`, which runs `tools/nuitka_version_info.py --target visualizer|mcp|takeoff-mcp`. The scripts call it before the native module build and append the result to that build's Nuitka arguments, leaving every other option as it was. The options are `--company-name` and `--product-name` (the installer JSON's `manufacturer` and `product_name`), `--file-version` and `--product-version` (the version padded to four numbers: 1.4 is 1.4.0.0), `--copyright` (`(C) <build year> <company> - Elastic License 2.0`, the license name from `ABOUT_DIALOG_LABEL_ELASTIC_LICENSE`) and `--file-description` (the user-facing name of that exe; no `--trademarks`). A version that is not 2 to 4 numbers from 0 to 65535 fails the build: never strip a suffix or truncate. Change the version only in `application_info.py` and keep the installer JSON's fallback `version` equal to it; `tests/tools/test_nuitka_version_info.py` fails when the exe, the MSI and the JSON diverge. A new Nuitka build script takes its version information the same way.
 
-Mutation sweeps and probes: never run them with the repository as working folder or with the real TEMP. A path mutant then writes into the repository or under `C:\` (the strays under `C:\` came from in-memory mutants of `osp_importer` exercised with the real cwd/TEMP and literal `C:\` fixtures; an empty `state.json` in the repository root came from a mutant of the stray tool's own repository refusal). Run them with the working folder and `TEMP`/`TMP` in a throw-away folder outside the repository and off `C:\`, `PYTHONDONTWRITEBYTECODE=1` and `QT_QPA_PLATFORM=offscreen`; for OSP importer sweeps also map that folder to a free drive letter with `subst` and point `SystemDrive` at it, so anything anchored at a drive root lands in the sandbox. `Path.resolve()` maps a subst drive to its real folder, so a few path-equality tests (for example 13 in `tests/mcp_server/test_registry.py`) fail only under subst: run `tests/mcp_server` without it. Test fakes of the CAB extractor (`tests/helpers/import_workflow.FakeOspCab`) raise `AssertionError` instead of writing any destination outside their output folder; tests derive hostile member names from their own temp folder with `hostile_cab_member_names(outside_dir, extract_root)` and never use literal `C:\` names.
+Mutation sweeps and probes: never run them with the repository as working folder or with the real TEMP. A path mutant then writes into the repository or under `C:\` (the stray folders found under `C:\` came from in-memory mutants of `osp_importer` exercised with the real cwd/TEMP and literal `C:\` fixtures, which is why an earlier version of this rule kept sweeps on another drive; an empty `state.json` in the repository root came from a mutant of the stray tool's own repository refusal). Run them inside the one working folder of the review, `OSTV-quality-review` in the session's scratch folder, used by its real path: create no drive mapping (`subst`, `net use`, a mounted image) and no other folder outside the repository. It is on `C:` because `E:` shows disk errors. Each run gets its own sandbox in that folder as working folder and as `TEMP`/`TMP`, with `SystemDrive` pointing to a folder inside the sandbox, `PYTHONDONTWRITEBYTECODE=1` (`python -B`, children too) and `QT_QPA_PLATFORM=offscreen`, and is deleted when the run ends. The runner must refuse every write outside the sandbox (an audit hook): the block is what protects `C:\`, because `osp_importer` takes the drive of an absolute temp path and uses `SystemDrive` only when that path has no drive. Limit: the hook sees Python code only; native code and child programs are not covered. Test fakes of the CAB extractor (`tests/helpers/import_workflow.FakeOspCab`) raise `AssertionError` instead of writing any destination outside their output folder; tests derive hostile member names from their own temp folder with `hostile_cab_member_names(outside_dir, extract_root)` and never use literal `C:\` names.
 
 ## Architecture Guardrails
 
@@ -825,8 +825,18 @@ infrastructure ----------|
   whose bounds do not overlap any same-type negative (touching counts as
   apart) is returned as the original mesh object, matched by metadata
   identity. The OBJ and FBX writers write faces in mesh order (their vertex
-  transforms are rotations), so the 3D view, HTML, OBJ and FBX all hold
-  outward meshes. Lighting normals still force +z on horizontal faces
+  transforms are rotations), so the 3D view, HTML, OBJ and FBX all hold outward
+  meshes. When `ost_earcut` returns fewer than n + 2h - 2 triangles (it drops
+  collinear and repeated points), `area.py` takes the caps from
+  `ost_geometry.triangulate_polygon`, which uses every vertex; a slab must stay
+  a closed mesh or the native boolean returns it uncut. The native cut marks
+  `cut_refused` when Manifold refuses a mesh, and `boolean_operations.py` logs a
+  warning with the takeoff UID. DXF and FBX numbers are inches in imperial and
+  metric bids; the headers say so (`$INSUNITS` 1 with `$MEASUREMENT` 0, FBX
+  `UnitScaleFactor` 2.54) and
+  `tests/presentation/visualization/exporters/test_export_units.py` checks
+  header against numbers. `ost_dxf` takes UTF-8 paths and `DXFWriter.save`
+  returns False on any write error. Lighting normals still force +z on horizontal faces
   (`_normalize_vector`); vertical faces are lit with their outward normal.
   `tests/integration/geometry/test_outward_winding_per_shape.py` pins a
   positive signed volume per shape type with and without negatives.
@@ -1234,6 +1244,11 @@ infrastructure ----------|
 
 - JSON state lives under `~/.ost_visualizer/`.
 - Durable preferences belong in `config.json`.
+- Default export file names take the bid part from
+  `domain/services/file_names.bid_name_for_filename` (blank gives "Bid", a
+  Windows device name gets an underscore: `CON_.ost`) and the page part from
+  `page_name_for_filename` (blank gives "Page"); other page names go through
+  `sanitize_filename`.
 - Options > Export > Condition Names (`Config.ost_osp_export_drop_condition_elevation`
   and `Config.csv_export_drop_condition_elevation`, both default off) drop the
   elevation suffix (the last explicit `@T`/`@B` marker plus a valid elevation, raw or
@@ -1493,7 +1508,11 @@ infrastructure ----------|
   not six significant digits. Curved Takeoff offsets remain scalable lengths.
 - MDB `BidPages.OverlayRect` uses the page's calibrated OST coordinate space:
   units per sheet inch are `ScaleFactor2 / ScaleFactor1`. Page view state
-  remains a separate 96-unit coordinate space. Overlay loading, rendering,
+  remains a separate 96-unit coordinate space: its center runs along the unturned,
+  unmirrored page, as On-Screen Takeoff stores it, and Plan View converts it through
+  the page transform when saving and loading (confirmed with On-Screen Takeoff for a
+  page turned 90 degrees; 180, 270 and mirrored pages follow the same rule).
+  Overlay loading, rendering,
   movement, scale changes, and saving must use the page calibration directly,
   without PDF-, creator-, or record-format detection. Invalid or non-positive
   page calibration values produce no overlay geometry and must be rejected by
@@ -2254,7 +2273,17 @@ infrastructure ----------|
   (`KEPT_WRITES_MAX_SECONDS`). Nothing about a change is logged (counts and
   error type names only). `_finish_pending` forgets a change whenever its
   pending entry finishes, so a result, a refusal or a normal close empties the
-  journal; only a kill or a crash leaves it.
+  journal; only a kill or a crash leaves it. The ids of settled changes that a
+  held waiting file still contains are kept in
+  `waiting_sql_changes-<key>.forgotten.json`; loading leaves them out and the
+  next save removes the note. Only a saved newer edit counts as the reason to
+  drop an older waiting change. A delete of takeoffs names the annotations
+  linked to them (`BidTakeoffFromUID`, `BidTakeoffToUID`) as dependencies; the
+  coordinator checks their versions like those of the deleted items, except when
+  another user deleted the annotation. The writer neither locks them nor needs
+  them to exist. A page delete behind an own save whose reply was lost reads the
+  change feed from the position before the drop and is refused only for a list
+  change of another session, or when the feed cannot be read.
   On the first healthy session of the database (`waiting_replay_due`, on the
   worker before the mutation queue) the keeper restores the journal. A file
   that another program holds is not damaged: see "Waiting changes file in use"
@@ -2330,14 +2359,19 @@ infrastructure ----------|
   are cancelled and the waiting writes are rejected when the worker stops).
   While it is open the guard checks every 250 ms; once no database waits for
   the reconnect it closes itself and the app closes without asking again, so
-  the flush and drain run connected. Repeated close requests raise the same
-  question. The close drain (`drain_all_mutations_async`, marked
+  the flush and drain run connected. It never closes by itself once a held
+  setting was given up (`DeferredPersistenceManager.gave_up_settings`) or queued
+  writes ran out of time (`ended_waits`): it stays open and says that the
+  changes could not be saved. A waiting page or layer setting is given up after
+  10 minutes, because a late save could overwrite a colleague's newer value.
+  Repeated close requests raise the same question. The close drain (`drain_all_mutations_async`, marked
   `closing=True`) no longer waits for writes held for the reconnect: it ends
   at once with `SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE`
   (also when a drop happens during the drain; `_keep_queued_writes`
   rechecks the drain), and `MainWindow` shows the window again with the
-  question instead of Shutdown Incomplete; after Close Anyway it goes on to
-  the stop. File drains (unload, reconnect, Open Files) still wait. A write
+  question instead of Shutdown Incomplete; after Close Anyway it always goes on
+  to the stop, without Shutdown Incomplete and without a second close, and logs
+  at WARNING what was not saved. File drains (unload, reconnect, Open Files) still wait. A write
   that was not saved (sent when the connection dropped, dropped as stale after
   the reconnect, or out of time) fails the drain with its own message and the
   not-saved line of the next rule under Shutdown Incomplete. Bound: the close
@@ -2650,6 +2684,16 @@ infrastructure ----------|
   dependency notice; the history shows no dialog for it.
   `HistoryRemoteChangeHuntTests` runs a seeded model of polls, remote edits,
   local edits, undo and redo.
+  A refused Undo or Redo with a known reason raises `HistoryStepRefusedError`;
+  it is told in the status bar only, also for a hotlink whose Named View is
+  gone.
+  `ProjectDataService.add_takeoffs` takes the stored extra columns; an inserted
+  or restored takeoff keeps them for the next delete, without the bid-scoped
+  numbers of another bid.
+  Access placements, moves and curve changes are converted from the drawn to the
+  project scale like SQL ones, before the save, because the save can redraw the
+  plan. A page scale of a detached window refused by a bid lock is told once in
+  that window (`tell_lost_change`), or in the main window when it has closed.
 - Active multi-Condition placement captures the authoritative Condition
   instances selected on entry. A remote delete, retype, visibility change, or
   same-UID authoritative replacement of any captured Condition exits placement.
@@ -2759,7 +2803,7 @@ infrastructure ----------|
 
 ### C++ extensions
 
-- All 13 native modules are required and imported directly.
+- All 14 native modules are required and imported directly.
 - Do not add Python fallback paths that hide missing native extensions.
 - Third-party code (C/C++ libraries, generated loaders, prebuilt DLLs, local
   JavaScript or CSS libraries, theme data) goes under a `vendor/` folder, such
@@ -2772,6 +2816,14 @@ infrastructure ----------|
   `cpp_extensions/src/earcut/earcut.hpp`) are listed by path. Never mark
   first-party code, such as the 3D viewer's `viewer.html`, which loads three.js
   and pdf.js from a CDN.
+- The layer check in `tools/check_architecture.py` sees every import form, also
+  `importlib.import_module`; `pdf_metadata_provider` is a listed exception.
+- License file: when it cannot be removed, the deactivation ends with a
+  `STATUS_NOTICE`; a refusal that cannot be stored in it goes to
+  `license_refusal.json`, next to a fingerprint of the license it belongs to.
+- SQL admin: `provision_database` and the migration drop only a database or
+  client login that their own CREATE made (`progress`, `login_created`);
+  `rotate_client_password` changes nothing after the client file is replaced.
 - Add new native module destinations to `tools/check_architecture.py` and the C++ table in this file. `check_architecture.py` also reads `cpp_extensions/CMakeLists.txt` and reports any `nanobind_add_module` target without a `PYD_ALLOWED_DIRS` entry, any entry CMake no longer builds, and any `install(... DESTINATION)` or post-build copy that differs from the entry (`tests/architecture/test_native_destinations.py`).
 - Native CAB reads canonicalize source files to extended absolute Unicode paths
   for `CreateFileW`. The legacy FDI API receives only a short logical cabinet
@@ -2892,6 +2944,20 @@ says something else, these win.
   locked and keep the draft; choosing a job status that opens a locked bid is
   allowed (`opens_locked_bid`). After a refused Bid Areas save Cancel and X
   discard.
+- Cover Sheet page lists (`CoverSheetComboDelegate`): only a chosen entry is
+  saved; leaving a list changes nothing. A chosen page size keeps the direction
+  of the page. On Access, `get_cover_sheet_data` names the lists it could not
+  read in `CoverSheetData.unread_families`; the Cover Sheet refuses to open and
+  names them in one dialog, and Add Page refuses only without the pages.
+- Failed reads: any window or panel that can save data refuses to open when an
+  Access read it needs fails. `ProjectReadService.read_*` (and
+  `get_default_layers`, `get_settings_defaults`) return None for a failed read
+  and an empty list only for really empty data; name all failed lists in one
+  dialog. Panels that can be unreadable extend
+  `presentation/components/readable_panel.py`: `set_unread` hides the content
+  behind a notice, and opening the panel again emits `read_again_requested`.
+  `BidLoadResult.condition_folders_unread` carries a failed folder read to the
+  Conditions panel.
 - Cover Sheet and New Project stay open when their edit lock is lost
   (`ModalEditLeaseSession(loss_recovery=...)`): OK asks for the lock again and
   compares with the versions captured at opening. On Access the save runs before
@@ -3020,7 +3086,7 @@ Tools (at most 20 exposed, `MAX_EXPOSED_TOOLS`):
 - `find_regions` filters (all optional): `min_width` (drop stroked lines thinner than this; fills stay), `exclude_dashed` (default true), `exclude_thin_curves` (default true: thin curves such as door swings never close an opening), `colors` (`#rrggbb` list), `min_area_sf`, `symbol_max_pts` (default 48; 0 turns symbol handling off). Symbol shapes are left out and small closed shapes are never holes; both are counted in `suppressed_symbol_count` with up to 20 boxes in `suppressed_symbols_pts`. The response echoes `filters`, `segment_count`, `excluded` (per reason) and `extraction_truncated`.
 - Without a seed, regions are sorted by area, largest first, with `total_count`, `limit` (at most 50) and `cursor`/`next_cursor`; status `truncated` while more remain. With a seed: (1) the smallest face around it without gap closing; else (2) a raster fill with a pen of `max_gap_in`, whose outline is compared with the drawn lines (`uncovered_runs`) to find each opening it sealed; an opening becomes a closing segment between drawn end points (the end nearest the seed, so doors close on the room face) only when it continues a drawn line within 15 degrees at both ends, and the vector pass is rerun with those segments, kept if its area is within 25% of the raster area; else (3) the M1b gap closing; else (4) the raster outline with the openings found, or, when none was found but the pen could seal gaps, `unlocated_gaps_up_to_in`. Every closing segment is a `closing_segment` assumption whose reason gives its end points; over 12 in it is high impact. A passage between a wall and an island is never an opening.
 - `MAX_REGION_SEGMENTS` is 20,000, counted after the box and the filters; above it the call is refused with `invalid_argument`, before any dashed analysis when `boundary_kinds` is not given (`check_segment_count`, finite segments only), so over-the-cap seeded calls return at once. Gap closing (`_VertexIndex`) and hole assignment (`SegmentGrid`) use grids, pair finding uses the cell grid of the M2.3 region splitting line, and dangling pruning is a queue, so a 20,000-segment floor takes about 2 s; results are the same as the earlier scans (checked on 4,500 random drawings). `ost_snap.SnapIndex` keeps a uniform grid (at most 512 cells a side; segments covering more than 4,096 cells are checked on every query) and visits candidates in index order, so snaps match the earlier linear scan exactly (20,000 random queries).
-- M2.1 sheet hints: `list_sheets(text_hints=true)` (boolean, else `invalid_argument`; at most `TEXT_HINT_MAX_SHEETS`, 25, sheets per page of results) reads the text of each listed page and of every other page of the same PDFs on a worker (`sheet_text_hints`; the sheet list and the snapshots from `sheet_hint_snapshots` are taken on the GUI thread; page size comes from the PDF frame, rotation applied) and adds `text_hints` per sheet: `sheet_number` (untrusted) with `sheet_number_source` (`label` next to SHEET/DRAWING/DWG NO, else `title_block`: the lower 30% of the right 30% strip, or the bottom 20% of the page; numbers higher up the right side are drawing references) and `sheet_number_bbox_pts`; `scale_candidates` (every scale label with its `view_title` (untrusted) and `view_kind`: plan, detail, section, elevation or schedule, taken from the same line before SCALE or the nearest title above; lines starting with SEE, REFER or REF are never titles, and ELEVATION followed by a value is not an elevation view; an engineering label with the same ratio as an architectural one on the same line is not counted twice, and `1-1/2"` reads as 1 1/2); `plan_scale` (`resolved` only when the plan views share one numeric scale, else `ambiguous`, `nts`, `sheet` (one numeric scale and no view titles at all), `no_plan_view` or `none`; never a most-frequent guess); `text_extractable` with `reason` (`no_text`, `not_pdf` or the page's PDF status such as `missing`) and `title_block_crop_pts` (around the sheet number, else the right strip on landscape or bottom strip on portrait pages; always inside the page) for `render_sheet` when text is outlined or scanned. Sheet numbers must match `S[A-Z]{0,2}-?NNN[.NNN][A]` (a space before the number only after a bare `S`, so `SEE 790` is not a number); S0, S-0 and S00 are rejected, and references inside notes never match. Pages of one PDF are made consistent across the whole PDF, whatever page of results is listed (`domain/services/ai_sheet_text.py` `consistent_sheet_numbers`): with three or more pages a dominant location (at least 40% of the numbered pages and at least two pages) wins, off-location numbers are dropped unless labeled, and an unlabeled number repeated on at least max(3, half the pages) is dropped. Text runs more than twice the text height apart on one baseline are separate lines.
+- M2.1 sheet hints: `list_sheets(text_hints=true)` (boolean, else `invalid_argument`; at most `TEXT_HINT_MAX_SHEETS`, 25, sheets per page of results) reads the text of each listed page and of every other page of the same PDFs on a worker (`sheet_text_hints`; the sheet list and the snapshots from `sheet_hint_snapshots` are taken on the GUI thread; page size comes from the PDF frame, rotation applied) and adds `text_hints` per sheet: `sheet_number` (untrusted) with `sheet_number_source` (`label` next to SHEET/DRAWING/DWG NO, else `title_block`: the lower 30% of the right 30% strip, or the bottom 20% of the page; numbers higher up the right side are drawing references) and `sheet_number_bbox_pts`; `scale_candidates` (every scale label with its `view_title` (untrusted) and `view_kind`: plan, detail, section, elevation or schedule, taken from the same line before SCALE or the nearest title above; lines starting with SEE, REFER or REF are never titles, and ELEVATION followed by a value is not an elevation view; an engineering label with the same ratio as an architectural one on the same line is not counted twice, and a mixed number is read only when it is clear: `1 1/2`, or `1-1/2` with a hyphen, non-breaking hyphen, en dash, em dash or minus sign; any other number directly before a fraction or a decimal, or a number split by a comma, point or fraction bar, gives one candidate with the text as written and `sf1_sf2` null, and `plan_scale` is ambiguous); `plan_scale` (`resolved` only when the plan views share one numeric scale, else `ambiguous`, `nts`, `sheet` (one numeric scale and no view titles at all), `no_plan_view` or `none`; never a most-frequent guess); `text_extractable` with `reason` (`no_text`, `not_pdf` or the page's PDF status such as `missing`) and `title_block_crop_pts` (around the sheet number, else the right strip on landscape or bottom strip on portrait pages; always inside the page) for `render_sheet` when text is outlined or scanned. Sheet numbers must match `S[A-Z]{0,2}-?NNN[.NNN][A]` (a space before the number only after a bare `S`, so `SEE 790` is not a number); S0, S-0 and S00 are rejected, and references inside notes never match. Pages of one PDF are made consistent across the whole PDF, whatever page of results is listed (`domain/services/ai_sheet_text.py` `consistent_sheet_numbers`): with three or more pages a dominant location (at least 40% of the numbered pages and at least two pages) wins, off-location numbers are dropped unless labeled, and an unlabeled number repeated on at least max(3, half the pages) is dropped. Text runs more than twice the text height apart on one baseline are separate lines.
 - M2.1 scale check: `propose_scale` returns `scale.dimension_check` (`text` untrusted, `real_in`, `error_pct`, `agrees` within 2%) from the dimension string nearest the p1-p2 segment within max(36 pt, a quarter of its length), or null; a disagreeing dimension is named in the scale assumption's reason. The write command splits it as `plan_scale` (GUI reads) plus a worker job (text and the changeset).
 - M2.1 wall width: `suggested_min_width` (`domain/services/ai_linework.py`) returns the width of the M2.3 wall width line. `find_regions` applies it when `min_width` is omitted (`filters.min_width_source` `suggested`; `given` or `none` otherwise; dashed lines kept with `exclude_dashed` false are not dropped by the suggested width, only by a given one) and `min_width` 0 turns filtering off; `list_segments` reports `suggested_min_width`.
 - M2.1 box extraction: `extract_path_items(page_index, max_items, box=None)` skips top-level objects whose bounds miss the box and pieces outside it before counting, so the cap applies inside the box; `truncated` means a piece inside the box was left out, segment ids are the same with or without a box, an inverted box is normalized and a non-finite box raises `ValueError`. When the whole page is truncated, `list_segments` and `find_regions` extract again inside their box (padded 1 pt) and report `extraction_scope` `box`; `extraction_truncated` stays true if the box itself is over the cap. Closed shapes that the box cuts (a piece reaches outside the padded box) lose their group, so a clipped outline is never taken for a symbol.

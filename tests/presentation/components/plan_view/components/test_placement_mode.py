@@ -3629,15 +3629,187 @@ class RepeatedPointTests(_DrawingFixture):
                 self._click(view, *self.CORNERS[:2], (262, 221), *self.CORNERS[2:])
                 self._assert_closes(view)
 
-    def test_a_click_snapped_onto_the_first_point_is_ignored(self):
+    def _snap_onto_the_first_point(self, tool, corners):
+        view = self._tool_view(tool, increment=10.0)
+        view._snap_to_grid_threshold_px = 20
+        self._click(view, *corners, (224, 225))
+        return view
+
+    def test_a_click_snapped_onto_the_first_point_closes_the_outline(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._snap_onto_the_first_point(tool, self.CORNERS)
+                self.assertEqual([entry[2] for entry in self.created], [self.OUTLINE])
+                self.assertEqual(self._draft(view), [])
+                self.assertFalse(view._area_in_progress)
+                self._snap_onto_the_first_point(tool, self.CORNERS[:3])
+                self.assertEqual(
+                    [entry[2] for entry in self.created], [self.OUTLINE[:6]]
+                )
+
+    def test_a_side_turned_onto_the_first_point_closes_the_outline(self):
         for tool in self.TOOLS:
             with self.subTest(tool):
                 view = self._tool_view(tool, increment=10.0)
                 view._snap_to_grid_threshold_px = 20
-                self._click(view, *self.CORNERS, (224, 225))
+                view.set_mouse_snap_angles(90, 0)
+                self._click(view, *self.CORNERS)
                 self.assertEqual(self.created, [])
-                self.assertEqual(self._draft(view), list(self.CORNERS))
-                self._assert_closes(view)
+                self._click(view, (227, 220))
+                self.assertEqual([entry[2] for entry in self.created], [self.OUTLINE])
+
+    def test_two_corners_are_not_closed_by_a_click_on_the_first_one(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._snap_onto_the_first_point(tool, self.CORNERS[:2])
+                self.assertEqual(self.created, [])
+                self.assertEqual(self._draft(view), list(self.CORNERS[:2]))
+                self.assertTrue(view._area_in_progress)
+
+    def _click_back(self, view, *points):
+        self._click(view, *points[:-1])
+        before = list(self._draft(view))
+        self._move_to(view, *points[-1])
+        restore = []
+        with patch.object(
+            QtCore.QTimer, "singleShot", lambda _delay, call: restore.append(call)
+        ):
+            self._click(view, points[-1])
+        self.assertEqual(self._draft(view), before)
+        return restore
+
+    def test_a_side_straight_back_over_the_last_one_is_refused(self):
+        turn = (260, 260)
+        for tool in self.TOOLS:
+            for back in ((240, 220), (221, 220), (210, 220), (220, 220)):
+                with self.subTest(tool=tool, back=back):
+                    view = self._tool_view(tool)
+                    restore = self._click_back(view, (220, 220), (260, 220), back)
+                    if tool in ("area", "backout"):
+                        self.assertTrue(view._place_flashing)
+                        restore[0]()
+                    self._click(view, turn, (220, 220))
+                    self.assertEqual(
+                        [entry[2] for entry in self.created],
+                        [[220.0, 220.0, 260.0, 220.0, 260.0, 260.0]],
+                    )
+
+    def test_a_slanted_side_straight_back_is_refused_despite_rounding(self):
+        for tool in self.TOOLS:
+            for angle, back in ((15, (240, 226)), (30, (240, 231)), (30, (210, 214))):
+                with self.subTest(tool=tool, angle=angle, back=back):
+                    view = self._tool_view(tool, increment=0.0)
+                    view.set_mouse_snap_angles(angle, 0)
+                    corner = (290, 220 + round(70 * math.tan(math.radians(angle))))
+                    restore = self._click_back(view, (220, 220), corner, back)
+                    self.assertEqual(len(restore), tool in ("area", "backout"))
+
+    def test_a_corner_on_an_earlier_side_is_refused(self):
+        start = ((220, 220), (300, 220), (300, 300), (240, 300))
+        for tool in self.TOOLS:
+            for corner in ((260, 220), (300, 220), (300, 260)):
+                for page in ({}, {"rotation": 90}, {"flip_x": True}):
+                    with self.subTest(tool=tool, corner=corner, page=page):
+                        self.page_options = page
+                        view = self._tool_view(tool, increment=0.0)
+                        restore = self._click_back(view, *start, corner)
+                        self.assertEqual(len(restore), tool in ("area", "backout"))
+                        for call in restore:
+                            self.assertTrue(view._place_flashing)
+                            call()
+                        self._click(view, (240, 260), start[0])
+                        self.assertEqual(
+                            [entry[2] for entry in self.created],
+                            [
+                                [
+                                    float(value)
+                                    for point in (*start, (240, 260))
+                                    for value in point
+                                ]
+                            ],
+                        )
+
+    def test_a_corner_on_a_sloped_side_is_refused_despite_rounding(self):
+        first, second = (220.3, 220.7), (307.9, 251.3)
+        for tool in ("area", "backout"):
+            for part in (0.31, 0.5, 0.77):
+                on_side = tuple(
+                    a + (b - a) * part for a, b in zip(first, second, strict=True)
+                )
+                for offset, refused in ((0.0, True), (1e-11, True), (0.01, False)):
+                    with self.subTest(tool=tool, part=part, offset=offset):
+                        view = self._tool_view(tool)
+                        view._place_points = [first, second, (300.0, 330.0)]
+                        point = (on_side[0], on_side[1] + offset)
+                        with patch.object(
+                            view,
+                            "_placement_snap_from_scene",
+                            lambda scene, point=point: (
+                                *point,
+                                scene.x(),
+                                scene.y(),
+                                placement_mode.ENDPOINT,
+                            ),
+                        ):
+                            self._press_at(view, *map(round, on_side))
+                        self.assertEqual(len(view._place_points), 3 + (not refused))
+
+    def test_the_preview_is_red_on_an_earlier_side_but_not_where_it_closes(self):
+        red = QColor(200, 0, 0)
+        for tool in ("area", "backout"):
+            view = self._tool_view(tool, increment=0.0)
+            self._click(view, (220, 220), (300, 220), (300, 300))
+            for point, is_red in (
+                ((260, 220), True),
+                ((300, 220), True),
+                ((260, 221), False),
+                ((300, 300), False),
+                ((220, 220), False),
+                ((224, 220), False),
+                ((228, 220), True),
+            ):
+                with self.subTest(tool=tool, point=point):
+                    self._move_to(view, *point)
+                    self.assertEqual(
+                        any(
+                            item.brush().color() == red
+                            for item in view._place_preview_items
+                            if isinstance(item, QGraphicsPathItem)
+                        ),
+                        is_red,
+                    )
+
+    def test_a_click_near_the_first_corner_on_its_side_closes_the_outline(self):
+        for tool in self.TOOLS:
+            for corner in ((224, 220), (220, 220)):
+                with self.subTest(tool=tool, corner=corner):
+                    view = self._tool_view(tool)
+                    self._click(view, *self.CORNERS, corner)
+                    self.assertEqual(
+                        [entry[2] for entry in self.created], [self.OUTLINE]
+                    )
+
+    def test_a_side_turned_onto_the_first_point_is_not_red(self):
+        view = self._tool_view("area", increment=10.0)
+        view._snap_to_grid_threshold_px = 20
+        view.set_mouse_snap_angles(90, 0)
+        self._click(view, *self.CORNERS)
+        self._move_to(view, 227, 220)
+        self.assertFalse(
+            any(
+                item.brush().color() == QColor(200, 0, 0)
+                for item in view._place_preview_items
+                if isinstance(item, QGraphicsPathItem)
+            )
+        )
+
+    def test_a_side_straight_on_is_added(self):
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._tool_view(tool)
+                points = [(220.0, 220.0), (260.0, 220.0), (300.0, 220.0)]
+                self._click(view, *points)
+                self.assertEqual(self._draft(view), points)
 
     def test_a_double_click_with_a_moved_pointer_adds_one_corner(self):
         for tool in self.TOOLS:
@@ -3896,6 +4068,87 @@ class BackoutAtParentEdgeTests(_DrawingFixture):
         self._start_tool(view, "backout")
         return view
 
+    def test_backouts_may_touch_but_not_overlap(self):
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            hole = self._takeoff("8", _box(280, 280, 320, 320), parent="7")
+            view = self._view_of(self.SQUARE, hole)
+            for start, end, fits in (
+                ((240, 280), (280, 320), True),
+                ((320, 290), (360, 310), True),
+                ((360, 310), (320, 290), True),
+                ((290, 280), (310, 240), True),
+                ((290, 320), (340, 360), True),
+                ((320, 320), (360, 360), True),
+                ((280, 280), (240, 240), True),
+                ((240, 280), (281, 320), False),
+                ((280, 280), (320, 320), False),
+                ((270, 270), (330, 330), False),
+                ((319, 290), (360, 310), False),
+            ):
+                with self.subTest(page=page, start=start, end=end):
+                    self.created.clear()
+                    self._press_at(view, *start)
+                    self._release_at(view, *end)
+                    self.assertEqual(
+                        [entry[2] for entry in self.created],
+                        [_box(*start, *end)] if fits else [],
+                    )
+                    view._reset_place_session_state()
+
+    def test_an_outline_may_follow_a_sloped_side_of_another_backout(self):
+        first, second = (270.3, 262.7), (331.9, 347.1)
+        slope = [
+            tuple(a + (b - a) * part for a, b in zip(first, second, strict=True))
+            for part in (0.31, 0.77)
+        ]
+        hole = self._takeoff("8", (*first, *second, 262.0, 351.3), parent="7")
+        for page in self.ORIENTATIONS:
+            self.page_options = page
+            view = self._snapping_view_of(self.SQUARE)
+            self._reload(view, [*view._current_takeoffs.values(), hole])
+            for corners, fits in (
+                ((*slope, (360, 270)), True),
+                ((first, second, (360, 270)), True),
+                ((*slope, (265, 340)), False),
+            ):
+                with self.subTest(page=page, corners=corners):
+                    position = [value for corner in corners for value in corner]
+                    self.assertIs(view._check_hole_overlap(position), not fits)
+
+    def test_a_backout_on_the_same_place_as_another_one_is_refused(self):
+        square = _box(280, 280, 320, 320)
+        hole = self._takeoff("8", square, parent="7")
+        view = self._view_of(self.SQUARE, hole)
+        backwards = [
+            value for index in (6, 4, 2, 0) for value in square[index : index + 2]
+        ]
+        for name, position in (
+            ("same", square),
+            ("other start", [*square[2:], *square[:2]]),
+            ("backwards", backwards),
+            ("extra corner", [*square[:2], 300.0, 280.0, *square[2:]]),
+            ("rounded", [value + 1e-11 for value in square]),
+            ("barely moved", [value + 1e-9 for value in square]),
+        ):
+            with self.subTest(name):
+                self.assertTrue(view._check_hole_overlap(position))
+                one = placement_mode.PlanOutline(position)
+                other = placement_mode.PlanOutline(square)
+                self.assertTrue(one.overlaps(other))
+                self.assertTrue(other.overlaps(one))
+
+    def test_a_side_that_is_level_except_for_rounding_hides_no_area(self):
+        rounded = 300.00000000000006
+        for low, high in ((300.0, rounded), (rounded, 300.0)):
+            parent = (200, 200, 400, 200, 400, 400, 300, 400, 300, low, 200, high)
+            for start, end in (((325, 300), (375, 350)), ((325, 250), (375, 300))):
+                with self.subTest(low=low, start=start):
+                    self.assertEqual(
+                        self._drag_backout(self._view_of(parent), start, end),
+                        [_box(*start, *end)],
+                    )
+
     def test_every_point_of_a_parent_edge_can_be_used_in_an_outline(self):
         inner = (300, 295)
         for page in self.ORIENTATIONS:
@@ -4047,6 +4300,8 @@ class BackoutAtParentEdgeTests(_DrawingFixture):
                     self.assertIs(outline.overlaps(other), overlaps)
                     self.assertIs(other.overlaps(outline), overlaps)
             self.assertFalse(repeated.is_inside(other))
+            flat = placement_mode.PlanOutline([30, 0, 50, 0, 40, 0])
+            self.assertFalse(flat.overlaps(other))
 
     def test_an_outline_beyond_a_sloped_edge_is_not_closed(self):
         for name, parent in self.UNEVEN_PARENTS.items():
@@ -4669,6 +4924,134 @@ class BackoutHostTests(_DrawingFixture):
             [("hole_created", "area", _box(270, 230, 290, 250), "p1", "7")],
         )
 
+    def test_a_drag_back_to_its_start_creates_nothing(self):
+        for increment, end in (
+            (1.0, (220, 220)),
+            (10.0, (224, 224)),
+            (0.0, (220, 220)),
+        ):
+            with self.subTest(increment=increment):
+                view = self._backout_view(increment=increment)
+                view._snap_to_grid_enabled = end == (220, 220)
+                self._press_at(view, 220, 220)
+                self._move_to(view, 260, 260)
+                self._move_to(view, *end)
+                self.assertIsNone(view._backout_last_valid_ost)
+                self._release_at(view, *end)
+                self.assertEqual(self.created, [])
+                self.assertEqual(view._place_points, [(220.0, 220.0)])
+                self.assertTrue(view._area_in_progress)
+
+    def test_a_release_at_the_start_creates_nothing_without_a_last_move(self):
+        view = self._backout_view()
+        self._press_at(view, 220, 220)
+        self._move_to(view, 260, 260)
+        self._release_at(view, 220, 220)
+        self.assertEqual(self.created, [])
+
+    def test_a_drag_back_in_one_direction_keeps_the_last_rectangle(self):
+        for end in ((220, 250), (250, 220)):
+            with self.subTest(end):
+                view = self._backout_view()
+                self._press_at(view, 220, 220)
+                self._move_to(view, 260, 260)
+                self._release_at(view, *end)
+                self.assertEqual(self.created[0][2], _box(220, 220, 260, 260))
+
+    def test_a_misplaced_attachment_blocks_only_backouts_over_it(self):
+        hole = self._takeoff("8", _box(300, 220, 340, 260), parent="7")
+        for name, place, free, taken in (
+            ("in a hole", (300, 240), (240, 220, 260, 240), (285, 230, 299, 250)),
+            ("over the edge", (201, 300), (240, 220, 260, 240), (202, 290, 220, 310)),
+            ("damaged", (), (240, 220, 260, 240), None),
+        ):
+            stamp = self._takeoff("9", place, condition="attachment", parent="7")
+            view = self._backout_view(hole, stamp)
+            self._sized_attachment(view)
+            with self.subTest(name):
+                self.assertFalse(view._check_hole_overlap(_box(*free)))
+                self._drag_between(view, free[:2], free[2:])
+                self.assertEqual(len(self.created), 1)
+                if taken:
+                    self.assertTrue(view._check_hole_overlap(_box(*taken)))
+
+    def test_damaged_children_do_not_hide_the_backouts_after_them(self):
+        view = self._backout_view(
+            self._takeoff("1", (), parent="7"),
+            self._takeoff("2", (300, 220, 340, 260), parent="7"),
+            self._takeoff("3", (250, 230), condition="count", parent="7"),
+            self._takeoff("8", self.HOLE, parent="7"),
+        )
+        self.assertFalse(view._check_hole_overlap(_box(240, 220, 260, 240)))
+        self.assertTrue(view._check_hole_overlap(_box(310, 230, 320, 240)))
+        self.assertFalse(view._point_in_sibling_hole(250, 230))
+        self.assertTrue(view._point_in_sibling_hole(320, 240))
+        inside_hole = QPointF(640.0, 480.0)
+        self._press_at(view, 220, 280)
+        self._move_to(view, 240, 300)
+        area = view._uid_to_items["7"][0].path()
+        self.assertTrue(area.contains(QPointF(700.0, 700.0)))
+        self.assertFalse(area.contains(inside_hole))
+
+    def test_an_area_without_an_outline_takes_no_children(self):
+        for damaged in ((), (200, 200, 400, 400)):
+            view = self._drawing_view(
+                [
+                    self._takeoff("5", damaged),
+                    self._takeoff("7", self.SQUARE),
+                    self._takeoff(
+                        "8",
+                        (240, 210, 280, 210, 260, 250),
+                        condition="line",
+                        parent="7",
+                    ),
+                ]
+            )
+            self._sized_attachment(view)
+            box = _box(300, 300, 320, 320)
+            with self.subTest(damaged=damaged):
+                self.assertTrue(view._check_hole_overlap(box, parent_uid="5"))
+                self._start_tool(view, "attachment")
+                self._click(view, (260, 220))
+                self.assertEqual([entry[4] for entry in self.created], ["7"])
+                stamp = self._takeoff("20", (260, 220), condition="attachment")
+                hole = self._takeoff("21", box)
+                self.assertEqual(
+                    view.resolve_pasted_child_parents(
+                        [stamp, hole],
+                        [stamp.position, hole.position],
+                        view._current_conditions,
+                    ),
+                    ([("7", True), ("7", True)], True),
+                )
+
+    def test_a_turned_attachment_blocks_the_place_it_covers(self):
+        stamp = self._takeoff("9", (300, 300), condition="attachment", parent="7")
+        beside, below = _box(304, 299, 310, 301), _box(299, 304, 301, 310)
+        for rotation, blocked, free in (
+            (0.0, beside, below),
+            (math.pi / 2.0, below, beside),
+        ):
+            with self.subTest(rotation):
+                stamp.rotation = rotation
+                view = self._backout_view(stamp)
+                condition = view._current_conditions["attachment"]
+                condition.shape = shapes.RECTANGLE
+                condition.width, condition.depth = 12.0, 2.0
+                self.assertTrue(view._check_hole_overlap(blocked))
+                self.assertFalse(view._check_hole_overlap(free))
+
+    def test_an_area_on_a_hidden_layer_takes_no_attachment(self):
+        shown = self._takeoff("6", _box(200, 200, 300, 400), condition="labelled")
+        view = self._drawing_view([self._takeoff("7", self.SQUARE), shown])
+        self._sized_attachment(view)
+        view._current_conditions["area"].layer_visible = False
+        self._start_tool(view, "attachment")
+        self._click(view, (350, 300))
+        self.assertEqual(self.created, [])
+        self._click(view, (250, 300))
+        self.assertEqual([entry[4] for entry in self.created], ["6"])
+
     def test_an_outline_around_a_sibling_is_refused(self):
         view = self._crowded_view()
         corners = [(280, 210), (380, 210), (380, 280), (280, 280)]
@@ -4841,6 +5224,43 @@ class PastedBackoutTests(_DrawingFixture):
         self.assertEqual(len(view._scene.items()), count)
         self.assertFalse(view._paste_backout_active)
 
+    def test_a_damaged_outline_finds_no_parent(self):
+        view = self._host_view()
+        outline = [220.0, 220.0, 240.0, 220.0, 240.0, 240.0, 9.0]
+        self._paste(view, self._child("20", outline))
+        self.assertEqual(
+            view._paste_backout_validate_all([outline]), ([("", False)], False)
+        )
+
+    def test_many_backouts_compare_only_the_edges_of_those_that_can_meet(self):
+        separate = [
+            self._square(
+                str(100 + index), 205 + index % 10 * 19, 205 + index // 10 * 19, 8
+            )
+            for index in range(100)
+        ]
+        touching = self._square("300", 213, 205, 5)
+        overlapping = self._square("301", 212, 224, 5)
+        compared = []
+        middles = placement_mode.PlanOutline._edge_middles_between
+
+        def bounds(outline):
+            rect = outline.path.boundingRect()
+            return rect.left(), rect.top(), rect.right(), rect.bottom()
+
+        def record(outline, other):
+            compared.append((bounds(outline), bounds(other)))
+            return middles(outline, other)
+
+        view = self._host_view()
+        with patch.object(placement_mode.PlanOutline, "_edge_middles_between", record):
+            found = self._parents(view, *separate, touching, overlapping)
+        self.assertEqual(found, ["7"] * 101 + [""])
+        self.assertTrue(compared)
+        for first, second in compared:
+            self.assertLess(max(first[0], second[0]), min(first[2], second[2]))
+            self.assertLess(max(first[1], second[1]), min(first[3], second[3]))
+
     def test_without_a_page_the_children_report_no_page(self):
         view = self._host_view()
         self._paste(
@@ -4888,6 +5308,28 @@ class PastedBackoutTests(_DrawingFixture):
                 ["7", ""],
             ),
             (
+                "holes side by side",
+                [self._square("a", 240, 220), self._square("b", 260, 220)],
+                ["7", "7"],
+            ),
+            (
+                "holes on one place",
+                [self._square("a", 240, 220), self._square("b", 240, 220)],
+                ["7", ""],
+            ),
+            ("beside a hole", [self._square("a", 280, 230)], ["7"]),
+            ("on a hole", [self._square("a", 300, 220, 40)], [""]),
+            (
+                "stamp beside a new hole",
+                [self._square("a", 240, 220), self._child("b", (262, 230), **stamp)],
+                ["7", ""],
+            ),
+            (
+                "new hole beside a stamp",
+                [self._child("b", (262, 230), **stamp), self._square("a", 240, 220)],
+                ["7", ""],
+            ),
+            (
                 "stamp in a new hole",
                 [self._square("a", 240, 220), self._child("b", (250, 230), **stamp)],
                 ["7", ""],
@@ -4913,6 +5355,24 @@ class PastedBackoutTests(_DrawingFixture):
                     self._square("c", 250, 290, 10, **nested),
                 ],
                 ["7", "a", "a"],
+            ),
+            (
+                "nested side by side",
+                [
+                    self._square("a", 220, 280, 60),
+                    self._square("b", 230, 290, 10, **nested),
+                    self._square("c", 240, 290, 10, **nested),
+                ],
+                ["7", "a", "a"],
+            ),
+            (
+                "nested on one place",
+                [
+                    self._square("a", 220, 280, 60),
+                    self._square("b", 230, 290, 10, **nested),
+                    self._square("c", 230, 290, 10, **nested),
+                ],
+                ["7", "a", ""],
             ),
             (
                 "nested outside",
@@ -4952,6 +5412,19 @@ class PastedBackoutTests(_DrawingFixture):
         ):
             with self.subTest(label):
                 self.assertEqual(self._parents(view, *children), parents)
+
+    def test_an_area_on_a_hidden_layer_takes_no_pasted_children(self):
+        shown = self._takeoff("6", _box(200, 200, 300, 400), condition="labelled")
+        view = self._host_view(shown)
+        view._current_conditions["area"].layer_visible = False
+        for condition, inside, elsewhere in (
+            ("area", _box(210, 210, 220, 220), _box(350, 210, 360, 220)),
+            ("attachment", (250, 300), (350, 300)),
+        ):
+            for place, parent in ((inside, "6"), (elsewhere, "")):
+                with self.subTest(condition=condition, parent=parent):
+                    child = self._child("a", place, condition=condition)
+                    self.assertEqual(self._parents(view, child), [parent])
 
     def test_chains_are_followed_in_any_order_and_circles_refused(self):
         view = self._host_view()

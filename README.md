@@ -1,6 +1,6 @@
 # OST Visualizer
 
-Open your [On-Screen Takeoff](https://www.oncenter.com/products/on-screen-takeoff/) projects and review them in Projects, Takeoff, and Summary views. Upgrade to visualize in 3D, edit conditions, and export to OST/OSP, HTML, PDF, CSV, DXF, OBJ, and FBX.
+Open your [On-Screen Takeoff](https://www.oncenter.com/products) projects and review them in Projects, Takeoff, and Summary views. Upgrade to visualize in 3D, edit conditions, and export to OST/OSP, HTML, PDF, CSV, DXF, OBJ, and FBX.
 
 Built for estimators and construction teams who work with OST project files daily.
 

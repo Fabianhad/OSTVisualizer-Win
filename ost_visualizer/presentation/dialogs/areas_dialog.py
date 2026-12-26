@@ -31,6 +31,7 @@ from ..texts import (
     AREAS_DIALOG_ITEM_EMPTY,
     AREAS_DIALOG_LABEL_SUB_AREAS,
     AREAS_DIALOG_MESSAGE_AREA_ALREADY_EXISTS,
+    AREAS_DIALOG_MESSAGE_ENTER_A_NAME_FOR_THE_NEW_AREA,
     AREAS_DIALOG_MESSAGE_FAILED_TO_VALIDATE_AREA_USAGE,
     AREAS_DIALOG_TITLE_BID_AREAS,
     AREAS_DIALOG_TITLE_DELETE_BID_AREA,
@@ -69,6 +70,14 @@ class BidAreasSaveCallbacks:
 _NO_SAVE_CALLBACKS = BidAreasSaveCallbacks()
 
 
+@dataclass(frozen=True)
+class _SavedArea:
+    parent_uid: str
+    name: str
+    index: int
+    sequence: int
+
+
 class BidAreasDialog(BaseListDialog):
     _VALID_NAME_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 
@@ -99,8 +108,9 @@ class BidAreasDialog(BaseListDialog):
         self._used_uids_fn = used_uids_fn
         self._on_saved_fn = save_callbacks.on_saved_fn
         self._has_license: bool = has_license
+        self._interactive_requested: bool = True
         self._is_interactive: bool = has_license
-        self._saved_area_state: dict[str, tuple[str, str, int]] = {}
+        self._saved_area_state: dict[str, _SavedArea] = {}
         self._has_saved_changes = False
         self._save_async_fn = save_callbacks.save_async_fn
         self._save_in_progress = False
@@ -111,7 +121,6 @@ class BidAreasDialog(BaseListDialog):
         )
         self._setup_ui()
         self._populate()
-        self._mark_saved_state()
         self._header_controller = PersistentHeaderController(
             self.tree,
             "bid_areas",
@@ -223,7 +232,10 @@ class BidAreasDialog(BaseListDialog):
         by_parent: dict[str, list[BidArea]],
         parent_uid: str,
     ) -> None:
-        for area in by_parent.get(parent_uid, []):
+        for index, area in enumerate(by_parent.get(parent_uid, [])):
+            self._saved_area_state[str(area.uid)] = _SavedArea(
+                parent_uid, area.name.strip(), index, area.sequence
+            )
             item = self._make_item(area.uid, area.name)
             parent_widget.addChild(item)
             self._add_items(item, by_parent, area.uid)
@@ -292,12 +304,16 @@ class BidAreasDialog(BaseListDialog):
         current = item.text(0).strip()
         return current != previous
 
+    def _is_unnamed_new_area(self, item: QtWidgets.QTreeWidgetItem) -> bool:
+        uid = str(item.data(0, self._UID_ROLE) or "")
+        return uid in self._new_uids and not item.text(0).strip()
+
     def _validate_changed_area_names_for_save(self) -> bool:
         def _traverse(parent: QtWidgets.QTreeWidgetItem) -> bool:
             for index in range(parent.childCount()):
                 child = parent.child(index)
                 uid = str(child.data(0, self._UID_ROLE) or "")
-                if uid in self._new_uids and not child.text(0).strip():
+                if self._is_unnamed_new_area(child):
                     continue
                 if (uid in self._new_uids or self._item_name_changed(child)) and (
                     not self._validate_item_name(child)
@@ -319,20 +335,42 @@ class BidAreasDialog(BaseListDialog):
         _traverse(self.tree.invisibleRootItem())
 
     def _mark_saved_state(self) -> None:
-        self._saved_area_state = {}
+        saved: dict[str, _SavedArea] = {}
 
         def _traverse(parent: QtWidgets.QTreeWidgetItem, parent_uid: str) -> None:
-            for index in range(parent.childCount()):
+            for index, sequence in enumerate(self._level_sequences(parent, parent_uid)):
                 child = parent.child(index)
+                if self._is_unnamed_new_area(child):
+                    continue
                 uid = str(child.data(0, self._UID_ROLE) or "")
-                self._saved_area_state[uid] = (
-                    parent_uid,
-                    child.text(0).strip(),
-                    index,
+                saved[uid] = _SavedArea(
+                    parent_uid, child.text(0).strip(), index, sequence
                 )
                 _traverse(child, uid)
 
         _traverse(self.tree.invisibleRootItem(), "")
+        self._saved_area_state = saved
+
+    def _level_sequences(
+        self, parent: QtWidgets.QTreeWidgetItem, parent_uid: str
+    ) -> list[int]:
+        sequences: list[int] = []
+        previous = -1
+        level_changed = False
+        for index in range(parent.childCount()):
+            uid = str(parent.child(index).data(0, self._UID_ROLE) or "")
+            saved = self._saved_area_state.get(uid)
+            in_place = saved is not None and (saved.parent_uid, saved.index) == (
+                parent_uid,
+                index,
+            )
+            level_changed = level_changed or not in_place
+            if in_place and (not level_changed or saved.sequence > previous):
+                previous = saved.sequence
+            else:
+                previous = max(index, previous + 1)
+            sequences.append(previous)
+        return sequences
 
     def _single_selected(self) -> QtWidgets.QTreeWidgetItem | None:
         items = self.tree.selectedItems()
@@ -401,7 +439,15 @@ class BidAreasDialog(BaseListDialog):
                 btn.setEnabled(False)
 
     def set_interactive(self, enabled: bool) -> None:
-        self._is_interactive = bool(enabled) and self._has_license
+        self._interactive_requested = bool(enabled)
+        self._apply_interactivity()
+
+    def _apply_interactivity(self) -> None:
+        self._is_interactive = (
+            self._interactive_requested
+            and self._has_license
+            and not self._save_in_progress
+        )
         self.btn_ok.setEnabled(self._is_interactive)
         self._set_controls_interactive(self._is_interactive)
         if self._is_interactive and self._save_controller.pending:
@@ -471,12 +517,16 @@ class BidAreasDialog(BaseListDialog):
         if self._save_in_progress:
             self._requested_done_result = result
             return
-        if self._discards_refused_change(result):
+        if self._discards_refused_change(result) or (
+            not self._is_interactive and result == QtWidgets.QDialog.DialogCode.Rejected
+        ):
             self._save_controller.cancel()
         if not self.flush_pending_save():
             return
         if self._save_in_progress:
             self._requested_done_result = result
+            return
+        if self._save_was_refused and self._save_controller.pending:
             return
         QtWidgets.QDialog.done(self, result)
 
@@ -611,6 +661,14 @@ class BidAreasDialog(BaseListDialog):
         if idx == 0:
             return
         new_parent = self._sibling_at(parent, idx - 1)
+        if self._is_unnamed_new_area(new_parent):
+            show_warning(
+                self,
+                AREAS_DIALOG_TITLE_BID_AREAS,
+                AREAS_DIALOG_MESSAGE_ENTER_A_NAME_FOR_THE_NEW_AREA,
+                validation=True,
+            )
+            return
         self._take_item(item)
         new_parent.addChild(item)
         new_parent.setExpanded(True)
@@ -680,36 +738,39 @@ class BidAreasDialog(BaseListDialog):
         updated_areas: list[BidArea] = []
 
         def _traverse(
-            item: QtWidgets.QTreeWidgetItem, parent_uid: str, seq: int
+            item: QtWidgets.QTreeWidgetItem, parent_uid: str, index: int, sequence: int
         ) -> None:
             uid = item.data(0, self._UID_ROLE)
             name = item.text(0).strip()
-            is_new = uid in self._new_uids
-            if not name and is_new:
+            if self._is_unnamed_new_area(item):
                 return
             area = BidArea(
                 uid=uid,
                 bid_uid=self._bid_ref.bid_uid if self._bid_ref else "",
                 parent_uid=parent_uid,
                 name=name,
-                sequence=seq,
+                sequence=sequence,
             )
-            if is_new:
+            if uid in self._new_uids:
                 new_areas.append(area)
-            elif self._saved_area_state.get(str(uid)) != (parent_uid, name, seq):
+            elif self._saved_area_state.get(str(uid)) != _SavedArea(
+                parent_uid, name, index, sequence
+            ):
                 updated_areas.append(area)
-            for i in range(item.childCount()):
-                _traverse(item.child(i), uid, i)
+            _traverse_level(item, uid)
 
-        for i in range(self.tree.topLevelItemCount()):
-            _traverse(self.tree.topLevelItem(i), "", i)
+        def _traverse_level(parent: QtWidgets.QTreeWidgetItem, parent_uid: str) -> None:
+            for index, sequence in enumerate(self._level_sequences(parent, parent_uid)):
+                _traverse(parent.child(index), parent_uid, index, sequence)
+
+        _traverse_level(self.tree.invisibleRootItem(), "")
         return new_areas, updated_areas
 
     def _start_async_area_save(
         self, changeset: BidAreaChangeset, new_areas: list[BidArea]
     ) -> bool:
         self._save_in_progress = True
-        self.set_interactive(False)
+        self._apply_interactivity()
 
         def completed(success: bool, uid_map=None) -> None:
             if not isValid(self):
@@ -722,7 +783,7 @@ class BidAreasDialog(BaseListDialog):
             ):
                 requested_result = self._requested_done_result
                 self._requested_done_result = None
-                self.set_interactive(True)
+                self._apply_interactivity()
                 if requested_result is not None:
                     QtWidgets.QDialog.done(self, requested_result)
                 return
@@ -730,7 +791,7 @@ class BidAreasDialog(BaseListDialog):
             discards = self._discards_refused_change(requested_result)
             self._requested_done_result = None
             self._keep_refused_change()
-            self.set_interactive(True)
+            self._apply_interactivity()
             self._save_controller.mark_pending()
             if discards:
                 self.done(requested_result)
@@ -740,7 +801,7 @@ class BidAreasDialog(BaseListDialog):
         except Exception as exc:
             self._save_in_progress = False
             self._keep_refused_change()
-            self.set_interactive(True)
+            self._apply_interactivity()
             self._save_controller.mark_pending()
             show_warning(
                 self,
@@ -754,7 +815,7 @@ class BidAreasDialog(BaseListDialog):
         if not started:
             self._save_in_progress = False
             self._keep_refused_change()
-            self.set_interactive(True)
+            self._apply_interactivity()
             self._save_controller.mark_pending()
             return False
         return True
@@ -891,8 +952,12 @@ class BidAreaPickerDialog(BidAreasDialog):
             self._is_interactive and self._single_selected() is not None
         )
 
-    def set_interactive(self, enabled: bool) -> None:
-        self._is_interactive = bool(enabled) and self._has_license
+    def _apply_interactivity(self) -> None:
+        self._is_interactive = (
+            self._interactive_requested
+            and self._has_license
+            and not self._save_in_progress
+        )
         self.btn_select.setEnabled(
             self._is_interactive and self._single_selected() is not None
         )

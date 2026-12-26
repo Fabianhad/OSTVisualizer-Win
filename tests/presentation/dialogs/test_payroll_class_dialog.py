@@ -17,8 +17,19 @@ from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from copy import deepcopy
+from unittest.mock import patch
+
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassDialogSources,
+)
+from ost_visualizer.presentation.texts import (
+    PAYROLL_CLASS_DIALOG_HEADER_PAYROLL_CLASS,
+    PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST,
+    UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
+)
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -168,3 +179,211 @@ class PayrollPickerButtonTests(unittest.TestCase):
             dialog.close()
             dialog.cleanup()
             dialog.deleteLater()
+
+
+class _PayrollClassTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _dialog(self, classes, selected_uid="", sources=None, **options):
+        self.bus = EventBus()
+        self.stored = list(classes)
+        dialog = PayrollClassListDialog(
+            Mock(spec=IWindowIconProvider),
+            make_workspace_state_model(),
+            pay_classes=list(classes),
+            selected_uid=selected_uid,
+            sources=PayrollClassDialogSources(
+                event_bus=self.bus,
+                database_id="db",
+                reload_pay_classes_fn=lambda: list(self.stored),
+                **(sources or {}),
+            ),
+            **options,
+        )
+        self.addCleanup(delete, dialog)
+        self.addCleanup(dialog.cleanup)
+        return dialog
+
+    def _publish(self, *classes):
+        self.stored = list(classes)
+        self.bus.publish(
+            AppEvents.REMOTE_MASTER_DATA_CHANGED,
+            database_id="db",
+            families=["pay_classes"],
+        )
+
+    def _shown(self, dialog):
+        return [
+            (
+                dialog.tree.topLevelItem(row).data(0, dialog._UID_ROLE),
+                dialog.tree.topLevelItem(row).text(0),
+            )
+            for row in range(dialog.tree.topLevelItemCount())
+        ]
+
+    def _result(self, dialog):
+        return sorted((pc.uid, pc.name) for pc in dialog.get_result().items)
+
+
+class PayrollClassRefreshTests(_PayrollClassTests):
+    def test_classes_added_and_renamed_elsewhere_appear_and_the_choice_stays(self):
+        dialog = self._dialog(
+            [PayClass("1", "Hourly"), PayClass("2", "Salary")], selected_uid="1"
+        )
+        self._publish(
+            PayClass("1", "By the hour"), PayClass("2", "Salary"), PayClass("3", "Temp")
+        )
+        rows = [("1", "By the hour"), ("2", "Salary"), ("3", "Temp")]
+        self.assertEqual(self._shown(dialog), rows)
+        self.assertEqual(self._result(dialog), rows)
+        self.assertEqual(dialog.get_result().selected_uid, "1")
+        self.assertEqual(dialog.tree.currentItem().text(0), "By the hour")
+        self.assertTrue(dialog.btn_select.isEnabled())
+        self._publish(PayClass("1", "Hourly again"), PayClass("3", "Temporary"))
+        rows = [("1", "Hourly again"), ("3", "Temporary")]
+        self.assertEqual(self._shown(dialog), rows)
+        self.assertEqual(self._result(dialog), rows)
+
+    def test_own_unsaved_names_and_new_rows_survive_a_change_elsewhere(self):
+        dialog = self._dialog([PayClass("1", "Hourly"), PayClass("2", "Salary")])
+        dialog.btn_new.click()
+        dialog.tree.currentItem().setText(0, "Weekly")
+        dialog.tree.topLevelItem(0).setText(0, "My hourly")
+        self._publish(PayClass("1", "By the hour"), PayClass("2", "Fixed"))
+        rows = [("1", "My hourly"), ("2", "Fixed"), ("new_0", "Weekly")]
+        self.assertEqual(sorted(self._shown(dialog)), rows)
+        self.assertEqual(self._result(dialog), rows)
+
+    def test_no_other_class_is_chosen_when_the_chosen_one_is_among_those_deleted(self):
+        dialog = self._dialog(
+            [PayClass("1", "A"), PayClass("2", "B"), PayClass("3", "C")],
+            selected_uid="1",
+        )
+        self._publish(PayClass("3", "C"))
+        self.assertEqual(self._shown(dialog), [("3", "C")])
+        self.assertEqual(dialog.tree.selectedItems(), [])
+        self.assertFalse(dialog.btn_select.isEnabled())
+
+    def test_a_class_added_elsewhere_obeys_the_filter(self):
+        dialog = self._dialog([PayClass("1", "Hourly")])
+        dialog.edit_find.setText("hour")
+        self._publish(
+            PayClass("1", "Hourly"), PayClass("2", "Salary"), PayClass("3", "Two hours")
+        )
+        self.assertEqual(
+            {
+                dialog.tree.topLevelItem(row).text(0): dialog.tree.topLevelItem(
+                    row
+                ).isHidden()
+                for row in range(dialog.tree.topLevelItemCount())
+            },
+            {"Hourly": False, "Salary": True, "Two hours": False},
+        )
+
+    def test_a_class_added_elsewhere_is_saved_as_an_existing_one(self):
+        saves = []
+        dialog = self._dialog(
+            [PayClass("1", "Hourly")],
+            sources={"save_fn": lambda changes: saves.append(deepcopy(changes)) or {}},
+        )
+        self._publish(PayClass("1", "Hourly"), PayClass("2", "Salary"))
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+        dialog.btn_select.click()
+        self.assertEqual(saves[0]["new"], [])
+        self.assertEqual(
+            sorted((row["uid"], row["name"]) for row in saves[0]["updated"]),
+            [("1", "Hourly"), ("2", "Salary")],
+        )
+        self.assertEqual(dialog.get_result().selected_uid, "2")
+
+
+class PayrollClassSaveTests(_PayrollClassTests):
+    def test_a_typed_name_is_saved_and_selected_under_its_new_id(self):
+        saves = []
+
+        def save(changes):
+            saves.append(deepcopy(changes))
+            return {"new_0": "7"}
+
+        dialog = self._dialog(
+            [PayClass("1", "Hourly")], sources={"save_fn": save}, initial_name="Weekly"
+        )
+        self.assertEqual(dialog.tree.currentItem().text(0), "Weekly")
+        dialog.btn_select.click()
+        self.assertEqual([row["name"] for row in saves[0]["new"]], ["Weekly"])
+        self.assertEqual(dialog.get_result().selected_uid, "7")
+        self.assertEqual(self._result(dialog), [("1", "Hourly"), ("7", "Weekly")])
+
+    def test_a_class_in_use_is_not_deleted(self):
+        deletes = []
+        dialog = self._dialog(
+            [PayClass("1", "Hourly")],
+            selected_uid="1",
+            used_pay_class_uids={"1"},
+            sources={"save_fn": lambda changes: deletes.append(changes) or {}},
+        )
+        with (
+            patch.object(
+                QtWidgets.QMessageBox,
+                "question",
+                return_value=QtWidgets.QMessageBox.StandardButton.Yes,
+            ),
+            patch(
+                "ost_visualizer.presentation.utils.messagebox.show_warning"
+            ) as warning,
+        ):
+            dialog.btn_delete.click()
+        warning.assert_called_once()
+        self.assertEqual(deletes, [])
+        self.assertEqual(self._shown(dialog), [("1", "Hourly")])
+
+    def test_rows_are_sorted_by_name(self):
+        dialog = self._dialog([PayClass("1", "Salary"), PayClass("2", "Hourly")])
+        self.assertEqual(self._shown(dialog), [("2", "Hourly"), ("1", "Salary")])
+        self.assertEqual(
+            dialog.tree.headerItem().text(0),
+            PAYROLL_CLASS_DIALOG_HEADER_PAYROLL_CLASS,
+        )
+
+    def test_a_class_deleted_here_but_renamed_elsewhere_is_kept_for_review(self):
+        queued = []
+        dialog = self._dialog(
+            [PayClass("1", "Hourly"), PayClass("2", "Salary")],
+            selected_uid="1",
+            sources={
+                "save_async_fn": lambda changes, completed: (
+                    queued.append((changes, completed)) or True
+                )
+            },
+        )
+        with patch.object(
+            QtWidgets.QMessageBox,
+            "question",
+            return_value=QtWidgets.QMessageBox.StandardButton.Yes,
+        ):
+            dialog.btn_delete.click()
+        self.assertEqual(queued[0][0]["deleted_uids"], ["1"])
+        self._publish(PayClass("1", "By the hour"), PayClass("2", "Salary"))
+        with patch("ost_visualizer.presentation.utils.dialog.show_warning") as warning:
+            queued[0][1](True, {})
+        warning.assert_called_once_with(
+            dialog,
+            PAYROLL_CLASS_DIALOG_TITLE_PAYROLL_CLASS_LIST,
+            UTILS_DIALOG_MESSAGE_THESE_RECORDS_CHANGED_WHILE_SAVING_REVIEW,
+        )
+        self.assertEqual(self._shown(dialog), [("1", "By the hour"), ("2", "Salary")])
+
+
+class PayrollClassDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = PayrollClassListDialog(Mock(), make_workspace_state_model())
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self, dialog, "Payroll Class List", ["Find:"]
+        )

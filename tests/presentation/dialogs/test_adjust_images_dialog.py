@@ -3,9 +3,13 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from unittest.mock import Mock, patch
+
 from PySide6 import QtCore, QtTest, QtWidgets
 from shiboken6 import delete
 
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.dialogs.adjust_images_dialog import (
     AdjustImagesDialog,
     ImageAdjustmentSettings,
@@ -13,6 +17,10 @@ from ost_visualizer.presentation.dialogs.adjust_images_dialog import (
 from ost_visualizer.presentation.texts import (
     ADJUST_IMAGES_DIALOG_MESSAGE_FAILED_TO_SAVE_IMAGE_ADJUSTMENTS,
     ADJUST_IMAGES_DIALOG_TITLE_SAVE_FAILED,
+)
+from ost_visualizer.presentation.utils.ost_blocking import exec_with_ost_blocking
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
 )
 
 
@@ -286,3 +294,275 @@ class AdjustImagesDialogSingleClickOkTests(unittest.TestCase):
         callbacks[0](True)
         self.app.processEvents()
         self._assert_closed_accepted(dialog)
+
+
+_WARNING = "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+
+
+class AdjustImagesDialogStateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _dialog(self, *state, **options):
+        saved = []
+        dialog = AdjustImagesDialog(
+            None,
+            None,
+            *(state or (0, False, False, False, False)),
+            lambda settings: saved.append(settings) or True,
+            **options,
+        )
+        self.addCleanup(lambda: delete(dialog))
+        dialog.show()
+        return dialog, saved
+
+    def _click(self, button):
+        QtTest.QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def test_the_stored_adjustments_open_unchanged_and_survive_another_change(self):
+        for stored, shown in (
+            ((90, True, False, False, True), (90, True, False, False, True)),
+            ((180, False, True, True, False), (180, False, True, True, False)),
+            ((270, True, True, False, False), (270, True, True, False, False)),
+            ((-90, False, False, True, True), (270, False, False, True, True)),
+            ((450, False, False, False, False), (90, False, False, False, False)),
+            ((45, True, False, True, False), (0, True, False, True, False)),
+            ((None, False, False, False, False), (0, False, False, False, False)),
+        ):
+            with self.subTest(stored=stored):
+                dialog, saved = self._dialog(*stored)
+                self.assertFalse(dialog._apply_btn.isEnabled())
+                self.assertFalse(dialog._apply_all_check.isChecked())
+                dialog._apply_all_check.setChecked(True)
+                self._click(dialog._apply_btn)
+                self.assertEqual(saved, [ImageAdjustmentSettings(*shown, True)])
+                self.assertFalse(dialog._apply_btn.isEnabled())
+                self.assertTrue(dialog.isVisible())
+
+    def test_a_change_taken_back_leaves_nothing_to_apply(self):
+        dialog, saved = self._dialog()
+        dialog._rotation_buttons[180].setChecked(True)
+        self.assertTrue(dialog._apply_btn.isEnabled())
+        dialog._rotation_buttons[0].setChecked(True)
+        self.assertFalse(dialog._apply_btn.isEnabled())
+        self._click(dialog._ok_btn)
+        self.assertEqual(saved, [])
+        self.assertFalse(dialog.isVisible())
+
+    def test_each_rotation_has_its_own_row_and_name(self):
+        dialog, _saved = self._dialog()
+        buttons = dialog._rotation_buttons
+        self.assertEqual(list(buttons), [0, 90, 270, 180])
+        self.assertEqual(buttons[180].text(), "180")
+        tops = [button.y() for button in buttons.values()]
+        self.assertEqual(tops, sorted(set(tops)))
+
+    def test_cancel_closes_without_saving_the_change(self):
+        dialog, saved = self._dialog()
+        dialog._invert_check.setChecked(True)
+        self._click(dialog._cancel_btn)
+        self.assertEqual(saved, [])
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+    def test_a_queued_apply_locks_the_dialog_and_leaves_it_open_when_saved(self):
+        callbacks = []
+        dialog, saved = self._dialog(
+            save_async_fn=lambda _settings, completed: (
+                callbacks.append(completed) or True
+            )
+        )
+        dialog._invert_check.setChecked(True)
+        self._click(dialog._apply_btn)
+        controls = (
+            *dialog._rotation_buttons.values(),
+            dialog._flip_x_check,
+            dialog._flip_y_check,
+            dialog._invert_check,
+            dialog._bitonal_check,
+            dialog._apply_all_check,
+            dialog._ok_btn,
+        )
+        dialog.set_interactive(True)
+        self.assertFalse(any(control.isEnabled() for control in controls))
+        self.assertFalse(dialog._apply_btn.isEnabled())
+        self.assertFalse(dialog.close())
+        self.assertTrue(dialog.isVisible())
+        callbacks[0](True)
+        self.assertTrue(dialog.isVisible())
+        self.assertTrue(all(control.isEnabled() for control in controls))
+        self.assertFalse(dialog._apply_btn.isEnabled())
+        self.assertEqual(saved, [])
+        dialog._invert_check.setChecked(False)
+        self.assertTrue(dialog._apply_btn.isEnabled())
+
+    def test_an_access_apply_is_the_state_the_next_change_is_compared_with(self):
+        dialog, saved = self._dialog()
+        dialog._invert_check.setChecked(True)
+        self._click(dialog._apply_btn)
+        dialog._invert_check.setChecked(False)
+        self._click(dialog._ok_btn)
+        self.assertEqual([settings.invert for settings in saved], [True, False])
+        self.assertFalse(dialog.isVisible())
+
+    def test_apply_after_a_failed_ok_keeps_the_dialog_open(self):
+        callbacks = []
+        dialog, _saved = self._dialog(
+            save_async_fn=lambda _settings, completed: (
+                callbacks.append(completed) or True
+            )
+        )
+        dialog._invert_check.setChecked(True)
+        self._click(dialog._ok_btn)
+        with patch(_WARNING):
+            callbacks.pop()(False)
+        self._click(dialog._apply_btn)
+        callbacks.pop()(True)
+        self.assertTrue(dialog.isVisible())
+
+    def test_a_save_that_does_not_start_leaves_the_dialog_usable(self):
+        def failing(_settings, _completed):
+            raise ValueError(_settings)
+
+        for name, save_async in (
+            ("refused", lambda _settings, _completed: False),
+            ("failing", failing),
+        ):
+            with self.subTest(save=name):
+                dialog, _saved = self._dialog(save_async_fn=save_async)
+                dialog._invert_check.setChecked(True)
+                if name == "failing":
+                    with self.assertRaises(ValueError):
+                        dialog._on_ok()
+                else:
+                    dialog._on_ok()
+                self.assertTrue(dialog.isVisible())
+                self.assertTrue(dialog._ok_btn.isEnabled())
+                self.assertTrue(dialog._apply_btn.isEnabled())
+                callbacks = []
+                dialog._save_async_fn = (
+                    lambda _settings, completed, callbacks=callbacks: (
+                        callbacks.append(completed) or True
+                    )
+                )
+                self._click(dialog._apply_btn)
+                for close in (dialog.reject, dialog.accept, dialog.close):
+                    close()
+                    self.assertTrue(dialog.isVisible())
+                callbacks.pop()(True)
+                self.assertTrue(dialog.isVisible())
+                self._click(dialog._cancel_btn)
+                self.assertFalse(dialog.isVisible())
+
+
+class AdjustImagesDialogOstLockTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def _ost_dialog(self, save_async):
+        dialog = AdjustImagesDialog(
+            None, None, 0, False, False, False, False, Mock(), save_async_fn=save_async
+        )
+        self.addCleanup(delete, dialog)
+        dialog._flip_x_check.setChecked(True)
+        return dialog
+
+    def _run_with_ost(self, dialog, steps):
+        bus = EventBus()
+
+        def ost(active):
+            bus.publish(AppEvents.OST_STATUS_CHANGED, active=active)
+
+        with patch.object(dialog, "exec", side_effect=lambda: steps(ost)):
+            exec_with_ost_blocking(dialog, bus)
+
+    def _assert_locked(self, dialog, locked):
+        self.assertEqual(
+            [widget.isEnabled() for widget in (dialog._ok_btn, dialog._flip_x_check)],
+            [not locked] * 2,
+        )
+
+    def test_a_save_that_ends_while_on_screen_takeoff_runs_keeps_the_lock(self):
+        for success in (True, False):
+            with (
+                self.subTest(success=success),
+                patch(
+                    "ost_visualizer.presentation.dialogs.adjust_images_dialog.show_warning"
+                ) as warning,
+            ):
+                callbacks = []
+                dialog = self._ost_dialog(
+                    lambda _settings, completed, callbacks=callbacks: (
+                        callbacks.append(completed) or True
+                    )
+                )
+
+                def steps(ost, dialog=dialog, callbacks=callbacks, success=success):
+                    dialog._apply_btn.click()
+                    ost(True)
+                    callbacks.pop()(success)
+                    self._assert_locked(dialog, True)
+                    self.assertFalse(dialog._apply_btn.isEnabled())
+                    ost(False)
+                    self._assert_locked(dialog, False)
+                    self.assertIs(dialog._apply_btn.isEnabled(), not success)
+
+                self._run_with_ost(dialog, steps)
+                self.assertEqual(warning.call_count, 0 if success else 1)
+
+    def test_a_save_that_does_not_start_while_on_screen_takeoff_runs_keeps_the_lock(
+        self,
+    ):
+        for error in (None, OSError):
+            with self.subTest(error=error):
+                pending = {}
+
+                def save_async(_settings, _completed, pending=pending, error=error):
+                    pending["ost"](True)
+                    if error is not None:
+                        raise error
+                    return False
+
+                dialog = self._ost_dialog(save_async)
+
+                def steps(ost, dialog=dialog, pending=pending, error=error):
+                    pending["ost"] = ost
+                    if error is None:
+                        dialog._on_apply()
+                    else:
+                        with self.assertRaises(error):
+                            dialog._on_apply()
+                    self._assert_locked(dialog, True)
+                    ost(False)
+                    self._assert_locked(dialog, False)
+
+                self._run_with_ost(dialog, steps)
+
+    def test_on_screen_takeoff_that_ends_during_a_save_leaves_the_save_lock(self):
+        callbacks = []
+        dialog = self._ost_dialog(
+            lambda _settings, completed: callbacks.append(completed) or True
+        )
+
+        def steps(ost):
+            dialog._apply_btn.click()
+            ost(True)
+            ost(False)
+            self._assert_locked(dialog, True)
+            callbacks.pop()(True)
+            self._assert_locked(dialog, False)
+
+        self._run_with_ost(dialog, steps)
+
+
+class AdjustImagesDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = AdjustImagesDialog(None, None, 0, False, False, False, False, Mock())
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(self, dialog, "Adjust Images", [])

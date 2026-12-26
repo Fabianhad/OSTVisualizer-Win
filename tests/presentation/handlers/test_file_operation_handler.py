@@ -177,6 +177,13 @@ def _cannot_delete(secret) -> OSError:
     return OSError(f"cannot delete {secret}")
 
 
+class _ListReadAtStart:
+    database_ids_read_late = frozenset()
+
+    def forget_files_read_late(self, database_ids):
+        self.database_ids_read_late -= database_ids
+
+
 class FileOperationDeferredUnloadTests(unittest.TestCase):
     def setUp(self):
         # These partial MainWindow fixtures do not construct detached managers.
@@ -364,7 +371,7 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
         deferred = RecordingDeferredPersistence()
         saves = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [FileEntry("a.mdb", is_checked=True)]
 
             def update_entries(self, entries):
@@ -413,7 +420,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         updates = []
         state = type(
             "State",
-            (),
+            (_ListReadAtStart,),
             {
                 "file_entries": [entry],
                 "reload": lambda self: None,
@@ -524,7 +531,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         credentials = _cleanup_support__CredentialStore()
         callbacks = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [entry]
 
             def reload(self):
@@ -633,7 +640,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         callbacks = []
         starts = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [entry]
 
             def reload(self):
@@ -742,7 +749,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         registry.register(descriptor)
         credentials = _cleanup_support__CredentialStore()
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = []
 
             def update_entries(self, entries):
@@ -782,7 +789,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
         )
         entry = FileEntry.for_descriptor(descriptor)
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [entry]
 
             def reload(self):
@@ -912,7 +919,7 @@ class FileOperationHandlerSqlCleanupTests(unittest.TestCase):
                 stops = []
                 starts = []
 
-                class _State:
+                class _State(_ListReadAtStart):
                     file_entries: ClassVar[list] = [original]
 
                     def reload(self):
@@ -987,7 +994,7 @@ class FileOperationHandlerSqlDialogTests(unittest.TestCase):
             location, SQL_SCHEMA_V1.version, password
         )
 
-        class _State:
+        class _State(_ListReadAtStart):
             def __init__(self):
                 self.file_entries = []
 
@@ -1629,7 +1636,9 @@ class OpenFilesWorkspaceContractTests(unittest.TestCase):
             def deleteLater(self):
                 pass
 
-        file_state = SimpleNamespace(file_entries=[], reload=lambda: None)
+        file_state = _ListReadAtStart()
+        file_state.file_entries = []
+        file_state.reload = lambda: None
         handler = FileOperationHandler(
             window=None,
             icon_provider=_header_support__IconProvider(),
@@ -1667,7 +1676,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         window = QtWidgets.QDialog()
         cleanups = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = []
 
             def __init__(self):
@@ -1731,7 +1740,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         cancelled = []
         disconnected = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def reload(self):
@@ -1805,7 +1814,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         unloads = []
         drain_callbacks = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def reload(self):
@@ -1932,7 +1941,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 unloads = []
                 cancelled = []
 
-                class _State:
+                class _State(_ListReadAtStart):
                     file_entries: ClassVar[list] = [original]
 
                     def reload(self):
@@ -2007,7 +2016,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         drain_callbacks = []
         unloads = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def update_entries(self, entries):
@@ -2076,7 +2085,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         )
         original = FileEntry.for_descriptor(descriptor, is_checked=True)
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def update_entries(self, entries):
@@ -2139,7 +2148,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         flushed = []
         drains = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def update_entries(self, _entries):
@@ -2202,7 +2211,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         original = FileEntry.for_descriptor(descriptor, is_checked=True)
         cancelled = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def update_entries(self, entries):
@@ -2258,7 +2267,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         unloads = []
         credential_commits = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def reload(self):
@@ -2322,7 +2331,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         unchecked = original.with_checked(False)
         unloads = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def reload(self):
@@ -2382,7 +2391,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         unloads = []
         saves = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [original]
 
             def reload(self):
@@ -2443,7 +2452,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
     def test_failed_load_checkbox_rollback_save_failure_is_contained(self):
         checked = FileEntry("C:/projects/unavailable.mdb", is_checked=True)
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = []
 
             def __init__(self):
@@ -2527,7 +2536,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
     def test_failed_load_clears_the_persisted_checkbox(self):
         checked = FileEntry("C:/projects/unavailable.mdb", is_checked=True)
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = []
 
             def __init__(self):
@@ -2651,7 +2660,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
         checked = unchecked.with_checked(True)
         starts = []
 
-        class _State:
+        class _State(_ListReadAtStart):
             file_entries: ClassVar[list] = [unchecked]
 
             def reload(self):
@@ -3594,7 +3603,7 @@ class FileOperationHandlerCompactLoggingTests(_CompactFixture, unittest.TestCase
         self.assertEqual((self.warnings, self.infos), ([], []))
 
 
-class _FlowState:
+class _FlowState(_ListReadAtStart):
     """In-memory Open Files state recording every save; saves can be made to fail."""
 
     def __init__(self, entries, fail_saves=()):
@@ -3873,6 +3882,43 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
                 self.assertEqual([name for name, _cb in calls], expected)
                 for _name, callback in calls:
                     self.assertEqual(callback, dialog.refresh_maintenance_access)
+
+    def test_files_read_late_are_opened_when_the_dialog_is_accepted(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        waiting, loaded, known = (
+            FileEntry(os.path.join(folder.name, f"{name}.mdb"))
+            for name in ("waiting", "loaded", "known")
+        )
+        for entry in (waiting, loaded, known):
+            Path(entry.file_path).touch()
+        away = FileEntry(os.path.join(folder.name, "away.mdb"))
+        sql = _sql_entry("LATE")
+        entries = [waiting, loaded, known, away, sql]
+        self.loaded.add(loaded.runtime_locator)
+        state = _FlowState(entries)
+        late = frozenset(
+            entry.database_id for entry in (waiting, loaded, away, sql)
+        ) | {"read while saving"}
+        state.database_ids_read_late = late
+        self.open_files(self.handler(state), _flow_dialog(entries))
+        self.files.load_file.assert_called_once_with(waiting.runtime_locator)
+        self.collab.start_database.assert_not_called()
+        self.assertEqual(
+            [database_id for database_id, *_rest in self.stops], [sql.database_id]
+        )
+        self.assertEqual(state.database_ids_read_late, frozenset())
+        self.assertTrue(all(entry.is_checked for entry in state.file_entries))
+
+    def test_files_read_late_stay_waiting_when_the_dialog_is_cancelled(self):
+        sql = _sql_entry("LATE")
+        state = _FlowState([sql])
+        state.database_ids_read_late = frozenset({sql.database_id})
+        dialog = _flow_dialog([sql])
+        dialog.exec = lambda _self: QtWidgets.QDialog.DialogCode.Rejected
+        self.open_files(self.handler(state), dialog)
+        self.assertEqual(state.database_ids_read_late, {sql.database_id})
+        self.assertEqual(self.stops, [])
 
     def test_a_maintenance_request_is_forwarded_with_the_dialog_first(self):
         requested = []

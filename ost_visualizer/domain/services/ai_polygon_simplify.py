@@ -77,13 +77,11 @@ def simplify_ring(ring: Flat, tolerance: float = SIMPLIFY_TOLERANCE_IN) -> Flat:
     return tuple(ring)
 
 
-def split_at_repeated_corners(
-    outline: Sequence[Point],
-) -> tuple[tuple[Point, ...], tuple[tuple[Point, ...], ...]]:
+def _loops_at_repeated_corners(ring: Sequence[Point]) -> list[tuple[Point, ...]]:
     loops = []
     walk: list[Point] = []
     places: dict[Point, int] = {}
-    for point in outline:
+    for point in ring:
         if point in places:
             start = places[point]
             loops.append(tuple(walk[start:]))
@@ -94,7 +92,13 @@ def split_at_repeated_corners(
             places[point] = len(walk)
             walk.append(point)
     loops.append(tuple(walk))
-    loops = [loop for loop in loops if ring_area(loop) != 0.0]
+    return [loop for loop in loops if ring_area(loop) != 0.0]
+
+
+def split_at_repeated_corners(
+    outline: Sequence[Point],
+) -> tuple[tuple[Point, ...], tuple[tuple[Point, ...], ...]]:
+    loops = _loops_at_repeated_corners(outline)
     if not loops:
         return tuple(outline), ()
     outer = max(loops, key=lambda loop: abs(ring_area(loop)))
@@ -102,6 +106,17 @@ def split_at_repeated_corners(
     if any(ring_area(loop) * ring_area(outer) > 0.0 for loop in inner):
         return tuple(outline), ()
     return outer, inner
+
+
+def split_hole_at_repeated_corners(
+    hole: Sequence[Point],
+) -> tuple[tuple[Point, ...], ...]:
+    loops = _loops_at_repeated_corners(hole)
+    if not loops or any(
+        ring_area(loop) * ring_area(loops[0]) < 0.0 for loop in loops[1:]
+    ):
+        return (tuple(hole),)
+    return tuple(loops)
 
 
 def _net_area(outline: Flat, holes: Sequence[Flat]) -> float:

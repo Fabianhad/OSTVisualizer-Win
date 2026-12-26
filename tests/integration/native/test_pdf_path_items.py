@@ -327,6 +327,22 @@ class PdfPathItemsTests(unittest.TestCase):
         scale = "2000000000 0 0 2000000000 0 0 cm "
         self.assertEqual(self.items(scale * 5 + "1 1 m 5 5 l S"), [])
 
+    def test_path_segments_leave_out_points_beyond_any_number(self):
+        scale = "2000000000 0 0 2000000000 0 0 cm "
+        for name, content, count in (
+            ("every point", scale * 5 + "1 1 m 5 5 l 9 1 l h S", 0),
+            ("a line end", scale * 4 + "1 1 m 90 1 l S", 0),
+            ("a point between", scale * 4 + "1 1 m 90 1 l 2 2 l S", 1),
+            ("a start point", scale * 4 + "90 1 m 1 1 l 2 2 l S", 1),
+            ("a control point", scale * 4 + "1 1 m 90 1 2 2 3 3 c 4 4 l S", 1),
+        ):
+            with self.subTest(name):
+                segments = self.segments(content)
+                self.assertEqual(len(segments), count, segments)
+                for segment in segments:
+                    self.assertTrue(all(map(math.isfinite, segment)), segment)
+                self.assertEqual(self.segments("10 10 m 50 10 l S"), [(10, 10, 50, 10)])
+
     def test_max_items_truncates_and_reports_it(self):
         extraction, _renderer = self.extract(
             "10 10 20 20 re S 50 50 20 20 re S", max_items=3

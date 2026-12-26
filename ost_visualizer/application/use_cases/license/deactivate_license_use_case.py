@@ -7,6 +7,7 @@ from ....shared.texts import (
     DEACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONTACT_THE_LICENSE_SERVER_PLEASE,
     DEACTIVATE_LICENSE_USE_CASE_MESSAGE_NO_ACTIVE_LICENSE_TO_DEACTIVATE,
     DEACTIVATE_LICENSE_USE_CASE_MESSAGE_STORED_LICENSE_DATA_IS_INVALID_PLEASE,
+    DEACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_RELEASED_BUT_THE_LICENSE_FILE,
 )
 from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from .utils.license_use_case import (
@@ -52,17 +53,21 @@ class DeactivateLicenseUseCase:
                 self.logger.warning("License deactivation response contract failed")
                 return contract_error
             if message is not None:
-                self.model.clear()
+                file_removed = self.model.clear()
                 return LicenseOperationResultDto(
                     success=True,
                     operation_status=LicenseOperationStatus.SUCCESS,
                     license_status=LicenseStatus.NO_LICENSE,
-                    message=message,
+                    message=message
+                    if file_removed
+                    else DEACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_RELEASED_BUT_THE_LICENSE_FILE,
+                    license_file_kept=not file_removed,
                 )
-            return self._failure_result(response)
-        return self._failure_result(response)
+        return self._failure_result(response, license_key)
 
-    def _failure_result(self, response: dict | None) -> LicenseOperationResultDto:
+    def _failure_result(
+        self, response: dict | None, license_key: str
+    ) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
             operation="deactivate",
@@ -70,6 +75,8 @@ class DeactivateLicenseUseCase:
                 DEACTIVATE_LICENSE_USE_CASE_MESSAGE_CANNOT_CONTACT_THE_LICENSE_SERVER_PLEASE
             ),
         )
+        if failure.result.error_code is not None:
+            self.model.end_offline_grace(license_key)
         if response is None:
             self.logger.error("License deactivation failed due to network error")
         else:

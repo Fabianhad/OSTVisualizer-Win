@@ -3,10 +3,13 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6 import QtWidgets
+from unittest.mock import Mock
+
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
 from shiboken6 import delete
 
-from ost_visualizer.domain.entities.employee import PayClass
+from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
 )
@@ -20,6 +23,9 @@ from ost_visualizer.presentation.texts import (
 )
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
+)
+from tests.presentation.dialogs.dialog_layout_support import (
+    assert_every_control_has_its_own_place,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -406,3 +412,290 @@ class EmployeeDetailValidationTests(unittest.TestCase):
                     self.assertEqual(dialog.get_pay_classes(), [])
                     self.assertEqual(dialog.combo_pay_class.count(), 0)
                     self.assertEqual(dialog.combo_pay_class.currentText(), "")
+
+
+_MODULE = "ost_visualizer.presentation.dialogs.employee_detail_dialog"
+
+
+_FIELDS = (
+    "employee_no",
+    "first_name",
+    "last_name",
+    "address1",
+    "address2",
+    "city",
+    "state",
+    "zip",
+    "home_phone",
+    "mobile_phone",
+    "email",
+)
+
+
+def _values(mark):
+    return {name: f"{name} {mark}" for name in _FIELDS}
+
+
+class EmployeeDetailFieldTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def _dialog(self, index=0):
+        dialog = EmployeeDetailDialog(
+            _master_data_support_FakeIconProvider(),
+            [
+                EmployeeRecord(f"emp-{mark}", pay_class_uid=pay, **_values(mark))
+                for mark, pay in (("1", "pay-1"), ("2", "pay-2"), ("3", ""))
+            ],
+            index,
+            make_workspace_state_model(),
+            pay_classes=[PayClass("pay-1", "Regular"), PayClass("pay-2", "Night")],
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        return dialog
+
+    def _click(self, button):
+        QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)
+
+    def _shown(self, dialog):
+        return {name: getattr(dialog, f"edit_{name}").text() for name in _FIELDS}
+
+    def _stored(self, record):
+        return {name: getattr(record, name) for name in _FIELDS}
+
+    def test_every_field_is_shown_and_ok_returns_every_typed_value(self):
+        dialog = self._dialog(1)
+        self.assertEqual(self._shown(dialog), _values("2"))
+        self.assertEqual(dialog.combo_pay_class.currentText(), "Night")
+        for name in _FIELDS:
+            getattr(dialog, f"edit_{name}").setText(f"  {name} typed ")
+        dialog.combo_pay_class.setCurrentIndex(0)
+        self._click(dialog.btn_ok)
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+        self.assertFalse(dialog.isVisible())
+        results = dialog.get_results()
+        self.assertEqual(self._stored(results[1]), _values("typed"))
+        self.assertEqual(results[1].pay_class_uid, "pay-1")
+        self.assertEqual(self._stored(results[0]), _values("1"))
+        self.assertEqual(self._stored(results[2]), _values("3"))
+
+    def test_ok_with_a_missing_name_stays_open_and_returns_nothing_typed(self):
+        dialog = self._dialog()
+        dialog.edit_last_name.clear()
+        dialog.edit_city.setText("Typed")
+        with patch(
+            "ost_visualizer.presentation.dialogs.employee_detail_dialog.show_warning"
+        ) as warning:
+            self._click(dialog.btn_ok)
+        warning.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(self._stored(dialog.get_results()[0]), _values("1"))
+
+    def test_the_buttons_walk_the_employees_and_stop_at_a_missing_name(self):
+        dialog = self._dialog(1)
+        self._click(dialog.btn_next)
+        self.assertEqual(self._shown(dialog), _values("3"))
+        self.assertEqual(dialog.combo_pay_class.currentText(), "")
+        self.assertFalse(dialog.btn_next.isEnabled())
+        self._click(dialog.btn_previous)
+        self._click(dialog.btn_previous)
+        self.assertEqual(self._shown(dialog), _values("1"))
+        self.assertFalse(dialog.btn_previous.isEnabled())
+        self._click(dialog.btn_next)
+        dialog.edit_first_name.clear()
+        with patch(
+            "ost_visualizer.presentation.dialogs.employee_detail_dialog.show_warning"
+        ) as warning:
+            self._click(dialog.btn_previous)
+        warning.assert_called_once()
+        self.assertEqual(dialog.get_current_uid(), "emp-2")
+
+    def test_cancel_closes_without_the_typed_values(self):
+        dialog = self._dialog()
+        dialog.edit_city.setText("Typed")
+        self._click(dialog.btn_cancel)
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+        self.assertEqual(self._stored(dialog.get_results()[0]), _values("1"))
+
+    def test_a_locked_dialog_accepts_no_input_and_opens_again(self):
+        dialog = self._dialog(1)
+        controls = [
+            *(getattr(dialog, f"edit_{name}") for name in _FIELDS),
+            dialog.combo_pay_class,
+            dialog._btn_pay_class_picker,
+            dialog.btn_ok,
+            dialog.btn_previous,
+            dialog.btn_next,
+        ]
+        dialog.set_interactive(False)
+        self.assertFalse(any(control.isEnabled() for control in controls))
+        self.assertTrue(dialog.btn_cancel.isEnabled())
+        dialog.set_interactive(True)
+        self.assertTrue(all(control.isEnabled() for control in controls))
+
+    def test_a_refresh_shows_every_field_changed_elsewhere(self):
+        dialog = self._dialog()
+        dialog.refresh_employees(
+            [
+                Employee(f"emp-{mark}", pay_class_uid="pay-2", **_values("new"))
+                for mark in ("1", "2", "3")
+            ]
+        )
+        self.assertEqual(self._shown(dialog), _values("new"))
+        self.assertEqual(dialog.combo_pay_class.currentText(), "Night")
+
+    def test_a_refresh_keeps_every_typed_field(self):
+        dialog = self._dialog()
+        for name in _FIELDS:
+            getattr(dialog, f"edit_{name}").setText(f"{name} typed")
+        dialog.refresh_employees(
+            [
+                Employee(f"emp-{mark}", pay_class_uid="pay-1", **_values("new"))
+                for mark in ("1", "2", "3")
+            ]
+        )
+        self.assertEqual(self._shown(dialog), _values("typed"))
+
+    def _employees(self, *marks, pay="pay-1"):
+        return [
+            Employee(f"emp-{mark}", pay_class_uid=pay, **_values(mark))
+            for mark in marks
+        ]
+
+    def _walk(self, dialog):
+        return dialog.btn_previous.isEnabled(), dialog.btn_next.isEnabled()
+
+    def test_values_typed_before_previous_and_next_are_returned(self):
+        dialog = self._dialog(1)
+        dialog.edit_city.setText("Second")
+        self._click(dialog.btn_previous)
+        dialog.edit_city.setText("First")
+        self._click(dialog.btn_next)
+        self._click(dialog.btn_ok)
+        self.assertEqual(
+            [record.city for record in dialog.get_results()],
+            ["First", "Second", "city 3"],
+        )
+
+    def test_a_locked_dialog_at_either_end_unlocks_only_the_way_that_exists(self):
+        for index, walk in ((0, (False, True)), (2, (True, False))):
+            with self.subTest(index=index):
+                dialog = self._dialog(index)
+                dialog.set_interactive(False)
+                self.assertEqual(self._walk(dialog), (False, False))
+                dialog.set_interactive(True)
+                self.assertEqual(self._walk(dialog), walk)
+
+    def test_the_shown_employee_stays_when_neighbours_are_deleted_elsewhere(self):
+        for marks, walk in (
+            (("1", "2", "3"), (True, True)),
+            (("2", "3"), (False, True)),
+            (("1", "2"), (True, False)),
+            (("2",), (False, False)),
+        ):
+            with self.subTest(marks=marks):
+                dialog = self._dialog(1)
+                dialog.edit_city.setText("Typed")
+                dialog.refresh_employees(self._employees(*marks))
+                self.assertEqual(dialog.get_current_uid(), "emp-2")
+                self.assertEqual(self._walk(dialog), walk)
+                self._click(dialog.btn_ok)
+                self.assertEqual(
+                    {record.uid: record.city for record in dialog.get_results()},
+                    {
+                        f"emp-{mark}": "Typed" if mark == "2" else f"city {mark}"
+                        for mark in marks
+                    },
+                )
+
+    def test_the_dialog_closes_when_its_employee_is_deleted_elsewhere(self):
+        dialog = self._dialog(2)
+        dialog.refresh_employees(self._employees("1", "2"))
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+        self.assertIsNone(dialog.get_current_uid())
+        dialog.set_interactive(True)
+        self.assertFalse(dialog.btn_ok.isEnabled())
+        self.assertEqual(self._walk(dialog), (False, False))
+
+    def test_a_typed_pay_class_name_survives_a_refresh(self):
+        dialog = self._dialog()
+        dialog.combo_pay_class.setEditText("Weekend")
+        dialog.refresh_employees(
+            self._employees("1", "2", "3", pay="pay-2"),
+            [PayClass("pay-1", "Regular"), PayClass("pay-2", "Late")],
+        )
+        self.assertEqual(dialog.combo_pay_class.currentText(), "Weekend")
+
+    def test_a_pay_class_deleted_elsewhere_is_cleared_for_its_employees(self):
+        for left, shown, uids in (
+            (PayClass("pay-1", "Regular"), "Regular", ["pay-1", "", ""]),
+            (PayClass("pay-2", "Night"), "", ["", "pay-2", ""]),
+        ):
+            with self.subTest(left=left.name):
+                dialog = self._dialog()
+                dialog.refresh_pay_classes([left])
+                self.assertEqual(dialog.combo_pay_class.currentText(), shown)
+                self._click(dialog.btn_ok)
+                self.assertEqual(
+                    [record.pay_class_uid for record in dialog.get_results()], uids
+                )
+
+    def test_the_pay_class_list_gets_the_choice_the_used_ones_and_a_new_name(self):
+        for text, chosen, name in (
+            ("Regular", "pay-1", None),
+            ("Weekend", "", "Weekend"),
+        ):
+            with (
+                self.subTest(text=text),
+                patch(f"{_MODULE}.PayrollClassListDialog") as picker,
+                patch(f"{_MODULE}.confirm_not_found", return_value=True),
+                patch(f"{_MODULE}.isValid", return_value=False),
+                patch(f"{_MODULE}.delete_later_if_valid"),
+            ):
+                dialog = self._dialog()
+                dialog.combo_pay_class.setEditText(text)
+                self._click(
+                    dialog._btn_pay_class_picker if name is None else dialog.btn_ok
+                )
+                picker.assert_called_once()
+                options = picker.call_args.kwargs
+                self.assertEqual(options["selected_uid"], chosen)
+                self.assertEqual(options["used_pay_class_uids"], {"pay-1", "pay-2"})
+                self.assertEqual(options["initial_name"] or None, name)
+                self.assertTrue(dialog.isVisible())
+
+
+class EmployeeDetailDialogLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def test_every_control_is_shown_in_its_own_place(self):
+        dialog = EmployeeDetailDialog(
+            Mock(), [EmployeeRecord("1")], 0, make_workspace_state_model()
+        )
+        self.addCleanup(delete, dialog)
+        assert_every_control_has_its_own_place(
+            self,
+            dialog,
+            "Employee Detail",
+            [
+                "First name:",
+                "Emp. No.:",
+                "Last name:",
+                "Pay class:",
+                "Address 1:",
+                "Address 2:",
+                "City:",
+                "State:",
+                "Zip:",
+                "Home phone:",
+                "Mobile phone:",
+                "E-mail:",
+            ],
+        )

@@ -1,4 +1,5 @@
 #include "dxf_writer.hpp"
+#include <filesystem>
 #include <sstream>
 #include <iomanip>
 #include <set>
@@ -6,6 +7,11 @@
 #include <utility>
 namespace ost_geometry
 {
+    namespace
+    {
+        constexpr int insunits_inches = 1;
+        constexpr int measurement_imperial = 0;
+    }
     int RGBColor::to_aci() const
     {
         if (r == 255 && g == 0 && b == 0)
@@ -189,7 +195,9 @@ namespace ost_geometry
         ss << std::hex << std::uppercase << (handle_seed + lines_.size() + 100);
         write_group(file, 5, ss.str());
         write_group(file, 9, "$INSUNITS");
-        write_group(file, 70, 6);
+        write_group(file, 70, insunits_inches);
+        write_group(file, 9, "$MEASUREMENT");
+        write_group(file, 70, measurement_imperial);
         write_group(file, 9, "$EXTMIN");
         write_group(file, 10, minX);
         write_group(file, 20, minY);
@@ -471,7 +479,7 @@ namespace ost_geometry
     }
     bool DXFWriter::save(const std::string &filepath)
     {
-        std::ofstream file(filepath);
+        std::ofstream file(std::filesystem::u8path(filepath));
         if (!file.is_open())
             return false;
         write_header(file);
@@ -495,6 +503,6 @@ namespace ost_geometry
         write_group(file, 0, "ENDSEC");
         write_group(file, 0, "EOF");
         file.close();
-        return true;
+        return !file.fail();
     }
 }

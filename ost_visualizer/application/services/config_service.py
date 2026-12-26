@@ -14,15 +14,17 @@ class ConfigService:
     def __init__(self, config_model: ConfigAggregate, event_bus):
         self.config_model = config_model
         self.event_bus = event_bus
-        self._damage_was_reported = False
+        self.damage_was_reported = False
 
     def get_config_snapshot(self):
         return self.config_model.snapshot()
 
-    def update_app_options(self, config):
+    def update_app_options(self, config, *, keep_unsaved: bool = False):
         chosen = frozenset(config) if isinstance(config, Mapping) else frozenset()
         config = self._config_from_update(config)
-        changed = self.config_model.update_options(config, chosen)
+        changed = self.config_model.update_options(
+            config, chosen, keep_unsaved=keep_unsaved
+        )
         if changed:
             current = self.config_model.snapshot().to_dict()
             self.event_bus.publish(
@@ -37,9 +39,9 @@ class ConfigService:
     def _report_unsaved_changes(self) -> None:
         message = CONFIG_SERVICE_MESSAGE_THE_SETTINGS_COULD_NOT_BE_SAVED
         if self.config_model.damaged_file_has_no_copy:
-            if self._damage_was_reported:
+            if self.damage_was_reported:
                 return
-            self._damage_was_reported = True
+            self.damage_was_reported = True
             message = CONFIG_SERVICE_MESSAGE_THE_SETTINGS_FILE_IS_DAMAGED
         self.event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
 
