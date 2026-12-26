@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import inspect
 import json
@@ -1444,7 +1445,7 @@ class FileOperationHandlerCreationReleaseBoundaryTests(unittest.TestCase):
     def test_credential_and_state_save_failures_never_register_or_open(self):
         for boundary in ("credential", "state", "credential_cleanup"):
             with self.subTest(boundary=boundary):
-                repository = Mock()
+                repository = Mock(saving_alone=contextlib.nullcontext)
                 repository.load.return_value = FileState()
                 state = FileStateAggregate(repository)
                 handler = object.__new__(FileOperationHandler)
@@ -1532,7 +1533,7 @@ class FileOperationHandlerCreationReleaseBoundaryTests(unittest.TestCase):
             ISqlDatabaseCreator, instance=True
         )
         handler._credential_store = create_autospec(ICredentialStore, instance=True)
-        repository = Mock()
+        repository = Mock(saving_alone=contextlib.nullcontext)
         repository.load.return_value = FileState()
         handler._file_state_model = FileStateAggregate(repository)
         handler._database_descriptor_registry = DatabaseDescriptorRegistry()
@@ -2865,6 +2866,11 @@ def _shared_autospec(cls):
     return mock
 
 
+def _deleted_afterwards(case, widget):
+    case.addCleanup(lambda: isValid(widget) and delete(widget))
+    return widget
+
+
 class _MaintenanceDialog(QtWidgets.QDialog):
     """Minimal real Qt dialog exposing the OpenFilesDialog maintenance surface."""
 
@@ -2924,9 +2930,10 @@ class _CompactFixture:
         _RecordingProgress.instances = []
         _RecordingProgress.on_exec = None
         self.entry = FileEntry("C:/projects/compact.mdb", is_checked=True)
-        self.window = QtWidgets.QWidget()
-        self.addCleanup(lambda: isValid(self.window) and delete(self.window))
-        self.dialog = _MaintenanceDialog(self.window, self.entry)
+        self.window = _deleted_afterwards(self, QtWidgets.QWidget())
+        self.dialog = _deleted_afterwards(
+            self, _MaintenanceDialog(self.window, self.entry)
+        )
         self.events = []
         self.target = object()
         self.prepared = object()
@@ -3681,8 +3688,7 @@ class _FlowFixture(unittest.TestCase):
         self.unloads = []
         self.unload_ok = True
         self.registry = DatabaseDescriptorRegistry()
-        self.window = QtWidgets.QWidget()
-        self.addCleanup(lambda: isValid(self.window) and delete(self.window))
+        self.window = _deleted_afterwards(self, QtWidgets.QWidget())
         self.deferred = _shared_autospec(DeferredPersistenceManager)
         self.deferred.has_held_settings.return_value = False
         self.deferred.flush_for_file.side_effect = lambda locator: (
@@ -3966,7 +3972,7 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
                     def cleanup(self):
                         pass
 
-                self.window = QtWidgets.QWidget()
+                self.window = _deleted_afterwards(self, QtWidgets.QWidget())
                 handler = self.handler(state)
                 self.open_files(handler, _Dialog)
                 self.assertEqual(reads, [])

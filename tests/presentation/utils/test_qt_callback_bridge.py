@@ -1,13 +1,18 @@
 import os
+import sys
 import threading
 import unittest
+from unittest.mock import patch
 
 from ost_visualizer.presentation.utils.qt_callback_bridge import QtVoidCallback
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore
 
-from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
+from ost_visualizer.presentation.utils.qt_callback_bridge import (
+    OstSignaler,
+    QtCallbackBridge,
+)
 from tests.helpers.sql.database_foundation_support import (
     _app as _database_foundation_support__app,
     _IconProvider as _database_foundation_support__IconProvider,
@@ -18,6 +23,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 def _callback_failed() -> RuntimeError:
     return RuntimeError("callback failed")
+
+
+class OstSignalerTests(unittest.TestCase):
+    def test_the_status_reaches_a_connected_slot_with_its_value(self):
+        signaler = OstSignaler()
+        self.addCleanup(signaler.deleteLater)
+        received = []
+        signaler.ost_changed.connect(received.append)
+        signaler.emit_status(True)
+        signaler.emit_status(False)
+        self.assertEqual(received, [True, False])
 
 
 class QtVoidCallbackLifecycleTests(unittest.TestCase):
@@ -78,6 +94,21 @@ class QtCallbackBridgeSqlDialogTests(unittest.TestCase):
         self.assertIs(callback_thread[0], self.app.thread())
         self.assertIs(payloads[0], payload)
         bridge.deleteLater()
+
+    def test_an_error_in_a_dispatched_callback_does_not_return_to_the_sender(self):
+        """A sender that saw the error would answer the same request a second time."""
+        bridge = QtCallbackBridge()
+        self.addCleanup(bridge.deleteLater)
+        received = []
+
+        def broken(payload):
+            received.append(payload)
+            raise _callback_failed()
+
+        with patch.object(sys, "excepthook") as reported:
+            bridge.dispatch(broken, "refused")
+        self.assertEqual(received, ["refused"])
+        self.assertIs(reported.call_args.args[0], RuntimeError)
 
     def test_request_callback_delivers_result_once_and_isolates_callback_errors(self):
         bridge = QtCallbackBridge()

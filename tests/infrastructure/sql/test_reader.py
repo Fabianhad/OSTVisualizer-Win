@@ -658,7 +658,7 @@ class ReaderConstructionAndContractTests(unittest.TestCase):
             calls,
             [
                 ("inspect", connection),
-                ("hierarchy", (connection, descriptor.database_id)),
+                ("hierarchy", (connection, descriptor.database_id, None)),
                 ("cdn", (connection,)),
             ],
         )

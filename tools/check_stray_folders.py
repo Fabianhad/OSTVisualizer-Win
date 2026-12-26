@@ -33,7 +33,9 @@ The built-in ignore list (system-managed names such as ``pagefile.sys`` or
 ``Recovery``) hides only changes of entries that already existed in the
 snapshot: such an entry that is new after the snapshot is reported. A name
 given with ``--ignore`` is the caller's explicit choice and also hides a new
-entry of that name; it never hides a known stray folder.
+entry of that name; it never hides a known stray folder. ``Config.Msi`` is a
+known Windows Installer folder that Windows creates, changes and removes on its
+own: on Windows a folder of that name is never a finding, a file is.
 The tool only reads the scanned root and temp folder. ``--root`` and ``--temp``
 replace them (the unit tests use sandboxed folders).
 """
@@ -75,6 +77,7 @@ WINDOWS_IGNORED_NAMES = (
     "Recovery",
     "$AV_ASW",
 )
+WINDOWS_INSTALLER_FOLDERS = frozenset({"config.msi"})
 _STRAY_CAUSE = (
     "likely a mutant of ost_visualizer/infrastructure/mdb/importers/osp_importer.py "
     "or a test writing outside its temp dir"
@@ -263,11 +266,22 @@ def _describe_stray(name, cause, old, new):
     return f"STRAY top-level entry: {name} ({cause}, {detail})"
 
 
-def compare_snapshots(before, after, ignored, ignored_new=frozenset()):
+def _is_known_folder(name, old, new, known_folders):
+    return (
+        name.casefold() in known_folders
+        and new["is_dir"] is True
+        and (old is None or old["is_dir"] is True)
+    )
+
+
+def compare_snapshots(
+    before, after, ignored, ignored_new=frozenset(), known_folders=frozenset()
+):
     """Return the findings (strings) of ``after`` against ``before``.
     ``ignored`` hides changes of entries that existed before; ``ignored_new``
-    (the names given explicitly) hides new entries as well. Known stray folders
-    are compared by their fingerprint and can never be ignored.
+    (the names given explicitly) hides new entries as well; ``known_folders``
+    hides new and changed folders, never a file. Known stray folders are
+    compared by their fingerprint and can never be ignored.
     """
     findings = []
     old_entries, new_entries = before["entries"], after["entries"]
@@ -282,7 +296,11 @@ def compare_snapshots(before, after, ignored, ignored_new=frozenset()):
             )
             if finding:
                 findings.append(finding)
-        elif folded in ignored_new or (old is not None and folded in ignored):
+        elif (
+            folded in ignored_new
+            or (old is not None and folded in ignored)
+            or _is_known_folder(name, old, new, known_folders)
+        ):
             continue
         elif old is None:
             findings.append(f"NEW top-level {_kind(new)}: {name}")
@@ -439,7 +457,7 @@ def _truncation_warning(before, after):
     )
 
 
-def _compare_command(args, root, temp, ignored):
+def _compare_command(args, root, temp, ignored, known_folders):
     try:
         before = _load_state(args.state)
     except OSError as exc:
@@ -464,7 +482,7 @@ def _compare_command(args, root, temp, ignored):
     if warning:
         echo(f"check_stray_folders: {warning}", file=sys.stderr)
     explicit = frozenset(name.casefold() for name in args.ignore)
-    findings = compare_snapshots(before, after, ignored, explicit)
+    findings = compare_snapshots(before, after, ignored, explicit, known_folders)
     taken_at = before.get("taken_at")
     since = f" since the snapshot taken at {taken_at}" if taken_at else ""
     if not findings:
@@ -516,7 +534,10 @@ def main(argv=None, windows=None, repo_root=None):
     temp = args.temp or tempfile.gettempdir()
     if args.command == "snapshot":
         return _snapshot_command(args, root, temp, repo_root or REPO_ROOT)
-    return _compare_command(args, root, temp, ignored_names(args.ignore, windows))
+    known_folders = WINDOWS_INSTALLER_FOLDERS if windows else frozenset()
+    return _compare_command(
+        args, root, temp, ignored_names(args.ignore, windows), known_folders
+    )
 
 
 if __name__ == "__main__":

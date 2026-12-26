@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import Mock, call
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -93,6 +94,22 @@ class ActiveIndicatorStyleTests(unittest.TestCase):
             self.assertEqual(installed.objectName(), previous)
         finally:
             self.app.setStyle(previous)
+
+    def test_only_the_old_windows_style_is_replaced_by_fusion(self):
+        for platform, name, replaced in (
+            ("windows", "windowsvista", True),
+            ("windows", "WindowsVista", True),
+            ("windows", "windows11", False),
+            ("offscreen", "windowsvista", False),
+        ):
+            with self.subTest(platform=platform, style=name):
+                style = QtWidgets.QCommonStyle()
+                style.setObjectName(name)
+                app = Mock()
+                app.platformName.return_value = platform
+                app.style.return_value = style
+                configure_application_style(app)
+                self.assertEqual(call("Fusion") in app.setStyle.mock_calls, replaced)
 
     def test_a_style_without_a_factory_name_is_left_unwrapped(self):
         previous = self.app.style().objectName()

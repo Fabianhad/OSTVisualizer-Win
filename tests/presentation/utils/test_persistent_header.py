@@ -525,3 +525,8 @@ class PersistentHeaderTests(unittest.TestCase):
             with self.subTest(order=order):
                 self._controller(HeaderLayoutState(order=order))
                 self.assertEqual(self._order(), expected)
+
+    def test_every_later_new_column_is_saved_after_the_stored_one(self):
+        self._controller(HeaderLayoutState(order=["number"]))
+        self.tree.header().resizeSection(0, 95)
+        self.assertEqual(self._layout().order, ["number", "name", "quantity"])

@@ -596,9 +596,21 @@ class UIAccessPlanEditingTests(unittest.TestCase):
 
 
 class _CtrlDragFixture(unittest.TestCase):
+    # Shared by every instance: some tests build views with a second fixture.
+    _scenes: ClassVar[list] = []
+
     @classmethod
     def setUpClass(cls):
         cls.app = _app()
+
+    def tearDown(self):
+        while self._scenes:
+            delete(self._scenes.pop())
+
+    def _make_scene(self):
+        scene = QGraphicsScene()
+        self._scenes.append(scene)
+        return scene
 
     def _rendered_box_side_lengths(self, position):
         points = [
@@ -974,7 +986,7 @@ class _CtrlDragFixture(unittest.TestCase):
 
     def _make_area_control_point_view(self, selected_uids=None, include_hole=False):
         view = self._make_view(set() if selected_uids is None else selected_uids)
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = FakeSceneBuilder()
         view._annotation_only_selection = False
         view._hidden_layer_uids = set()
@@ -1251,7 +1263,7 @@ class _CtrlDragFixture(unittest.TestCase):
 
     def _make_selected_text_annotation_view(self):
         view = self._make_view({"a1"})
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._annotation_only_selection = False
         view._current_takeoffs = {}
         view._current_annotations = {
@@ -1322,7 +1334,7 @@ class _CtrlDragFixture(unittest.TestCase):
 
     def _make_selected_path_takeoff_view(self):
         view = self._make_view({"t1"})
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._annotation_only_selection = False
         view._current_conditions = {
             "c": Condition(
@@ -3175,7 +3187,7 @@ class InputHandlerMixinMousepresseventTests(_CtrlDragFixture):
 
     def test_selected_item_click_clears_all_drag_tracking(self):
         view = self._make_hotlink_view(selected=True)
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene.addItem(view._uid_to_items["h1"][0])
         view.mousePressEvent(FakeMouseEvent())
         view._drag_item_orig_paths = {1: QPainterPath()}
@@ -3499,7 +3511,7 @@ class InputHandlerMixinKeypresseventTests(_CtrlDragFixture):
 
     def test_ctrl_r_clears_snap_preview_without_removing_selection_items(self):
         view = self._make_view({"t1"})
-        scene = QGraphicsScene()
+        scene = self._make_scene()
         snap_preview = QGraphicsRectItem(0.0, 0.0, 4.0, 4.0)
         selection_item = QGraphicsPathItem()
         scene.addItem(snap_preview)
@@ -3577,7 +3589,7 @@ class InputHandlerMixinKeypresseventTests(_CtrlDragFixture):
 
     def test_ctrl_shift_r_clears_snap_preview_before_slope_rotate(self):
         view = self._make_view({"t1"})
-        scene = QGraphicsScene()
+        scene = self._make_scene()
         snap_preview = QGraphicsRectItem(0.0, 0.0, 4.0, 4.0)
         selection_item = QGraphicsPathItem()
         scene.addItem(snap_preview)
@@ -5441,7 +5453,7 @@ class InputHandlerMixinDragTrackingTests(_CtrlDragFixture):
 
     def _scene_items_view(self):
         view = self._make_view({"t1"})
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._takeoff_items = []
         return view
 
@@ -7306,7 +7318,7 @@ class InputHandlerMixinMoveReleaseGestureTests(_CtrlDragFixture):
 
     def _band_view(self, selected=()):
         view = self._gesture_view(selected)
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene.setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
         for uid, x in (("t1", 5.0), ("t2", 25.0), ("locked", 45.0), ("", 65.0)):
             item = QGraphicsRectItem(x, 5.0, 10.0, 10.0)
@@ -9194,6 +9206,14 @@ class InputHandlerMixinContextMenuActionTests(_CtrlDragFixture):
             "Count as Negative Quantity",
         ):
             self.assertTrue(actions[text].isEnabled(), text)
+
+    def test_only_the_area_action_is_off_when_no_area_may_be_assigned(self):
+        view = self._menu_view({"linear1"})
+        view._context_menu_action_state = lambda key: {"enabled": key != "assign_area"}
+        actions = self._run_menu(view)
+        self.assertFalse(actions["Assign to Current Area"].isEnabled())
+        self.assertTrue(actions["Set as Curved Segment"].isEnabled())
+        self.assertTrue(actions["Count as Negative Quantity"].isEnabled())
 
     def test_selected_menu_actions_emit_property_requests_for_selected_takeoffs(self):
         cases = (
@@ -12726,7 +12746,7 @@ class InputHandlerStateSweepTests(_CtrlDragFixture):
 
     def _restore_view(self):
         view = self._make_view({"t1"})
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._takeoff_items = []
         view._drag_plan_item_uid = "t1"
         view._drag_multi_orig_positions = {}
@@ -17567,7 +17587,7 @@ class AuditedPointerGapTests(_CtrlDragFixture):
 
     def test_a_cancel_removes_a_label_added_by_the_preview(self):
         view = self._make_view({"d"})
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         path_item = QGraphicsPathItem()
         view._scene.addItem(path_item)
         view._takeoff_items = [path_item]

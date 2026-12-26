@@ -1,3 +1,4 @@
+import math
 import unittest
 from unittest.mock import patch
 
@@ -457,6 +458,78 @@ class TwoDTakeoffRingTests(unittest.TestCase):
             entries[1]["rings"],
             [[[-18.0, 0.0], [18.0, 0.0], [18.0, 144.0], [-18.0, 144.0]]],
         )
+
+    def test_a_curved_linear_ring_follows_its_arc(self):
+        # Ends 4 units (288 pt) apart with a bulge of 1 unit lie on a circle of
+        # radius (2^2 + 1^2) / 2 = 2.5 units, whose centre is 1.5 units from the
+        # chord. Every wall starts at (1, 2).
+        condition = Condition(
+            uid="condition-1", condition_type=Condition.TYPE_LINEAR, thickness=0.5
+        )
+        half = 18.0
+        straight = [[72.0, 162.0], [72.0, 126.0], [360.0, 126.0], [360.0, 162.0]]
+        for name, position, curve, expected in (
+            ("control point", [1.0, 2.0, 5.0, 2.0, 3.0, 3.0], 0, None),
+            ("stored bulge", [1.0, 2.0, 5.0, 2.0, 0.0, 0.0, -1.0], 0, None),
+            ("upright", [1.0, 2.0, 1.0, 6.0, 0.0, 4.0], 0, None),
+            ("curve off", [1.0, 2.0, 5.0, 2.0, 3.0, 3.0], -1, straight),
+            ("no control point", [1.0, 2.0, 5.0, 2.0], 0, straight),
+        ):
+            with self.subTest(wall=name):
+                takeoff = Takeoff(
+                    uid="t", condition_uid="condition-1", position=position, curve=curve
+                )
+                ((entry,), _) = self.process([condition], [takeoff])
+                (ring,) = entry["rings"]
+                if expected:
+                    self.assertEqual(ring, expected)
+                    continue
+                self.assertEqual(len(ring), 50)
+                sweep = math.asin(2.0 / 2.5)
+                for offset, side in ((half, ring[:25]), (-half, ring[:24:-1])):
+                    radius = 2.5 * 72.0 + offset
+                    for step, (x, y) in enumerate(side):
+                        angle = sweep * (step / 12.0 - 1.0)
+                        along, out = radius * math.sin(angle), radius * math.cos(angle)
+                        flat = (216.0 + along, 36.0 + out)
+                        upright = (180.0 - out, 288.0 + along)
+                        point = upright if name == "upright" else flat
+                        self.assertAlmostEqual(x, point[0], delta=1.0)
+                        self.assertAlmostEqual(y, point[1], delta=1.0)
+
+    def test_an_attachment_is_drawn_like_a_count(self):
+        condition = Condition(
+            uid="condition-1", condition_type=Condition.TYPE_ATTACHMENT, width=1.0
+        )
+        takeoff = Takeoff(uid="t", condition_uid="condition-1", position=[1.0, 1.0])
+        ((entry,), _) = self.process([condition], [takeoff])
+        self.assertEqual(entry["kind"], "attachment")
+        self.assertEqual(
+            entry["rings"],
+            [[[36.0, 36.0], [108.0, 36.0], [108.0, 108.0], [36.0, 108.0]]],
+        )
+
+    def test_a_takeoff_after_one_without_a_callout_keeps_its_callout(self):
+        plain = Condition(uid="plain", name="Slab", condition_type=Condition.TYPE_AREA)
+        raised = Condition(
+            uid="raised",
+            name="F9 @T 10' 0\"",
+            condition_type=Condition.TYPE_AREA,
+            thickness=24.0,
+            z_value=120.0,
+            is_top=True,
+        )
+        triangle = [0.0, 0.0, 1.0, 0.0, 1.0, 1.0]
+        entries, callouts = self.process(
+            [plain, raised],
+            [
+                Takeoff(uid="1", condition_uid="plain", position=triangle),
+                Takeoff(uid="2", condition_uid="raised", position=triangle),
+            ],
+            include_elevation_callouts=True,
+        )
+        self.assertEqual(len(entries), 2)
+        self.assertEqual([callout["condition_uid"] for callout in callouts], ["raised"])
 
     def test_linear_thickness_defaults_to_one_unit_and_has_a_visible_minimum(self):
         unset = Condition(uid="unset", condition_type=Condition.TYPE_LINEAR)

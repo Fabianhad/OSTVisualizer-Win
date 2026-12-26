@@ -77,6 +77,22 @@ def iter_py_files(directory: Path):
                     yield p
 
 
+def _parsed(py_file: Path) -> tuple[str, ast.Module]:
+    """Return the text and the tree of a file, read as Python itself reads it."""
+    content = py_file.read_bytes()
+    return content.decode("utf-8-sig", errors="replace"), ast.parse(content)
+
+
+def iter_parsed_files(directory: Path):
+    """Yield (path, text, tree); check_source_files reports the files left out."""
+    for py_file in iter_py_files(directory):
+        try:
+            source, tree = _parsed(py_file)
+        except (OSError, SyntaxError, ValueError):
+            continue
+        yield py_file, source, tree
+
+
 def relpath(p: Path) -> str:
     return str(p.relative_to(REPO_ROOT)).replace("\\", "/")
 
@@ -123,6 +139,18 @@ def add(category: str, filepath: Path, line: int, message: str):
 
 
 # ---------------------------------------------------------------------------
+# 0. Source files
+# ---------------------------------------------------------------------------
+def check_source_files():
+    for py_file in iter_py_files(OST_ROOT):
+        try:
+            _parsed(py_file)
+        except (OSError, SyntaxError, ValueError) as exc:
+            line = (exc.lineno or 1) if isinstance(exc, SyntaxError) else 1
+            add("source file", py_file, line, f"cannot be parsed: {exc}")
+
+
+# ---------------------------------------------------------------------------
 # 1. Layer boundary checks
 # ---------------------------------------------------------------------------
 PACKAGE_NAME = "ost_visualizer"
@@ -153,15 +181,11 @@ INFRA_PRESENTATION_VIZ_EXCEPTIONS = {
 
 
 def check_layer_boundaries():
-    for py_file in iter_py_files(OST_ROOT):
+    for py_file, _source, tree in iter_parsed_files(OST_ROOT):
         layer = layer_of(py_file)
         if layer == "config":
             continue  # composition root, may import everything
         if layer == "other":
-            continue
-        try:
-            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, SyntaxError):
             continue
         for lineno, target in sorted(
             {
@@ -343,12 +367,7 @@ def check_eventbus_publish():
 # 3. Lifecycle rules (AST-based)
 # ---------------------------------------------------------------------------
 def check_lifecycle():
-    for py_file in iter_py_files(OST_ROOT):
-        try:
-            source = py_file.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(source, filename=str(py_file))
-        except (OSError, SyntaxError):
-            continue
+    for py_file, _source, tree in iter_parsed_files(OST_ROOT):
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -389,12 +408,7 @@ ALLOWED_ABCS = {
 
 
 def check_interface_naming():
-    for py_file in iter_py_files(OST_ROOT):
-        try:
-            source = py_file.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(source, filename=str(py_file))
-        except (OSError, SyntaxError):
-            continue
+    for py_file, _source, tree in iter_parsed_files(OST_ROOT):
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -428,13 +442,8 @@ LOGGING_EXCLUDED_FILES = {"logger_factory.py"}
 
 
 def check_logging():
-    for py_file in iter_py_files(OST_ROOT):
+    for py_file, source, tree in iter_parsed_files(OST_ROOT):
         if py_file.name in LOGGING_EXCLUDED_FILES:
-            continue
-        try:
-            source = py_file.read_text(encoding="utf-8", errors="replace")
-            tree = ast.parse(source, filename=str(py_file))
-        except (OSError, SyntaxError):
             continue
         # Collect line ranges for all function/method bodies EXCEPT __init__
         # and module-level code.
@@ -604,11 +613,7 @@ FORBIDDEN_REFLECTION_CALLS = {"getattr", "setattr", "hasattr"}
 
 
 def check_reflection_calls():
-    for py_file in iter_py_files(OST_ROOT):
-        try:
-            tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, SyntaxError):
-            continue
+    for py_file, _source, tree in iter_parsed_files(OST_ROOT):
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
@@ -629,8 +634,7 @@ def check_shared_module():
     shared = OST_ROOT / "shared"
     if not shared.is_dir():
         return
-    for py_file in iter_py_files(shared):
-        tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"))
+    for py_file, _source, tree in iter_parsed_files(shared):
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 project = (
@@ -673,6 +677,7 @@ def main():
     mode = "changed files only" if CHANGED_ONLY else "full scan"
     echo(f"Checking architecture in {OST_ROOT} ({mode}) ...\n")
     checks = [
+        ("Source files", check_source_files),
         ("Layer boundaries", check_layer_boundaries),
         ("EventBus rules", check_eventbus_publish),
         ("Lifecycle rules", check_lifecycle),

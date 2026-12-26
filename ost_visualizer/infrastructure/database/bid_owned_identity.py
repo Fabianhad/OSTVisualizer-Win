@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ...application.dtos.collaboration_dtos import DamagedRow
 from ...shared.texts import (
     BID_OWNED_IDENTITY_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
     BID_OWNED_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_BID_OWNED,
@@ -48,11 +49,19 @@ def _fetch_uid_rows(cursor, table: str, columns: str, uid_ints: Sequence[int]):
     return rows
 
 
-class MalformedBidOwnedUidError(RuntimeError):
+class DamagedBidRowError(RuntimeError):
+    """A persisted bid-owned row cannot be read as part of its bid."""
+
+    def __init__(self, message: str, row: DamagedRow | None = None) -> None:
+        super().__init__(message)
+        self.row = row
+
+
+class MalformedBidOwnedUidError(DamagedBidRowError):
     """A persisted bid-owned entity has no valid positive integer UID."""
 
 
-class DuplicateBidOwnedUidError(RuntimeError):
+class DuplicateBidOwnedUidError(DamagedBidRowError):
     """A bid-owned table contains multiple rows for one authoritative UID."""
 
 
@@ -60,11 +69,11 @@ class MissingBidOwnedUidError(RuntimeError):
     """A required persisted owner or mutation target does not exist."""
 
 
-class DanglingBidOwnedReferenceError(RuntimeError):
+class DanglingBidOwnedReferenceError(DamagedBidRowError):
     """A persisted child points to an owner that does not exist."""
 
 
-class CyclicBidOwnedReferenceError(RuntimeError):
+class CyclicBidOwnedReferenceError(DamagedBidRowError):
     """A persisted self-referential ownership graph contains a cycle."""
 
 
@@ -81,6 +90,7 @@ def _uid_participates_in_a_cycle(
 ) -> CyclicBidOwnedReferenceError:
     return CyclicBidOwnedReferenceError(
         f"{table}.UID={uid} participates in a {parent_column} cycle.",
+        DamagedRow(table, str(uid)),
     )
 
 
@@ -98,6 +108,7 @@ def _uid_references_missing_uid_through(
         " through "
         f"{child_column}"
         ".",
+        DamagedRow(child_table, str(child_uid)),
     )
 
 
@@ -169,14 +180,16 @@ def require_valid_unique_bid_owned_uids(
             raise MalformedBidOwnedUidError(
                 BID_OWNED_IDENTITY_MESSAGE_CONTAINS_MALFORMED_UID_AUTHORITATIVE_BID_OWNED.format(
                     table=table, rendered=rendered
-                )
+                ),
+                DamagedRow(table, uid),
             )
         canonical_uid = str(int(uid))
         if canonical_uid in seen:
             raise DuplicateBidOwnedUidError(
                 BID_OWNED_IDENTITY_MESSAGE_CONTAINS_DUPLICATE_UID_AUTHORITATIVE_BID_OWNED.format(
                     table=table, canonical_uid=canonical_uid
-                )
+                ),
+                DamagedRow(table, canonical_uid),
             )
         seen.add(canonical_uid)
 

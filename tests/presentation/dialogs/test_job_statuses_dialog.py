@@ -17,6 +17,8 @@ from ost_visualizer.presentation.dialogs.job_statuses_dialog import (
     JobStatusesDialogCallbacks,
 )
 from ost_visualizer.presentation.texts import (
+    EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+    EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
     JOB_STATUSES_DIALOG_BUTTON_MOVE_DOWN,
     JOB_STATUSES_DIALOG_BUTTON_MOVE_UP,
     JOB_STATUSES_DIALOG_HEADER_DESCRIPTION,
@@ -439,6 +441,185 @@ class JobStatusesOrderAndLockTests(unittest.TestCase):
             ],
         )
         self.assertFalse(dialog.tree.isSortingEnabled())
+
+
+_DIALOG_MODULE = "ost_visualizer.presentation.utils.dialog"
+
+
+class JobStatusesUnsavedChangesTests(unittest.TestCase):
+    CLOSES = (
+        ("esc", lambda dialog: QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)),
+        ("x", lambda dialog: dialog.close()),
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def setUp(self):
+        patcher = patch(f"{_DIALOG_MODULE}.confirm_save_discard_cancel")
+        self.question = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.saves = []
+        self.stores = True
+
+    def _save(self, changes):
+        self.saves.append([row["name"] for row in changes["new"] + changes["updated"]])
+        return {} if self.stores else False
+
+    def _dialog(self, *, menu_mode=True, **callbacks):
+        dialog = JobStatusesDialog(
+            FakeIconProvider(),
+            job_statuses=[
+                JobStatus(uid="1", name="Open", locked=False, sequence=1),
+                JobStatus(uid="2", name="Bid", locked=False, sequence=2),
+            ],
+            menu_mode=menu_mode,
+            callbacks=JobStatusesDialogCallbacks(
+                **(callbacks or {"save_fn": self._save})
+            ),
+        )
+        self.addCleanup(delete, dialog)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        return dialog
+
+    def _rename(self, dialog, name="Opened"):
+        dialog.tree.topLevelItem(0).setText(1, name)
+
+    def _lock(self, dialog):
+        box = dialog.tree.itemWidget(dialog.tree.topLevelItem(0), 0)
+        box.findChild(QtWidgets.QCheckBox).click()
+
+    def _move(self, dialog, button):
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        button.click()
+
+    def test_esc_and_x_ask_and_follow_the_answer(self):
+        for name, close in self.CLOSES:
+            for reply, saves, visible in (
+                (True, [["Opened", "Bid"]], False),
+                (False, [], False),
+                (None, [], True),
+            ):
+                with self.subTest(close=name, reply=reply):
+                    self.saves.clear()
+                    self.question.reset_mock()
+                    self.question.return_value = reply
+                    dialog = self._dialog()
+                    self._rename(dialog)
+                    close(dialog)
+                    self.question.assert_called_once_with(
+                        dialog,
+                        EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
+                        EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+                    )
+                    self.assertEqual(self.saves, saves)
+                    self.assertEqual(dialog.isVisible(), visible)
+                    self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Opened")
+
+    def test_every_kind_of_change_is_asked_about(self):
+        self.question.return_value = None
+        for name, change in (
+            ("lock", self._lock),
+            ("order", lambda dialog: self._move(dialog, dialog.btn_move_down)),
+            ("new", lambda dialog: dialog._on_new_with_name("Done")),
+        ):
+            with self.subTest(change=name):
+                self.question.reset_mock()
+                dialog = self._dialog()
+                change(dialog)
+                dialog.close()
+                self.question.assert_called_once()
+                self.assertTrue(dialog.isVisible())
+
+    def test_nothing_is_asked_without_a_change(self):
+        def change_and_back(dialog):
+            self._rename(dialog)
+            self._rename(dialog, "Open")
+            self._lock(dialog)
+            self._lock(dialog)
+            self._move(dialog, dialog.btn_move_down)
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(1))
+            dialog.btn_move_up.click()
+
+        def delete_stored(dialog):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            with patch(
+                f"{_DIALOG_MODULE}.confirm_multi_delete", return_value=[("Open", "1")]
+            ):
+                dialog.btn_delete.click()
+
+        for close_name, close in self.CLOSES:
+            for name, steps in (
+                ("nothing", lambda _dialog: None),
+                ("taken back", change_and_back),
+                ("blank new row", lambda dialog: dialog._on_new_with_name("")),
+                ("stored delete", delete_stored),
+            ):
+                with self.subTest(close=close_name, steps=name):
+                    dialog = self._dialog()
+                    steps(dialog)
+                    close(dialog)
+                    self.assertFalse(dialog.isVisible())
+        self.question.assert_not_called()
+
+    def test_x_asks_about_a_name_still_being_typed(self):
+        self.question.return_value = True
+        dialog = self._dialog()
+        dialog.activateWindow()
+        self.app.processEvents()
+        dialog.tree.editItem(dialog.tree.topLevelItem(0), 1)
+        dialog.tree.findChild(QtWidgets.QLineEdit).setText("Typed")
+        dialog.close()
+        self.assertEqual(self.saves, [["Typed", "Bid"]])
+        self.assertFalse(dialog.isVisible())
+
+    def test_the_picker_of_the_cover_sheet_closes_without_a_question(self):
+        for name, close in self.CLOSES:
+            with self.subTest(close=name):
+                dialog = self._dialog(menu_mode=False)
+                self._rename(dialog)
+                close(dialog)
+                self.assertFalse(dialog.isVisible())
+        self.question.assert_not_called()
+        self.assertEqual(self.saves, [])
+
+    def test_a_refused_save_keeps_the_window_and_the_typed_name(self):
+        self.question.return_value = True
+        self.stores = False
+        dialog = self._dialog()
+        self._rename(dialog)
+        dialog.close()
+        self.assertEqual(self.saves, [["Opened", "Bid"]])
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Opened")
+
+    def test_a_queued_save_closes_the_window_only_when_it_is_stored(self):
+        self.question.return_value = True
+        sent = []
+        dialog = self._dialog(
+            save_async_fn=lambda _changes, completed: sent.append(completed) or True
+        )
+        self._rename(dialog)
+        dialog.close()
+        dialog.close()
+        self.question.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+        sent.pop()(False, None)
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Opened")
+        dialog.close()
+        sent.pop()(True, {})
+        self.assertFalse(dialog.isVisible())
+
+    def test_a_lost_edit_lock_closes_without_a_question(self):
+        dialog = self._dialog()
+        self._rename(dialog)
+        dialog.reject()
+        self.question.assert_not_called()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(self.saves, [])
 
 
 class JobStatusesDialogLayoutTests(unittest.TestCase):

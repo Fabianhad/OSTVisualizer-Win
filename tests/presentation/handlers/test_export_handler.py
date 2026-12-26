@@ -114,6 +114,9 @@ class _FakeProjectData:
     def get_all_annotations(self):
         return []
 
+    def get_unread_tables(self):
+        return frozenset()
+
 
 _CANCELLED_WARNING = (
     "Export Cancelled",
@@ -1571,6 +1574,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 get_page=lambda _uid: page,
                 get_page_takeoffs=lambda _uid: [],
                 get_current_bid=lambda: bid,
+                get_unread_tables=frozenset,
                 get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),
             )
 
@@ -1657,6 +1661,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 get_page=lambda _uid: page,
                 get_page_takeoffs=lambda _uid: [],
                 get_current_bid=lambda: bid,
+                get_unread_tables=frozenset,
                 get_current_bid_ref=lambda: BidRef("bid.mdb", "bid-1"),
             )
 

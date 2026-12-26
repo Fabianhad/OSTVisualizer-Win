@@ -66,6 +66,8 @@ from ..texts import (
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_DISCARDED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_CHANGESET_WAS_REJECTED,
     AI_CHANGESET_APPLIER_MESSAGE_THE_SCALE_WAS_NOT_SAVED,
+    CONDITIONS_SIDEBAR_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ,
+    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
 )
 from ..utils.keyword_options import reject_unknown_options
 from .ai_changeset_approval import ApplyOutcome
@@ -211,6 +213,16 @@ class AiChangesetApplier:
         if denial:
             done(ApplyOutcome(False, None, denial, ERROR_FEATURE_DENIED))
             return
+        if record.created_folder and self._project.are_condition_folders_unread():
+            done(
+                ApplyOutcome(
+                    False,
+                    None,
+                    CONDITIONS_SIDEBAR_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ,
+                    ERROR_APPLY_FAILED,
+                )
+            )
+            return
 
         def finished(commit: AiChangesetCommit) -> None:
             if not commit.committed:
@@ -230,6 +242,10 @@ class AiChangesetApplier:
 
     def _apply_elements(self, changeset: AiChangeset, done: Done) -> None:
         conditions = changeset.resolved_conditions()
+        unread = self._unread_for_new_conditions() if conditions else ""
+        if unread:
+            done(ApplyOutcome(False, None, unread, ERROR_APPLY_FAILED))
+            return
         key = (changeset.database_id, str(changeset.bid_uid))
         folder_uid = self._session_folders.get(key)
         if (
@@ -320,6 +336,16 @@ class AiChangesetApplier:
                 changeset.database_id, str(changeset.bid_uid), plan
             )
         )
+
+    def _unread_for_new_conditions(self) -> str:
+        messages = []
+        if self._project.are_bid_layers_unread():
+            messages.append(LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ)
+        if self._project.are_condition_folders_unread():
+            messages.append(
+                CONDITIONS_SIDEBAR_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ
+            )
+        return "\n".join(messages)
 
     def _apply_scale(self, changeset: AiChangeset, done: Done) -> None:
         scale = changeset.resolved_scale()

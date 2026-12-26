@@ -1315,11 +1315,16 @@ class _TakeoffPlanViewOverlayRefreshFixture(unittest.TestCase):
             if isinstance(item, QGraphicsPolygonItem)
         )
 
+    def _make_scene(self):
+        scene = QtWidgets.QGraphicsScene()
+        self.addCleanup(delete, scene)
+        return scene
+
     def _make_incremental_refresh_view(self, renderer):
         page = Page(uid="page-1", name="Page 1", width_pts=100.0, height_pts=100.0)
         bid_ref = BidRef(file_path="bid.mdb", bid_uid="bid-1")
         view = TakeoffPlanView.__new__(TakeoffPlanView)
-        view._scene = QtWidgets.QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = SceneBuilder(renderer, FakeAnnotationRenderer())
         view._current_bid_page_uid = page.uid
         view._current_page = page
@@ -9488,6 +9493,7 @@ class PdfTextSelectionTests(unittest.TestCase):
     def _make_view(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._scene = QGraphicsScene()
+        self.addCleanup(delete, view._scene)
         view._current_bid_ref = None
         view._current_page = Page(
             uid="page-1",

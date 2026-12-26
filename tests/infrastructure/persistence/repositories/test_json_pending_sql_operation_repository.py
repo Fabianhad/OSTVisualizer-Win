@@ -1,6 +1,7 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from dataclasses import replace
@@ -13,9 +14,12 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     PendingSqlOperationRecord,
     ResourceRef,
 )
+from ost_visualizer.infrastructure.persistence.repositories import json_repository_base
 from ost_visualizer.infrastructure.persistence.repositories.json_pending_sql_operation_repository import (
     JsonPendingSqlOperationRepository,
 )
+from tests.helpers import skips
+from tests.helpers.file_in_use import OtherProgram
 
 
 class PendingSqlOperationRepositoryTests(unittest.TestCase):
@@ -512,7 +516,7 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             with (
                 patch.object(
                     JsonPendingSqlOperationRepository,
-                    "_load_json",
+                    "_load_json_when_free",
                     side_effect=OSError("locked by another process"),
                 ),
                 self.assertRaises(OSError),
@@ -643,14 +647,14 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
             ):
                 _path, repository = self._repository(directory)
                 repository.save(record)
-                load = repository._load_json
+                load = repository._load_json_when_free
                 held = []
 
                 def load_json(load=load, held=held, lock=repository._lock):
                     held.append(lock.locked())
                     return load()
 
-                repository._load_json = load_json
+                repository._load_json_when_free = load_json
                 self.assertEqual(getattr(repository, operation)(*arguments), expected)
                 self.assertEqual(held, [True])
                 self.assertFalse(repository._lock.locked())
@@ -687,3 +691,67 @@ class PendingSqlOperationRepositoryDurabilityTests(unittest.TestCase):
                 item for item in records if int(item.operation_id[-4:], 16) % 2 == 1
             )
             self.assertEqual(repository.list_all(), expected)
+
+
+@skips.requires_windows
+class PendingOperationsFileInUseTests(unittest.TestCase):
+    """Owner answer 67: another program that holds the file for a moment, such
+    as a virus scanner, does not make the read before a change fail."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "pending_sql_operations.json"
+        self.repository = JsonPendingSqlOperationRepository(self.path)
+        self.kept = _pending_record()
+        self.added = _pending_record(operation_id=str(uuid.UUID(int=2)))
+
+    def hold(self):
+        """The file in use, with none of the shared waits spent yet."""
+        waits = patch.object(
+            json_repository_base,
+            "_SQL_JOURNAL_WAITS",
+            json_repository_base._SharedWaits(),
+        )
+        waits.start()
+        self.addCleanup(waits.stop)
+        self.path.unlink(missing_ok=True)
+        self.repository.save(self.kept)
+        program = OtherProgram(self.path)
+        self.addCleanup(program.let_go)
+        return program
+
+    def test_a_file_in_use_for_a_moment_is_used_after_a_short_wait(self):
+        for operation, arguments, expected, left in (
+            ("list_all", (), (self.kept,), (self.kept,)),
+            ("save", (self.added,), None, (self.kept, self.added)),
+            ("remove", (self.kept.operation_id,), None, ()),
+            ("keep_unreadable_file_aside", (), "", (self.kept,)),
+        ):
+            with self.subTest(operation=operation):
+                release = threading.Timer(0.05, self.hold().let_go)
+                release.start()
+                self.addCleanup(release.join)
+                try:
+                    answer = getattr(self.repository, operation)(*arguments)
+                finally:
+                    release.join()
+                self.assertEqual(answer, expected)
+                self.assertCountEqual(self.repository.list_all(), left)
+
+    def test_a_file_that_stays_in_use_is_refused_soon_and_left_alone(self):
+        for operation, arguments in (
+            ("list_all", ()),
+            ("save", (self.added,)),
+            ("remove", (self.kept.operation_id,)),
+            ("keep_unreadable_file_aside", ()),
+        ):
+            with self.subTest(operation=operation):
+                program = self.hold()
+                started = time.monotonic()
+                with self.assertRaisesRegex(OSError, "^Unable to read"):
+                    getattr(self.repository, operation)(*arguments)
+                self.assertLess(time.monotonic() - started, 1.0)
+                program.let_go()
+                self.assertEqual(self.repository.list_all(), (self.kept,))
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])

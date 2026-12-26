@@ -208,6 +208,11 @@ def require_sql_client_editability(
         )
 
 
+def drain_results(cursor) -> None:
+    while cursor.nextset():
+        pass
+
+
 def apply_sql_client_permissions(cursor, database_user: str = "") -> None:
     permission_statements = [
         (
@@ -256,3 +261,4 @@ def apply_sql_client_permissions(cursor, database_user: str = "") -> None:
         "DECLARE @statement nvarchar(max); " + " ".join(permission_statements),
         database_user,
     )
+    drain_results(cursor)

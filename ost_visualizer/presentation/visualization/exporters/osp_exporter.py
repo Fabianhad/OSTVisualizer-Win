@@ -20,6 +20,7 @@ from ....application.interfaces.i_uom_service import IUOMService
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
 from ....domain.services.file_error_reasons import describe_write_failure
+from ....domain.services.file_names import bid_name_for_filename
 from ....domain.utils.file_beside import create_file_beside
 from ....shared.texts import (
     EXPORT_SERVICE_LABEL_BID,
@@ -39,7 +40,6 @@ from ...texts import (
 from . import ost_cab
 
 logger = logging.getLogger(__name__)
-_DEFAULT_BID_NAME = EXPORT_SERVICE_LABEL_BID
 _IMAGE_PATH_ATTRS = ("ImagePath", "OverlayImagePath")
 _INVALID_PATH_CHARS = set('/\\:*?"<>|')
 _PACKAGE_IMAGE_ROOT = "TempImages!.tmp"
@@ -103,13 +103,7 @@ class OspExporter:
                         ),
                         error_code=ExportErrorCode.WRITE_FAILED,
                     )
-                ost_name = (
-                    self._safe_path_component(
-                        bid_name or _DEFAULT_BID_NAME,
-                        default=_DEFAULT_BID_NAME,
-                    )
-                    + ".ost"
-                )
+                ost_name = f"{bid_name_for_filename(bid_name.strip())}.ost"
                 ost_path = tmp_path / ost_name
                 ost_exporter = self._ost_exporter_factory(self._uom_service)
                 ost_result = ost_exporter.export(package_data, str(ost_path))
@@ -264,7 +258,11 @@ class OspExporter:
                     package_member_path
                 )
                 package_image_sources[package_member_path] = image_reference.source_path
-            if package_member_path.casefold() != direct_member_path.casefold():
+            stored_path = Path(image_reference.page_row[image_reference.attribute_name])
+            if (
+                package_member_path.casefold()
+                != f"{_PACKAGE_IMAGE_ROOT}\\{stored_path.name}".casefold()
+            ):
                 image_reference.page_row[image_reference.attribute_name] = (
                     package_member_path
                 )
@@ -325,7 +323,9 @@ class OspExporter:
         )
 
     def _safe_image_filename(self, filename: str) -> str:
-        return self._safe_path_component(filename or "image", default="image")
+        return bid_name_for_filename(
+            self._safe_path_component(filename or "image", default="image")
+        )
 
     def _generate_bid_trans_xml(self, tmp_path: Path) -> Path:
         root = ET.Element("XML_ROOT")

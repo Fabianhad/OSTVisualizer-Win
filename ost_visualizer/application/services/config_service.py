@@ -19,11 +19,16 @@ class ConfigService:
     def get_config_snapshot(self):
         return self.config_model.snapshot()
 
-    def update_app_options(self, config, *, keep_unsaved: bool = False):
+    def update_app_options(
+        self, config, *, keep_unsaved: bool = False, replace_stored: bool = False
+    ):
         chosen = frozenset(config) if isinstance(config, Mapping) else frozenset()
         config = self._config_from_update(config)
         changed = self.config_model.update_options(
-            config, chosen, keep_unsaved=keep_unsaved
+            config,
+            chosen,
+            keep_unsaved=keep_unsaved,
+            replace_stored=replace_stored,
         )
         if changed:
             current = self.config_model.snapshot().to_dict()

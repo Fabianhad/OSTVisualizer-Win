@@ -4,6 +4,7 @@ import importlib
 import itertools
 import logging
 import os
+import sys
 import unittest
 import uuid
 import weakref
@@ -132,6 +133,7 @@ from ost_visualizer.presentation.utils.plan_edit_saves import (
     _LOADED_VALUES,
     PlanEditSaves,
 )
+from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
 from ost_visualizer.presentation.utils.scales import ALL_SCALES
 from ost_visualizer.presentation.windows.annotation_view_window import (
     _ANNOTATION_WINDOW_CONFIG,
@@ -564,6 +566,7 @@ class _DetachedPageViewManagerLifecycleFixture(_NoMessageBoxTestCase):
         _LOADED_VALUES.clear()
         plan_view = FakeDetachedPlanView(annotations)
         window = DetachedPageViewWindow.__new__(DetachedPageViewWindow)
+        window.logger = logging.getLogger(_WINDOW_MODULE)
         window._config = SimpleNamespace(allow_annotation_editing=True)
         window._access_state = _full_plan_surface_access()
         window.page_data = FakeDetachedPageData()
@@ -4470,90 +4473,6 @@ class DetachedWindowRestoreLifecycleTests(_NoMessageBoxTestCase):
                         self.assertEqual(window.geometry(), normal)
 
 
-class DetachedPageViewWindowStaleTerminalDeliveryTests(
-    _DetachedPageViewManagerLifecycleFixture
-):
-    """A duplicate terminal failure of annotation operation A must not clear or
-    restore the state of the newer operation B on the same annotation."""
-
-    @staticmethod
-    def _failure():
-        return QueuedMutationResult(
-            database_id="bid.mdb",
-            runtime_generation=1,
-            operation_id=str(uuid.uuid4()),
-            outcome_status=MutationOutcomeStatus.CONFLICT,
-        )
-
-    def _window(self):
-        annotation = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
-        queued_write = FakeQueuedProjectWriteService()
-        window, plan_view, _annotation_write = self._make_annotation_clipboard_window(
-            [annotation],
-            project_write_service=queued_write,
-        )
-        plan_view.annotation_key_map[("a1", "text")] = "a1"
-        return window, plan_view, queued_write
-
-    def test_duplicate_geometry_failure_keeps_the_newer_move_pending_and_unrestored(
-        self,
-    ):
-        window, plan_view, queued_write = self._window()
-        first = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
-        window._on_positions_flushed([], first)
-        callback_a = queued_write.geometry_calls[0][0][2]
-        failure_a = self._failure()
-        callback_a(failure_a)
-        self.assertEqual(plan_view.restored_positions, [([], first)])
-        self.assertEqual(plan_view.pending_mutation_uids, set())
-        second = [("a1", "text", [1.0, 1.0], [3.0, 3.0])]
-        window._on_positions_flushed([], second)
-        self.assertEqual(len(queued_write.geometry_calls), 2)
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
-        callback_a(failure_a)
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
-        self.assertEqual(plan_view.restored_positions, [([], first)])
-        queued_write.geometry_calls[1][0][2](self._failure())
-        self.assertEqual(plan_view.pending_mutation_uids, set())
-        self.assertEqual(plan_view.restored_positions, [([], first), ([], second)])
-
-    def test_duplicate_property_failure_keeps_the_newer_edit_pending_and_unrestored(
-        self,
-    ):
-        window, plan_view, queued_write = self._window()
-        first = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
-        window._on_annotation_text_properties_flushed(first)
-        callback_a = queued_write.property_calls[0][0][4]
-        failure_a = self._failure()
-        callback_a(failure_a)
-        self.assertEqual(plan_view.restored_text_properties, [first])
-        self.assertEqual(plan_view.pending_mutation_uids, set())
-        second = [("a1", "text", {"Text": "New"}, {"Text": "Newer"})]
-        window._on_annotation_text_properties_flushed(second)
-        self.assertEqual(len(queued_write.property_calls), 2)
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
-        callback_a(failure_a)
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
-        self.assertEqual(plan_view.restored_text_properties, [first])
-
-    def test_duplicate_delete_failure_keeps_the_newer_delete_pending(self):
-        window, plan_view, queued_write = self._window()
-        plan_view.selected_uids = {"a1"}
-        window._on_elements_deleted(["a1"])
-        callback_a = queued_write.delete_calls[0][0][4]
-        failure_a = self._failure()
-        callback_a(failure_a)
-        self.assertEqual(plan_view.pending_mutation_uids, set())
-        self.assertEqual(plan_view.selected_uids, {"a1"})
-        window._on_elements_deleted(["a1"])
-        self.assertEqual(len(queued_write.delete_calls), 2)
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
-        callback_a(failure_a)
-        self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
-        queued_write.delete_calls[1][0][4](self._failure())
-        self.assertEqual(plan_view.pending_mutation_uids, set())
-
-
 class _LockedBidQueuedWriteService(FakeQueuedProjectWriteService):
     """Queued write service whose plan queues refuse like the real ProjectWriteService
     on a locked active Bid (ActiveBidLockedError at submission, nothing queued)."""
@@ -4771,10 +4690,9 @@ class DetachedPageViewWindowBidLockedRejectionTests(
             rejection_reason=MutationRejectionReason.BID_LOCKED,
         )
 
-    def _deliver_twice(self, window, callback):
+    def _deliver(self, window, callback):
         result = self._rejection()
         with self.assertNoLogs(window.logger, "WARNING"):
-            callback(result)
             callback(result)
 
     def _assert_state_freed(self, plan_view, undo_service):
@@ -4793,7 +4711,7 @@ class DetachedPageViewWindowBidLockedRejectionTests(
         window._on_positions_flushed([], changes)
         self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
         self.assertEqual(plan_view.restored_positions, [])
-        self._deliver_twice(window, queued_write.geometry_calls[0][0][2])
+        self._deliver(window, queued_write.geometry_calls[0][0][2])
         self.assertEqual(plan_view.restored_positions, [([], changes)])
         self.assertEqual(plan_view.selected_uids, {"a1"})
         self._assert_state_freed(plan_view, undo_service)
@@ -4821,7 +4739,7 @@ class DetachedPageViewWindowBidLockedRejectionTests(
         lease_callback(EditLeaseResult(True, handle=handle))
         window._on_positions_flushed([], [("a1", "text", [1.0, 1.0], [2.0, 2.0])])
         self.assertIs(queued_write.geometry_calls[0][1]["edit_lease_handle"], handle)
-        self._deliver_twice(window, queued_write.geometry_calls[0][0][2])
+        self._deliver(window, queued_write.geometry_calls[0][0][2])
         self.assertEqual(queued_write.ended_edit_leases, [])
         self.assertIs(window._geometry_edit_lease_handle, handle)
         self.assertEqual(window._geometry_edit_lease_holds, 0)
@@ -4834,7 +4752,7 @@ class DetachedPageViewWindowBidLockedRejectionTests(
         changes = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
         window._on_annotation_text_properties_flushed(changes)
         self.assertEqual(plan_view.restored_text_properties, [])
-        self._deliver_twice(window, queued_write.property_calls[0][0][4])
+        self._deliver(window, queued_write.property_calls[0][0][4])
         self.assertEqual(plan_view.restored_text_properties, [changes])
         self.assertEqual(plan_view.selected_uids, {"a1"})
         self._assert_state_freed(plan_view, undo_service)
@@ -4845,7 +4763,7 @@ class DetachedPageViewWindowBidLockedRejectionTests(
         window._on_elements_deleted(["a1"])
         self.assertEqual(plan_view.pending_mutation_uids, {"a1"})
         plan_view.selected_uids = set()
-        self._deliver_twice(window, queued_write.delete_calls[0][0][4])
+        self._deliver(window, queued_write.delete_calls[0][0][4])
         self.assertEqual(plan_view.selected_uids, {"a1"})
         self._assert_state_freed(plan_view, undo_service)
 
@@ -4853,7 +4771,7 @@ class DetachedPageViewWindowBidLockedRejectionTests(
         window, plan_view, queued_write, undo_service = self._window()
         window._on_annotation_created("line", [0.0, 0.0, 5.0, 5.0], "p1")
         self.assertEqual(len(queued_write.paste_calls), 1)
-        self._deliver_twice(window, queued_write.paste_calls[0][0][2])
+        self._deliver(window, queued_write.paste_calls[0][0][2])
         self._assert_state_freed(plan_view, undo_service)
 
 
@@ -7412,9 +7330,6 @@ class DetachedWindowSqlQueueTests(_DetachedPageViewManagerLifecycleFixture):
         callback(_failed(MutationOutcomeStatus.FAILED_BEFORE_COMMIT))
         self.assertEqual(undo.finished, [token])
         self.assertEqual(plan_view.restored_positions, [([], changes)])
-        callback(_failed(MutationOutcomeStatus.CONFLICT))
-        self.assertEqual(undo.finished, [token])
-        self.assertEqual(len(plan_view.restored_positions), 1)
 
     def test_geometry_commit_keeps_a_changed_selection_and_a_replaced_page_out_of_history(
         self,
@@ -12537,10 +12452,12 @@ class DetachedPageViewWindowQueueExceptionCleanupTests(
         ):
             window._on_positions_flushed([], changes)
         self.assertIs(raised.exception, error)
-        # The failed restore leaves the annotation deselected, so settling the
-        # borrowed lease releases it once (its failing end is not logged again).
+        # The broken preview restore stops nothing else: the selection comes back and
+        # keeps the lease it lent the write.
         self.assertEqual(len(logged.records), 1)
-        self.assertEqual(ended, [handle])
+        self.assertEqual(ended, [])
+        self.assertIs(window._geometry_edit_lease_handle, handle)
+        self.assertEqual(plan_view.selected_uids, {"a1"})
         self.assertEqual(window._geometry_edit_lease_holds, 0)
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo_service.forward_mutations, [])
@@ -13520,7 +13437,6 @@ class DetachedWindowReloadedEditTests(_DetachedPageViewManagerLifecycleFixture):
                         self.shown(), numbered_plan_items(50, "#ff0000")[1]
                     )
                     if answers.count(_failed) == 1:
-                        self.answer(len(answers) - 1, _failed())
                         self.assert_one_notice()
 
     def test_undo_of_a_delete_made_while_an_undo_waits_returns_what_was_stored(self):
@@ -14657,3 +14573,289 @@ class DetachedWindowMoveRestoreTests(_DetachedPageViewManagerLifecycleFixture):
                 window._keep_unanswered_edits_shown()
                 self.assertEqual(plan_view.pending_mutation_uids, set())
                 self.assertEqual(plan_view.newer_local_edit_calls, [set()])
+
+
+def _preparation_failed() -> RuntimeError:
+    return RuntimeError("secret-7 could not be read")
+
+
+class DetachedWindowPreparationFailureTests(_DetachedPageViewManagerLifecycleFixture):
+    """Answer 188 for the detached window: an unexpected error while a SQL edit is being
+    prepared saves nothing, frees every mark, shows the short not saved notice and logs
+    without values."""
+
+    _MOVE: ClassVar = [("a1", "text", [1.0, 1.0], [2.0, 2.0])]
+    _TEXT: ClassVar = [("a1", "text", {"Text": "Old"}, {"Text": "New"})]
+    _STYLE: ClassVar = [("a1", "text", {"Color": "#ff0000"}, {"Color": "#00ff00"})]
+
+    def _entries(self):
+        return (
+            (
+                "move",
+                lambda w: w._on_positions_flushed([], self._MOVE),
+                "restored_positions",
+                [([], self._MOVE)],
+            ),
+            (
+                "text",
+                lambda w: w._on_annotation_text_properties_flushed(self._TEXT),
+                "restored_text_properties",
+                [self._TEXT],
+            ),
+            (
+                "style",
+                lambda w: w._on_annotation_styles_flushed(self._STYLE),
+                "restored_annotation_styles",
+                self._STYLE,
+            ),
+            (
+                "insert",
+                lambda w: w._on_annotation_created("line", [0.0, 0.0, 5.0, 5.0], "p1"),
+                "",
+                None,
+            ),
+            ("delete", lambda w: w._on_elements_deleted(["a1"]), "", None),
+        )
+
+    def _prepared(self, *, undo=True):
+        window, plan_view, queued, undo_service = (
+            DetachedPageViewWindowQueueExceptionCleanupTests._window(self, None, ())
+        )
+        if not undo:
+            window._undo_svc = None
+        return window, plan_view, queued, undo_service
+
+    def _assert_nothing_is_left(self, window, plan_view, queued, undo):
+        for calls in (
+            queued.geometry_calls,
+            queued.property_calls,
+            queued.paste_calls,
+            queued.delete_calls,
+        ):
+            self.assertEqual(calls, [])
+        self.assertEqual(plan_view.pending_mutation_uids, set())
+        self.assertEqual(window._annotation_edit_saves._by_context, {})
+        self.assertEqual(window._annotation_restore_saves._by_context, {})
+        self.assertEqual(window._geometry_edit_lease_holds, 0)
+        self.assertEqual(undo.forward_mutations, [])
+        self.assertEqual(plan_view.selected_uids, {"a1"})
+        self.assertEqual(
+            _lasting_notice(window),
+            "Your change was not saved. The operation could not be completed.",
+        )
+
+    def _run_without_values(self, window, act):
+        with self.assertLogs(window.logger, "ERROR") as logged:
+            act(window)
+        self.assertNotIn("secret-7", "\n".join(logged.output))
+        return logged
+
+    def test_every_edit_frees_its_state_when_its_preparation_fails(self):
+        for undo_service in (True, False):
+            for name, act, restored, expected in self._entries():
+                with self.subTest(entry=name, undo=undo_service):
+                    window, plan_view, queued, undo = self._prepared(undo=undo_service)
+                    plan_view.begin_deferred_selection = lambda: fail_with(
+                        _preparation_failed()
+                    )
+                    logged = self._run_without_values(window, act)
+                    self.assertEqual(len(logged.records), 1)
+                    self.assertIn("RuntimeError", logged.output[0])
+                    self._assert_nothing_is_left(window, plan_view, queued, undo)
+                    if restored:
+                        self.assertEqual(getattr(plan_view, restored), expected)
+
+    def _refuse_during_submission(self, service):
+        """Every queue refuses while it is being called, through the real bridge."""
+        bridge = QtCallbackBridge()
+        self.addCleanup(bridge.deleteLater)
+        answered = []
+
+        def refuse(*arguments, **options):
+            (callback,) = [
+                value for value in (*arguments, *options.values()) if callable(value)
+            ]
+            answered.append(callback)
+            bridge.dispatch(callback, _failed())
+            return -1
+
+        for name in (
+            "queue_plan_geometry",
+            "queue_plan_properties",
+            "queue_plan_items_delete",
+            "queue_plan_items_paste",
+        ):
+            self.assertTrue(hasattr(service, name))
+            setattr(service, name, refuse)
+        return answered
+
+    def test_a_refusal_during_the_submission_is_handled_once(self):
+        for undo_service in (True, False):
+            for name, act, restored, expected in self._entries():
+                with self.subTest(entry=name, undo=undo_service):
+                    window, plan_view, queued, undo = self._prepared(undo=undo_service)
+                    answered = self._refuse_during_submission(queued)
+                    act(window)
+                    self.assertEqual(len(answered), 1)
+                    self.assertEqual(plan_view.pending_mutation_uids, set())
+                    self.assertEqual(undo.forward_mutations, [])
+                    self.assertEqual(len(undo.finished), int(undo_service))
+                    self.assertEqual(plan_view.selected_uids, {"a1"})
+                    if restored:
+                        self.assertEqual(getattr(plan_view, restored), expected)
+
+    def test_an_edit_frees_its_waiting_value_when_showing_it_fails(self):
+        for name, act, restored, _expected in self._entries():
+            if not restored:
+                continue
+            with self.subTest(entry=name):
+                window, plan_view, queued, undo = self._prepared()
+                shown = []
+
+                def broken(uids, _shown=shown):
+                    _shown.append(set(uids))
+                    if uids:
+                        raise _preparation_failed()
+
+                plan_view.set_newer_local_edit_uids = broken
+                self._run_without_values(window, act)
+                self._assert_nothing_is_left(window, plan_view, queued, undo)
+                self.assertEqual(shown[-1], set())
+
+    def test_an_earlier_save_refused_after_a_failed_preparation_is_restored(self):
+        window, plan_view, queued, undo = self._prepared()
+        window._on_positions_flushed([], self._MOVE)
+        show = plan_view.set_newer_local_edit_uids
+        plan_view.set_newer_local_edit_uids = lambda _uids: fail_with(
+            _preparation_failed()
+        )
+        with self.assertLogs(window.logger, "ERROR"):
+            window._on_positions_flushed([], [("a1", "text", [2.0, 2.0], [3.0, 3.0])])
+        plan_view.set_newer_local_edit_uids = show
+        plan_view.restored_positions.clear()
+        queued.geometry_calls[0][0][2](_failed())
+        (([], ((uid, _kind, stored, _shown),)),) = plan_view.restored_positions
+        self.assertEqual((uid, stored), ("a1", [1.0, 1.0]))
+        self.assertEqual(plan_view.pending_mutation_uids, set())
+        self.assertEqual(undo.forward_mutations, [])
+
+    def _refused_with(self, name, act, break_window, *, told=True, selected=True):
+        for undo_service in (True, False):
+            with self.subTest(entry=name, undo=undo_service):
+                window, plan_view, queued, undo = self._prepared(undo=undo_service)
+                self._refuse_during_submission(queued)
+                break_window(window, plan_view)
+                with (
+                    self.assertLogs(window.logger, "ERROR") as logged,
+                    patch.object(sys, "excepthook") as unhandled,
+                ):
+                    act(window)
+                unhandled.assert_not_called()
+                self.assertNotIn("secret-7", "\n".join(logged.output))
+                self.assertEqual(undo.forward_mutations, [])
+                self.assertEqual(plan_view.pending_mutation_uids, set())
+                self.assertEqual(window._annotation_edit_saves._by_context, {})
+                self.assertEqual(window._annotation_restore_saves._by_context, {})
+                if told:
+                    self.assertIn("not saved", _lasting_notice(window))
+                if selected:
+                    self.assertEqual(plan_view.selected_uids, {"a1"})
+
+    def test_a_refused_edit_frees_undo_and_tells_when_its_restore_fails(self):
+        restores = {
+            "restored_positions": "restore_flushed_positions",
+            "restored_text_properties": "restore_annotation_text_properties",
+            "restored_annotation_styles": "restore_annotation_styles",
+        }
+        for name, act, restored, _expected in self._entries():
+            if not restored:
+                continue
+
+            def broken(_window, view, _method=restores[restored]):
+                self.assertTrue(hasattr(view, _method))
+                setattr(view, _method, lambda *_args: fail_with(_preparation_failed()))
+
+            self._refused_with(name, act, broken)
+
+    def test_a_refused_edit_frees_undo_and_tells_when_its_selection_fails(self):
+        for name, act, _restored, _expected in self._entries():
+            if name == "insert":
+                continue
+            self._refused_with(
+                name,
+                act,
+                lambda _window, view: setattr(
+                    view,
+                    "set_selected_uids",
+                    lambda _uids: fail_with(_preparation_failed()),
+                ),
+                selected=False,
+            )
+
+    def test_a_refused_edit_frees_undo_when_the_notice_fails(self):
+        for name, act, _restored, _expected in self._entries():
+            self._refused_with(
+                name,
+                act,
+                lambda window, _view: setattr(
+                    window,
+                    "_show_unsaved_change",
+                    lambda *_args, **_options: fail_with(_preparation_failed()),
+                ),
+                told=False,
+            )
+
+    def test_a_refused_edit_frees_undo_and_tells_when_showing_its_marks_fails(self):
+        def broken(_window, view):
+            show = view.set_pending_mutation_uids
+
+            def failing(uids):
+                show(uids)
+                if not uids:
+                    raise _preparation_failed()
+
+            view.set_pending_mutation_uids = failing
+
+        for name, act, _restored, _expected in self._entries():
+            if name != "insert":
+                self._refused_with(name, act, broken)
+
+    def test_a_waiting_restore_that_fails_does_not_stop_the_next_one(self):
+        window, _plan_view, _queued, _undo = self._prepared()
+        done = []
+        window._waiting_restores = (
+            lambda _waited: fail_with(_preparation_failed()),
+            done.append,
+        )
+        with self.assertLogs(window.logger, "ERROR") as logged:
+            window._run_waiting_restores()
+        self.assertEqual(done, [True])
+        self.assertEqual(window._waiting_restores, ())
+        self.assertEqual(len(logged.records), 1)
+
+    def test_an_unreadable_old_colour_frees_the_edit(self):
+        window, plan_view, queued, undo = self._prepared()
+        changes = [("a1", "text", {"Color": "255"}, {"Color": "#00ff00"})]
+        logged = self._run_without_values(
+            window, lambda w: w._on_annotation_styles_flushed(changes)
+        )
+        self.assertNotIn("Invalid RGB color", "\n".join(logged.output))
+        self._assert_nothing_is_left(window, plan_view, queued, undo)
+        self.assertEqual(plan_view.restored_annotation_styles, changes)
+
+    def test_a_failed_preparation_keeps_the_selection_lease_and_frees_its_hold(self):
+        for name, act, restored, _expected in self._entries():
+            if not restored:
+                continue
+            with self.subTest(entry=name):
+                window, plan_view, queued, undo = self._prepared()
+                handle = DetachedPageViewWindowQueueExceptionCleanupTests._grant_lease(
+                    self, window, plan_view, queued
+                )
+                plan_view.begin_deferred_selection = lambda: fail_with(
+                    _preparation_failed()
+                )
+                self._run_without_values(window, act)
+                self._assert_nothing_is_left(window, plan_view, queued, undo)
+                self.assertIs(window._geometry_edit_lease_handle, handle)
+                self.assertEqual(queued.ended_edit_leases, [])

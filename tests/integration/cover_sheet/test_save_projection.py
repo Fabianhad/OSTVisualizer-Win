@@ -20,6 +20,7 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
 )
+from ost_visualizer.domain.entities.employee import Employee
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_text_blob
 from ost_visualizer.infrastructure.mdb.components.settings_operations import (
@@ -31,6 +32,8 @@ from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
     CoverSheetDialog,
     CoverSheetDialogSources,
 )
+from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
+from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
 from ost_visualizer.presentation.handlers import cover_sheet_handler as module
 from ost_visualizer.presentation.handlers.cover_sheet_handler import (
     CoverSheetHandler,
@@ -360,8 +363,6 @@ class _AccessCoverSheet:
         menu._deferred_persistence = deferred
         menu._infrastructure_provider = provider
         menu._workspace_state_model = make_workspace_state_model()
-        identity = (object(), object())
-        menu._resolve_project_tree_target_identity = lambda _path, _uid: identity
         self.menu = menu
 
     def _run(self, start, drive):
@@ -391,8 +392,8 @@ class _AccessCoverSheet:
     def open(self, drive):
         self._run(self.handler.open_cover_sheet, drive)
 
-    def new_bid(self, drive):
-        self._run(lambda: self.menu.new_project_at(self.path, None), drive)
+    def new_bid(self, drive, project_uid=None):
+        self._run(lambda: self.menu.new_project_at(self.path, project_uid), drive)
 
     def rows(self):
         connection = support.access._connect_mdb(Path(self.path))
@@ -634,6 +635,68 @@ class AccessCoverSheetSaveBeforeCloseTests(_AccessCoverSheetFixture):
             self.assertEqual([row[1] for row in bids], [before[0][0][1], "Typed job"])
             self.assertEqual(folders, [("Typed folder",)])
 
+    @staticmethod
+    def _projects_of_the_bids(sheet):
+        rows = support.dump_tables(sheet.path)["Bids"]
+        return [str(row["BidProjectUID"]) for row in rows]
+
+    @support.in_access_child
+    def test_a_new_bid_is_created_after_the_pickers_stored_and_reloaded(self):
+        def add_status(picker):
+            picker._on_new_with_name("Quoted")
+            picker.btn_select.click()
+            return picker.result()
+
+        def choose_employee(picker):
+            picker.tree.setCurrentItem(picker.tree.topLevelItem(0))
+            picker.btn_select.click()
+            return picker.result()
+
+        with self._app() as sheet:
+            project = sheet.service.create_project(sheet.path, "Pier")
+            sheet.service.save_employees_result(
+                sheet.path,
+                {
+                    "new": [
+                        Employee(uid="n1", first_name="Alice", last_name="Stone"),
+                    ]
+                },
+            )
+
+            def drive(dialog):
+                dialog._btn_job_status_picker.click()
+                dialog._btn_employees.click()
+                self.assertEqual(dialog.combo_job_status.currentText(), "Quoted")
+                self.assertEqual(dialog.combo_estimator.currentText(), "Alice Stone")
+                dialog.ok_button.click()
+                self.assertFalse(dialog.isVisible(), sheet.errors)
+
+            with (
+                mock.patch.object(JobStatusesDialog, "exec", add_status),
+                mock.patch.object(EmployeesDialog, "exec", choose_employee),
+            ):
+                for count, target in ((2, None), (3, project)):
+                    with self.subTest(target=target):
+                        sheet.new_bid(drive, target)
+                        self.assertEqual((sheet.errors, sheet.warnings), ([], []))
+                        self.assertEqual(len(sheet.rows()[0]), count)
+            self.assertEqual(self._projects_of_the_bids(sheet)[-1], project)
+
+    @support.in_access_child
+    def test_a_new_bid_is_refused_when_its_project_was_deleted_meanwhile(self):
+        with self._app() as sheet:
+            project = sheet.service.create_project(sheet.path, "Pier")
+            before = sheet.rows()
+
+            def drive(dialog):
+                self.assertTrue(sheet.service.delete_projects(sheet.path, [project]))
+                dialog.ok_button.click()
+                self._assert_open(dialog)
+
+            sheet.new_bid(drive, project)
+            self.assertEqual(sheet.errors, [("New Project", "Failed to create bid.")])
+            self.assertEqual(sheet.rows(), before)
+
     @support.in_access_child
     def test_a_created_bid_whose_refresh_fails_closes_and_is_created_once(self):
         with self._app() as sheet:
@@ -666,7 +729,7 @@ class AccessCoverSheetSaveBeforeCloseTests(_AccessCoverSheetFixture):
                     ]
                 },
             )
-            closed, opened = statuses["n1"], statuses["n2"]
+            closed, opened = statuses.value["n1"], statuses.value["n2"]
             self.assertTrue(
                 sheet.service.update_bid_job_status(
                     sheet.path, sheet.ref.bid_uid, closed
@@ -879,6 +942,47 @@ class AccessCoverSheetSavesOnlyChangesTests(_AccessCoverSheetFixture):
             for name, edit, expected in edits:
                 with self.subTest(name):
                     self.assertEqual(self._changed_columns(sheet, edit), expected)
+
+    @support.in_access_child
+    def test_an_unusable_number_is_refused_and_the_corrected_one_is_stored(self):
+        cases = (
+            ("edit_bid_no", ("12A", "-5"), "4", ("BidNo", 4)),
+            ("edit_takeoff_increments", ("abc", "nan"), "2.5", None),
+        )
+        with self._stored(TakeoffIncrements=2.5) as sheet:
+            for name, refused, corrected, stored in cases:
+                shown = []
+
+                def edit(
+                    dialog,
+                    name=name,
+                    refused=refused,
+                    corrected=corrected,
+                    shown=shown,
+                ):
+                    field = getattr(dialog, name)
+                    before = support.dump_tables(sheet.path)
+                    with mock.patch.object(
+                        QtWidgets.QMessageBox,
+                        "warning",
+                        lambda _parent, _title, message, *_options: shown.append(
+                            message
+                        ),
+                    ):
+                        for text in refused:
+                            field.setText(text)
+                            dialog.ok_button.click()
+                            self.assertTrue(dialog.isVisible())
+                            self.assertEqual(field.text(), text)
+                    self.assertEqual(support.dump_tables(sheet.path), before)
+                    field.setText(corrected)
+
+                with self.subTest(name):
+                    self.assertEqual(
+                        self._changed_columns(sheet, edit),
+                        {("Bids", 0, stored[0]): stored[1]} if stored else {},
+                    )
+                    self.assertEqual(len(shown), len(refused))
 
     @support.in_access_child
     def test_a_new_page_renumbers_the_pages_and_changes_nothing_else(self):

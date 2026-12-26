@@ -3,6 +3,7 @@ import os
 import secrets
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -799,12 +800,13 @@ class OpenFilesTableTests(unittest.TestCase):
             {"Inside": False, "Outside": True, server.display_name: True},
         )
 
-    def test_the_close_button_and_the_window_x_both_keep_the_list(self):
+    def test_the_close_button_the_window_x_and_esc_all_keep_the_list(self):
         for close in (
             lambda dialog: QTest.mouseClick(
                 dialog.close_button, QtCore.Qt.MouseButton.LeftButton
             ),
             lambda dialog: dialog.close(),
+            lambda dialog: QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape),
         ):
             dialog = self._dialog([FileEntry(str(self._file("Alpha.mdb")))])
             close(dialog)
@@ -936,6 +938,63 @@ class OpenFilesSqlConnectionTests(unittest.TestCase):
                     dialog, OPEN_FILES_DIALOG_TITLE_SQL_SERVER, message, error
                 )
                 self.assertEqual(dialog.get_file_entries(), [])
+
+    def test_a_second_database_is_added_and_leaves_the_first_one_alone(self):
+        entry, target = self._sql_login_entry()
+        dialog = self._dialog([entry])
+        second = replace(
+            self._location(SqlAuthenticationMode.WINDOWS),
+            database="OSTV_TEST_456",
+            database_guid="00000000-0000-0000-0000-000000000456",
+        )
+        self._connect(
+            dialog,
+            properties=SqlDatabasePropertiesResult(second, SQL_SCHEMA_V1.version, ""),
+        )
+        self.assertEqual(
+            [
+                item.descriptor.sql_location.database
+                for item in dialog.get_file_entries()
+            ],
+            ["OSTV_TEST_123", "OSTV_TEST_456"],
+        )
+        self.assertEqual(list(self.store.passwords), [target])
+        self.show_info.assert_not_called()
+
+    def test_the_database_choice_gets_the_connection_databases_and_permission(self):
+        allowed = Mock()
+        dialog = self._dialog(schema_change_allowed_fn=allowed)
+        databases = dialog._sql_catalog.list_databases.return_value
+        connection_dialog, properties_dialog = self._connect(dialog)
+        options = properties_dialog.call_args.kwargs
+        connection = connection_dialog.return_value.result_data.return_value
+        self.assertIs(options["connection"], connection)
+        self.assertIs(options["databases"], databases)
+        self.assertIs(options["schema_change_allowed_fn"], allowed)
+
+    def test_esc_keeps_the_last_password_unless_the_list_could_not_be_saved(self):
+        for committed in (True, False):
+            with self.subTest(committed=committed):
+                entry, target = self._sql_login_entry()
+                dialog = self._dialog([entry])
+                for _change in range(2):
+                    last = secrets.token_urlsafe(24)
+                    self._connect(
+                        dialog,
+                        properties=SqlDatabasePropertiesResult(
+                            self._location(SqlAuthenticationMode.SQL_SERVER),
+                            SQL_SCHEMA_V1.version,
+                            last,
+                        ),
+                    )
+                dialog.show()
+                QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)
+                self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+                if committed:
+                    dialog.commit_credential_changes()
+                dialog.cleanup()
+                expected = last if committed else self.password
+                self.assertTrue(self.store.read_password(target) == expected)
 
     def test_changing_to_windows_login_drops_the_password_until_cancelled(self):
         windows = SqlDatabasePropertiesResult(

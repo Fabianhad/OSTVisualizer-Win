@@ -52,6 +52,7 @@ _DROPDOWN_KEY_AREA = "main_area"
 @dataclass(frozen=True)
 class SettingsBarAreaCallbacks:
     load_areas_fn: Callable | None = None
+    load_areas_to_edit_fn: Callable | None = None
     save_areas_fn: Callable | None = None
     save_areas_async_fn: Callable | None = None
     uses_async_areas_fn: Callable[[str], bool] | None = None
@@ -96,6 +97,7 @@ class SettingsBar(QtWidgets.QWidget):
         self._workspace_state_model = workspace_state_model
         self._get_page_fn = get_page_fn
         self._load_areas_fn = area_callbacks.load_areas_fn
+        self._load_areas_to_edit_fn = area_callbacks.load_areas_to_edit_fn
         self._used_area_uids_fn = area_callbacks.used_area_uids_fn
         self._save_areas_fn = area_callbacks.save_areas_fn
         self._save_areas_async_fn = area_callbacks.save_areas_async_fn
@@ -104,6 +106,7 @@ class SettingsBar(QtWidgets.QWidget):
         self._bid_ref: BidRef | None = None
         self._page_uid: str | None = None
         self._interactive: bool = False
+        self.is_unread = False
         self._bid_areas_in_use: set | None = None
         self._page_areas_in_use: set | None = None
         self._area_projection_revision = 0
@@ -170,14 +173,15 @@ class SettingsBar(QtWidgets.QWidget):
             set(areas_with_takeoff) if areas_with_takeoff is not None else None
         )
         if areas is None:
-            areas = []
-            if self._load_areas_fn:
-                try:
-                    areas = (
-                        self._load_areas_fn(bid_ref.file_path, bid_ref.bid_uid) or []
-                    )
-                except Exception:
-                    logger.exception("Failed to load bid areas for bar")
+            areas = (
+                self._load_areas_fn(bid_ref.file_path, bid_ref.bid_uid)
+                if self._load_areas_fn
+                else []
+            )
+        if areas is None:
+            self._show_areas_unread()
+            return
+        self.is_unread = False
         signals_were_blocked = self.area_combo.blockSignals(True)
         try:
             self.area_combo.load_areas(
@@ -187,6 +191,19 @@ class SettingsBar(QtWidgets.QWidget):
             )
         finally:
             self.area_combo.blockSignals(signals_were_blocked)
+        if self._interactive and self._page_uid:
+            self._sync_interactive_controls()
+        self.presentation_state_changed.emit()
+
+    def _show_areas_unread(self) -> None:
+        self.is_unread = True
+        signals_were_blocked = self.area_combo.blockSignals(True)
+        try:
+            self.area_combo.show_unread()
+        finally:
+            self.area_combo.blockSignals(signals_were_blocked)
+        self.area_combo.setEnabled(False)
+        self.area_browse_btn.setEnabled(False)
         self.presentation_state_changed.emit()
 
     def update_bold_states(self, areas_with_takeoff: set) -> None:
@@ -257,8 +274,10 @@ class SettingsBar(QtWidgets.QWidget):
 
     def _sync_interactive_controls(self) -> None:
         self.scale_combo.setEnabled(True)
-        self.area_combo.setEnabled(True)
-        self.area_browse_btn.setEnabled(self._bid_ref is not None)
+        self.area_combo.setEnabled(not self.is_unread)
+        self.area_browse_btn.setEnabled(
+            self._bid_ref is not None and not self.is_unread
+        )
 
     def get_dropdown_popup_sizes(self) -> dict[str, list[int]]:
         return {
@@ -272,6 +291,7 @@ class SettingsBar(QtWidgets.QWidget):
 
     def clear_bid(self) -> None:
         self._bid_ref = None
+        self.is_unread = False
         self._bid_areas_in_use = None
         area_signals_were_blocked = self.area_combo.blockSignals(True)
         try:
@@ -323,7 +343,7 @@ class SettingsBar(QtWidgets.QWidget):
         if (
             not self._access.is_allowed(Feature.EDIT_PAGE_SETTINGS)
             or not self._bid_ref
-            or not self._load_areas_fn
+            or not self._load_areas_to_edit_fn
         ):
             return
         bid_ref = self._bid_ref
@@ -340,7 +360,7 @@ class SettingsBar(QtWidgets.QWidget):
         if page is None:
             return
         try:
-            areas = self._load_areas_fn(bid_ref.file_path, bid_ref.bid_uid)
+            areas = self._load_areas_to_edit_fn(bid_ref.file_path, bid_ref.bid_uid)
         except Exception as exc:
             show_warning(
                 self,
@@ -449,11 +469,21 @@ class SettingsBar(QtWidgets.QWidget):
         def _on_saved() -> None:
             if self._bid_ref != bid_ref:
                 return
+            areas = session.refreshed_areas
+            if areas is None:
+                areas = self._read_areas_again(
+                    bid_ref,
+                    SETTINGS_BAR_TITLE_BID_AREAS,
+                    SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
+                )
+            session.refresh_failed = areas is None
+            if areas is None:
+                return
             session.areas_projected = True
             session.area_projection_revision = self._area_projection_revision + 1
             self.load_bid_areas(
                 bid_ref,
-                areas=session.refreshed_areas,
+                areas=areas,
                 areas_with_takeoff=self._bid_areas_in_use,
                 selected_uid=self.area_combo.get_current_area_uid(),
             )
@@ -467,6 +497,24 @@ class SettingsBar(QtWidgets.QWidget):
                 )
 
         return _on_saved
+
+    def _read_areas_again(
+        self, bid_ref: BidRef, title: str, message: str
+    ) -> list | None:
+        areas = failure = None
+        try:
+            areas = self._load_areas_to_edit_fn(bid_ref.file_path, bid_ref.bid_uid)
+        except Exception as exc:
+            failure = exc
+        if areas is None:
+            show_warning(
+                self,
+                title,
+                message,
+                failure,
+                context="Failed to read the bid areas again",
+            )
+        return areas
 
     def _exec_area_picker(
         self,
@@ -517,8 +565,16 @@ class SettingsBar(QtWidgets.QWidget):
         if not projection_is_current:
             return
         if not session.areas_projected:
+            areas = self._read_areas_again(
+                bid_ref,
+                SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+                SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+            )
+            if areas is None:
+                return
             self.load_bid_areas(
                 bid_ref,
+                areas,
                 areas_with_takeoff=self._bid_areas_in_use,
             )
         if self._page_areas_in_use is not None:
@@ -531,7 +587,11 @@ class SettingsBar(QtWidgets.QWidget):
                 self.area_combo.set_current_area_uid(current_uid)
                 return
             self._on_area_activated(target_uid)
-        elif prev_area_uid and not self.area_combo.get_current_area_uid():
+        elif (
+            session.areas_projected
+            and prev_area_uid
+            and not self.area_combo.get_current_area_uid()
+        ):
             self._on_area_activated("")
 
     def _on_scale_activated(self, index: int) -> None:

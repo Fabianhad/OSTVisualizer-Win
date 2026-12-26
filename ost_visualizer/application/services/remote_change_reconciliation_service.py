@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
+from ...domain.entities.hierarchy_data import HierarchyData
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.takeoff import (
     Takeoff,
@@ -10,11 +11,15 @@ from ...domain.entities.takeoff import (
     find_takeoff_parent_page_mismatches,
 )
 from ...shared.texts import (
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_A_ROW_WITHOUT_A_NUMBER,
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_ROW_OF_THE_TABLE,
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_BID_IS_NO_LONGER_UPDATED,
     REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
 )
 from ..condition_change_impact import condition_changes_require_plan_refresh
 from ..dtos.collaboration_dtos import (
     ChangeOperation,
+    DamagedBid,
     HydratedDatabaseChangeBatch,
     ReconciliationFailureKind,
     ReconciliationResult,
@@ -38,6 +43,7 @@ from ..layer_change_impact import layer_rename_preserves_rendering
 if TYPE_CHECKING:
     from ...domain.entities.bid import Bid
     from ...domain.services.project_data_service import ProjectDataService
+    from ..dtos.collaboration_dtos import DamagedRow
     from ..dtos.remote_projection_dtos import RemoteProjectionBarrier
     from .conflict_resolution_service import ConflictResolutionService
     from .database_concurrency_token_service import DatabaseConcurrencyTokenService
@@ -102,11 +108,15 @@ def _database_changes_complete(hydrated, database_changes) -> bool:
             }
         )
     }
-    if any(bid_uid not in hydrated.cover_sheet_by_bid for bid_uid in cover_sheet_bids):
+    damaged_bids = hydrated.damaged_rows_by_bid.keys()
+    if any(
+        bid_uid not in hydrated.cover_sheet_by_bid
+        for bid_uid in cover_sheet_bids - damaged_bids
+    ):
         return False
     if any(
         bid_uid not in hydrated.page_delete_content_uids_by_bid
-        for bid_uid in delete_content_bids
+        for bid_uid in delete_content_bids - damaged_bids
     ):
         return False
     if (
@@ -123,6 +133,48 @@ def _database_changes_complete(hydrated, database_changes) -> bool:
     return not (
         database_resource_types.intersection(MASTER_DATA_RESOURCE_TYPES)
         and not _master_data_complete(hydrated, database_resource_types)
+    )
+
+
+_BID_ROW_RESOURCE_TYPES = (
+    CONDITION_RESOURCE_TYPES
+    | AREA_RESOURCE_TYPES
+    | frozenset(BID_CONTENT_FAMILY_BY_RESOURCE_TYPE)
+)
+
+
+def _without_the_rows_of_bid(
+    hydrated: HydratedDatabaseChangeBatch, bid_uid: int
+) -> HydratedDatabaseChangeBatch:
+    def of_other_bids(rows_by_bid: dict) -> dict:
+        return {uid: rows for uid, rows in rows_by_bid.items() if uid != bid_uid}
+
+    return replace(
+        hydrated,
+        batch=replace(
+            hydrated.batch,
+            changes=tuple(
+                change
+                for change in hydrated.batch.changes
+                if change.resource.resource_type not in _BID_ROW_RESOURCE_TYPES
+                or change.resource.bid_uid not in {None, bid_uid}
+            ),
+        ),
+        conditions_by_bid=of_other_bids(hydrated.conditions_by_bid),
+        condition_folders_by_bid=of_other_bids(hydrated.condition_folders_by_bid),
+        areas_by_bid=of_other_bids(hydrated.areas_by_bid),
+        bid_data_by_bid=of_other_bids(hydrated.bid_data_by_bid),
+    )
+
+
+def _damage_message(row: DamagedRow) -> str:
+    label = (
+        REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_ROW_OF_THE_TABLE
+        if row.uid
+        else REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_A_ROW_WITHOUT_A_NUMBER
+    )
+    return REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_BID_IS_NO_LONGER_UPDATED.format(
+        row=label.format(uid=row.uid, table=row.table)
     )
 
 
@@ -249,6 +301,7 @@ class RemoteChangeReconciliationService:
         self._concurrency_tokens = concurrency_tokens
         self._drafts = drafts
         self._conflict_resolution = conflict_resolution
+        self._damaged_bid: tuple[str, Bid | None, DamagedBid] | None = None
 
     def capture_navigation_owner(self, database_id: str) -> Bid | None:
         active_ref = self._project_data.get_current_bid_ref()
@@ -258,6 +311,58 @@ class RemoteChangeReconciliationService:
 
     def navigation_owner_is_current(self, database_id: str, owner: Bid | None) -> bool:
         return self.capture_navigation_owner(database_id) is owner
+
+    def damaged_bid(self, database_id: str) -> DamagedBid | None:
+        if self._damaged_bid is None:
+            return None
+        damaged_database_id, owner, damaged = self._damaged_bid
+        if damaged_database_id != database_id or not self.navigation_owner_is_current(
+            database_id, owner
+        ):
+            return None
+        return damaged
+
+    def _hold_the_damaged_bid(
+        self, hydrated: HydratedDatabaseChangeBatch, bid_uid: int
+    ) -> HydratedDatabaseChangeBatch:
+        database_id = hydrated.batch.database_id
+        known = self.damaged_bid(database_id)
+        row = hydrated.damaged_rows_by_bid.get(bid_uid)
+        reread = hydrated.reread_bid_uid == bid_uid
+        if row is None and (known is None or reread):
+            self._damaged_bid = None
+            return hydrated
+        if known is None or (reread and known.row != row):
+            message = _damage_message(row)
+            self._damaged_bid = (
+                database_id,
+                self.capture_navigation_owner(database_id),
+                DamagedBid(bid_uid=bid_uid, row=row, message=message),
+            )
+            self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
+        return _without_the_rows_of_bid(hydrated, bid_uid)
+
+    def _keep_pages_of_damaged_bids(
+        self, hydrated: HydratedDatabaseChangeBatch
+    ) -> None:
+        database_id = hydrated.batch.database_id
+        held = self.damaged_bid(database_id)
+        held_uids = set() if held is None else {held.bid_uid}
+        damaged_uids = held_uids | hydrated.damaged_rows_by_bid.keys()
+        if hydrated.hierarchy_file is None or not damaged_uids:
+            return
+        shown = self._project_data.get_hierarchy()
+        read = HierarchyData([hydrated.hierarchy_file])
+        for bid_uid in damaged_uids:
+            bid_ref = BidRef(database_id, str(bid_uid))
+            before = shown.find_bid_info(bid_ref)
+            bid = read.find_bid_info(bid_ref)
+            if before is None or bid is None:
+                continue
+            unread = bid.page_count and not (bid.folders or bid.pages_without_folder)
+            if unread or bid_uid in held_uids:
+                bid.folders = before.folders
+                bid.pages_without_folder = before.pages_without_folder
 
     def apply(
         self,
@@ -284,6 +389,9 @@ class RemoteChangeReconciliationService:
                 failure_kind=ReconciliationFailureKind.MALFORMED_PAYLOAD,
             )
         active_ref = self._project_data.get_current_bid_ref()
+        if active_ref is not None and active_ref.file_path == batch.database_id:
+            hydrated = self._hold_the_damaged_bid(hydrated, int(active_ref.bid_uid))
+            batch = hydrated.batch
         condition_types_only = _condition_types_only(batch.changes)
         condition_family_changed = any(
             change.resource.resource_type in CONDITION_RESOURCE_TYPES
@@ -295,6 +403,7 @@ class RemoteChangeReconciliationService:
                 failure_kind=ReconciliationFailureKind.MALFORMED_PAYLOAD,
             )
         self._replace_database_snapshots(hydrated)
+        self._keep_pages_of_damaged_bids(hydrated)
         if active_ref is None or active_ref.file_path != batch.database_id:
             return self._apply_without_active_bid(
                 hydrated, projection_barrier, condition_types_only

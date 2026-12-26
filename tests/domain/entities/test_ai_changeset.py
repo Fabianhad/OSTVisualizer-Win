@@ -3,6 +3,7 @@ import math
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
+from ost_visualizer.domain.entities import ai_changeset as module
 from ost_visualizer.domain.entities.ai_changeset import (
     ALL_CHANGESET_STATUSES,
     ASSUMPTION_ACCEPTED,
@@ -116,9 +117,10 @@ class ChangesetCapTests(unittest.TestCase):
                 MAX_CHANGESET_NEW_CONDITIONS,
                 MAX_POLYGON_VERTICES,
                 MAX_CHANGESET_VERTICES,
+                module.MAX_OPEN_CHANGESETS_PER_BID,
                 CHANGESET_EXPIRY_SECONDS,
             ),
-            (200, 25, 2000, 20000, 1800),
+            (200, 25, 2000, 20000, 5, 1800),
         )
 
     def test_a_changeset_inside_every_cap_validates(self):
@@ -428,6 +430,7 @@ class QuantityDeltaTests(unittest.TestCase):
 
     def test_a_base_name_drops_formatting_marks_and_spells_out_the_at_sign(self):
         for text, expected in (
+            ("", "AI Slab"),
             ("\u202e", "AI Slab"),
             ("#4@12 slab", "#4at12 slab"),
         ):
@@ -595,6 +598,19 @@ def _validate_hole(outline, hole):
     ProposedTakeoff("t1", "page-1", "c1", outline, (hole,)).validate()
 
 
+def _turned(ring, degrees, offset=0.0):
+    cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return tuple(
+        value
+        for x, y in zip(ring[0::2], ring[1::2], strict=True)
+        for value in (x * cos - y * sin + offset, x * sin + y * cos + offset)
+    )
+
+
+TURNS = tuple(range(0, 360, 7))
+HUNDREDTH_OF_A_POINT_IN = 0.01 * 12.0 / 18.0
+
+
 class ChangesetEntityTests(unittest.TestCase):
     def test_entities_are_frozen(self):
         condition = ProposedCondition("c1", "Slab", 8.0, None)
@@ -618,6 +634,41 @@ class ChangesetEntityTests(unittest.TestCase):
 
     def test_a_new_changeset_starts_at_revision_zero(self):
         self.assertEqual(_changeset().revision, 0)
+
+    def test_a_new_changeset_has_no_summary_and_an_unchanged_drawing(self):
+        changeset = AiChangeset("u1", "db", "b1", "key", KIND_ELEMENTS, 0.0)
+        self.assertEqual(changeset.summary, "")
+        self.assertIs(changeset.drawing_replaced, False)
+
+    def test_only_undecided_changesets_are_open(self):
+        for status in ALL_CHANGESET_STATUSES:
+            with self.subTest(status=status):
+                self.assertIs(
+                    _changeset(status=status).is_open,
+                    status in ("proposed", "pending_approval", "applying"),
+                )
+
+    def test_the_names_the_ai_client_reads_keep_their_spelling(self):
+        self.assertEqual(module.CHANGESET_KINDS, ("elements", "scale"))
+        self.assertEqual(
+            module.ASSUMPTION_SUBJECTS,
+            ("scale", "thickness", "top_elevation", "closing_segment", "other"),
+        )
+        self.assertEqual(
+            (ASSUMPTION_OPEN, ASSUMPTION_ACCEPTED, ASSUMPTION_OVERRIDDEN),
+            ("open", "accepted", "overridden"),
+        )
+        self.assertEqual((IMPACT_HIGH, IMPACT_NORMAL), ("high", "normal"))
+        for name, code in {
+            "ERROR_OUTLINE_UNCONFIRMED": "outline_unconfirmed",
+            "ERROR_DRAWING_UNREADABLE": "drawing_unreadable",
+            "ERROR_STALE_CHANGESET": "stale_changeset",
+            "ERROR_APPROVAL_REQUIRED": "approval_required",
+            "ERROR_CHANGESET_NOT_FOUND": "not_found",
+            "ERROR_SQL_APPLY_UNAVAILABLE": "sql_apply_unavailable",
+        }.items():
+            with self.subTest(name=name):
+                self.assertEqual(getattr(module, name), code)
 
     def test_errors_carry_their_message_as_the_exception_text(self):
         error = ChangesetError("invalid_state", "This changeset has no scale.")
@@ -757,6 +808,44 @@ class RingContactTests(unittest.TestCase):
                             tuple(value for point in ring for value in point),
                         ).validate
                     )
+
+    def test_wall_pieces_in_one_line_beside_a_recess_do_not_cross(self):
+        rotated_room = (142.06819046345484, 71.98501654086006)
+        rotated_room += (434.8623286994539, 201.10353811944188)
+        rotated_room += (386.44288310748567, 310.9013399579415)
+        rotated_room += (423.04215038698555, 327.04115515526416)
+        rotated_room += (471.46159597895377, 217.24335331676457)
+        rotated_room += (581.2593978174534, 265.6627989087327)
+        rotated_room += (452.14087623887156, 558.4569371447317)
+        rotated_room += (12.949668884873043, 364.7791547768591)
+        ProposedTakeoff("t1", "page-1", "c1", rotated_room).validate()
+        room = (0, 0, 320, 0, 320, 120, 360, 120, 360, 0, 480, 0, 480, 320, 0, 320)
+        for degrees in TURNS:
+            for offset in (0.0, 300.0, 10000.0):
+                ring = _turned(room, degrees, offset)
+                with self.subTest(degrees=degrees, offset=offset):
+                    ProposedTakeoff("t1", "page-1", "c1", ring).validate()
+
+    def test_a_small_real_contact_is_refused_in_every_rotation(self):
+        for label, depth in {
+            "crossing": -HUNDREDTH_OF_A_POINT_IN,
+            "touching": 0.0,
+        }.items():
+            room = (0, 0, 480, 0, 480, 320, 300, 320, 200, depth, 100, 320, 0, 320)
+            for degrees in TURNS:
+                with self.subTest(label=label, degrees=degrees):
+                    self.assert_touching(
+                        ProposedTakeoff(
+                            "t1", "page-1", "c1", _turned(room, degrees)
+                        ).validate
+                    )
+
+    def test_a_small_real_distance_is_accepted_in_every_rotation(self):
+        gap = HUNDREDTH_OF_A_POINT_IN
+        room = (0, 0, 480, 0, 480, 320, 300, 320, 200, gap, 100, 320, 0, 320)
+        for degrees in TURNS:
+            with self.subTest(degrees=degrees):
+                ProposedTakeoff("t1", "page-1", "c1", _turned(room, degrees)).validate()
 
     def test_the_search_for_contacts_covers_the_box_of_each_edge(self):
         for ring in (
@@ -975,6 +1064,24 @@ class RingContactTests(unittest.TestCase):
                         "t1", "page-1", "c1", _box(-500, -500, 500, 500), pair
                     ).validate()
 
+    def test_overlapping_holes_whose_edges_meet_only_at_corners_are_refused(self):
+        first = (30, 0, 90, 0, 90, 30, 60, 30, 60, 60, 30, 60)
+        second = (30, 30, 30, 60, 0, 60, 0, 0, 90, 0, 90, 30)
+        slab = _box(-100, -100, 200, 200)
+        for degrees, pair in itertools.product(
+            range(0, 360, 7), ((first, second), (second, first))
+        ):
+            with self.subTest(degrees=degrees, first=pair[0]):
+                with self.assertRaises(ChangesetError) as raised:
+                    ProposedTakeoff(
+                        "t1",
+                        "page-1",
+                        "c1",
+                        _turned(slab, degrees, 300.0),
+                        holes=tuple(_turned(hole, degrees, 300.0) for hole in pair),
+                    ).validate()
+                self.assertEqual(raised.exception.code, "invalid_geometry")
+
     def test_overlapping_holes_are_found_wherever_they_are_in_the_list(self):
         overlapping = (_box(100, 100, 200, 200), _box(150, 150, 250, 250))
         apart = (_box(300, 300, 320, 320), _box(10, 10, 20, 20))
@@ -1177,6 +1284,9 @@ class PointOnBoundaryTests(unittest.TestCase):
     def test_collinearity_tolerance_scales_with_the_squared_length(self):
         unit = ((0.0, 0.0), (1.0, 0.0))
         self.assertTrue(_on_segment((0.5, 1e-9), *unit))
+        half_inch = ((0.0, 0.0), (0.3, 0.4))
+        self.assertTrue(_on_segment((0.15 - 0.96e-9, 0.2 + 0.72e-9), *half_inch))
+        self.assertFalse(_on_segment((0.15 - 2.4e-9, 0.2 + 1.8e-9), *half_inch))
         short_diagonal = ((0.0, 0.0), (1.0, 1.0))
         self.assertTrue(_on_segment((0.5 + 0.9e-9, 0.5 - 0.9e-9), *short_diagonal))
         self.assertFalse(_on_segment((0.5 + 1.5e-9, 0.5 - 1.5e-9), *short_diagonal))
@@ -1192,6 +1302,7 @@ class PointOnBoundaryTests(unittest.TestCase):
             _properly_cross((0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0))
         )
         self.assertTrue(_properly_cross((1.0, 2.0), (9.0, 5.0), (4.0, 7.0), (6.0, 1.0)))
+        self.assertTrue(_properly_cross((0.0, 0.0), (0.5, 0.5), (0.0, 0.5), (0.5, 0.0)))
         for label, segments in {
             "apart": ((0.0, 0.0), (4.0, 1.0), (5.0, 0.0), (6.0, 8.0)),
             "touching at an end": ((0.0, 0.0), (5.0, 5.0), (5.0, 5.0), (9.0, 1.0)),
@@ -1233,6 +1344,52 @@ class HoleContainmentTests(unittest.TestCase):
         }.items():
             with self.subTest(label=label):
                 _validate_hole(SQUARE, hole)
+
+    def test_a_hole_flush_with_a_wall_is_inside_in_every_rotation(self):
+        flush = (0, 100, 100, 100, 100, 200, 0, 200)
+        for degrees in TURNS:
+            with self.subTest(degrees=degrees):
+                _validate_hole(
+                    _turned(SQUARE, degrees, 300.0), _turned(flush, degrees, 300.0)
+                )
+
+    def test_a_hole_slightly_past_a_wall_is_refused_in_every_rotation(self):
+        left = -HUNDREDTH_OF_A_POINT_IN
+        past = (left, 100, 100, 100, 100, 200, left, 200)
+        for degrees in TURNS:
+            with self.subTest(degrees=degrees), self.assertRaises(ChangesetError):
+                _validate_hole(
+                    _turned(SQUARE, degrees, 300.0), _turned(past, degrees, 300.0)
+                )
+
+    def test_a_hole_flush_with_a_wall_that_covers_a_column_on_it_is_refused(self):
+        room = (0, 0, 110, 0, 110, 20, 130, 20, 130, 0, 480, 0, 480, 320, 0, 320)
+        for hole in (_box(100, 0, 200, 100), _box(20, 0, 300, 100)):
+            for degrees, offset in itertools.product(range(0, 360, 7), (0.0, 300.0)):
+                with self.subTest(hole=hole, degrees=degrees, offset=offset):
+                    with self.assertRaises(ChangesetError) as raised:
+                        _validate_hole(
+                            _turned(room, degrees, offset),
+                            _turned(hole, degrees, offset),
+                        )
+                    self.assertEqual(raised.exception.code, "invalid_geometry")
+
+    def test_a_long_hole_edge_just_past_a_wall_still_finds_the_column_on_it(self):
+        room = (0, 0, 550, 0, 550, 100, 650, 100, 650, 0, 2400, 0, 2400, 1600, 0, 1600)
+        for start in (0.0, -1e-10):
+            with self.subTest(start=start):
+                with self.assertRaises(ChangesetError) as raised:
+                    _validate_hole(room, (100, start, 1500, start, 1500, 500, 100, 500))
+                self.assertEqual(raised.exception.code, "invalid_geometry")
+
+    def test_a_hole_flush_with_a_wall_beside_a_column_is_inside(self):
+        room = (0, 0, 110, 0, 110, 20, 130, 20, 130, 0, 480, 0, 480, 320, 0, 320)
+        hole = (130, 0, 200, 0, 200, 100, 100, 100, 100, 0, 110, 0, 110, 20, 130, 20)
+        for degrees in range(0, 360, 7):
+            with self.subTest(degrees=degrees):
+                _validate_hole(
+                    _turned(room, degrees, 300.0), _turned(hole, degrees, 300.0)
+                )
 
     def test_a_hole_inside_the_bounding_box_of_a_slanted_edge_is_outside(self):
         triangle = (0.0, 0.0, 100.0, 0.0, 0.0, 100.0)

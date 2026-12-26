@@ -1035,6 +1035,10 @@ class ConditionTypeListTests(unittest.TestCase):
     def _change(self, changes):
         gone = set(changes["deleted_uids"])
         self.rows = [row for row in self.rows if row.uid not in gone]
+        names = {row["uid"]: row["name"] for row in changes["updated"]}
+        self.rows = [
+            CdnType(uid=row.uid, name=names.get(row.uid, row.name)) for row in self.rows
+        ]
         self.rows += [CdnType(uid="type-9", name=row["name"]) for row in changes["new"]]
         return {row["uid"]: "type-9" for row in changes["new"]}
 
@@ -1120,6 +1124,33 @@ class ConditionTypeListTests(unittest.TestCase):
         )
         self.assertEqual(self._names(dialog), ["asphalt", "Brick", "Concrete", "Wood"])
         self.assertEqual(dialog.tree.currentItem().text(0), "Brick")
+
+    def _double_click_and_type(self, dialog, row, name):
+        viewport = dialog.tree.viewport()
+        place = dialog.tree.visualItemRect(dialog.tree.topLevelItem(row)).center()
+        button = QtCore.Qt.MouseButton.LeftButton
+        QTest.mouseClick(viewport, button, pos=place)
+        QTest.mouseDClick(viewport, button, pos=place)
+        editor = viewport.findChild(QtWidgets.QLineEdit)
+        self.assertIsNotNone(editor)
+        editor.setText(name)
+        QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+
+    def test_a_double_click_renames_also_by_case_only_and_after_a_reload(self):
+        dialog = self._dialog()
+        self._double_click_and_type(dialog, 2, "WOOD")
+        self._double_click_and_type(dialog, 1, "Brick")
+        self.assertEqual(
+            [call["updated"] for call in self.calls],
+            [
+                [{"uid": "type-1", "name": "WOOD"}],
+                [{"uid": "type-3", "name": "Brick"}],
+            ],
+        )
+        self.assertEqual(self._names(dialog), ["asphalt", "Brick", "WOOD"])
+        self.warning.assert_not_called()
 
     def test_a_new_type_that_is_not_wanted_leaves_the_list_as_it_was(self):
         key = QtCore.Qt.Key

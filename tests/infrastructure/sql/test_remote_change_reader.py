@@ -749,7 +749,7 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
 
         class _Reader:
             @staticmethod
-            def parse_file_connection(database_id, _connection):
+            def parse_file_connection(database_id, _connection, _damaged=None):
                 parse_calls.append(database_id)
                 return hierarchy, {}
 
@@ -1095,7 +1095,7 @@ class _PlanSpy:
         self._record("sidebar_layers", bid_uid)
         return []
 
-    def parse_file_connection(self, database_id, connection):
+    def parse_file_connection(self, database_id, connection, _damaged=None):
         self._record("hierarchy", database_id)
         return HierarchyFileEntry(file_path=database_id), {}
 
@@ -1181,7 +1181,7 @@ def _hydrate_plan(spy, changes, *, bids=(8, 9), changed_fields=()):
 class _FilledReader(_PlanSqlSpy):
     """Every read answers with a value that no other read gives."""
 
-    def parse_file_connection(self, database_id, connection):
+    def parse_file_connection(self, database_id, connection, _damaged=None):
         return HierarchyFileEntry(file_path=database_id), {"1": "cdn type"}
 
     def _parse_settings_defaults(self, connection):

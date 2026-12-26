@@ -4,6 +4,7 @@ import threading
 import time
 import unittest
 import uuid
+from dataclasses import replace
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -124,18 +125,26 @@ class ModelDatabaseTests(unittest.TestCase):
         self.database.server.start("session-a")
         self.database.server.start("session-b")
 
-    def test_a_commit_is_one_version_and_an_operation_commits_once(self):
+    def test_an_operation_sent_again_answers_its_stored_result(self):
         request = _request()
-        created = self.database.commit(
-            "session-a",
-            request,
-            [("create", "takeoff", {"page": self.page, "condition": self.condition})],
-        )
+        steps = [
+            ("create", "takeoff", {"page": self.page, "condition": self.condition})
+        ]
+        created = self.database.commit("session-a", request, steps)
         self.assertEqual(len(created), 1)
+        rows = self.database.snapshot()
+        self.database.server.acquire("session-b", request.resources)
+        for session in ("session-a", "expired"):
+            with self.subTest(session=session):
+                self.assertEqual(self.database.commit(session, request, steps), created)
         self.assertEqual(self.database.version, 1)
+        self.assertEqual(self.database.snapshot(), rows)
+        self.assertEqual(self.database.commit_attempts[request.operation_id], 3)
         with self.assertRaises(ModelRefusal) as refused:
-            self.database.commit("session-a", request, [])
-        self.assertEqual(refused.exception.status, MutationOutcomeStatus.REJECTED)
+            self.database.commit(
+                "session-a", replace(request, payload={"test": "other"}), steps
+            )
+        self.assertEqual(refused.exception.status, MutationOutcomeStatus.CONFLICT)
 
     def test_another_sessions_lock_is_a_conflict_and_a_deleted_row_is_refused(self):
         resource = entity("takeoff", self.takeoff)
@@ -262,6 +271,27 @@ class ModelWriterRuleTests(unittest.TestCase):
         self.database.commit("session-b", request, [("delete_bid", BID)])
         self.assertEqual(self.database.rows, {})
 
+    def test_only_a_write_that_removes_the_bid_looks_at_the_locks_inside_it(self):
+        self.database.server.acquire("session-b", (entity("takeoff", self.takeoff),))
+        self.database.commit(
+            "session-a",
+            _request(ResourceRef("bid", str(BID), BID)),
+            [("update", ("bid", str(BID)), {"name": "Renamed"}, None)],
+        )
+        self.assertEqual(self.database.rows[("bid", str(BID))]["name"], "Renamed")
+
+    def test_content_is_not_written_while_another_session_holds_the_bid(self):
+        self.database.server.acquire("session-b", (ResourceRef("bid", str(BID), BID),))
+        resource = entity("takeoff", self.takeoff)
+        steps = [("update", resource.lease_identity, {"x": 1}, None)]
+        request = _request(resource)
+        refusal = self.refused(request, steps)
+        self.assertEqual(refusal.status, MutationOutcomeStatus.CONFLICT)
+        other = ResourceRef("takeoff", self.takeoff, BID + 1)
+        self.database.commit("session-a", _request(other), steps)
+        self.database.commit("session-b", request, steps)
+        self.assertEqual(self.database.version, 2)
+
     def test_content_of_a_deleted_bid_is_refused(self):
         self.database.rows.clear()
         self.database.deleted.add(("bid", str(BID)))
@@ -291,6 +321,33 @@ class ModelWriterRuleTests(unittest.TestCase):
         fields = {"x": 1, "_requires": [("page", "missing")]}
         refusal = self.refused(_request(), [("create", "takeoff", fields)])
         self.assertEqual(refusal.status, MutationOutcomeStatus.REJECTED)
+
+
+class ResentOperationTests(unittest.TestCase):
+    def test_a_client_gets_the_stored_result(self):
+        model = TwoSessionModel()
+        self.addCleanup(model.close)
+        model.seed_bid()
+        client = model.add_client("A")
+        model.open(client)
+        self.assertTrue(model.settle())
+        steps = [("create", "condition", {"name": "New"})]
+        resources = (collection("condition"),)
+        first = client.submit("create", resources, steps)
+        self.assertTrue(model.settle())
+        version = model.database.version
+        again = client.submit(
+            "create", resources, steps, operation_id=first.operation_id
+        )
+        self.assertTrue(model.settle())
+        for operation in (first, again):
+            (result,) = operation.results
+            self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(
+            again.results[0].created_resource_ids, first.results[0].created_resource_ids
+        )
+        self.assertEqual(model.database.version, version)
+        self.assertEqual(convergence_violations(model), [])
 
 
 class ModelInvariantTests(unittest.TestCase):

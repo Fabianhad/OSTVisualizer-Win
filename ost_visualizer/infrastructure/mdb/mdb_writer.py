@@ -41,7 +41,11 @@ from .components.project_operations import ProjectOperationsMixin
 from .components.settings_operations import SettingsOperationsMixin
 from .components.takeoff_operations import TakeoffOperationsMixin
 from .connection_manager import MdbConnectionManager
-from .schema_compatibility import MdbSchemaInspector, UnsupportedMdbSchemaError
+from .schema_compatibility import (
+    MdbSchemaInspector,
+    UnsupportedMdbSchemaError,
+    naming_the_unread_table,
+)
 
 _VERIFY_TAKEOFF_REASSIGNMENT_SQL = (
     "SELECT [UID], [BidPageUID], [BidConditionUID] FROM [BidTakeoffs] WHERE "
@@ -112,7 +116,8 @@ class MdbWriter(
                         _raise_recorded_error(self._access_transaction_error.get())
                         conn.commit()
                         committed = True
-                except Exception as exc:
+                except Exception as error:
+                    exc = naming_the_unread_table(error, conn)
                     if depth > 0 and self._access_transaction_error.get() is None:
                         self._access_transaction_error.set(exc)
                     if depth == 0:
@@ -124,7 +129,9 @@ class MdbWriter(
                                 f"{type(exc).__name__}: {exc}"
                             )
                             raise rollback_error from exc
-                    raise
+                    if exc is error:
+                        raise
+                    raise exc from error
                 except BaseException as interrupt:
                     if depth > 0 and self._access_transaction_error.get() is None:
                         self._access_transaction_error.set(interrupt)
@@ -152,7 +159,7 @@ class MdbWriter(
             )
 
     def _schema(self, connection) -> IDatabaseSchemaInspector:
-        return MdbSchemaInspector(connection, self.logger)
+        return MdbSchemaInspector(connection, self.logger, strict=True)
 
     def verify_takeoff_reassignment(
         self, database_id: str, bid_uid: str, assignment: ConditionTakeoffReassignment

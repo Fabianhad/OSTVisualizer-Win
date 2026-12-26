@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ost_visualizer.domain.entities.condition import Condition
@@ -1195,6 +1196,7 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
             "visible": Condition(uid="visible", name="Visible", layer_visible=True),
         }
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(shiboken6.delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(conditions, {}, "Project")
         sidebar.highlight_conditions(OrderedUidSet(("hidden", "visible")))

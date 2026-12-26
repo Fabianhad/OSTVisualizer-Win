@@ -112,7 +112,7 @@ class AnnotationWriteService(DatabaseMutationWriteService):
 
     def _execute_mutation(self, db_path: str, resources, operation):
         resources = tuple(resources)
-        result = self._execute_database_mutation(db_path, resources, operation)
+        result = self._execute_edit_mutation(db_path, resources, operation)
         return (
             result.value
             if result.outcome_status == MutationOutcomeStatus.COMMITTED

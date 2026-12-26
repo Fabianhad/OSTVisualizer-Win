@@ -94,14 +94,28 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-class CtrlDragTests(unittest.TestCase):
+class _SceneFixture(unittest.TestCase):
+    # Shared by every instance: some tests build views with a second fixture.
+    _scenes: ClassVar[list] = []
+
+    def tearDown(self):
+        while self._scenes:
+            delete(self._scenes.pop())
+
+    def _make_scene(self):
+        scene = QGraphicsScene()
+        self._scenes.append(scene)
+        return scene
+
+
+class CtrlDragTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
 
     def _make_pattern_resize_view(self, condition_type):
         view = _interaction_support_InputHandlerHarness()
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = _interaction_support_FakeSceneBuilder()
         view._color_service = _interaction_support_FakeColorService()
         view._linear_geom = _interaction_support_FakeLinearGeom()
@@ -167,7 +181,7 @@ class CtrlDragTests(unittest.TestCase):
 
     def _make_hole_resize_view(self):
         view = _interaction_support_InputHandlerHarness()
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = _interaction_support_FakeSceneBuilder()
         view._color_service = _interaction_support_FakeColorService()
         view._linear_geom = _interaction_support_FakeLinearGeom()
@@ -242,7 +256,7 @@ class CtrlDragTests(unittest.TestCase):
 
     def _make_dimension_resize_view(self, position=None):
         view = _interaction_support_InputHandlerHarness()
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = _interaction_support_FakeSceneBuilder()
         view._current_takeoffs = {}
         view._current_conditions = {}
@@ -302,7 +316,7 @@ class CtrlDragTests(unittest.TestCase):
 
     def _make_area_annotation_resize_view(self, annotation_type):
         view = _interaction_support_InputHandlerHarness()
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = _interaction_support_FakeSceneBuilder()
         view._current_takeoffs = {}
         view._current_conditions = {}
@@ -1952,7 +1966,7 @@ class _RecordingPatternBuilder:
         return self.brush, list(self.items)
 
 
-class DragPreviewHelperTests(unittest.TestCase):
+class DragPreviewHelperTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -1962,7 +1976,7 @@ class DragPreviewHelperTests(unittest.TestCase):
 
     def _pattern_view(self, builder, transform=None):
         view = _interaction_support_InputHandlerHarness()
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = builder
         view._color_service = _RecordingColorService()
         view._current_takeoffs = {"t1": Takeoff(uid="t1", condition_uid="c1")}
@@ -2294,7 +2308,7 @@ class _HandleCs(_interaction_support_FakeCoordinateSystem):
         return float(value) * self.px_scale
 
 
-class UpdateDragHandlePositionsTests(unittest.TestCase):
+class UpdateDragHandlePositionsTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -2311,7 +2325,7 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
         linear_geom=None,
     ):
         view = _interaction_support_InputHandlerHarness()
-        view._scene = QGraphicsScene()
+        view._scene = self._make_scene()
         view._scene_builder = _interaction_support_FakeSceneBuilder()
         view._scene_builder.cs = _HandleCs()
         view._color_service = _interaction_support_FakeColorService()
@@ -3081,7 +3095,7 @@ class UpdateDragHandlePositionsTests(unittest.TestCase):
         self.assertNotIn("hole_path", [name for name, _ in view.calls])
 
 
-class AnnotationDragTests(unittest.TestCase):
+class AnnotationDragTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -3395,7 +3409,7 @@ class AnnotationDragTests(unittest.TestCase):
         self.assertEqual(item.pos(), QtCore.QPointF(10.0, 20.0))
 
 
-class AnnotationShapeHelperTests(unittest.TestCase):
+class AnnotationShapeHelperTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -3557,7 +3571,7 @@ class AnnotationShapeHelperTests(unittest.TestCase):
         self.assertEqual(main.textWidth(), 20.0)
 
 
-class HierarchyDragTests(unittest.TestCase):
+class HierarchyDragTests(_SceneFixture):
     SQUARE_100: ClassVar[list] = [0.0, 0.0, 100.0, 0.0, 100.0, 100.0, 0.0, 100.0]
 
     @classmethod
@@ -4128,7 +4142,7 @@ class HierarchyDragTests(unittest.TestCase):
         self.assertEqual(parent_path, self._rect_path(0, 0, 20, 20))
 
 
-class UpdateDragGapTests(unittest.TestCase):
+class UpdateDragGapTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -4470,7 +4484,7 @@ class UpdateDragGapTests(unittest.TestCase):
         self.assertEqual(item.pos(), QtCore.QPointF(10.0 + 72.0, 20.0 + 144.0))
 
 
-class AnnotationDragGapTests(unittest.TestCase):
+class AnnotationDragGapTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -4644,7 +4658,7 @@ class AnnotationDragGapTests(unittest.TestCase):
         self.assertEqual(other.pos(), QtCore.QPointF(30.0, 40.0))
 
 
-class AnnotationShapeHelperGapTests(unittest.TestCase):
+class AnnotationShapeHelperGapTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -4688,7 +4702,7 @@ class AnnotationShapeHelperGapTests(unittest.TestCase):
         )
 
 
-class HierarchyDragGapTests(unittest.TestCase):
+class HierarchyDragGapTests(_SceneFixture):
     @classmethod
     def setUpClass(cls):
         cls.app = _interaction_support__app()
@@ -4915,7 +4929,7 @@ class HierarchyDragGapTests(unittest.TestCase):
         self.assertEqual(first.path(), expected)
 
 
-class HoleOutlineAndFamilySweepTests(unittest.TestCase):
+class HoleOutlineAndFamilySweepTests(_SceneFixture):
     """Pins drag_handler hole-outline geometry and hierarchy checks that the
     path-membership assertions above could not distinguish."""
 
@@ -4997,7 +5011,7 @@ class HoleOutlineAndFamilySweepTests(unittest.TestCase):
         self.assertIs(check({"p": list(self.h.SQUARE_100)}), False)
 
 
-class ChildOrderTests(unittest.TestCase):
+class ChildOrderTests(_SceneFixture):
     """A child that is no hole never ends the check or redraw of the others."""
 
     @classmethod
@@ -5102,7 +5116,7 @@ class ChildOrderTests(unittest.TestCase):
                     self.assertTrue(item.path().contains(QtCore.QPointF(20, 20)))
 
 
-class TouchingBackoutsTests(unittest.TestCase):
+class TouchingBackoutsTests(_SceneFixture):
     """Backouts of one area may touch; a common part is refused, as in placing."""
 
     SQUARE: ClassVar[list[float]] = [40.0, 40.0, 60.0, 40.0, 60.0, 60.0, 40.0, 60.0]
@@ -5198,7 +5212,7 @@ class TouchingBackoutsTests(unittest.TestCase):
                     self.assertIs(check(moved), fits)
 
 
-class MovedBackoutChecksTests(unittest.TestCase):
+class MovedBackoutChecksTests(_SceneFixture):
     """Only the backout that is moved is checked, as only the new one in placing."""
 
     HOLE: ClassVar[list[float]] = [10.0, 10.0, 20.0, 10.0, 20.0, 20.0, 10.0, 20.0]

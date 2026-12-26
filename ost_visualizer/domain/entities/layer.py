@@ -98,7 +98,7 @@ def merge_layers_for_bid(layers: list[BidLayer]) -> list[BidLayer]:
     for layer in sorted(
         layers, key=lambda candidate: (not candidate.is_template, candidate.sequence)
     ):
-        merged[layer.name.lower()] = layer
+        merged[normalize_layer_name(layer.name)] = layer
     return sorted(merged.values(), key=lambda candidate: candidate.sequence)
 
 

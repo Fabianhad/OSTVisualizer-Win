@@ -43,6 +43,7 @@ from .....domain.services.takeoff_domain_service import (
     expand_takeoff_uids_with_descendants,
 )
 from ....actions.action_ids import (
+    ACTION_ASSIGN_AREA,
     ACTION_DELETE,
     ACTION_SHOW_ORIGINAL_IMAGE,
     ACTION_SHOW_OVERLAY_IMAGE,
@@ -3538,7 +3539,12 @@ class InputHandlerMixin:
                 ContextMenuManager.action_spec(
                     None,
                     INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA,
-                    enabled=edit_enabled,
+                    enabled=edit_enabled
+                    and context_command_state(
+                        self._context_menu_action_state,
+                        ACTION_ASSIGN_AREA,
+                        INPUT_HANDLER_ACTION_ASSIGN_TO_CURRENT_AREA,
+                    )["enabled"],
                 ),
             )
         if selected_state.show_negative:

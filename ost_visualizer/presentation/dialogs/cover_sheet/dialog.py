@@ -2,6 +2,7 @@ import contextlib
 import datetime as dt
 import itertools
 import logging
+import math
 import os
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -83,8 +84,14 @@ from ...texts import (
     COVER_SHEET_DIALOG_MESSAGE_SOME_PAGES_COULD_NOT_BE_READ,
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
     COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_BID_NUMBER_MUST_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS,
+    COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS,
     COVER_SHEET_DIALOG_MESSAGE_THE_COVER_SHEET_COULD_NOT_BE,
     COVER_SHEET_DIALOG_MESSAGE_THE_EDIT_LOCK_WAS_LOST_SO,
+    COVER_SHEET_DIALOG_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_TAKEOFF_INCREMENT_MUST_BE,
     COVER_SHEET_DIALOG_NAME_FILES,
     COVER_SHEET_DIALOG_OPTION_INCHES,
     COVER_SHEET_DIALOG_OPTION_MILLIMETERS,
@@ -106,6 +113,9 @@ from ...texts import (
     COVER_SHEET_DIALOG_TOOLTIP_INSERT_NEW_IMAGE_PAGE,
     COVER_SHEET_DIALOG_TOOLTIP_NEW_FOLDER,
     COVER_SHEET_DIALOG_TOOLTIP_OVERLAY_IMAGE_WAS_NOT_FOUND,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED,
 )
 from ...utils.button_policy import apply_no_highlight_button_policy
 from ...utils.combo_identity import (
@@ -209,6 +219,7 @@ def _changed_values(values: dict, opened: dict, groups) -> dict:
 
 _DIALOG_GENERATIONS = itertools.count(1)
 _DIALOG_WINDOW_STATE_KEY = "cover_sheet"
+_PREFERENCES_TAB_INDEX = 1
 
 
 def _is_readable(page_size: PdfPageSize) -> bool:
@@ -496,11 +507,15 @@ class CoverSheetDialog(QtWidgets.QDialog):
             self._refresh_master_combo(
                 self.combo_estimator,
                 self._estimator_items(),
+                self.data.estimator_uid,
+                COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS,
             )
         if "job_statuses" in families and self._read_job_statuses_again():
             self._refresh_master_combo(
                 self.combo_job_status,
                 self._job_status_items(),
+                self.data.job_status_uid,
+                COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS,
             )
             self._on_job_status_changed()
 
@@ -546,25 +561,20 @@ class CoverSheetDialog(QtWidgets.QDialog):
         label = COVER_SHEET_DIALOG_ITEM_UNKNOWN.format(uid=stored_uid)
         return [*items, (label, stored_uid)]
 
-    def _refresh_master_combo(self, combo, items) -> None:
+    def _refresh_master_combo(self, combo, items, stored_uid, gone_message) -> None:
         if items == [
             (combo.itemText(i), combo.itemData(i)) for i in range(combo.count())
         ]:
             return
-        uid = combo.currentData()
+        uid = str(combo.currentData() or "")
         draft = self._combo_draft_text(combo)
         self._replace_combo_items(combo, items)
-        index = next(
-            (
-                i
-                for i in range(combo.count())
-                if uid is not None and str(combo.itemData(i)) == str(uid)
-            ),
-            -1,
-        )
-        combo.setCurrentIndex(index)
-        if index == -1:
-            combo.lineEdit().clear()
+        if not self._select_combo_uid(combo, uid) and uid:
+            self._select_combo_uid(combo, str(stored_uid))
+            if draft is None:
+                QtCore.QTimer.singleShot(
+                    0, self, lambda: self._tell_choice_gone(gone_message)
+                )
         if draft is not None:
             combo.setEditText(draft)
 
@@ -1496,7 +1506,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
             )
             return
         if js_text and js_uid is None:
-            self.combo_job_status.lineEdit().clear()
+            self._select_combo_uid(
+                self.combo_job_status, str(self.combo_job_status.currentData() or "")
+            )
             if confirm_not_found(self, js_text):
                 self._open_job_statuses_dialog(initial_name=js_text)
             return
@@ -1512,10 +1524,34 @@ class CoverSheetDialog(QtWidgets.QDialog):
             )
             return
         if est_text and estimator_uid is None:
-            self.combo_estimator.lineEdit().clear()
+            self._select_combo_uid(
+                self.combo_estimator, str(self.combo_estimator.currentData() or "")
+            )
             if confirm_not_found(self, est_text):
                 self._open_employees_dialog(initial_first_name=est_text)
             return
+        for field, tab, unusable, message in (
+            (
+                self.edit_bid_no,
+                self._tab_widget.currentIndex(),
+                self._bid_number_unusable,
+                COVER_SHEET_DIALOG_MESSAGE_THE_BID_NUMBER_MUST_BE,
+            ),
+            (
+                self.edit_takeoff_increments,
+                _PREFERENCES_TAB_INDEX,
+                self._takeoff_increment_unusable,
+                COVER_SHEET_DIALOG_MESSAGE_THE_TAKEOFF_INCREMENT_MUST_BE,
+            ),
+        ):
+            if unusable():
+                self._tab_widget.setCurrentIndex(tab)
+                field.setFocus()
+                field.selectAll()
+                show_warning(
+                    self, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message, validation=True
+                )
+                return
         blank_folder = self._blank_folder_item()
         if blank_folder is not None:
             self._tab_widget.setCurrentIndex(0)
@@ -1529,6 +1565,30 @@ class CoverSheetDialog(QtWidgets.QDialog):
             )
             return
         self.accept()
+
+    def _bid_number_unusable(self) -> bool:
+        text = self.edit_bid_no.text()
+        if text == self._opened_texts["bid_no"] or not text.strip():
+            return False
+        try:
+            return int(text) < 0
+        except ValueError:
+            return True
+
+    def _takeoff_increment_unusable(self) -> bool:
+        try:
+            increment = self._takeoff_increment()
+        except ValueError:
+            return True
+        return not math.isfinite(increment) or (
+            increment < 0 and increment != self._opened_values["takeoff_increments"]
+        )
+
+    def _takeoff_increment(self) -> float:
+        text = self.edit_takeoff_increments.text().strip()
+        if text:
+            return float(text)
+        return 10.0 if self.radio_mm.isChecked() else 1.0
 
     def _blank_folder_item(self) -> QtWidgets.QTreeWidgetItem | None:
         folder_items = [
@@ -1544,10 +1604,24 @@ class CoverSheetDialog(QtWidgets.QDialog):
             return None
         return item.text(0)
 
+    def _told_when_not_refreshed(self, save_fn, message: str, told: list[str]):
+        if save_fn is None:
+            return None
+
+        def save(changes):
+            result = save_fn(changes)
+            if save_result_refresh_failed(result) and message not in told:
+                told.append(message)
+                show_warning(self, COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR, message)
+            return result
+
+        return save
+
     def _open_job_statuses_dialog(self, initial_name: str | None = None) -> None:
         if self._reload_job_statuses_fn and not self._read_job_statuses_again():
             return
         current_uid = self.combo_job_status.currentData() or ""
+        told = []
         draft_text = self._combo_draft_text(self.combo_job_status)
         dialog = JobStatusesDialog(
             self.icon_provider,
@@ -1557,7 +1631,11 @@ class CoverSheetDialog(QtWidgets.QDialog):
             used_job_status_uids=self.data.used_job_status_uids,
             callbacks=JobStatusesDialogCallbacks(
                 used_uids_fn=self._job_status_usage_fn,
-                save_fn=self._save_job_statuses_fn,
+                save_fn=self._told_when_not_refreshed(
+                    self._save_job_statuses_fn,
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED,
+                    told,
+                ),
                 save_async_fn=self._save_job_statuses_async_fn,
             ),
             initial_name=initial_name,
@@ -1568,30 +1646,38 @@ class CoverSheetDialog(QtWidgets.QDialog):
             result = dialog.exec()
             if not isValid(self) or self._closed or not isValid(dialog):
                 return
+            accepted = result == QtWidgets.QDialog.DialogCode.Accepted
             selected_uid = str(current_uid)
-            if result == QtWidgets.QDialog.DialogCode.Accepted:
+            if accepted:
                 res = dialog.get_result()
                 selected_uid = str(res.selected_uid or current_uid)
-            self._read_job_statuses_again()
+            list_unread = (
+                not self._read_job_statuses_again()
+                and self._reload_job_statuses_fn is not None
+            )
+            current_uid = self.combo_job_status.currentData() or ""
+            if not accepted:
+                selected_uid = str(current_uid)
             self._replace_combo_items(
                 self.combo_job_status,
                 self._job_status_items(),
             )
-            matched = next(
-                (
-                    i
-                    for i in range(self.combo_job_status.count())
-                    if str(self.combo_job_status.itemData(i)) == selected_uid
-                ),
-                -1,
+            added_unread = list_unread and self._has_added_entry(
+                dialog.get_result().items, self.data.job_statuses
             )
-            self.combo_job_status.setCurrentIndex(matched)
-            if matched == -1:
-                self.combo_job_status.lineEdit().clear()
-            if (
-                result != QtWidgets.QDialog.DialogCode.Accepted
-                and draft_text is not None
-            ):
+            matched = self._select_combo_uid(self.combo_job_status, selected_uid)
+            keeps_draft = draft_text is not None and (
+                not accepted or (list_unread and not matched)
+            )
+            if not matched:
+                self._select_combo_uid(
+                    self.combo_job_status,
+                    str(current_uid if list_unread else self.data.job_status_uid),
+                )
+            choice_gone = bool(selected_uid) and not (
+                matched or list_unread or keeps_draft
+            )
+            if keeps_draft:
                 self.combo_job_status.setEditText(draft_text)
             self._on_job_status_changed()
         finally:
@@ -1600,6 +1686,16 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 dialog.cleanup()
             finally:
                 delete_later_if_valid(dialog)
+        if added_unread and not told:
+            show_warning(
+                self,
+                COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
+                COVER_SHEET_DIALOG_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE,
+            )
+        if choice_gone:
+            self._tell_choice_gone(
+                COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS
+            )
 
     def _open_job_statuses_picker(self, *_args) -> None:
         self._open_job_statuses_dialog()
@@ -1608,6 +1704,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
         if self._reload_employees_fn and not self._read_employees_again():
             return
         current_uid = self.combo_estimator.currentData() or ""
+        told = []
         draft_text = self._combo_draft_text(self.combo_estimator)
         dialog = EmployeesDialog(
             self.icon_provider,
@@ -1618,9 +1715,17 @@ class CoverSheetDialog(QtWidgets.QDialog):
             sources=EmployeesDialogSources(
                 used_uids_fn=self._employee_usage_fn,
                 pay_class_usage_fn=self._pay_class_usage_fn,
-                save_fn=self._save_employees_fn,
+                save_fn=self._told_when_not_refreshed(
+                    self._save_employees_fn,
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT,
+                    told,
+                ),
                 save_async_fn=self._save_employees_async_fn,
-                pay_classes_save_fn=self._save_pay_classes_fn,
+                pay_classes_save_fn=self._told_when_not_refreshed(
+                    self._save_pay_classes_fn,
+                    UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED,
+                    told,
+                ),
                 pay_classes_save_async_fn=self._save_pay_classes_async_fn,
             ),
             pay_classes=self.data.pay_classes,
@@ -1632,30 +1737,38 @@ class CoverSheetDialog(QtWidgets.QDialog):
             result = dialog.exec()
             if not isValid(self) or self._closed or not isValid(dialog):
                 return
+            accepted = result == QtWidgets.QDialog.DialogCode.Accepted
             selected_uid = str(current_uid)
-            if result == QtWidgets.QDialog.DialogCode.Accepted:
+            if accepted:
                 res = dialog.get_result()
                 selected_uid = str(res.selected_uid or current_uid)
-            self._read_employees_again()
+            list_unread = (
+                not self._read_employees_again()
+                and self._reload_employees_fn is not None
+            )
+            current_uid = self.combo_estimator.currentData() or ""
+            if not accepted:
+                selected_uid = str(current_uid)
             self._replace_combo_items(
                 self.combo_estimator,
                 self._estimator_items(),
             )
-            matched = next(
-                (
-                    i
-                    for i in range(self.combo_estimator.count())
-                    if str(self.combo_estimator.itemData(i)) == selected_uid
-                ),
-                -1,
+            added_unread = list_unread and self._has_added_entry(
+                dialog.get_result().items, self._all_employees
             )
-            self.combo_estimator.setCurrentIndex(matched)
-            if matched == -1:
-                self.combo_estimator.lineEdit().clear()
-            if (
-                result != QtWidgets.QDialog.DialogCode.Accepted
-                and draft_text is not None
-            ):
+            matched = self._select_combo_uid(self.combo_estimator, selected_uid)
+            keeps_draft = draft_text is not None and (
+                not accepted or (list_unread and not matched)
+            )
+            if not matched:
+                self._select_combo_uid(
+                    self.combo_estimator,
+                    str(current_uid if list_unread else self.data.estimator_uid),
+                )
+            choice_gone = bool(selected_uid) and not (
+                matched or list_unread or keeps_draft
+            )
+            if keeps_draft:
                 self.combo_estimator.setEditText(draft_text)
         finally:
             self._active_sub_dialog = None
@@ -1663,9 +1776,49 @@ class CoverSheetDialog(QtWidgets.QDialog):
                 dialog.cleanup()
             finally:
                 delete_later_if_valid(dialog)
+        if (
+            added_unread
+            and UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT
+            not in told
+        ):
+            show_warning(
+                self,
+                COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
+                COVER_SHEET_DIALOG_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE,
+            )
+        if choice_gone:
+            self._tell_choice_gone(
+                COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS
+            )
 
     def _open_employees_picker(self, *_args) -> None:
         self._open_employees_dialog()
+
+    def _tell_choice_gone(self, message: str) -> None:
+        if not self._closed:
+            show_warning(
+                QtWidgets.QApplication.activeModalWidget() or self,
+                COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
+                message,
+            )
+
+    @staticmethod
+    def _has_added_entry(picked, listed) -> bool:
+        listed_uids = {str(entry.uid) for entry in listed}
+        return any(
+            str(entry.uid) not in listed_uids and not str(entry.uid).startswith("new_")
+            for entry in picked
+        )
+
+    @staticmethod
+    def _select_combo_uid(combo: QtWidgets.QComboBox, uid: str) -> bool:
+        index = next(
+            (i for i in range(combo.count()) if str(combo.itemData(i)) == uid), -1
+        )
+        combo.setCurrentIndex(index)
+        if index == -1:
+            combo.lineEdit().clear()
+        return index != -1
 
     @staticmethod
     def _combo_draft_text(combo: QtWidgets.QComboBox) -> str | None:
@@ -1689,24 +1842,16 @@ class CoverSheetDialog(QtWidgets.QDialog):
             if bid_areas is None:
                 return
 
-        def save_bid_areas(changes):
-            if not self._save_bid_areas_fn:
-                return None
-            result = self._save_bid_areas_fn(changes)
-            if save_result_refresh_failed(result):
-                show_warning(
-                    self,
-                    COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
-                    COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
-                )
-            return result
-
         dialog = BidAreasDialog(
             self.icon_provider,
             parent=self,
             bid_areas=bid_areas,
             save_callbacks=BidAreasSaveCallbacks(
-                save_fn=save_bid_areas if self._save_bid_areas_fn else None,
+                save_fn=self._told_when_not_refreshed(
+                    self._save_bid_areas_fn,
+                    COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
+                    [],
+                ),
                 save_async_fn=self._save_bid_areas_async_fn,
             ),
             used_uids_fn=self._get_used_area_uids_fn,
@@ -2937,10 +3082,6 @@ class CoverSheetDialog(QtWidgets.QDialog):
         pref_scale_data = self.combo_pref_scale.currentData() or (0.25, 12.0)
         pref_scale_style = self.combo_pref_scale_style.currentData() or 1
         measure_base = 1 if self.radio_mm.isChecked() else 0
-        try:
-            takeoff_increments = float(self.edit_takeoff_increments.text().strip())
-        except ValueError:
-            takeoff_increments = 10.0 if measure_base == 1 else 1.0
         return {
             "job_status_uid": (
                 int(js_uid) if js_uid and not str(js_uid).startswith("new_") else None
@@ -2956,7 +3097,7 @@ class CoverSheetDialog(QtWidgets.QDialog):
             "bid_no": bid_no,
             "job_id": self.edit_job_id.text().strip(),
             "measure_base": measure_base,
-            "takeoff_increments": takeoff_increments,
+            "takeoff_increments": self._takeoff_increment(),
             "scale_style": pref_scale_style,
             "scale_factor1": pref_scale_data[0],
             "scale_factor2": pref_scale_data[1],

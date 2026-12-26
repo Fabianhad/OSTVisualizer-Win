@@ -282,6 +282,8 @@ It then transactionally re-keys the five GUID-linked collaboration tables to
 the restored SQL database incarnation, validates the canonical schema, and
 adopts the database into the container ownership identity.
 
+If the client login already exists, migration tries the stored password first. It changes the login only when this deployment created it. For any other login it stops without changing it; to give that login the stored password, rerun with `sudo OSTV_CONFIRM_CLIENT_LOGIN_CHANGE=change-client-login-<CLIENT_LOGIN> sql_server/setup.sh` and the same arguments.
+
 After server validation, test the temporary container from Windows through the
 selected allowlisted or WireGuard path. Only after the full Windows checklist
 succeeds should a maintenance window stop and disable native SQL. To use the
@@ -450,6 +452,11 @@ The client receives only canonical data and collaboration access. It must not
 receive server roles, `db_owner`, DDL, database create/drop, login management,
 or protected schema-ledger writes.
 
+The client password is changed only for a login that this deployment created;
+any other login needs the same confirmation as in the migration. The client
+login must not be the administrator login or `sa`: every script stops while it
+reads such a configuration.
+
 Administrator recovery is independent and requires the exact administrator
 name opt-in:
 
@@ -477,7 +484,9 @@ endpoint metadata if either file update fails.
 
 Guarded uninstall creates a final recovery backup, removes only the
 ownership-verified database/client login, and removes the owned container without
-deleting bind-mounted private state or touching native SQL:
+deleting bind-mounted private state or touching native SQL. A client login that
+this deployment did not create is kept and named in the result, unless you
+confirm it as described for the migration:
 
 ```bash
 sudo OSTV_CONFIRM_DESTRUCTIVE=uninstall-<DATABASE> \

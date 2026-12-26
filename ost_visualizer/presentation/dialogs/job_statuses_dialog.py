@@ -22,7 +22,12 @@ from ..texts import (
     JOB_STATUSES_DIALOG_TITLE_DELETE_JOB_STATUS,
     JOB_STATUSES_DIALOG_TITLE_JOB_STATUSES,
 )
-from ..utils.dialog import BasePickerDialog, ItemRecord
+from ..utils.dialog import (
+    BasePickerDialog,
+    ItemRecord,
+    close_without_unsaved_changes,
+    closed_by_cancel_key,
+)
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
 from ..utils.windows import PersistentDialogWindowState
@@ -95,6 +100,8 @@ class JobStatusesDialog(BasePickerDialog):
             show_cancel_button=not menu_mode,
             accept_requires_selection=not menu_mode,
         )
+        self._menu_mode = menu_mode
+        self._stored_rows = [(js.uid, js.name, js.locked) for js in job_statuses or []]
         self._header_controller = PersistentHeaderController(
             self.tree,
             "job_statuses",
@@ -267,6 +274,31 @@ class JobStatusesDialog(BasePickerDialog):
 
     def _pre_save(self) -> None:
         self._sync_sequences()
+
+    def _has_unsaved_changes(self) -> bool:
+        if any(s["is_new"] and s["name"].strip() for s in self._items):
+            return True
+        self._sync_sequences()
+        shown = [
+            (s["uid"], s["name"], s["locked"])
+            for s in sorted(self._items, key=lambda s: s["sequence"])
+            if not s["is_new"]
+        ]
+        shown_uids = {row[0] for row in shown}
+        return shown != [row for row in self._stored_rows if row[0] in shown_uids]
+
+    def keyPressEvent(self, event) -> None:
+        if not (self._menu_mode and closed_by_cancel_key(self, event)):
+            super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:
+        if self._menu_mode and self.isVisible() and not self._operation_pending:
+            self.setFocus()
+            if self._has_unsaved_changes() and not close_without_unsaved_changes(
+                self, self.btn_select, event
+            ):
+                return
+        super().closeEvent(event)
 
     def get_result(self) -> PickerDialogResult[JobStatus]:
         self._sync_sequences()

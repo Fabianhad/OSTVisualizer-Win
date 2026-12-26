@@ -75,7 +75,9 @@ class CheckerRuleTests(unittest.TestCase):
             for relative, source in files.items():
                 path = repo / "ost_visualizer" / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(source, encoding="utf-8")
+                path.write_bytes(
+                    source if isinstance(source, bytes) else source.encode("utf-8")
+                )
             with (
                 mock.patch.object(check_architecture, "REPO_ROOT", repo),
                 mock.patch.object(
@@ -121,6 +123,21 @@ class CheckerRuleTests(unittest.TestCase):
                 ("presentation/a/b.py", "from ...application.services.c import x\n", 1),
                 ("domain/a.py", "from ost_visualizer.application.dtos.b import x\n", 1),
                 ("domain/a.py", "import ost_visualizer.presentation.texts\n", 1),
+                (
+                    "infrastructure/a.py",
+                    "from ..presentation.visualization.pdf import x\n",
+                    1,
+                ),
+                (
+                    "infrastructure/providers.py",
+                    "from ..application.services.other_service import x\n",
+                    1,
+                ),
+                (
+                    "presentation/dialogs/about_dialog.py",
+                    "from ...application.services.other_service import x\n",
+                    1,
+                ),
             ),
         )
 
@@ -201,12 +218,69 @@ class CheckerRuleTests(unittest.TestCase):
                         "from ..application.dtos.b import B\n"
                         "from ..domain.entities.c import C\n"
                     ),
+                    "infrastructure/providers.py": (
+                        "from ..application.services.page_load_strategy_service "
+                        "import X\n"
+                    ),
                     "presentation/dialogs/about_dialog.py": (
                         "from ...application.services.update_check_service import X\n"
                     ),
                 }
             ),
             [],
+        )
+
+    def test_a_file_with_a_byte_order_mark_is_checked_like_any_other(self):
+        for category, relative, source in (
+            ("layer", "domain/a.py", "from ..infrastructure.b import x\n"),
+            (
+                "lifecycle",
+                "domain/a.py",
+                "class A(IShutdownAware):\n    def cleanup(self): ...\n",
+            ),
+            ("interface", "domain/a.py", "class Reader(Protocol): ...\n"),
+            ("logging", "domain/a.py", "def f(): logging.getLogger(1)\n"),
+            ("reflection", "domain/a.py", 'getattr(a, "b")\n'),
+            ("shared module", "shared/a.py", "from ..domain import b\n"),
+        ):
+            with self.subTest(category=category):
+                marked = source.encode("utf-8-sig")
+                self.assertEqual(
+                    self.scan({relative: marked}), [(category, relative, 1)]
+                )
+
+    def test_a_file_python_cannot_read_is_reported(self):
+        self.assertEachReportedOnce(
+            "source file",
+            (
+                ("domain/a.py", "x = 1\ndef (\n", 2),
+                ("shared/a.py", "x = 1\ndef (\n", 2),
+                ("mcp_server/a.py", "def (\n", 1),
+                ("domain/a.py", b"x = '\xe9'\n", 1),
+            ),
+        )
+        for source in (b"x = 1\0\n", b"# coding: unknown\n"):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    self.scan({"domain/a.py": source}),
+                    [("source file", "domain/a.py", 1)],
+                )
+        with mock.patch.object(
+            check_architecture, "_parsed", side_effect=PermissionError("in use")
+        ):
+            self.assertEqual(
+                self.scan({"domain/a.py": ""}), [("source file", "domain/a.py", 1)]
+            )
+
+    def test_a_broken_file_does_not_hide_the_findings_of_the_others(self):
+        self.assertEqual(
+            self.scan(
+                {
+                    "domain/a.py": "def (\n",
+                    "domain/b.py": 'getattr(a, "b")\n',
+                }
+            ),
+            [("source file", "domain/a.py", 1), ("reflection", "domain/b.py", 1)],
         )
 
     def test_the_package_rules_are_part_of_the_full_scan(self):

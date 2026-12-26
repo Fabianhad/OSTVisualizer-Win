@@ -59,6 +59,9 @@ class _FakeSchema:
     def __init__(self, columns_by_table=None):
         self.columns_by_table = columns_by_table or {}
 
+    def optional_table_missing(self, _table_name):
+        return False
+
     def column_exists(self, table_name, column_name):
         return column_name in self.columns_by_table.get(table_name, set())
 

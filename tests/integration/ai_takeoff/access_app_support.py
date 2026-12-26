@@ -1,5 +1,4 @@
 import functools
-import importlib
 import logging
 import os
 import subprocess
@@ -20,6 +19,7 @@ from ost_visualizer.domain.services.uom_service import CALC_AREA, UOM_SQUARE_FEE
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from tests.helpers import skips
+from tests.helpers.app_composition import compose_isolated_application
 from tests.helpers.child_environment import isolated_child_environment
 
 CHILD_ENV = "OSTV_AI_TAKEOFF_ACCESS_CHILD"
@@ -177,12 +177,8 @@ def configured_app(home: Path, db_path: Path, bid_uid: str):
                 return_value=logging.getLogger("test.ai_takeoff.access"),
             )
         )
-        configure_application = importlib.import_module(
-            "ost_visualizer.config.di_config"
-        ).configure_application
-
         try:
-            container = configure_application(log_dir=home / "logs")
+            container = compose_isolated_application(stack, home)
             controller = container.get("app_controller")
             controller._database_descriptor_registry.register(
                 DatabaseDescriptor.for_access(str(db_path))

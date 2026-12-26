@@ -1,0 +1,425 @@
+import datetime as dt
+import re
+import tempfile
+import unittest
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pyodbc
+
+import tests.helpers.mdb.schema_support as access
+from ost_visualizer.application.dtos.collaboration_dtos import DatabaseMutationRequest
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
+)
+from ost_visualizer.domain.services import uom_service
+from ost_visualizer.infrastructure.database.connection_wrapper import CursorLease
+from ost_visualizer.infrastructure.database.sql_text import bracketed
+from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
+from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
+from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
+from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbReadError
+from ost_visualizer.infrastructure.mdb.schema_contract import (
+    PAGE_SECTIONS,
+    RAW_BID_TABLES,
+)
+from ost_visualizer.infrastructure.persistence.repositories.file_project_repository import (
+    FileProjectRepository,
+    MdbFileParser,
+)
+from tests.helpers import skips
+
+_MASTER_TABLES = ("PayClasses", "AccessLevels", "Employees", "CdnTypes", "JobStatuses")
+_TABLES_WITHOUT_A_BID = (*_MASTER_TABLES, "UserMasterConditions", "OCRProps")
+_TABLES = tuple(
+    dict.fromkeys((*_MASTER_TABLES, "Bids", *RAW_BID_TABLES, *PAGE_SECTIONS))
+)
+_SELECT_SQL = "SELECT * FROM {table}"
+_INSERT_SQL = "INSERT INTO {table} ({columns}) VALUES ({marks})"
+_DROP_SQL = "DROP TABLE {table}"
+_LIST = "list of tables"
+_CLOSE = "Close other programs that use the database and try again."
+
+
+def _refused() -> pyodbc.Error:
+    return pyodbc.Error("HY000", "[HY000] could not be read (injected)")
+
+
+def _parents(table):
+    return {
+        relationship.child_column: relationship.parent_table
+        for relationship in BID_RELATIONSHIPS
+        if relationship.child_table == table
+        and relationship.parent_table in _TABLES
+        and relationship.parent_table != table
+    }
+
+
+def _value(table, column, kind, size, number):
+    if column == "Position":
+        text = "10;20;110;20;110;120;10;120\n"
+        return text.encode() if "binary" in kind else text
+    if (table, column) == ("BidConditions", "Type"):
+        return 2
+    if column == "MeasureBase" or column.startswith("UOM"):
+        return 0
+    if kind == "datetime":
+        return dt.datetime(2024, 3, 5, 14, 7, 9)
+    if kind == "guid":
+        return f"{{12345678-1234-1234-1234-{number:012d}}}"
+    if "binary" in kind:
+        return f"{table}.{column}".encode()
+    if kind in ("longchar", "memo", "varchar", "text", "char"):
+        return f"{column}{number}"[: size or 50]
+    return 1
+
+
+def _seed(path):
+    """One row in every table of a bid, each pointing at the rows it needs."""
+    connection = access._connect_mdb(path)
+    cursor = connection.cursor()
+    uids, left, number = {}, list(_TABLES), 0
+    while left:
+        table = next(t for t in left if set(_parents(t).values()) <= set(uids))
+        left.remove(table)
+        columns = [
+            (row.column_name, row.type_name.lower(), row.column_size)
+            for row in cursor.columns(table=table).fetchall()
+        ]
+        if not columns:
+            uids[table] = None
+            continue
+        uids[table] = 5000 + len(uids)
+        row = {}
+        for column, kind, size in columns:
+            number += 1
+            if column == "UID":
+                row[column] = uids[table]
+            elif column in _parents(table):
+                row[column] = uids[_parents(table)[column]]
+            elif column in ("BidUID", "BidPageUID"):
+                row[column] = uids["Bids" if column == "BidUID" else "BidPages"]
+            elif column.endswith("UID") and kind in ("integer", "counter"):
+                row[column] = None
+            else:
+                row[column] = _value(table, column, kind, size, number)
+        cursor.execute(
+            _INSERT_SQL.format(
+                table=bracketed(table),
+                columns=", ".join(map(bracketed, row)),
+                marks=", ".join("?" * len(row)),
+            ),
+            *row.values(),
+        )
+    connection.commit()
+    connection.close()
+    return uids
+
+
+class _RefusingCursor:
+    def execute(self, *_args):
+        raise _refused()
+
+
+@contextmanager
+def _unreadable(mode, table):
+    """Access refuses the rows, the columns, or the list of tables."""
+    hits = []
+    originals = CursorLease.execute, CursorLease.columns, CursorLease.tables
+
+    def execute(cursor, sql, *args):
+        if mode == "rows" and re.match(
+            rf"\s*SELECT\b.*?\bFROM\s+\(*\[?{table}\b", sql, re.DOTALL
+        ):
+            hits.append(sql)
+            with patch.object(cursor, "_cursor", _RefusingCursor()):
+                return originals[0](cursor, sql, *args)
+        return originals[0](cursor, sql, *args)
+
+    def columns(cursor, **options):
+        if mode == "columns" and options.get("table") == table:
+            hits.append(table)
+            raise _refused()
+        if mode == "list" and options.get("table") == table:
+            options["table"] = "not listed"
+        return originals[1](cursor, **options)
+
+    def tables(cursor, **options):
+        if mode == "list":
+            hits.append(_LIST)
+            raise _refused()
+        return originals[2](cursor, **options)
+
+    with (
+        patch.object(CursorLease, "execute", execute),
+        patch.object(CursorLease, "columns", columns),
+        patch.object(CursorLease, "tables", tables),
+    ):
+        yield hits
+
+
+@skips.requires_access_driver
+class UnreadableTablesStopAWriteTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "generated.mdb"
+        self.database = str(self.path)
+        self.assertTrue(access.DatabaseCreator().create_database(self.path, "Made"))
+        self.manager = MdbConnectionManager()
+        self.addCleanup(self.manager.close)
+        self.uids = {"BidLayers": 1}
+        self.default_layers = self.stored()["BidLayers"]
+        self.uids = _seed(self.path)
+        self.bid = str(self.uids["Bids"])
+        self.reader = MdbReader(self.manager)
+        self.writer = DatabaseProjectWriter(
+            self.manager,
+            SimpleNamespace(resolve=lambda _locator: None),
+            object(),
+            object(),
+        )
+
+    def stored(self):
+        self.manager.close()
+        connection = access._connect_mdb(self.path)
+        try:
+            return {
+                table: sorted(
+                    repr(tuple(row))
+                    for row in connection.execute(
+                        _SELECT_SQL.format(table=bracketed(table))
+                    ).fetchall()
+                )
+                for table, uid in self.uids.items()
+                if uid
+            }
+        finally:
+            connection.close()
+
+    def execute(self, operation):
+        return self.writer.execute(
+            DatabaseMutationRequest(
+                database_id=self.database,
+                session_id="",
+                operation_id=str(uuid.uuid4()),
+                mutation_type="project_write",
+                request_hash="0" * 64,
+            ),
+            lambda _recorder: operation(),
+        ).value
+
+    def assert_stops(self, operation, cases):
+        before = self.stored()
+        for mode, table, kind in cases:
+            with self.subTest(mode=mode, table=table):
+                with (
+                    _unreadable(mode, table) as hits,
+                    self.assertRaises(DatabaseWriteError) as refused,
+                ):
+                    self.execute(operation)
+                self.assertTrue(hits)
+                self.assertEqual(
+                    str(refused.exception), f"The {kind} could not be read. {_CLOSE}"
+                )
+                self.assertEqual(self.stored(), before)
+
+    def test_a_copy_of_a_bid_is_complete_or_not_made(self):
+        def duplicate():
+            return self.writer.duplicate_bid(self.database, self.bid)
+
+        self.assert_stops(
+            duplicate,
+            [
+                (mode, table, kind)
+                for table, kind in (
+                    ("BidTakeoffs", "takeoffs"),
+                    ("BidAreas", "areas"),
+                    ("BidNamedViews", "Named Views"),
+                    ("BidPageSettings", "page settings"),
+                )
+                for mode in ("columns", "rows")
+            ]
+            + [("list", "BidLayers", _LIST)],
+        )
+        copy = self.execute(duplicate)
+        raw = self.reader.get_raw_bid_data(self.database, copy)
+        self.assertEqual(len(raw.page_tables["BidTakeoffs"]), 1)
+        self.assertEqual(len(raw.bid_tables["BidNamedViews"]), 1)
+
+    def test_a_deleted_bid_leaves_no_rows_behind_or_is_kept(self):
+        def delete():
+            return self.writer.delete_bids(self.database, [self.bid])
+
+        self.assert_stops(
+            delete,
+            [
+                ("columns", "BidTakeoffs", "takeoffs"),
+                ("columns", "BidPageSettings", "page settings"),
+                ("columns", "BidHotLinks", "hotlinks"),
+                ("list", "BidLayers", _LIST),
+            ],
+        )
+        self.assertTrue(self.execute(delete))
+        after = self.stored()
+        self.assertEqual(
+            {table: rows for table, rows in after.items() if rows},
+            {
+                **{table: after[table] for table in _TABLES_WITHOUT_A_BID},
+                "BidLayers": self.default_layers,
+            },
+        )
+
+    def test_an_entry_in_use_stays_when_its_users_cannot_be_read(self):
+        def delete(save, table):
+            return lambda: save(
+                self.database,
+                {"new": [], "updated": [], "deleted_uids": [str(self.uids[table])]},
+            )
+
+        for save, table, users, kind in (
+            (self.writer.save_job_statuses, "JobStatuses", "Bids", "bid details"),
+            (self.writer.save_employees, "Employees", "Bids", "bid details"),
+            (
+                self.writer.save_condition_types,
+                "CdnTypes",
+                "BidConditions",
+                "conditions",
+            ),
+        ):
+            self.assert_stops(
+                delete(save, table),
+                [(mode, users, kind) for mode in ("columns", "rows")]
+                + [("list", users, _LIST)],
+            )
+
+    def test_an_import_that_cannot_read_what_it_needs_writes_nothing(self):
+        ost = str(self.path.with_suffix(".ost"))
+        raw = self.reader.get_raw_bid_data(self.database, self.bid)
+        self.assertTrue(OstExporter(uom_service).export(raw, ost))
+        importer = OstImporter(self.writer)
+        before = self.stored()
+        cases = [
+            (mode, table, kind)
+            for table, kind in (
+                ("CdnTypes", "condition types"),
+                ("JobStatuses", "job statuses"),
+                ("Employees", "employees"),
+                ("PayClasses", "pay classes"),
+                ("AccessLevels", "access levels"),
+                ("BidTakeoffs", "takeoffs"),
+                ("BidLayers", "layers"),
+            )
+            for mode in ("columns", "rows")
+        ]
+        for mode, table, kind in [*cases, ("list", "BidLayers", _LIST)]:
+            with self.subTest(mode=mode, table=table):
+                with _unreadable(mode, table) as hits:
+                    result = importer.import_ost(ost, self.database)
+                self.assertTrue(hits)
+                self.assertFalse(result)
+                self.assertEqual(
+                    result.message, f"The {kind} could not be read. {_CLOSE}"
+                )
+                self.assertEqual(self.stored(), before)
+        self.assertTrue(importer.import_ost(ost, self.database))
+        after = self.stored()
+        self.assertEqual(len(after["Bids"]), 2)
+        self.assertEqual(
+            {table: after[table] for table in _MASTER_TABLES},
+            {table: before[table] for table in _MASTER_TABLES},
+        )
+
+    def test_a_table_an_older_file_does_not_have_stops_nothing(self):
+        connection = access._connect_mdb(self.path)
+        for table in ("BidHotLinks", "BidNamedViews"):
+            connection.execute(_DROP_SQL.format(table=bracketed(table)))
+            self.uids[table] = None
+        connection.commit()
+        connection.close()
+        copy = self.execute(lambda: self.writer.duplicate_bid(self.database, self.bid))
+        self.assertTrue(copy)
+        self.assertTrue(
+            self.execute(lambda: self.writer.delete_bids(self.database, [copy]))
+        )
+
+    def test_a_table_list_nothing_depends_on_stops_nothing(self):
+        with _unreadable("list", ""):
+            copy = self.execute(
+                lambda: self.writer.duplicate_bid(self.database, self.bid)
+            )
+            self.assertTrue(copy)
+            self.assertTrue(
+                self.execute(lambda: self.writer.delete_bids(self.database, [copy]))
+            )
+
+    def test_a_file_whose_table_list_cannot_be_read_opens_at_the_next_try(self):
+        repository = FileProjectRepository(MdbFileParser(parser=self.reader))
+        with _unreadable("list", "Bids") as hits:
+            refused = repository.load_file(self.database)
+        self.assertTrue(hits)
+        self.assertFalse(refused.success)
+        self.assertEqual(
+            refused.error_message, f"The {_LIST} could not be read. {_CLOSE}"
+        )
+        self.assertTrue(repository.load_file(self.database).success)
+        with _unreadable("list", "Bids"):
+            reloaded = repository.reload_database(self.database)
+        self.assertFalse(reloaded.success)
+        self.assertIn(
+            f"The {_LIST} could not be read. {_CLOSE}", reloaded.error_message
+        )
+        self.assertTrue(repository.load_file(self.database).success)
+        with (
+            _unreadable("list", "BidLayers"),
+            self.assertRaises(pyodbc.Error) as unread,
+        ):
+            repository.load_bid(self.bid, self.database)
+        self.assertEqual(
+            str(unread.exception), f"The {_LIST} could not be read. {_CLOSE}"
+        )
+        self.assertEqual(
+            len(repository.load_bid(self.bid, self.database).bid_takeoffs), 1
+        )
+
+    def test_only_what_a_bid_needs_keeps_it_from_opening(self):
+        repository = FileProjectRepository(MdbFileParser(parser=self.reader))
+        self.assertTrue(repository.load_file(self.database).success)
+        for table, kind in (
+            ("BidTakeoffs", "takeoffs"),
+            ("BidPageSettings", "page settings"),
+        ):
+            for mode in ("columns", "rows"):
+                with (
+                    self.subTest(table=table, mode=mode),
+                    _unreadable(mode, table) as hits,
+                ):
+                    with self.assertRaises(MdbReadError) as unread:
+                        repository.load_bid(self.bid, self.database)
+                    self.assertTrue(hits)
+                    self.assertEqual(
+                        str(unread.exception), f"The {kind} could not be read. {_CLOSE}"
+                    )
+        for table in ("BidAreas", "BidSettings"):
+            for mode in ("columns", "rows"):
+                with (
+                    self.subTest(table=table, mode=mode),
+                    _unreadable(mode, table) as hits,
+                ):
+                    bid = repository.load_bid(self.bid, self.database)
+                    self.assertTrue(hits)
+                    self.assertEqual(len(bid.bid_takeoffs), 1)
+                    self.assertEqual(
+                        "BidAreas" in bid.unread_tables, table == "BidAreas"
+                    )
+        self.assertEqual(len(repository.load_bid(self.bid, self.database).bid_areas), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

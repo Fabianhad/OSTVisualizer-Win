@@ -441,16 +441,21 @@ class EmployeeDetailFieldTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = _master_data_support__app()
 
-    def _dialog(self, index=0):
+    def _dialog(self, index=0, *, added=(), names=("Regular", "Night")):
         dialog = EmployeeDetailDialog(
             _master_data_support_FakeIconProvider(),
             [
-                EmployeeRecord(f"emp-{mark}", pay_class_uid=pay, **_values(mark))
-                for mark, pay in (("1", "pay-1"), ("2", "pay-2"), ("3", ""))
+                *(
+                    EmployeeRecord(f"emp-{mark}", pay_class_uid=pay, **_values(mark))
+                    for mark, pay in (("1", "pay-1"), ("2", "pay-2"), ("3", ""))
+                ),
+                *added,
             ],
             index,
             make_workspace_state_model(),
-            pay_classes=[PayClass("pay-1", "Regular"), PayClass("pay-2", "Night")],
+            pay_classes=[
+                PayClass(f"pay-{number}", name) for number, name in enumerate(names, 1)
+            ],
         )
         self.addCleanup(dialog.deleteLater)
         self.addCleanup(dialog.cleanup)
@@ -630,6 +635,67 @@ class EmployeeDetailFieldTests(unittest.TestCase):
             [PayClass("pay-1", "Regular"), PayClass("pay-2", "Late")],
         )
         self.assertEqual(dialog.combo_pay_class.currentText(), "Weekend")
+
+    def test_a_new_employee_being_typed_survives_a_change_elsewhere(self):
+        dialog = self._dialog(3, added=[EmployeeRecord("new_0", is_new=True)])
+        for name in _FIELDS:
+            getattr(dialog, f"edit_{name}").setText(f"{name} typed")
+        dialog.combo_pay_class.setCurrentIndex(1)
+        dialog.refresh_employees(self._employees("1", "2"))
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(self._shown(dialog), _values("typed"))
+        self._click(dialog.btn_ok)
+        results = dialog.get_results()
+        self.assertEqual(
+            [record.uid for record in results], ["emp-1", "emp-2", "new_0"]
+        )
+        self.assertEqual(self._stored(results[2]), _values("typed"))
+        self.assertEqual((results[2].is_new, results[2].pay_class_uid), (True, "pay-2"))
+
+    def test_a_chosen_pay_class_survives_a_change_elsewhere(self):
+        dialog = self._dialog()
+        dialog.combo_pay_class.setCurrentIndex(1)
+        dialog.refresh_employees(
+            [Employee("emp-1", pay_class_uid="pay-1", **_values("new"))]
+        )
+        self.assertEqual(dialog.combo_pay_class.currentText(), "Night")
+        self._click(dialog.btn_ok)
+        self.assertEqual(dialog.get_results()[0].pay_class_uid, "pay-2")
+
+    def test_a_typed_pay_class_name_survives_a_change_of_the_employee(self):
+        dialog = self._dialog()
+        dialog.combo_pay_class.setEditText("Weekend")
+        dialog.refresh_employees(self._employees("1", "2", "3", pay="pay-2"))
+        self.assertEqual(dialog.combo_pay_class.currentText(), "Weekend")
+
+    def test_the_pay_class_list_is_locked_while_on_screen_takeoff_runs(self):
+        dialog = self._dialog()
+        states = []
+
+        def lock_and_unlock(picker):
+            for enabled in (False, True):
+                dialog.set_interactive(enabled)
+                states.append(picker.btn_new.isEnabled())
+            return picker.result()
+
+        with patch(f"{_MODULE}.PayrollClassListDialog.exec", lock_and_unlock):
+            self._click(dialog._btn_pay_class_picker)
+        self.assertEqual(states, [False, True])
+
+    def test_the_pay_class_list_opens_for_a_typed_name_that_two_classes_have(self):
+        dialog = self._dialog(2, names=("Regular", "Regular"))
+        dialog.combo_pay_class.setEditText("Regular")
+        opened = []
+
+        def look(picker):
+            opened.append(
+                (picker.tree.topLevelItemCount(), len(picker.tree.selectedItems()))
+            )
+            return picker.result()
+
+        with patch(f"{_MODULE}.PayrollClassListDialog.exec", look):
+            self._click(dialog._btn_pay_class_picker)
+        self.assertEqual(opened, [(2, 0)])
 
     def test_a_pay_class_deleted_elsewhere_is_cleared_for_its_employees(self):
         for left, shown, uids in (

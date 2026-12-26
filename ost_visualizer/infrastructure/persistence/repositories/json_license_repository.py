@@ -2,34 +2,58 @@ import contextlib
 import hashlib
 import json
 import logging
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
 from ....domain.entities.license import License
 from ....domain.repositories.i_license_repository import ILicenseRepository
 from ...app_paths import get_app_data_dir
+from ...errors import invalid_json
 from .json_repository_base import JsonRepositoryBase
 
 _REFUSED_LICENSE_KEY = "refused_license_sha256"
+_CANCELLED_REFUSAL_KEY = "cancelled_refusal_id"
+_REFUSAL_ID_KEY = "refusal_id"
 
 
-class _JsonLicenseRefusalRecord(JsonRepositoryBase):
-    def is_about(self, license_data: License) -> bool:
-        try:
-            record = self._parse_json_object(self._read_content())
-        except FileNotFoundError:
+class _JsonLicenseFileBase(JsonRepositoryBase):
+    def _read_content(self) -> bytes:
+        with contextlib.suppress(PermissionError):
+            return self._when_free(self._file_path.read_bytes)
+        return super()._read_content()
+
+
+class _JsonLicenseRefusalRecord(_JsonLicenseFileBase):
+    def is_refused(self, license_data: License, refusal_id: str | None) -> bool:
+        record = self._read_record()
+        if record.get(_REFUSED_LICENSE_KEY) == self._fingerprint(license_data):
+            return True
+        if not license_data.refused_by_server:
             return False
-        except (OSError, ValueError) as exc:
-            self._log_unreadable_record(exc)
-            return False
-        return record.get(_REFUSED_LICENSE_KEY) == self._fingerprint(license_data)
+        return refusal_id is None or record.get(_CANCELLED_REFUSAL_KEY) != refusal_id
 
     def remember(self, license_data: License) -> None:
         self._save_json({_REFUSED_LICENSE_KEY: self._fingerprint(license_data)})
 
+    def cancel(self, refusal_id: str | None) -> None:
+        if refusal_id is None:
+            self._remove_file()
+        else:
+            self._save_json({_CANCELLED_REFUSAL_KEY: refusal_id})
+
     def forget(self) -> None:
         with contextlib.suppress(OSError):
             self._remove_file()
+
+    def _read_record(self) -> dict:
+        try:
+            return self._parse_json_object(self._read_content())
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            self._log_unreadable_record(exc)
+            return {}
 
     def _log_unreadable_record(self, error: Exception) -> None:
         self.logger.warning("Unable to read the license refusal: %s", error)
@@ -40,7 +64,7 @@ class _JsonLicenseRefusalRecord(JsonRepositoryBase):
         return hashlib.sha256(json.dumps(contents).encode("utf-8")).hexdigest()
 
 
-class JsonLicenseRepository(JsonRepositoryBase, ILicenseRepository):
+class JsonLicenseRepository(_JsonLicenseFileBase, ILicenseRepository):
     def __init__(
         self,
         license_path: Path | None = None,
@@ -54,14 +78,25 @@ class JsonLicenseRepository(JsonRepositoryBase, ILicenseRepository):
         )
 
     def load(self) -> License:
-        license_data = License.from_dict(self._load_json())
-        if self._refusal_record.is_about(license_data):
-            license_data.refused_by_server = True
+        contents = self._load_contents()
+        license_data = License.from_dict(contents)
+        license_data.refused_by_server = self._refusal_record.is_refused(
+            license_data, self._refusal_id(contents)
+        )
         return license_data
 
-    def save(self, license_data: License) -> None:
+    def _load_contents(self) -> dict:
         try:
-            self._save_json(license_data.to_dict())
+            return self._load_json()
+        except RecursionError as exc:
+            raise invalid_json(self._file_path) from exc
+
+    def save(self, license_data: License) -> None:
+        contents = license_data.to_dict()
+        if license_data.refused_by_server:
+            contents[_REFUSAL_ID_KEY] = uuid.uuid4().hex
+        try:
+            self._save_json(contents)
         except OSError:
             if not license_data.refused_by_server:
                 raise
@@ -77,6 +112,15 @@ class JsonLicenseRepository(JsonRepositoryBase, ILicenseRepository):
                 self._log_delete_failure(exc)
                 raise
         self._refusal_record.forget()
+
+    def cancel_refusal(self) -> None:
+        self._refusal_record.cancel(
+            self._refusal_id(self._parse_json_object(self._read_content()))
+        )
+
+    @staticmethod
+    def _refusal_id(contents: dict) -> str | None:
+        return contents.get(_REFUSAL_ID_KEY) if contents else None
 
     def _log_delete_failure(self, error: OSError) -> None:
         self.logger.error(

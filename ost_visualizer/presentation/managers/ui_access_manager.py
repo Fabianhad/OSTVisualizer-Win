@@ -43,6 +43,7 @@ class Feature(Enum):
     EDIT_MASTER_DATA = auto()
     EDIT_ANNOTATION_TEXT = auto()
     AI_TAKEOFF = auto()
+    ASSIGN_AREA = auto()
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ _OST_BLOCKED: frozenset[Feature] = frozenset(
         Feature.EDIT_PAGE_SETTINGS,
         Feature.SELECT_PLAN_ITEMS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.PLACE_PLAN_ITEMS,
         Feature.PLACE_ANNOTATIONS,
         Feature.DUPLICATE_CONDITION,
@@ -102,6 +104,7 @@ _LOCK_BLOCKED: frozenset[Feature] = frozenset(
         Feature.EDIT_PAGE_SETTINGS,
         Feature.SELECT_PLAN_ITEMS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.PLACE_PLAN_ITEMS,
         Feature.PLACE_ANNOTATIONS,
         Feature.DUPLICATE_CONDITION,
@@ -115,6 +118,7 @@ _LICENSE_REQUIRED: frozenset[Feature] = frozenset(
         Feature.VIEW_3D,
         Feature.SELECT_PLAN_ITEMS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.EXPORT,
         Feature.EXPORT_BID_FILE,
         Feature.IMPORT,
@@ -146,6 +150,7 @@ _REQUIRES_BID: frozenset[Feature] = frozenset(
         Feature.EDIT_PAGE_SETTINGS,
         Feature.SELECT_PLAN_ITEMS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.PLACE_PLAN_ITEMS,
         Feature.PLACE_ANNOTATIONS,
         Feature.EXPORT_BID_FILE,
@@ -182,6 +187,7 @@ _PLACEMENT_BLOCKED: frozenset[Feature] = frozenset(
         Feature.EDIT_PAGE_SETTINGS,
         Feature.SELECT_PLAN_ITEMS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.PLACE_ANNOTATIONS,
         Feature.EXPORT,
         Feature.EXPORT_BID_FILE,
@@ -207,6 +213,7 @@ _TEXT_EDIT_BLOCKED: frozenset[Feature] = frozenset(
         Feature.EDIT_PAGE_SETTINGS,
         Feature.SELECT_PLAN_ITEMS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.EXPORT,
         Feature.EXPORT_BID_FILE,
         Feature.PLACE_PLAN_ITEMS,
@@ -230,6 +237,7 @@ _DATABASE_EDIT_FEATURES: frozenset[Feature] = frozenset(
         Feature.COVER_SHEET,
         Feature.EDIT_PAGE_SETTINGS,
         Feature.EDIT_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
         Feature.PLACE_PLAN_ITEMS,
         Feature.PLACE_ANNOTATIONS,
         Feature.DUPLICATE_CONDITION,
@@ -239,6 +247,12 @@ _DATABASE_EDIT_FEATURES: frozenset[Feature] = frozenset(
         Feature.CREATE_DATABASE,
         Feature.EDIT_MASTER_DATA,
         Feature.EDIT_ANNOTATION_TEXT,
+    }
+)
+_NEEDS_THE_AREAS: frozenset[Feature] = frozenset(
+    {
+        Feature.PLACE_PLAN_ITEMS,
+        Feature.ASSIGN_AREA,
     }
 )
 
@@ -792,6 +806,11 @@ class UIAccessManager:
             )
             or (self._ost_active and feature in _OST_BLOCKED)
             or (self._bid_locked and feature in _LOCK_BLOCKED)
+            or (
+                feature in _NEEDS_THE_AREAS
+                and self._project_data
+                and self._project_data.are_bid_areas_unread()
+            )
             or (not self.has_license() and feature in _LICENSE_REQUIRED)
         )
 

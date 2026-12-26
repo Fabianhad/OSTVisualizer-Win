@@ -97,7 +97,9 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
 
         coordinator.project_data = SimpleNamespace(get_area_uids_with_takeoff=usage)
         coordinator._project_read_service = SimpleNamespace(
-            get_bid_areas=lambda *args: [BidArea("area-1", "bid-1", "", "Area 1", 1)]
+            get_bid_areas_to_edit=lambda *args: [
+                BidArea("area-1", "bid-1", "", "Area 1", 1)
+            ]
         )
         coordinator._project_write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda path: False
@@ -223,7 +225,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                 return HierarchyData(loaded_files=[hierarchy_entry])
 
         class ReadService:
-            def get_bid_areas(self, file_path, bid_uid):
+            def get_bid_areas_to_edit(self, file_path, bid_uid):
                 return [BidArea("area-1", bid_uid, "", "Area 1", 1)]
 
         class WriteService:
@@ -539,7 +541,7 @@ class MasterDataCoordinatorDialogTests(unittest.TestCase):
                 self.default_calls.append(file_path)
                 return list(default_layers)
 
-            def get_merged_bid_layers(self, _file_path, _bid_uid):
+            def read_bid_layers(self, _file_path, _bid_uid):
                 raise _default_layers_should_not_load_bid()
 
         class WriteService:

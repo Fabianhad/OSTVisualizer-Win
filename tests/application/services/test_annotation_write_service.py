@@ -13,6 +13,9 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
+)
 from ost_visualizer.application.interfaces.i_mdb_writer import IMdbWriter
 from ost_visualizer.application.services.active_bid_write_guard import (
     ActiveBidWriteGuard,
@@ -218,6 +221,20 @@ class AnnotationWriteServiceTests(unittest.TestCase):
                     harness.executor.requests[0].resources,
                     (ResourceRef("annotation", "rect/7"),),
                 )
+                self.assertEqual(harness.events.published, [])
+                harness.reload.assert_not_called()
+
+    def test_an_edit_the_driver_refused_answers_not_saved_and_reloads_nothing(self):
+        for index in range(5):
+            with self.subTest(operation=index):
+                harness = _Harness()
+                operation, arguments, failure = harness.operations()[index]
+                refused = Mock(side_effect=DatabaseWriteError("held by RowHolder"))
+                harness.executor.execute = refused
+                with self.assertLogs(level="WARNING") as logs:
+                    self.assertEqual(operation(*arguments), failure)
+                refused.assert_called_once()
+                self.assertNotIn("RowHolder", " ".join(logs.output))
                 self.assertEqual(harness.events.published, [])
                 harness.reload.assert_not_called()
 

@@ -21,6 +21,11 @@ from ost_visualizer.domain.entities.cover_sheet import CoverSheetPage
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
 )
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyData,
+    HierarchyFileEntry,
+    HierarchyProjectInfo,
+)
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.actions import action_ids
@@ -412,8 +417,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
             "can_create": True,
             "flush_ok": True,
         }
-        original_identity = (object(), object())
-        state["identity"] = original_identity
+        state["loaded"] = {"projects.mdb": ("project-1",)}
 
         class AcceptedDialog(QtWidgets.QDialog):
             def __init__(self, *args, **_kwargs):
@@ -426,8 +430,16 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         controller = MenuController.__new__(MenuController)
         controller._resolve_project_tree_file_path = lambda: state["file_path"]
         controller._resolve_target_project_uid = lambda: state["project_uid"]
-        controller._resolve_project_tree_target_identity = (
-            lambda _file_path, _project_uid: state["identity"]
+        controller.project_data = SimpleNamespace(
+            get_hierarchy=lambda: HierarchyData(
+                loaded_files=[
+                    HierarchyFileEntry(
+                        path,
+                        bid_projects={uid: HierarchyProjectInfo(uid) for uid in uids},
+                    )
+                    for path, uids in state["loaded"].items()
+                ]
+            )
         )
         controller.ui_access_manager = SimpleNamespace(
             can_create_bid=lambda _file_path, _project_uid: state["can_create"],
@@ -538,7 +550,12 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         cases = {
             "file_changed": ("file_path", "other.mdb"),
             "project_changed": ("project_uid", "project-2"),
-            "target_replaced": ("identity", (object(), object())),
+            "project_deleted": ("loaded", {"projects.mdb": ()}),
+            "project_in_another_file": (
+                "loaded",
+                {"projects.mdb": (), "other.mdb": ("project-1",)},
+            ),
+            "file_closed": ("loaded", {}),
             "permission_lost": ("can_create", False),
             "deferred_flush_failed": ("flush_ok", False),
         }
@@ -2296,6 +2313,9 @@ class _RealMenuProjectData:
     def is_current_bid_locked(self):
         return self.locked
 
+    def are_bid_areas_unread(self):
+        return False
+
     def is_annotation_layer_visible(self):
         return self.annotation_layer_visible
 
@@ -2356,6 +2376,7 @@ class _RealMenuHarness:
             self.capabilities,
         )
         test_case.addCleanup(self.access.cleanup)
+        test_case.addCleanup(self._delete_view_stack)
         self.handlers = SimpleNamespace(
             **{
                 attribute: self.calls.namespace(attribute, names)
@@ -2436,6 +2457,10 @@ class _RealMenuHarness:
         for items in MenuBuilder(None, {})._get_menu_definition().values():
             walk(items)
         return keys
+
+    def _delete_view_stack(self):
+        if self.env.view_stack is not None:
+            delete(self.env.view_stack)
 
     def enabled(self, keys=None):
         actions = self.controller._actions
@@ -3830,25 +3855,14 @@ class MenuControllerSecondPassResolverTests(unittest.TestCase):
         self.assertIsNone(resolve("c:/jobs/unknown.mdb", "p1"))
         self.assertEqual(resolve("c:/other/DB.MDB", "p1")[0], other_entry)
 
-    def test_project_tree_target_identity_is_current_only_for_the_same_objects(self):
-        entry = SimpleNamespace(file_path="db.mdb", bid_projects={"p1": object()})
-        loaded = [entry]
-        controller = self._controller(
-            project_data=SimpleNamespace(
-                get_hierarchy=lambda: SimpleNamespace(loaded_files=loaded)
-            )
-        )
-        expected = (entry, entry.bid_projects["p1"])
-        current = controller._project_tree_target_identity_is_current
-        self.assertIs(current("db.mdb", "p1", expected), True)
-        self.assertIs(current("db.mdb", "p1", (object(), expected[1])), False)
-        self.assertIs(current("db.mdb", "p1", (entry, object())), False)
-        self.assertIs(current("db.mdb", "gone", expected), False)
-        loaded.clear()
-        self.assertIs(current("db.mdb", "p1", expected), False)
-        loaded.append(entry)
-        self.assertIs(current("db.mdb", None, (entry, None)), True)
-        self.assertIs(current("db.mdb", None, (entry, expected[1])), False)
+    def test_only_the_annotation_tools_need_the_annotation_permission(self):
+        action = SimpleNamespace(isEnabled=lambda: True)
+        for denied, dimension in ((), True), ((Feature.PLACE_ANNOTATIONS,), False):
+            with self.subTest(denied=denied):
+                controller = self._controller(ui_access_manager=_Access(denied=denied))
+                enabled = controller._is_menu_action_enabled
+                self.assertIs(enabled("dimension_tool", action), dimension)
+                self.assertIs(enabled("open_file", action), True)
 
     def test_master_data_dialog_needs_a_database_context_and_permission(self):
         for path, allowed, expected in (
@@ -4010,6 +4024,9 @@ class MenuControllerSecondPassResolverTests(unittest.TestCase):
         )
         controller.update_menu_states = lambda: None
         self.assertIs(controller.is_context_command_enabled("export_as_pdf"), True)
+        self.assertIs(controller.is_context_command_enabled("assign_area"), True)
+        controller.ui_access_manager = _Access(denied={Feature.ASSIGN_AREA})
+        self.assertIs(controller.is_context_command_enabled("assign_area"), False)
         controller.ui_access_manager = _Access(denied={Feature.EXPORT})
         self.assertIs(controller.is_context_command_enabled("export_as_pdf"), False)
         self.assertIs(controller.is_context_command_enabled("export_as_html"), False)
@@ -5073,15 +5090,16 @@ class MenuControllerDialogLifecycleTests(unittest.TestCase):
             reset_workspace_state_to_defaults=lambda: events.append("window-reset")
         )
         controller.config_service = SimpleNamespace(
-            update_app_options=lambda config: events.append(("update", config)),
+            update_app_options=lambda config, **options: events.append(
+                (config, options)
+            ),
             get_config_snapshot=lambda: stored,
         )
         result = controller._reset_all_settings()
         self.assertIs(result, stored)
-        self.assertEqual(events[1], "window-reset")
-        update_event, applied = events[0]
-        self.assertEqual(update_event, "update")
-        self.assertEqual(applied, Config().to_dict())
+        self.assertEqual(
+            events, [(Config().to_dict(), {"replace_stored": True}), "window-reset"]
+        )
 
     def _new_database_controller(self, backend, *, window=None, type_dialog_cls=None):
         events = []

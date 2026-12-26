@@ -41,6 +41,9 @@ class _ProjectData:
     def is_current_bid_locked(self):
         return self.locked
 
+    def are_bid_areas_unread(self):
+        return False
+
     def is_annotation_layer_visible(self):
         return self.annotation_layer_visible
 

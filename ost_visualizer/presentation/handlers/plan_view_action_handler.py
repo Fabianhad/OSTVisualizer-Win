@@ -4,6 +4,7 @@ import weakref
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from PySide6 import QtCore, QtWidgets
@@ -139,6 +140,7 @@ from ..utils.named_view_validation import (
     show_blank_named_view_name,
     show_duplicate_named_view_name,
 )
+from ..utils.plan_edit_preparation import PlanEditPreparation, run_every_step
 from ..utils.plan_edit_saves import (
     PlanChangeRestore,
     PlanEditSave,
@@ -327,35 +329,53 @@ class PlanViewActionHandler:
             ),
             finish_token,
         ]
-        for step in steps:
-            try:
-                step()
-            except Exception:
-                logger.exception(
-                    "Failed to release plan state after a queue submission error"
-                )
+        run_every_step(logger, steps)
 
-    def _unwind_failed_preparation(
+    def _settle_refused_edit(self, history_token, *steps: Callable[[], object]) -> None:
+        run_every_step(
+            logger,
+            (*steps, lambda: self._undo_svc.finish_forward_mutation(history_token)),
+        )
+
+    def sql_edit_preparation(
         self,
+        database_id: str,
+        restore: Callable[[], None] | None = None,
+        *,
+        told_by_owner: bool = False,
+    ) -> PlanEditPreparation:
+        return PlanEditPreparation(
+            logger,
+            lambda: self._notify_lost_edit(
+                refused_local_save_result(database_id), (), told_by_owner=told_by_owner
+            ),
+            restore,
+        )
+
+    def _mark_plan_items_pending(
+        self,
+        preparation: PlanEditPreparation,
         bid_ref: BidRef,
         plan_uids: set[str],
         takeoff_uids: set[str],
-        annotation_identities: set[tuple[str, str]],
-        history_token,
+        annotation_identities: set[tuple[str, str]] = frozenset(),
     ) -> None:
-        steps = (
+        selected = set(self._plan_view.get_selected_uids())
+        preparation.on_failure(lambda: self._plan_view.set_selected_uids(selected))
+        preparation.on_failure(
             lambda: self._set_plan_items_pending(
                 bid_ref, plan_uids, takeoff_uids, False, annotation_identities
-            ),
-            lambda: self._undo_svc.finish_forward_mutation(history_token),
+            )
         )
-        for step in steps:
-            try:
-                step()
-            except Exception:
-                logger.exception(
-                    "Failed to release plan state after a queue submission error"
-                )
+        self._set_plan_items_pending(
+            bid_ref, plan_uids, takeoff_uids, True, annotation_identities
+        )
+
+    def _defer_selection_of_pending_items(
+        self, preparation: PlanEditPreparation, bid_ref: BidRef, *items: set
+    ) -> int:
+        self._mark_plan_items_pending(preparation, bid_ref, *items)
+        return self._plan_view.begin_deferred_selection()
 
     def _set_plan_items_pending(
         self,
@@ -1024,6 +1044,7 @@ class PlanViewActionHandler:
             overlay_resized,
             deskew_rotation,
             label=label,
+            told_by_owner=True,
         )
 
     def _save_overlay_placement(
@@ -1034,6 +1055,7 @@ class PlanViewActionHandler:
         deskew_rotation: float | None,
         *,
         label: str,
+        told_by_owner: bool = False,
     ) -> bool:
         if not self._is_allowed(Feature.EDIT_PAGE_SETTINGS):
             return False
@@ -1050,15 +1072,19 @@ class PlanViewActionHandler:
             before[3] if deskew_rotation is None else float(deskew_rotation),
         )
         scale = self._page_scale_for_page_uid(page_uid)
-        token = self._undo_svc.begin_forward_mutation(bid_ref)
+        with self.sql_edit_preparation(
+            bid_ref.file_path, told_by_owner=told_by_owner
+        ) as preparation:
+            token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
+            save = self._overlay_restore_saves.begin_changes(
+                bid_ref, {"overlay": [(str(page_uid), before, after)]}, no_plan_items
+            )
+        if preparation.failed:
+            return False
         waiting = self._waiting_overlay_saves.setdefault(bid_ref, {})
         save_id = str(uuid.uuid4())
         waiting[save_id] = lambda: (
             token is None or self._undo_svc.is_forward_mutation_current(token)
-        )
-
-        save = self._overlay_restore_saves.begin_changes(
-            bid_ref, {"overlay": [(str(page_uid), before, after)]}, no_plan_items
         )
 
         def settled(committed: bool) -> None:
@@ -1081,7 +1107,12 @@ class PlanViewActionHandler:
             self._undo_svc.finish_forward_mutation(token)
 
         if self._schedule_overlay_placement(
-            bid_ref, str(page_uid), after, before, on_settled=settled
+            bid_ref,
+            str(page_uid),
+            after,
+            before,
+            on_settled=settled,
+            told_by_owner=told_by_owner,
         ):
             return True
         self._undo_svc.finish_forward_mutation(token)
@@ -1137,29 +1168,43 @@ class PlanViewActionHandler:
         restore: tuple,
         *,
         on_settled: Callable[[bool], None],
+        told_by_owner: bool = False,
     ) -> bool:
         page = self._data_svc.get_page(page_uid)
         if page is None:
             return False
         page_identities = ((page_uid, page),)
-        accepted = self._deferred_persistence.schedule_page_overlay_placement(
-            bid_ref.file_path,
-            page_uid,
-            *target,
-            bid_uid=bid_ref.bid_uid,
-            restore_authoritative=lambda: self._project_overlay_placement_if_current(
-                bid_ref, page_uid, restore, page_identities
-            ),
-            project_value=lambda: self._project_overlay_placement_if_current(
-                bid_ref, page_uid, target, page_identities
-            ),
-            on_settled=on_settled,
-        )
+        with self.sql_edit_preparation(
+            bid_ref.file_path, told_by_owner=told_by_owner
+        ) as preparation:
+            preparation.on_failure(lambda: on_settled(False))
+            accepted = self._deferred_persistence.schedule_page_overlay_placement(
+                bid_ref.file_path,
+                page_uid,
+                *target,
+                bid_uid=bid_ref.bid_uid,
+                restore_authoritative=lambda: (
+                    self._project_overlay_placement_if_current(
+                        bid_ref, page_uid, restore, page_identities
+                    )
+                ),
+                project_value=lambda: self._project_overlay_placement_if_current(
+                    bid_ref, page_uid, target, page_identities
+                ),
+                on_settled=on_settled,
+            )
+        if preparation.failed:
+            return False
         if not accepted:
             on_settled(False)
             return False
         self._set_page_overlay_placement(page, target)
-        return bool(self._deferred_persistence.flush_for_file(bid_ref.file_path))
+        return bool(
+            self._deferred_persistence.flush_for_file(
+                bid_ref.file_path,
+                overlay_told_by_caller=page_uid if told_by_owner else None,
+            )
+        )
 
     @staticmethod
     def _set_page_overlay_placement(page, placement: tuple) -> None:
@@ -1249,20 +1294,16 @@ class PlanViewActionHandler:
         elif not queued:
             done(self._local_history_result(bid_ref, False))
 
-    @staticmethod
-    def _local_history_result(bid_ref, committed: bool) -> QueuedMutationResult:
-        status = (
-            MutationOutcomeStatus.COMMITTED
-            if committed
-            else MutationOutcomeStatus.REJECTED
-        )
+    def _local_history_result(self, bid_ref, committed: bool) -> QueuedMutationResult:
+        if not committed:
+            return local_refusal_result(self._write_svc, bid_ref)
         return QueuedMutationResult(
             database_id=bid_ref.file_path,
             runtime_generation=0,
             operation_id=str(uuid.uuid4()),
-            outcome_status=status,
+            outcome_status=MutationOutcomeStatus.COMMITTED,
             message="",
-            commit_attempted=committed,
+            commit_attempted=True,
         )
 
     def can_paste_to_current_bid(self) -> bool:
@@ -1280,7 +1321,7 @@ class PlanViewActionHandler:
             return [], []
         items = (
             list(self._clipboard_svc.items)
-            if self._is_allowed(Feature.EDIT_PLAN_ITEMS)
+            if self._is_allowed(Feature.ASSIGN_AREA)
             else []
         )
         annotations = (
@@ -1629,68 +1670,77 @@ class PlanViewActionHandler:
         annotation_changes: list = (),
         rotation_changes: list = (),
     ) -> None:
-        page_uid = self._plan_view.current_page_uid
-        takeoff_new = [
-            (str(uid), self._drawn_position(page_uid, new))
-            for uid, _old, new in takeoff_changes
-        ]
-        annotation_new = [
-            (
-                str(uid),
-                str(annotation_type),
-                self._drawn_position(page_uid, new, annotation_type),
-            )
-            for uid, annotation_type, _old, new in annotation_changes
-        ]
-        rotation_new = [(str(uid), float(new)) for uid, _old, new in rotation_changes]
-        takeoff_scales = self._capture_takeoff_scales(takeoff_new)
-        annotation_scales = self._capture_annotation_scales(annotation_new)
-        takeoff_uids = {uid for uid, _position in takeoff_new}.union(
-            uid for uid, _rotation in rotation_new
-        )
-        annotation_identities = {
-            (uid, annotation_type) for uid, annotation_type, _position in annotation_new
-        }
-        annotation_keys = set(
-            self._plan_view.find_annotation_keys_by_uid_type(annotation_identities)
-        )
-        plan_uids = set(takeoff_uids).union(annotation_keys)
-        page_uids = tuple(
-            dict.fromkeys(
-                str(item.page_uid)
-                for item in (
-                    *(self._command_takeoff(uid) for uid in sorted(takeoff_uids)),
-                    *(
-                        self._plan_view.get_annotation(key)
-                        for key in sorted(annotation_keys)
-                    ),
+        with self.sql_edit_preparation(
+            bid_ref.file_path,
+            lambda: self._restore_geometry_preview(
+                takeoff_changes, annotation_changes, rotation_changes
+            ),
+        ) as preparation:
+            page_uid = self._plan_view.current_page_uid
+            takeoff_new = [
+                (str(uid), self._drawn_position(page_uid, new))
+                for uid, _old, new in takeoff_changes
+            ]
+            annotation_new = [
+                (
+                    str(uid),
+                    str(annotation_type),
+                    self._drawn_position(page_uid, new, annotation_type),
                 )
-                if item is not None and item.page_uid
+                for uid, annotation_type, _old, new in annotation_changes
+            ]
+            rotation_new = [
+                (str(uid), float(new)) for uid, _old, new in rotation_changes
+            ]
+            takeoff_scales = self._capture_takeoff_scales(takeoff_new)
+            annotation_scales = self._capture_annotation_scales(annotation_new)
+            takeoff_uids = {uid for uid, _position in takeoff_new}.union(
+                uid for uid, _rotation in rotation_new
             )
-        )
-        page_identities = self._capture_page_identities(page_uids)
-        resources, dependencies = self._geometry_resources_for_selection(
-            bid_ref,
-            plan_uids,
-        )
-        history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        edit_lease_handle = self._claim_geometry_edit_lease(resources, dependencies)
-        self._set_plan_items_pending(
-            bid_ref,
-            plan_uids,
-            takeoff_uids,
-            True,
-            annotation_identities,
-        )
-        selection_revision = self._plan_view.begin_deferred_selection()
-        save = self._begin_restore(
-            bid_ref,
-            {
-                "takeoff_position": takeoff_changes,
-                "annotation_position": annotation_changes,
-                "takeoff_rotation": rotation_changes,
-            },
-        )
+            annotation_identities = {
+                (uid, annotation_type)
+                for uid, annotation_type, _position in annotation_new
+            }
+            annotation_keys = set(
+                self._plan_view.find_annotation_keys_by_uid_type(annotation_identities)
+            )
+            plan_uids = set(takeoff_uids).union(annotation_keys)
+            page_uids = tuple(
+                dict.fromkeys(
+                    str(item.page_uid)
+                    for item in (
+                        *(self._command_takeoff(uid) for uid in sorted(takeoff_uids)),
+                        *(
+                            self._plan_view.get_annotation(key)
+                            for key in sorted(annotation_keys)
+                        ),
+                    )
+                    if item is not None and item.page_uid
+                )
+            )
+            page_identities = self._capture_page_identities(page_uids)
+            resources, dependencies = self._geometry_resources_for_selection(
+                bid_ref,
+                plan_uids,
+            )
+            history_token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
+            edit_lease_handle = self._claim_geometry_edit_lease(
+                preparation, resources, dependencies
+            )
+            selection_revision = self._defer_selection_of_pending_items(
+                preparation, bid_ref, plan_uids, takeoff_uids, annotation_identities
+            )
+            save = self._begin_restore(
+                preparation,
+                bid_ref,
+                {
+                    "takeoff_position": takeoff_changes,
+                    "annotation_position": annotation_changes,
+                    "takeoff_rotation": rotation_changes,
+                },
+            )
+        if preparation.failed:
+            return
         handler_ref = weakref.ref(self)
 
         def restore_due(handler, committed: bool) -> None:
@@ -1709,10 +1759,23 @@ class PlanViewActionHandler:
 
             handler._restore_after_interaction(bid_ref, restore)
 
-        failure_delivered = False
+        def clear_marks(handler) -> None:
+            handler._set_plan_items_pending(
+                bid_ref, plan_uids, takeoff_uids, False, annotation_identities
+            )
+
+        def restore_selection(handler) -> None:
+            handler._restore_plan_selection_if_current(
+                bid_ref,
+                page_uids,
+                handler._current_plan_keys_for_identities(
+                    takeoff_uids, annotation_identities
+                ),
+                page_identities,
+                selection_revision=selection_revision,
+            )
 
         def complete(result: QueuedMutationResult) -> None:
-            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None:
                 return
@@ -1723,43 +1786,20 @@ class PlanViewActionHandler:
                 MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
             }:
                 return
-            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                if failure_delivered:
-                    return
-                failure_delivered = True
-            handler._set_plan_items_pending(
-                bid_ref,
-                plan_uids,
-                takeoff_uids,
-                False,
-                annotation_identities,
-            )
-            current_plan_uids = handler._current_plan_keys_for_identities(
-                takeoff_uids,
-                annotation_identities,
-            )
             committed = result.outcome_status == MutationOutcomeStatus.COMMITTED
             before = save.answer(committed)
             if not committed:
-                restore_due(handler, False)
-                handler._restore_plan_selection_if_current(
-                    bid_ref,
-                    page_uids,
-                    current_plan_uids,
-                    page_identities,
-                    selection_revision=selection_revision,
+                handler._settle_refused_edit(
+                    history_token,
+                    lambda: clear_marks(handler),
+                    lambda: restore_due(handler, False),
+                    lambda: restore_selection(handler),
+                    lambda: handler._show_geometry_write_refusal(result, resources),
                 )
-                handler._undo_svc.finish_forward_mutation(history_token)
-                handler._show_geometry_write_refusal(result, resources)
                 return
+            clear_marks(handler)
             restore_due(handler, True)
-            handler._restore_plan_selection_if_current(
-                bid_ref,
-                page_uids,
-                current_plan_uids,
-                page_identities,
-                selection_revision=selection_revision,
-            )
+            restore_selection(handler)
             if handler._undo_svc.is_forward_mutation_current(
                 history_token
             ) and handler._page_identities_are_current(page_uids, page_identities):
@@ -1826,7 +1866,7 @@ class PlanViewActionHandler:
 
         return settle_after
 
-    def _claim_geometry_edit_lease(self, resources, dependencies):
+    def _claim_geometry_edit_lease(self, preparation, resources, dependencies):
         edit_lease_handle = self._geometry_edit_lease_handle
         if edit_lease_handle is not None and (
             edit_lease_handle.resources != resources
@@ -1836,6 +1876,9 @@ class PlanViewActionHandler:
             edit_lease_handle = None
         elif edit_lease_handle is not None:
             self._geometry_edit_lease_holds += 1
+        preparation.on_failure(
+            lambda: self._settle_geometry_edit_lease(edit_lease_handle)
+        )
         return edit_lease_handle
 
     def _restore_geometry_preview(
@@ -1937,18 +1980,24 @@ class PlanViewActionHandler:
         dependency_resources: tuple[ResourceRef, ...] = (),
         restore: PlanChangeRestore | None = None,
     ) -> None:
-        complete, _abort = self.prepare_sql_property_completion(
-            bid_ref,
-            property_kind,
-            new_updates,
-            old_updates=old_updates,
-            plan_uids=plan_uids,
-            takeoff_uids=takeoff_uids,
-            annotation_identities=annotation_identities,
-            page_uids=page_uids,
-            dependency_resources=dependency_resources,
-            restore=restore,
-        )
+        with self.sql_edit_preparation(
+            bid_ref.file_path,
+            None if restore is None else lambda: restore.apply(restore.changes),
+        ) as preparation:
+            complete, _abort = self.prepare_sql_property_completion(
+                bid_ref,
+                property_kind,
+                new_updates,
+                old_updates=old_updates,
+                plan_uids=plan_uids,
+                takeoff_uids=takeoff_uids,
+                annotation_identities=annotation_identities,
+                page_uids=page_uids,
+                dependency_resources=dependency_resources,
+                restore=restore,
+            )
+        if preparation.failed:
+            return
         try:
             self._write_svc.queue_plan_properties(
                 bid_ref.file_path,
@@ -1988,37 +2037,28 @@ class PlanViewActionHandler:
         committed_updates = options.get("committed_updates")
         preserve_selection = options.get("preserve_selection", False)
         owner_is_current = options.get("owner_is_current")
-        history_scales = self._property_history_scales(property_kind, old_updates)
-        held_lease = self._hold_geometry_edit_lease_for_items(bid_ref)
-        history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        try:
+        with PlanEditPreparation(logger) as preparation:
+            history_scales = self._property_history_scales(property_kind, old_updates)
+            held_lease = self._hold_geometry_edit_lease_for_items(bid_ref)
+            preparation.on_failure(lambda: self._settle_property_edit_lease(held_lease))
+            history_token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
             page_identities = self._capture_page_identities(page_uids)
             prior_selection = (
                 self._plan_identities_for_keys(set(self._plan_view.get_selected_uids()))
                 if preserve_selection
                 else None
             )
-            self._set_plan_items_pending(
+            selection_revision = self._defer_selection_of_pending_items(
+                preparation, bid_ref, plan_uids, takeoff_uids, annotation_identities
+            )
+            settle_restore = self._begin_property_restore(
+                preparation,
                 bid_ref,
-                plan_uids,
-                takeoff_uids,
-                True,
-                annotation_identities,
+                property_kind,
+                options.get("restore"),
+                (page_uids, page_identities),
+                owner_is_current,
             )
-            selection_revision = self._plan_view.begin_deferred_selection()
-        except Exception:
-            self._unwind_failed_preparation(
-                bid_ref, plan_uids, takeoff_uids, annotation_identities, history_token
-            )
-            self._settle_property_edit_lease(held_lease)
-            raise
-        settle_restore = self._begin_property_restore(
-            bid_ref,
-            property_kind,
-            options.get("restore"),
-            (page_uids, page_identities),
-            owner_is_current,
-        )
         handler_ref = weakref.ref(self)
         terminal_delivered = False
 
@@ -2031,7 +2071,21 @@ class PlanViewActionHandler:
                 )
             return plan_uids
 
-        def restore_failed_selection(handler) -> None:
+        def clear_marks(handler) -> None:
+            handler._set_plan_items_pending(
+                bid_ref, plan_uids, takeoff_uids, False, annotation_identities
+            )
+
+        def settle_refusal(handler, *tell: Callable[[], object]) -> None:
+            steps = [
+                lambda: clear_marks(handler),
+                lambda: settle_restore(handler, False),
+            ]
+            if owner_is_current is None or owner_is_current():
+                steps += [*tell, lambda: restore_selection(handler)]
+            handler._settle_refused_edit(history_token, *steps)
+
+        def restore_selection(handler) -> None:
             handler._restore_plan_selection_if_current(
                 bid_ref,
                 page_uids,
@@ -2053,34 +2107,21 @@ class PlanViewActionHandler:
             }:
                 return
             terminal_delivered = True
-            handler._set_plan_items_pending(
-                bid_ref,
-                plan_uids,
-                takeoff_uids,
-                False,
-                annotation_identities,
-            )
-            history_old = settle_restore(
-                handler, result.outcome_status == MutationOutcomeStatus.COMMITTED
-            ) or list(old_updates)
+            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+                settle_refusal(
+                    handler,
+                    lambda: handler._notify_lost_edit(
+                        result, plan_uids, told_by_owner=owner_is_current is not None
+                    ),
+                )
+                return
+            clear_marks(handler)
+            history_old = settle_restore(handler, True) or list(old_updates)
             if owner_is_current is not None and not owner_is_current():
                 handler._mark_sql_completion_applied(result)
                 handler._undo_svc.finish_forward_mutation(history_token)
                 return
-            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                handler._notify_lost_edit(
-                    result, plan_uids, told_by_owner=owner_is_current is not None
-                )
-                restore_failed_selection(handler)
-                handler._undo_svc.finish_forward_mutation(history_token)
-                return
-            handler._restore_plan_selection_if_current(
-                bid_ref,
-                page_uids,
-                current_selection(handler),
-                page_identities,
-                selection_revision=selection_revision,
-            )
+            restore_selection(handler)
             if (
                 history_old
                 and handler._undo_svc.is_forward_mutation_current(history_token)
@@ -2109,22 +2150,21 @@ class PlanViewActionHandler:
             if terminal_delivered:
                 return
             terminal_delivered = True
-            self._set_plan_items_pending(
-                bid_ref, plan_uids, takeoff_uids, False, annotation_identities
-            )
-            settle_restore(self, False)
-            if owner_is_current is None or owner_is_current():
-                restore_failed_selection(self)
-            self._undo_svc.finish_forward_mutation(history_token)
+            settle_refusal(self)
 
         return self._settling_lease_after(complete, abort, held_lease)
 
     def _begin_restore(
-        self, bid_ref: BidRef, changes_by_kind: dict[str, list]
+        self,
+        preparation: PlanEditPreparation,
+        bid_ref: BidRef,
+        changes_by_kind: dict[str, list],
     ) -> PlanEditSave:
         save = self._plan_restore_saves.begin_changes(
             bid_ref, changes_by_kind, self._plan_items(bid_ref)
         )
+        preparation.on_failure(lambda: self._keep_unanswered_edits_shown(bid_ref))
+        preparation.on_failure(lambda: save.finish(False, no_plan_items))
         self._keep_unanswered_edits_shown(bid_ref)
         return save
 
@@ -2144,11 +2184,19 @@ class PlanViewActionHandler:
         return lambda keys: plan_items(self._data_svc, self._plan_view, keys)
 
     def _begin_property_restore(
-        self, bid_ref, property_kind, restore, page_context, owner_is_current
+        self,
+        preparation,
+        bid_ref,
+        property_kind,
+        restore,
+        page_context,
+        owner_is_current,
     ):
         if restore is None:
             return lambda _handler, _committed: []
-        save = self._begin_restore(bid_ref, {property_kind: restore.changes})
+        save = self._begin_restore(
+            preparation, bid_ref, {property_kind: restore.changes}
+        )
 
         def settle(handler, committed: bool) -> list[tuple]:
             before = save.answer(committed).get(property_kind, [])
@@ -2202,8 +2250,7 @@ class PlanViewActionHandler:
             self._is_allowed(Feature.EDIT_PLAN_ITEMS)
             or not self._ui_access_manager.is_plan_interaction_active()
         ):
-            restore(False)
-            self._keep_unanswered_edits_shown(bid_ref)
+            self._run_restores([(bid_ref, restore)], False)
             return
         self._waiting_restores.append((bid_ref, restore))
         self._ui_access_manager.subscribe_access_state_changed(
@@ -2220,9 +2267,22 @@ class PlanViewActionHandler:
             self._on_interaction_access_changed
         )
         waiting, self._waiting_restores = self._waiting_restores, []
-        for bid_ref, restore in waiting:
-            restore(True)
-            self._keep_unanswered_edits_shown(bid_ref)
+        self._run_restores(waiting, True)
+
+    def _run_restores(
+        self, restores: list[tuple[BidRef, Callable[[bool], None]]], waited: bool
+    ) -> None:
+        run_every_step(
+            logger,
+            (
+                step
+                for bid_ref, restore in restores
+                for step in (
+                    partial(restore, waited),
+                    partial(self._keep_unanswered_edits_shown, bid_ref),
+                )
+            ),
+        )
 
     def _settling_lease_after(self, complete, abort, held_lease):
         handler_ref = weakref.ref(self)
@@ -2879,7 +2939,7 @@ class PlanViewActionHandler:
         return True
 
     def on_assign_to_area(self, uids: list) -> None:
-        if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
+        if not self._is_allowed(Feature.ASSIGN_AREA):
             return
         db_path = self._data_svc.get_current_bid_file_path()
         takeoff_uids = self._takeoff_uids_only(uids)
@@ -2937,6 +2997,7 @@ class PlanViewActionHandler:
             new_updates,
             dependency_resources=dependencies,
         ):
+            self._tell_refused_local_save(db_path, new_updates)
             return
         if old_updates:
             self._push_local_property_history(
@@ -3020,6 +3081,7 @@ class PlanViewActionHandler:
             new_updates,
             dependency_resources=condition_dependencies,
         ):
+            self._tell_refused_local_save(db_path, new_updates)
             return
         self.record_local_condition_reassignment(bid_ref, old_updates, new_updates)
 
@@ -3086,6 +3148,7 @@ class PlanViewActionHandler:
             "takeoff_negative",
             new_updates,
         ):
+            self._tell_refused_local_save(db_path, new_updates)
             return
         if old_updates:
             self._push_local_property_history(
@@ -3140,11 +3203,14 @@ class PlanViewActionHandler:
                     page_uids=tuple(page_uids),
                 )
             return
-        if not new_updates or not self._execute_local_plan_properties(
+        if not new_updates:
+            return
+        if not self._execute_local_plan_properties(
             bid_ref,
             "takeoff_curve",
             new_updates,
         ):
+            self._tell_refused_local_save(db_path, new_updates)
             return
         self._push_local_property_history(
             bid_ref, "takeoff_curve", old_updates, new_updates, ()
@@ -3599,28 +3665,47 @@ class PlanViewActionHandler:
         self._insert_takeoffs_with_undo(bid_ref, specs, fast_refresh=True)
 
     def _queue_takeoff_placement(self, bid_ref, specs: list[InsertTakeoffSpec]) -> None:
-        specs = list(self._drawn_specs_at_project_scale(specs))
-        operation_id = str(uuid.uuid4())
-        history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        pending_uids = tuple(
-            queued_takeoff_preview_uid(operation_id, index)
-            for index in range(len(specs))
-        )
-        pending = _PendingTakeoffPlacement(
-            database_id=bid_ref.file_path,
-            bid_uid=bid_ref.bid_uid,
-            pending_uids=pending_uids,
-            specs=tuple(specs),
-            page_identities=self._capture_page_identities(
-                tuple(self._takeoff_spec_page_uids(specs))
-            ),
-            page_scales=self._capture_takeoff_spec_scales(specs),
-            selection_revision=self._plan_view.begin_deferred_selection(),
-            tool_revision=self._plan_view.tool_revision,
-            runtime_generation=None,
-            history_token=history_token,
-        )
-        self._pending_takeoff_placements[operation_id] = pending
+        with self.sql_edit_preparation(bid_ref.file_path) as preparation:
+            specs = list(self._drawn_specs_at_project_scale(specs))
+            operation_id = str(uuid.uuid4())
+            history_token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
+            pending_uids = tuple(
+                queued_takeoff_preview_uid(operation_id, index)
+                for index in range(len(specs))
+            )
+            preview = (
+                self._takeoff_spec_page_uids(specs),
+                list(pending_uids),
+                [str(spec.condition_uid) for spec in specs],
+            )
+            self._pending_takeoff_placements[operation_id] = _PendingTakeoffPlacement(
+                database_id=bid_ref.file_path,
+                bid_uid=bid_ref.bid_uid,
+                pending_uids=pending_uids,
+                specs=tuple(specs),
+                page_identities=self._capture_page_identities(tuple(preview[0])),
+                page_scales=self._capture_takeoff_spec_scales(specs),
+                selection_revision=self._plan_view.begin_deferred_selection(),
+                tool_revision=self._plan_view.tool_revision,
+                runtime_generation=None,
+                history_token=history_token,
+            )
+            preparation.on_failure(
+                lambda: self._publish_takeoffs_changed_for_pages(*preview)
+            )
+            preparation.on_failure(lambda: self._data_svc.remove_takeoffs(pending_uids))
+            preparation.on_failure(
+                lambda: self._pending_takeoff_placements.pop(operation_id, None)
+            )
+            self._add_inserted_takeoffs_to_model(
+                list(pending_uids), specs, transient=True
+            )
+            self._mark_plan_items_pending(
+                preparation, bid_ref, set(pending_uids), set(pending_uids)
+            )
+            self._publish_takeoffs_changed_for_pages(*preview)
+        if preparation.failed:
+            return
         handler_reference = weakref.ref(self)
 
         def complete(result: QueuedMutationResult) -> None:
@@ -3629,20 +3714,6 @@ class PlanViewActionHandler:
                 handler._complete_queued_takeoff_placement(result)
 
         try:
-            self._add_inserted_takeoffs_to_model(
-                list(pending_uids), specs, transient=True
-            )
-            self._set_plan_items_pending(
-                bid_ref,
-                set(pending_uids),
-                set(pending_uids),
-                True,
-            )
-            self._publish_takeoffs_changed_for_pages(
-                self._takeoff_spec_page_uids(specs),
-                list(pending_uids),
-                [str(spec.condition_uid) for spec in specs],
-            )
             runtime_generation = self._write_svc.queue_takeoff_placement(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
@@ -3651,28 +3722,7 @@ class PlanViewActionHandler:
                 complete,
             )
         except Exception:
-            self._pending_takeoff_placements.pop(operation_id, None)
-            self._undo_svc.finish_forward_mutation(history_token)
-            self._data_svc.remove_takeoffs(pending_uids)
-            try:
-                self._set_plan_items_pending(
-                    bid_ref,
-                    set(pending_uids),
-                    set(pending_uids),
-                    False,
-                )
-            except Exception:
-                logger.exception(
-                    "Failed to publish queued-placement pending-state rollback"
-                )
-            try:
-                self._publish_takeoffs_changed_for_pages(
-                    self._takeoff_spec_page_uids(specs),
-                    list(pending_uids),
-                    [str(spec.condition_uid) for spec in specs],
-                )
-            except Exception:
-                logger.exception("Failed to publish queued-placement preview removal")
+            preparation.release()
             raise
         if operation_id in self._pending_takeoff_placements:
             self._pending_takeoff_placements[operation_id] = replace(
@@ -3733,13 +3783,18 @@ class PlanViewActionHandler:
         if not completion_matches:
             return
         self._pending_takeoff_placements.pop(result.operation_id, None)
+        committed = result.outcome_status == MutationOutcomeStatus.COMMITTED
+
+        def clear_preview() -> None:
+            self._set_plan_items_pending(
+                BidRef(pending.database_id, pending.bid_uid),
+                set(pending.pending_uids),
+                set(pending.pending_uids),
+                False,
+            )
+
         self._data_svc.remove_takeoffs(pending.pending_uids)
-        self._set_plan_items_pending(
-            BidRef(pending.database_id, pending.bid_uid),
-            set(pending.pending_uids),
-            set(pending.pending_uids),
-            False,
-        )
+        run_every_step(logger, (clear_preview,))
         page_uids = self._takeoff_spec_page_uids(list(pending.specs))
         condition_uids = [str(spec.condition_uid) for spec in pending.specs]
         bid_ref = self._ui_state.get_selected_bid_ref()
@@ -3751,7 +3806,7 @@ class PlanViewActionHandler:
                 tuple(page_uids), pending.page_identities
             )
         )
-        if result.outcome_status != MutationOutcomeStatus.COMMITTED:
+        if not committed:
             self._finish_uncommitted_takeoff_placement(
                 result,
                 pending,
@@ -3874,18 +3929,27 @@ class PlanViewActionHandler:
         ):
             self._undo_svc.finish_forward_mutation(pending.history_token)
             return
+        steps = []
         if originating_model_is_current:
-            self._publish_takeoffs_changed_for_pages(
-                page_uids,
-                list(pending.pending_uids),
-                condition_uids,
+            steps.append(
+                lambda: self._publish_takeoffs_changed_for_pages(
+                    page_uids, list(pending.pending_uids), condition_uids
+                )
             )
-        self._deselect_rejected_placement(pending.pending_uids)
+        self._settle_refused_edit(
+            pending.history_token,
+            *steps,
+            lambda: self._deselect_rejected_placement(pending.pending_uids),
+            lambda: self._tell_refused_placement(result, pending),
+        )
+
+    def _tell_refused_placement(
+        self, result: QueuedMutationResult, pending: _PendingTakeoffPlacement
+    ) -> None:
         if not is_bid_locked_refusal(result):
             self._notify_rejected_placement(result, pending)
         elif set(pending.pending_uids) - pending.deleted_pending_uids:
             self._notify_lost_edit(result, pending.pending_uids)
-        self._undo_svc.finish_forward_mutation(pending.history_token)
 
     def _request_pending_takeoff_deletions(self, uids: list) -> list:
         requested = {str(uid) for uid in uids}
@@ -3935,38 +3999,39 @@ class PlanViewActionHandler:
         takeoff_uids: list[str],
         specs: list[InsertTakeoffSpec],
     ) -> None:
-        takeoff_uid_set = set(takeoff_uids)
-        page_uids = tuple(self._takeoff_spec_page_uids(specs))
-        dependencies = tuple(
-            sorted(
-                {
-                    ResourceRef(
-                        "condition",
-                        str(spec.condition_uid),
-                        int(pending.bid_uid),
-                    )
-                    for spec in specs
-                }
+        with self.sql_edit_preparation(pending.database_id) as preparation:
+            takeoff_uid_set = set(takeoff_uids)
+            page_uids = tuple(self._takeoff_spec_page_uids(specs))
+            dependencies = tuple(
+                sorted(
+                    {
+                        ResourceRef(
+                            "condition",
+                            str(spec.condition_uid),
+                            int(pending.bid_uid),
+                        )
+                        for spec in specs
+                    }
+                )
             )
-        )
-        current_bid = self._ui_state.get_selected_bid_ref()
-        project_pending_state = bool(
-            current_bid is not None
-            and current_bid.file_path == pending.database_id
-            and current_bid.bid_uid == pending.bid_uid
-        )
-        if project_pending_state:
-            self._set_plan_items_pending(
-                BidRef(pending.database_id, pending.bid_uid),
-                takeoff_uid_set,
-                takeoff_uid_set,
-                True,
+            current_bid = self._ui_state.get_selected_bid_ref()
+            project_pending_state = bool(
+                current_bid is not None
+                and current_bid.file_path == pending.database_id
+                and current_bid.bid_uid == pending.bid_uid
             )
+            if project_pending_state:
+                self._mark_plan_items_pending(
+                    preparation,
+                    BidRef(pending.database_id, pending.bid_uid),
+                    takeoff_uid_set,
+                    takeoff_uid_set,
+                )
+        if preparation.failed:
+            return
         handler_ref = weakref.ref(self)
-        failure_delivered = False
 
         def complete(result: QueuedMutationResult) -> None:
-            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None or handler._sql_completion_was_applied(result):
                 return
@@ -3975,10 +4040,20 @@ class PlanViewActionHandler:
                 MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
             }:
                 return
-            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                if failure_delivered:
-                    return
-                failure_delivered = True
+            if result.outcome_status == MutationOutcomeStatus.COMMITTED:
+                clear_marks(handler)
+                handler._mark_sql_completion_applied(result)
+                return
+            run_every_step(
+                logger,
+                (
+                    lambda: clear_marks(handler),
+                    lambda: handler._notify_lost_edit(result, takeoff_uids),
+                    lambda: restore_selection(handler),
+                ),
+            )
+
+        def clear_marks(handler) -> None:
             if project_pending_state:
                 handler._set_plan_items_pending(
                     BidRef(pending.database_id, pending.bid_uid),
@@ -3986,10 +4061,8 @@ class PlanViewActionHandler:
                     takeoff_uid_set,
                     False,
                 )
-            if result.outcome_status == MutationOutcomeStatus.COMMITTED:
-                handler._mark_sql_completion_applied(result)
-                return
-            handler._notify_lost_edit(result, takeoff_uids)
+
+        def restore_selection(handler) -> None:
             current_bid = handler._ui_state.get_selected_bid_ref()
             if (
                 current_bid is not None
@@ -4373,47 +4446,48 @@ class PlanViewActionHandler:
         specs: list[InsertAnnotationSpec],
         after_success=None,
     ) -> None:
-        specs = list(self._drawn_specs_at_project_scale(specs))
-        self._annotation_writes.apply_default_annotation_layer(bid_ref, specs)
-        annotation_scales = self._capture_annotation_spec_scales(specs)
-        history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        source_uids = tuple(
-            annotation_resource_id(spec.annotation_type, str(uuid.uuid4()))
-            for spec in specs
-        )
-        payload = PlanItemsPastePayload(
-            source_bid_uid=str(bid_ref.bid_uid),
-            destination_bid_uid=str(bid_ref.bid_uid),
-            annotation_source_uids=source_uids,
-            annotation_specs=tuple(specs),
-        )
-        dependencies = {
-            *(
-                self._layer_resource(bid_ref, spec.layer_uid)
+        with self.sql_edit_preparation(bid_ref.file_path) as preparation:
+            specs = list(self._drawn_specs_at_project_scale(specs))
+            self._annotation_writes.apply_default_annotation_layer(bid_ref, specs)
+            annotation_scales = self._capture_annotation_spec_scales(specs)
+            history_token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
+            source_uids = tuple(
+                annotation_resource_id(spec.annotation_type, str(uuid.uuid4()))
                 for spec in specs
-                if spec.layer_uid
-            ),
-            *(
-                ResourceRef(
-                    "annotation",
-                    f"namedview/{spec.properties.get('BidPageViewUID')!s}",
-                    int(bid_ref.bid_uid),
-                )
-                for spec in specs
-                if spec.properties.get("BidPageViewUID")
-            ),
-        }
-        originating_page_uids = tuple(
-            dict.fromkeys(str(spec.page_uid) for spec in specs if spec.page_uid)
-        )
-        page_identities = self._capture_page_identities(originating_page_uids)
-        selection_revision = self._plan_view.begin_deferred_selection()
-        tool_revision = self._plan_view.tool_revision
+            )
+            payload = PlanItemsPastePayload(
+                source_bid_uid=str(bid_ref.bid_uid),
+                destination_bid_uid=str(bid_ref.bid_uid),
+                annotation_source_uids=source_uids,
+                annotation_specs=tuple(specs),
+            )
+            dependencies = {
+                *(
+                    self._layer_resource(bid_ref, spec.layer_uid)
+                    for spec in specs
+                    if spec.layer_uid
+                ),
+                *(
+                    ResourceRef(
+                        "annotation",
+                        f"namedview/{spec.properties.get('BidPageViewUID')!s}",
+                        int(bid_ref.bid_uid),
+                    )
+                    for spec in specs
+                    if spec.properties.get("BidPageViewUID")
+                ),
+            }
+            originating_page_uids = tuple(
+                dict.fromkeys(str(spec.page_uid) for spec in specs if spec.page_uid)
+            )
+            page_identities = self._capture_page_identities(originating_page_uids)
+            selection_revision = self._plan_view.begin_deferred_selection()
+            tool_revision = self._plan_view.tool_revision
+        if preparation.failed:
+            return
         handler_ref = weakref.ref(self)
-        failure_delivered = False
 
         def complete(result: QueuedMutationResult) -> None:
-            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None:
                 return
@@ -4425,11 +4499,10 @@ class PlanViewActionHandler:
             }:
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                if failure_delivered:
-                    return
-                failure_delivered = True
-                handler._notify_lost_edit(result, originating_page_uids)
-                handler._undo_svc.finish_forward_mutation(history_token)
+                handler._settle_refused_edit(
+                    history_token,
+                    lambda: handler._notify_lost_edit(result, originating_page_uids),
+                )
                 return
             _takeoff_map, annotation_map = handler._created_uid_maps(result)
             uid_type_set = {
@@ -5254,68 +5327,93 @@ class PlanViewActionHandler:
         *,
         page_scales: dict[str, PageScale] | None = None,
     ) -> None:
-        saved_takeoffs = deepcopy(saved_takeoffs)
-        saved_annotations = deepcopy(saved_annotations)
-        saved_takeoff_extras = deepcopy(saved_takeoff_extras)
-        takeoff_scales = annotation_scales = (
-            self._capture_item_page_scales([*saved_takeoffs, *saved_annotations])
-            if page_scales is None
-            else page_scales
-        )
-        settle_deleted = self._plan_restore_saves.deleted_items_settlement(
-            bid_ref, [*saved_takeoffs, *saved_annotations], self._plan_items(bid_ref)
-        )
-        history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        takeoff_uids = [str(item.uid) for item in saved_takeoffs]
-        annotations = [
-            (str(item.uid), str(item.annotation_type)) for item in saved_annotations
-        ]
-        pending_annotation_identities = set(annotations)
-        page_uids = tuple(
-            dict.fromkeys(
-                str(item.page_uid)
-                for item in (*saved_takeoffs, *saved_annotations)
-                if item.page_uid
+        with self.sql_edit_preparation(bid_ref.file_path) as preparation:
+            saved_takeoffs = deepcopy(saved_takeoffs)
+            saved_annotations = deepcopy(saved_annotations)
+            saved_takeoff_extras = deepcopy(saved_takeoff_extras)
+            takeoff_scales = annotation_scales = (
+                self._capture_item_page_scales([*saved_takeoffs, *saved_annotations])
+                if page_scales is None
+                else page_scales
             )
-        )
-        page_identities = self._capture_page_identities(page_uids)
-        dependencies = {
-            *(
-                self._condition_resource(bid_ref, item.condition_uid)
-                for item in saved_takeoffs
-            ),
-            *(
-                self._layer_resource(bid_ref, item.layer_uid)
-                for item in saved_annotations
-                if item.layer_uid
-            ),
-        }
-        plan_uids = set(requested_selection_uids).difference(skipped_selection_keys)
-        takeoff_uid_set = set(takeoff_uids)
-        requested_takeoff_uids = set(requested_selection_uids).intersection(
-            takeoff_uid_set
-        )
-        skipped_annotation_identities = {
-            identity
-            for identity in requested_annotation_identities
-            if set(
-                self._plan_view.find_annotation_keys_by_uid_type({identity})
-            ).intersection(skipped_selection_keys)
-        }
-        self._set_plan_items_pending(
-            bid_ref,
-            plan_uids,
-            takeoff_uid_set,
-            True,
-            pending_annotation_identities,
-        )
-        self._plan_view.set_selected_uids(set(skipped_selection_keys))
-        selection_revision = self._plan_view.begin_deferred_selection()
+            settle_deleted = self._plan_restore_saves.deleted_items_settlement(
+                bid_ref,
+                [*saved_takeoffs, *saved_annotations],
+                self._plan_items(bid_ref),
+            )
+            history_token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
+            takeoff_uids = [str(item.uid) for item in saved_takeoffs]
+            annotations = [
+                (str(item.uid), str(item.annotation_type)) for item in saved_annotations
+            ]
+            pending_annotation_identities = set(annotations)
+            page_uids = tuple(
+                dict.fromkeys(
+                    str(item.page_uid)
+                    for item in (*saved_takeoffs, *saved_annotations)
+                    if item.page_uid
+                )
+            )
+            page_identities = self._capture_page_identities(page_uids)
+            dependencies = {
+                *(
+                    self._condition_resource(bid_ref, item.condition_uid)
+                    for item in saved_takeoffs
+                ),
+                *(
+                    self._layer_resource(bid_ref, item.layer_uid)
+                    for item in saved_annotations
+                    if item.layer_uid
+                ),
+            }
+            plan_uids = set(requested_selection_uids).difference(skipped_selection_keys)
+            takeoff_uid_set = set(takeoff_uids)
+            requested_takeoff_uids = set(requested_selection_uids).intersection(
+                takeoff_uid_set
+            )
+            skipped_annotation_identities = {
+                identity
+                for identity in requested_annotation_identities
+                if set(
+                    self._plan_view.find_annotation_keys_by_uid_type({identity})
+                ).intersection(skipped_selection_keys)
+            }
+            self._mark_plan_items_pending(
+                preparation,
+                bid_ref,
+                plan_uids,
+                takeoff_uid_set,
+                pending_annotation_identities,
+            )
+            self._plan_view.set_selected_uids(set(skipped_selection_keys))
+            selection_revision = self._plan_view.begin_deferred_selection()
+        if preparation.failed:
+            return
         handler_ref = weakref.ref(self)
-        failure_delivered = False
+
+        def clear_marks(handler) -> None:
+            handler._set_plan_items_pending(
+                bid_ref,
+                plan_uids,
+                takeoff_uid_set,
+                False,
+                pending_annotation_identities,
+            )
+
+        def restore_requested_selection(handler) -> None:
+            handler._restore_plan_selection_if_current(
+                bid_ref,
+                page_uids,
+                requested_takeoff_uids.union(
+                    handler._plan_view.find_annotation_keys_by_uid_type(
+                        requested_annotation_identities
+                    )
+                ),
+                page_identities,
+                selection_revision=selection_revision,
+            )
 
         def complete(result: QueuedMutationResult) -> None:
-            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None:
                 return
@@ -5327,37 +5425,19 @@ class PlanViewActionHandler:
             }:
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                if failure_delivered:
-                    return
-                failure_delivered = True
-            handler._set_plan_items_pending(
-                bid_ref,
-                plan_uids,
-                takeoff_uid_set,
-                False,
-                pending_annotation_identities,
-            )
-            current_requested_annotations = set(
-                handler._plan_view.find_annotation_keys_by_uid_type(
-                    requested_annotation_identities
+                handler._settle_refused_edit(
+                    history_token,
+                    lambda: clear_marks(handler),
+                    lambda: handler._notify_lost_edit(result, plan_uids),
+                    lambda: restore_requested_selection(handler),
                 )
-            )
+                return
+            clear_marks(handler)
             current_skipped_annotations = set(
                 handler._plan_view.find_annotation_keys_by_uid_type(
                     skipped_annotation_identities
                 )
             )
-            if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                handler._notify_lost_edit(result, plan_uids)
-                handler._restore_plan_selection_if_current(
-                    bid_ref,
-                    page_uids,
-                    requested_takeoff_uids.union(current_requested_annotations),
-                    page_identities,
-                    selection_revision=selection_revision,
-                )
-                handler._undo_svc.finish_forward_mutation(history_token)
-                return
             handler._restore_plan_selection_if_current(
                 bid_ref,
                 page_uids,
@@ -5908,6 +5988,8 @@ class PlanViewActionHandler:
                     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
                     result.user_message,
                 )
+            else:
+                self._tell_refused_local_save(bid_ref.file_path, [])
             return
         if not self._project_mdb_plan_items_paste(bid_ref, payload, result):
             return
@@ -6239,23 +6321,38 @@ class PlanViewActionHandler:
         source_anchor=None,
         pasted_anchor=None,
     ) -> None:
-        takeoff_scales = self._capture_item_page_scales(list(payload.takeoff_specs))
-        annotation_scales = self._capture_item_page_scales(
-            list(payload.annotation_specs)
-        )
-        page_identities = self._capture_page_identities((page_uid,))
-        history_token = self._undo_svc.begin_forward_mutation(bid_ref)
-        previous_selection = set(self._plan_view.get_selected_uids())
-        previous_takeoff_selection, previous_annotation_selection = (
-            self._plan_identities_for_keys(previous_selection)
-        )
-        self._plan_view.clear_selection()
-        selection_revision = self._plan_view.begin_deferred_selection()
+        with self.sql_edit_preparation(bid_ref.file_path) as preparation:
+            takeoff_scales = self._capture_item_page_scales(list(payload.takeoff_specs))
+            annotation_scales = self._capture_item_page_scales(
+                list(payload.annotation_specs)
+            )
+            page_identities = self._capture_page_identities((page_uid,))
+            history_token = preparation.begin_forward_mutation(self._undo_svc, bid_ref)
+            previous_selection = set(self._plan_view.get_selected_uids())
+            previous_takeoff_selection, previous_annotation_selection = (
+                self._plan_identities_for_keys(previous_selection)
+            )
+            preparation.on_failure(
+                lambda: self._plan_view.set_selected_uids(previous_selection)
+            )
+            self._plan_view.clear_selection()
+            selection_revision = self._plan_view.begin_deferred_selection()
+        if preparation.failed:
+            return
         handler_ref = weakref.ref(self)
-        failure_delivered = False
+
+        def restore_selection(handler) -> None:
+            if (
+                handler._plan_context_is_current(bid_ref, (page_uid,), page_identities)
+                and handler._plan_view.selection_revision == selection_revision
+            ):
+                handler._plan_view.set_selected_uids(
+                    handler._current_plan_keys_for_identities(
+                        previous_takeoff_selection, previous_annotation_selection
+                    )
+                )
 
         def complete(result: QueuedMutationResult) -> None:
-            nonlocal failure_delivered
             handler = handler_ref()
             if handler is None:
                 return
@@ -6267,24 +6364,11 @@ class PlanViewActionHandler:
             }:
                 return
             if result.outcome_status != MutationOutcomeStatus.COMMITTED:
-                if not failure_delivered:
-                    failure_delivered = True
-                    handler._notify_lost_edit(result, (page_uid,))
-                    active_bid = handler._ui_state.get_selected_bid_ref()
-                    if (
-                        active_bid == bid_ref
-                        and handler._plan_context_is_current(
-                            bid_ref, (page_uid,), page_identities
-                        )
-                        and handler._plan_view.selection_revision == selection_revision
-                    ):
-                        handler._plan_view.set_selected_uids(
-                            handler._current_plan_keys_for_identities(
-                                previous_takeoff_selection,
-                                previous_annotation_selection,
-                            )
-                        )
-                    handler._undo_svc.finish_forward_mutation(history_token)
+                handler._settle_refused_edit(
+                    history_token,
+                    lambda: handler._notify_lost_edit(result, (page_uid,)),
+                    lambda: restore_selection(handler),
+                )
                 return
             takeoff_map, annotation_map = handler._created_uid_maps(result)
             selected = handler._selection_keys_for_paste_maps(

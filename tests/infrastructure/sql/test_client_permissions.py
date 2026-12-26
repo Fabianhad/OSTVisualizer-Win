@@ -219,6 +219,19 @@ class ClientPermissionsStrictStatementTests(unittest.TestCase):
         self.assertNotIn("session-1", sql)
         self.assertNotIn("operation-1", sql)
 
+    def test_an_error_in_the_middle_of_the_permission_batch_is_not_lost(self):
+        results = iter((True, True, RuntimeError("the role is missing")))
+
+        class Cursor(_cleanup_support__CreationCursor):
+            def nextset(self):
+                result = next(results)
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+        with self.assertRaisesRegex(RuntimeError, "^the role is missing$"):
+            apply_sql_client_permissions(Cursor(), "OSTV_CLIENT")
+
     def test_applying_permissions_binds_the_user_and_never_removes_privileges(self):
         cursor = _cleanup_support__CreationCursor()
         apply_sql_client_permissions(strict_cursor(cursor), "client];--'")

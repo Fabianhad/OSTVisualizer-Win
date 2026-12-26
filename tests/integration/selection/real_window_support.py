@@ -22,7 +22,6 @@ from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeof
 from ost_visualizer.application.services.working_directory_service import (
     WorkingDirectoryService,
 )
-from ost_visualizer.config.di_config import configure_application
 from ost_visualizer.domain.entities.annotation import ANNOTATION_TYPE_RECT
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.file_state import FileEntry
@@ -35,6 +34,7 @@ from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
 from ost_visualizer.presentation.main_window import TAB_INDEX_TAKEOFF, MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import UIAccessManager
+from tests.helpers.app_composition import compose_isolated_application
 from tests.helpers.on_screen_takeoff import on_screen_takeoff_closed
 from tests.helpers.qt_leaks import (
     flush_deferred_deletes,
@@ -259,7 +259,7 @@ class RealWindow:
         stack.enter_context(
             patch.object(QtWidgets.QMessageBox, "exec", record_message_box)
         )
-        container = configure_application(log_dir=home / "logs")
+        container = compose_isolated_application(stack, home)
         self.controller = container.get("app_controller")
         self._connections = container.get("connection_manager")
         self.window = MainWindow(self.controller)

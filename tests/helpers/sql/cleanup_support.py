@@ -289,6 +289,9 @@ class _CreationCursor:
             self._last_sql, _CREATION_FETCHONE_RESPONSES, (0,)
         )
 
+    def nextset(self):
+        return False
+
     def close(self):
         pass
 

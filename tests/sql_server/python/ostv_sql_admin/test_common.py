@@ -389,8 +389,18 @@ class SqlAdminCommonSafetyTests(unittest.TestCase):
         self.assertEqual(
             redact("x secret x secret", ("secret",)), "x <redacted> x <redacted>"
         )
+        self.assertEqual(
+            redact("x azbcq y zbc", ("zbc", "azbcq")), "x <redacted> y <redacted>"
+        )
         self.assertEqual(redact("nothing here", ("",)), "nothing here")
         self.assertEqual(redact("nothing here", ()), "nothing here")
+
+    def test_a_generated_password_is_hidden_without_being_named(self):
+        generated = common.GENERATED_CREDENTIAL_PREFIX + "aZ09_-" * 16
+        self.assertEqual(
+            common.redact_text(f"login '{generated}' refused", ()),
+            "login '<redacted>' refused",
+        )
 
     def test_password_is_not_part_of_secret_file_errors(self):
         secret = _secret()
@@ -593,6 +603,11 @@ class SqlAdminPrivatePathCheckTests(unittest.TestCase):
 
     def scripted(self, result):
         return patch.object(Path, "stat", return_value=result)
+
+    def test_a_file_two_folders_below_the_state_root_is_accepted(self):
+        folder = self.directory / "container"
+        folder.mkdir()
+        common._require_under_private_root(folder / "admin.json")
 
     def test_a_regular_file_with_mode_0600_owned_by_root_is_accepted(self):
         with self.scripted(_stat_result(stat.S_IFREG | 0o600)):
@@ -1015,6 +1030,12 @@ class SqlAdminEnvironmentValidationTests(unittest.TestCase):
         )
         (self.state_root / ".env").write_text(content, encoding="utf-8")
 
+    def test_every_offered_edition_is_accepted(self):
+        for edition in ("Express", "Developer", "Standard", "Enterprise"):
+            with self.subTest(edition=edition):
+                self.write({"OSTV_SQL_EDITION": edition})
+                self.assertEqual(common.load_config().edition, edition)
+
     def test_valid_environment_loads_every_key_and_builds_the_deployment_config(self):
         self.write()
         values = common.load_environment()
@@ -1043,6 +1064,35 @@ class SqlAdminEnvironmentValidationTests(unittest.TestCase):
         text = "# deployment\n\n   \n" + _environment_with(self.state_root, {})
         self.write(text=text)
         self.assertEqual(len(common.load_environment()), 24)
+
+    def test_the_client_login_must_not_be_an_administrator(self):
+        for administrator, client in (
+            ("OSTV_PROVISIONER", "OSTV_PROVISIONER"),
+            ("OSTV_PROVISIONER", "ostv_provisioner"),
+            ("ostv_Provisioner", "OSTV_pROVISIONER"),
+            ("OSTV_PROVISIONER", "sa"),
+            ("OSTV_PROVISIONER", "SA"),
+            ("OSTV_PROVISIONER", "Sa"),
+        ):
+            with self.subTest(administrator=administrator, client=client):
+                self.write(
+                    {
+                        "OSTV_SQL_ADMIN_LOGIN": administrator,
+                        "OSTV_SQL_CLIENT_LOGIN": client,
+                    }
+                )
+                with self.assertRaises(RuntimeError) as raised:
+                    common.load_config()
+                self.assertEqual(
+                    str(raised.exception),
+                    str(common.configured_client_login_is_an_administrator(client)),
+                )
+
+    def test_a_client_login_that_only_resembles_an_administrator_is_accepted(self):
+        for client in ("OSTV_PROVISIONER2", "OSTV_PROVISIONE", "sa_client", "s"):
+            with self.subTest(client=client):
+                self.write({"OSTV_SQL_CLIENT_LOGIN": client})
+                self.assertEqual(common.load_config().client_login, client)
 
     def test_invalid_values_are_rejected_with_specific_messages(self):
         good_digest = "a" * 64

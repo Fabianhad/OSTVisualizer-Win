@@ -12,6 +12,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
+from ost_visualizer.domain.entities.database_descriptor import (
+    DatabaseDescriptor,
+    SqlServerDatabaseLocation,
+)
 from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from ost_visualizer.infrastructure.persistence.repositories import (
     json_file_state_repository,
@@ -20,10 +24,23 @@ from ost_visualizer.infrastructure.persistence.repositories import (
 from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
     JsonFileStateRepository,
 )
+from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from tests.helpers import skips
 from tests.helpers.file_in_use import SHARE_NOTHING, SHARE_READING, OtherProgram
 
 LOGGER = "test.file_list_in_use"
+
+
+def _sql_entry(timeout, checked=True):
+    location = SqlServerDatabaseLocation(
+        server="server", database="jobs", connection_timeout_seconds=timeout
+    )
+    return FileEntry.for_descriptor(
+        DatabaseDescriptor.for_sql_server(
+            location, schema_version=SQL_SCHEMA_V1.version
+        ),
+        is_checked=checked,
+    )
 
 
 @skips.requires_windows
@@ -217,6 +234,19 @@ class FileListInUseTests(FileListTestCase):
         self.model.save_kept_changes()
         self.assertEqual(self.saved(), [("a", True), ("new", True)])
 
+    def test_a_file_read_late_and_removed_again_does_not_come_back(self):
+        self.store(self.entry("a"))
+        self.start_locked().let_go()
+        reader = self.lock(SHARE_READING)
+        with self.waits():
+            self.model.update_entries([self.entry("new")])
+            self.model.reload()
+            self.model.update_entries([self.entry("new")])
+        reader.let_go()
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("new", True)])
+
     def test_after_the_merge_a_blocked_save_is_refused_like_any_other(self):
         self.store(self.entry("a"))
         self.start_locked().let_go()
@@ -262,6 +292,141 @@ class FileListInUseTests(FileListTestCase):
         self.seconds_later += 2.5
         self.model.save_kept_changes()
         self.assertEqual(self.saved(), [("a", False), ("b", False)])
+
+    def wait_with_changes(self, stored, *changes):
+        self.store(stored)
+        self.start()
+        program = self.lock()
+        self.model.reload()
+        self.seconds_later += 2.5
+        with self.waits():
+            for change in changes:
+                self.model.update_entries([change])
+        program.let_go()
+        self.seconds_later += 2.5
+
+    def stored_entries(self):
+        return JsonFileStateRepository(self.path).load().file_entries
+
+    def test_a_waiting_check_mark_keeps_a_connection_changed_in_the_other_copy(self):
+        self.wait_with_changes(_sql_entry(10), _sql_entry(10, False))
+        self.store(_sql_entry(30))
+        self.model.save_kept_changes()
+        self.assertEqual(self.stored_entries(), [_sql_entry(30, False)])
+        self.assertEqual(self.model.file_entries, [_sql_entry(30, False)])
+
+    def test_a_waiting_connection_keeps_a_check_mark_changed_in_the_other_copy(self):
+        self.wait_with_changes(_sql_entry(10), _sql_entry(30))
+        self.store(_sql_entry(10, False))
+        self.model.save_kept_changes()
+        self.assertEqual(self.stored_entries(), [_sql_entry(30, False)])
+
+    def test_the_same_when_the_first_try_to_save_is_blocked(self):
+        self.wait_with_changes(_sql_entry(10), _sql_entry(10, False))
+        self.store(_sql_entry(30))
+        reader = self.lock(SHARE_READING)
+        with self.waits():
+            self.model.save_kept_changes()
+        self.assertEqual(self.model.file_entries, [_sql_entry(30, False)])
+        reader.let_go()
+        self.store(_sql_entry(60))
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.stored_entries(), [_sql_entry(60, False)])
+
+    def test_waiting_changes_of_one_file_are_collected(self):
+        for changes, elsewhere, expected in (
+            (((10, False), (30, False)), (10, True), (30, False)),
+            (((30, True), (30, False)), (10, True), (30, False)),
+            (((30, True), (60, True)), (10, False), (60, False)),
+        ):
+            with self.subTest(changes=changes):
+                self.wait_with_changes(
+                    _sql_entry(10), *(_sql_entry(*change) for change in changes)
+                )
+                self.store(_sql_entry(*elsewhere))
+                self.model.save_kept_changes()
+                self.assertEqual(self.stored_entries(), [_sql_entry(*expected)])
+
+    def test_a_list_given_without_a_change_does_not_wait(self):
+        self.wait_with_changes(_sql_entry(10), _sql_entry(10))
+        self.assertFalse(self.model.has_unsaved_changes)
+
+    def test_a_connection_added_while_waiting_is_saved_as_it_was_added(self):
+        self.wait_with_changes(self.entry("a"), _sql_entry(10, False))
+        self.store(self.entry("a"), _sql_entry(30))
+        self.model.save_kept_changes()
+        self.assertEqual(self.stored_entries(), [_sql_entry(10, False)])
+
+    def change_while_waiting(self, *lists):
+        self.store(self.entry("a"), self.entry("b"))
+        self.start()
+        program = self.lock()
+        self.model.reload()
+        self.seconds_later += 2.5
+        for entries in lists:
+            self.model.update_entries(entries)
+        program.let_go()
+        self.seconds_later += 2.5
+
+    def test_a_file_removed_in_the_other_copy_stays_removed_after_a_blocked_save(self):
+        only_a, both = [self.entry("a")], [self.entry("a"), self.entry("b")]
+        unchecked = [self.entry("a"), self.entry("b", False)]
+        for name, lists in (
+            ("removed here too", (only_a,)),
+            ("check mark changed here", (unchecked,)),
+            ("check mark changed here twice", (unchecked, both)),
+        ):
+            with self.subTest(name):
+                self.change_while_waiting(*lists)
+                self.store(self.entry("a"))
+                reader = self.lock(SHARE_READING)
+                with self.waits():
+                    self.model.save_kept_changes()
+                reader.let_go()
+                self.seconds_later += 2.5
+                self.model.save_kept_changes()
+                self.assertEqual(self.saved(), [("a", True)])
+                self.assertFalse(self.model.has_unsaved_changes)
+
+    def test_a_file_removed_and_added_again_while_waiting_is_saved(self):
+        only_a, both = [self.entry("a")], [self.entry("a"), self.entry("b")]
+        unchecked = [self.entry("a"), self.entry("b", False)]
+        for name, lists, expected in (
+            ("added again", (only_a, both), [("a", True), ("b", True)]),
+            ("then changed", (only_a, both, unchecked), [("a", True), ("b", False)]),
+        ):
+            with self.subTest(name):
+                self.change_while_waiting(*lists)
+                self.store(self.entry("a"))
+                self.model.save_kept_changes()
+                self.assertEqual(self.saved(), expected)
+
+    def test_a_changed_file_removed_in_the_other_copy_can_be_added_again(self):
+        only_a = [self.entry("a")]
+        self.change_while_waiting([*only_a, self.entry("b", False)])
+        self.store(*only_a)
+        reader = self.lock(SHARE_READING)
+        with self.waits():
+            self.model.save_kept_changes()
+            self.assertEqual(self.shown(), [("a", True)])
+            self.model.update_entries([*only_a, self.entry("b")])
+        reader.let_go()
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_a_file_added_again_and_removed_again_while_waiting_is_removed(self):
+        only_a = [self.entry("a")]
+        self.change_while_waiting(only_a, [*only_a, self.entry("b")], only_a)
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True)])
+
+    def test_a_check_mark_set_back_while_waiting_is_the_last_change(self):
+        self.wait_with_changes(_sql_entry(10), _sql_entry(10, False), _sql_entry(10))
+        self.store(_sql_entry(30, False))
+        self.model.save_kept_changes()
+        self.assertEqual(self.stored_entries(), [_sql_entry(30)])
 
     def test_only_a_change_that_still_waits_is_reported(self):
         self.store(self.entry("a"))
@@ -361,6 +526,24 @@ class DamagedFileListTests(FileListTestCase):
                 self.start()
                 self.assertEqual(self.shown(), [])
                 self.assertEqual(self.copy_path(content).read_bytes(), content)
+                self.model.update_entries([self.entry("new")])
+                self.assertEqual(self.saved(), [("new", True)])
+
+    def test_a_list_in_an_old_format_is_kept_as_a_copy_and_the_list_starts_empty(self):
+        old_entry = {"file_path": str(self.folder / "a.mdb"), "is_checked": True}
+        for old in (
+            {"file_entries": [old_entry]},
+            {"file_entries": [old_entry["file_path"]]},
+            {"version": 2, "database_entries": [old_entry]},
+        ):
+            with self.subTest(old=old):
+                content = json.dumps(old).encode()
+                self.path.write_bytes(content)
+                self.start()
+                self.assertEqual(self.shown(), [])
+                self.assertFalse(self.model.file_is_protected)
+                self.assertEqual(self.copy_path(content).read_bytes(), content)
+                self.assertEqual(self.path.read_bytes(), content)
                 self.model.update_entries([self.entry("new")])
                 self.assertEqual(self.saved(), [("new", True)])
 

@@ -29,6 +29,7 @@ import functools
 import importlib
 import itertools
 import json
+import platform
 import queue
 import threading
 import time
@@ -100,6 +101,7 @@ from ost_visualizer.shared.texts import (
     COLLABORATION_STORE_MESSAGE_THIS_ITEM_IS_BEING_EDITED_BY_ON,
     LOCAL_DRAFT_REGISTRY_MESSAGE_THIS_ITEM_IS_ALREADY_OPEN_FOR,
     REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
+    WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_ID_WAS,
     WRITER_MESSAGE_THIS_BID_WAS_DELETED_BY_ANOTHER_USER,
 )
 from tests.helpers.sql.collaboration import (
@@ -376,7 +378,12 @@ class ModelDatabase:
         lock_created=False,
     ):
         with self.guard:
-            self._check_commit_allowed(session_id, request)
+            self.commit_attempts[request.operation_id] = (
+                self.commit_attempts.get(request.operation_id, 0) + 1
+            )
+            if request.operation_id in self.markers:
+                return self._stored_result(request)
+            self._check_commit_allowed(session_id, request, steps)
             self._check_required_tokens(session_id, required)
             planned, created = self._plan_steps(steps)
             self._plan_owner_cascade(planned)
@@ -419,36 +426,47 @@ class ModelDatabase:
             }
             return tuple(created)
 
-    def _check_commit_allowed(
-        self, session_id: str, request: QueuedMutationRequest
-    ) -> None:
-        self.commit_attempts[request.operation_id] = (
-            self.commit_attempts.get(request.operation_id, 0) + 1
-        )
-        if request.operation_id in self.markers:
+    def _stored_result(self, request: QueuedMutationRequest) -> tuple:
+        """The writer answers an operation it already stored from its marker,
+        before it looks at the session or any lock."""
+        marker = self.markers[request.operation_id]
+        if (marker["mutation_type"], marker["request_hash"]) != (
+            request.mutation_type.value,
+            request.request_hash,
+        ):
             raise ModelRefusal(
-                MutationOutcomeStatus.REJECTED,
-                "The operation was already committed.",
+                MutationOutcomeStatus.CONFLICT,
+                WRITER_MESSAGE_A_COMMITTED_SQL_OPERATION_ID_WAS,
             )
+        value = json.loads(marker["payload"])["value"]
+        return tuple(value) if isinstance(value, list) else ()
+
+    def _check_commit_allowed(
+        self, session_id: str, request: QueuedMutationRequest, steps
+    ) -> None:
         if not self.server._session_is_active(session_id):
             raise _sql_collaboration_session_expired()
         self._check_bids_exist(request)
         live = self.server._live_locks()
         for resource in request.resources:
-            held = live.get(resource.lease_identity)
-            if held is not None and held["owner"] != session_id:
-                raise ModelRefusal(
-                    MutationOutcomeStatus.CONFLICT,
-                    "Another session is editing the item.",
-                )
-        self._check_bid_children_free(session_id, request, live)
+            for held in (
+                live.get(resource.lease_identity),
+                live.get(("bid", str(resource.bid_uid))),
+            ):
+                if held is not None and held["owner"] != session_id:
+                    raise ModelRefusal(
+                        MutationOutcomeStatus.CONFLICT,
+                        "Another session is editing the item.",
+                    )
+        if any(step[0] == "delete_bid" for step in steps):
+            self._check_bid_children_free(session_id, request, live)
 
     @staticmethod
     def _check_bid_children_free(
         session_id: str, request: QueuedMutationRequest, live: dict
     ) -> None:
-        """The writer's child_owner rule: a bid write is refused while another
-        session holds a lock on anything inside that bid."""
+        """The writer's child_owner rule: a bid is not deleted while another
+        session holds a lock on anything inside it."""
         bids = {
             int(resource.resource_id)
             for resource in request.resources
@@ -948,6 +966,9 @@ class ModelReconciliation:
     def navigation_owner_is_current(self, _database_id, owner):
         return owner is None
 
+    def damaged_bid(self, _database_id):
+        return None
+
     def apply(self, hydrated, projection_barrier=None, *, local_completion=False):
         full = getattr(hydrated, "full", False)
         kind = "full" if full else ("local" if local_completion else "remote")
@@ -1400,6 +1421,7 @@ class Client:
                 if cache_checked
                 else steps
             )
+            stored_before = operation_id in database.markers
             try:
                 created = database.commit(
                     session_id,
@@ -1418,7 +1440,7 @@ class Client:
                     message=str(refusal),
                     conflict=refusal.conflict,
                 )
-            if cache_checked:
+            if cache_checked and not stored_before:
                 _record_overwrites(database, user, record)
             if fault == "lost_reply":
                 return MutationExecutionResult(
@@ -1432,10 +1454,14 @@ class Client:
                 authoritative_result=AuthoritativeMutationResult(
                     created_resource_ids=created
                 ),
-                consumed_lock_tokens=consumed_tokens,
+                consumed_lock_tokens=() if stored_before else consumed_tokens,
                 created_locks=tuple(
                     ResourceLock(database_id, resource, token)
-                    for resource, token in database.created_locks.get(operation_id, ())
+                    for resource, token in (
+                        ()
+                        if stored_before
+                        else database.created_locks.get(operation_id, ())
+                    )
                 ),
             )
 
@@ -1559,6 +1585,9 @@ class TwoSessionModel:
     """Owns the patches, the shared database and both clients."""
 
     def __init__(self, ui_handlers=None) -> None:
+        # The first call starts a process and is cached; made here, it does not
+        # count against the time a worker has for its first step.
+        platform.node()
         self.clock = ManualClock()
         self.database = ModelDatabase()
         self._patches = [
@@ -1619,6 +1648,7 @@ class TwoSessionModel:
         server_versions=False,
         cached_versions=False,
         waiting_journal=None,
+        operation_journal=None,
     ) -> Client:
         client = Client(
             name,
@@ -1632,6 +1662,9 @@ class TwoSessionModel:
             cached_versions=cached_versions,
             waiting_journal=waiting_journal,
         )
+        if operation_journal is not None:
+            client.journal = operation_journal
+            client.coordinator._operation_journal = operation_journal
 
         self.clients.append(client)
         return client
@@ -1836,10 +1869,9 @@ def residue_violations(model: TwoSessionModel) -> list[str]:
                 f"{client.name}: pending operations left "
                 f"{[entry.state.value for entry in pending]}"
             )
-        if client.journal.records:
-            found.append(
-                f"{client.name}: journal records left {len(client.journal.records)}"
-            )
+        records = client.journal.list_all()
+        if records:
+            found.append(f"{client.name}: journal records left {len(records)}")
         if client.coordinator._uncertain_callbacks:
             found.append(f"{client.name}: recovery callbacks left")
     for operation_id, attempts in model.database.commit_attempts.items():

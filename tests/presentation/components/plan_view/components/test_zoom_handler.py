@@ -845,6 +845,21 @@ class ZoomAndViewStateTests(unittest.TestCase):
                     self.assertAlmostEqual(state[2], 288.0, delta=0.6)
                     self.assertIs(view.restore_view_state(*state), True)
 
+    def test_a_turned_view_stays_on_a_drawing_not_as_high_as_its_page(self):
+        for rotation, flip_x, flip_y, _shown in self.TURNED_VIEWS:
+            with self.subTest(rotation=rotation, flip_x=flip_x, flip_y=flip_y):
+                view = self._view(rotation=rotation, flip_x=flip_x, flip_y=flip_y)
+                image = view._white_canvas_item
+                image.setRect(0.0, 0.0, 1224.0, 1000.0)
+                view._apply_page_transform_to_items()
+                shown = image.mapToScene(QtCore.QPointF(300.0, 600.0))
+                saved = view._scene_center_to_persisted_coords(shown)
+                self.assertAlmostEqual(saved[0], 200.0, places=6)
+                self.assertAlmostEqual(saved[1], 400.0, places=6)
+                back = view._persisted_coords_to_scene_center(200.0, 400.0)
+                self.assertAlmostEqual(back.x(), shown.x(), places=6)
+                self.assertAlmostEqual(back.y(), shown.y(), places=6)
+
     def test_a_turned_view_is_predicted_where_it_opens(self):
         for rotation, flip_x, flip_y, shown in self.TURNED_VIEWS:
             with self.subTest(rotation=rotation, flip_x=flip_x, flip_y=flip_y):
@@ -889,14 +904,16 @@ class ZoomAndViewStateTests(unittest.TestCase):
                     ):
                         self.assertIs(view.restore_view_state(1.332, x, y), opens)
 
-    # Expected to fail until the owner confirms On-Screen Takeoff's zoom on a PDF
-    # page: when the zoom changes, keep only the assertion inside assertRaises.
-    def test_97_percent_does_not_show_70_pixels_per_inch_yet(self):
-        view = self._view(3.0, rotation=90, size=(42 * 72.0, 30 * 72.0))
-        view.set_zoom_percent(97.2227531128379)
-        pixels_per_inch = view.transform().m11() * view._scene_scale * 72.0
-        with self.assertRaisesRegex(AssertionError, "^210.2"):
-            self.assertAlmostEqual(pixels_per_inch, 70.0, delta=0.01)
+    def test_a_zoom_percent_gives_the_pixels_per_inch_of_a_drawing(self):
+        for percent, expected in ((100.0, 216.2), (97.2227531128379, 210.2)):
+            for rotation in (0, 90):
+                with self.subTest(percent=percent, rotation=rotation):
+                    view = self._view(
+                        3.0, rotation=rotation, size=(42 * 72.0, 30 * 72.0)
+                    )
+                    view.set_zoom_percent(percent)
+                    pixels_per_inch = view.transform().m11() * view._scene_scale * 72.0
+                    self.assertAlmostEqual(pixels_per_inch, expected, delta=0.05)
 
     def test_a_page_without_a_usable_size_keeps_scene_coordinates(self):
         point = QtCore.QPointF(300.0, 600.0)
@@ -1160,6 +1177,20 @@ class ZoomAndViewStateTests(unittest.TestCase):
                 after = (view.transform(), *(bar.value() for bar in bars))
                 self.assertEqual(after, before)
                 self.assertEqual((self.zooms, self.states), ([], []))
+
+    def test_a_huge_saved_center_of_a_turned_page_is_refused(self):
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation):
+                view = self._view(rotation=rotation)
+                view.centerOn(700.0, 500.0)
+                before = self._camera(view)
+                self.assertIs(view.restore_view_state(1.332, 1.7e308, 1.7e308), False)
+                self.assertEqual(self._camera(view), before)
+                huge = {"current_x": 1.7e308, "current_y": 1.7e308}
+                self.assertEqual(
+                    self._predicted(self._predicting(rotation=rotation, **huge)),
+                    self._predicted(self._predicting("fit", rotation=rotation)),
+                )
 
     def test_a_view_without_a_usable_viewport_has_no_state(self):
         class Unsized:

@@ -28,7 +28,6 @@ from ost_visualizer.application.services.ai_takeoff_sidecar_service import (
 )
 from ost_visualizer.config.di_config import (
     _sidecar_level_uids,
-    configure_application,
 )
 from ost_visualizer.domain.entities.ai_changeset import (
     DATABASE_UNRESOLVED_MESSAGE,
@@ -64,6 +63,7 @@ from ost_visualizer.presentation.services.ai_undo_refusal_notice import (
 from ost_visualizer.presentation.utils.messagebox import (
     application_shutting_down,
 )
+from tests.helpers.app_composition import compose_isolated_application
 
 
 def _enter_startup_patches(stack, app_data_dir):
@@ -100,7 +100,7 @@ class MainWindowStartupTests(unittest.TestCase):
             app_data_dir = Path(temp_dir)
             _enter_startup_patches(stack, app_data_dir)
             try:
-                container = configure_application(log_dir=app_data_dir / "logs")
+                container = compose_isolated_application(stack, app_data_dir)
                 controller = container.get("app_controller")
                 window = MainWindow(controller)
                 self._assert_core_wiring(window, controller)

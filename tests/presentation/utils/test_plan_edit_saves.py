@@ -1,8 +1,10 @@
 import gc
+import itertools
 import unittest
 import uuid
 from copy import deepcopy
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
@@ -15,6 +17,7 @@ from ost_visualizer.domain.entities.annotation import (
 )
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.presentation.utils import plan_edit_saves
 from ost_visualizer.presentation.utils.plan_edit_saves import (
     _LOADED_VALUES,
     PlanEditSaves,
@@ -861,6 +864,36 @@ class PlanEditSavesAnnotationRecordTests(unittest.TestCase):
         self.end(save, False)
         settle()
         self.assertEqual(shown.position, [1.0, 2.0])
+
+    def test_an_item_loaded_again_elsewhere_and_deleted_keeps_the_loaded_place(self):
+        save = self.change("annotation_position", [1.0, 2.0], [9.0, 9.0])
+        self.load("rect")
+        self.item.position = [5.0, 5.0]
+        shown = deepcopy(self.item)
+        settle = self.deleted(shown)
+        self.end(save, False)
+        settle()
+        self.assertEqual(shown.position, [5.0, 5.0])
+
+    def test_the_first_saves_of_a_session_are_restored_like_any_other(self):
+        one, two, three = {"Width": 1.0}, {"Width": 2.0}, {"Width": 3.0}
+        for first_is_saved in (False, True):
+            with (
+                self.subTest(first_is_saved=first_is_saved),
+                patch.object(plan_edit_saves, "_SAVE_NUMBERS", itertools.count()),
+            ):
+                self.context = object()
+                self.load("rect")
+                refused, stored, shown = self.style(one, two), one, two
+                if first_is_saved:
+                    first, refused = refused, self.style(two, three)
+                    self.end(first, True)
+                    stored, shown = two, three
+                before, restored = self.end(refused, False)
+                self.assertEqual(before, self.named("annotation_style", stored))
+                self.assertEqual(
+                    restored, self.named("annotation_style", stored, shown)
+                )
 
     def replay(self, kind, value):
         return self.saves.begin_replay(

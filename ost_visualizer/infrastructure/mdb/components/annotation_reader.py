@@ -8,6 +8,7 @@ from ...database.bid_owned_identity import require_valid_unique_bid_owned_uids
 from ...database.schema_inspector_contract import IDatabaseSchemaInspector
 from ...parsers.utils.parser import decode_value
 from ..mappers.annotation_mapper import MdbAnnotationLayerMapper
+from ..schema_compatibility import column_read_errors_raised, note_unread_table
 from .serialization import decode_annotation_text, parse_position_storage
 
 _MIN_TEXT_POSITION_LENGTH = 4
@@ -227,6 +228,16 @@ def _build_callout(row, layer_mapper) -> BidAnnotation | None:
     )
 
 
+def _note_unless_missing(schema: IDatabaseSchemaInspector, table: str) -> None:
+    try:
+        with column_read_errors_raised():
+            if schema.optional_table_missing(table):
+                return
+    except pyodbc.Error:
+        pass
+    note_unread_table(table)
+
+
 class AnnotationReaderMixin:
     @staticmethod
     def _validated_annotation_rows(cursor, table: str):
@@ -256,6 +267,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _stroked_shape_builder("cloud", layered=True),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -269,6 +281,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _stroked_shape_builder("oval", layered=True),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -282,6 +295,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _stroked_shape_builder("polygon", layered=True),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -295,6 +309,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _stroked_shape_builder("rect", layered=True),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -308,6 +323,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _stroked_shape_builder("ink", layered=False),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -322,6 +338,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _linked_stroke_builder("line"),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -337,6 +354,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _build_dimension,
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -351,6 +369,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _linked_stroke_builder("arrow"),
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -366,6 +385,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _build_text,
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -379,6 +399,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _build_highlight,
                 layer_mapper,
+                schema,
             )
             self._append_named_view_rows(
                 cursor, bid_annotations, bid_uid, schema, layer_mapper
@@ -395,6 +416,7 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _build_hotlink,
                 layer_mapper,
+                schema,
             )
             self._append_annotation_rows(
                 cursor,
@@ -410,11 +432,12 @@ class AnnotationReaderMixin:
                 bid_uid,
                 _build_callout,
                 layer_mapper,
+                schema,
             )
         return bid_annotations
 
     def _append_annotation_rows(
-        self, cursor, annotations, table, sql, bid_uid, build, layer_mapper
+        self, cursor, annotations, table, sql, bid_uid, build, layer_mapper, schema
     ) -> None:
         try:
             cursor.execute(sql, bid_uid)
@@ -425,6 +448,7 @@ class AnnotationReaderMixin:
         except pyodbc.Error as exc:
             if self._record_caught_read_error(exc):
                 raise
+            _note_unless_missing(schema, table)
 
     def _append_named_view_rows(
         self, cursor, annotations, bid_uid, schema, layer_mapper
@@ -442,3 +466,4 @@ class AnnotationReaderMixin:
         except pyodbc.Error as exc:
             if self._record_caught_read_error(exc):
                 raise
+            _note_unless_missing(schema, "BidNamedViews")

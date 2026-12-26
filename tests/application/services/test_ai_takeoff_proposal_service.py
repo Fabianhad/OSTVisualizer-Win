@@ -105,6 +105,7 @@ from ost_visualizer.shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_HOLE_LEFT_OUT,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PAGE_SCALE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB_THICKNESS,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_NO_STROKE_WIDTH_STANDS_CLEARLY_ABOVE,
@@ -2572,7 +2573,7 @@ class FindRegionFilterTests(ProposalTestCase):
             ),
         )["data"]
         self.assertEqual(
-            [a["subject"] for a in data["assumptions"]], ["closing_segment"]
+            [a["subject"] for a in data["assumptions"]], ["closing_segment", "other"]
         )
 
     def test_a_raster_region_without_openings_keeps_no_gaps(self):
@@ -2795,6 +2796,70 @@ class FindRegionFilterTests(ProposalTestCase):
         self.assertIsNone(small["unlocated_gaps_up_to_in"])
         (wider,) = self.find(seed_pts=[15, 15], max_gap_in=K * 1.01)["data"]["regions"]
         self.assertAlmostEqual(wider["unlocated_gaps_up_to_in"], K * 1.01)
+
+    def test_a_raster_fill_says_that_pits_and_columns_are_not_left_out(self):
+        # The true slab is 547.8 SF: the 641.2 SF room without its 93.4 SF pit.
+        right, bottom = 60.0 + 480.0, 60.0 + 432.81
+        ring = ((60.0, 60.0), (right, 60.0), (right, bottom), (60.0, bottom))
+        self.raster_result = RasterResult(ring, False, 4.0)
+        pit = _styled_rect(200.0, 200.0, 374.0, 373.92)
+        walls = _styled_rect(60.0, 60.0, right, bottom)
+        door = [
+            _styled(60.0, bottom, 280.0, bottom),
+            _styled(334.0, bottom, right, bottom),
+            _styled(right, 60.0, right, bottom - 0.8),
+        ]
+        said = "pits and columns inside it are not left out of the area"
+        for label, segments, max_gap_in, method, area_sf in (
+            ("openings not located", walls[:3] + pit, 18.0, "raster", 641.2),
+            ("no opening", walls[:3] + pit, K, "raster", 641.2),
+            (
+                "located opening",
+                [walls[0], walls[3], *door, *pit],
+                51.0 * K,
+                "raster",
+                641.2,
+            ),
+            ("exact search", walls + pit, 18.0, "vector", 547.8),
+        ):
+            with self.subTest(label):
+                self.pdf.segments = segments
+                (region,) = self.find(seed_pts=[100, 100], max_gap_in=max_gap_in)[
+                    "data"
+                ]["regions"]
+                self.assertEqual(region["method"], method)
+                self.assertAlmostEqual(region["area_sf"], area_sf, delta=0.05)
+                data = self.service_m1b.propose_element(
+                    "slab",
+                    "p1",
+                    options=ElementOptions(
+                        region_id=region["id"], thickness_in=8.0, top_elev_in=0.0
+                    ),
+                )["data"]
+                reasons = [item["reason"]["value"] for item in data["assumptions"]]
+                self.assertEqual(
+                    sum(said in reason for reason in reasons), method == "raster"
+                )
+
+    def test_the_pits_and_columns_text_joins_the_notice_of_the_fill(self):
+        fill = module._GapRecord(18.0, None, None)
+        closed = module._GapRecord(36.0, (10.0, 20.0), (30.0, 40.0))
+        label = AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT
+        for gaps, picture_fill, expected in (
+            ((fill,), True, []),
+            ((closed, fill), True, []),
+            ((closed,), True, [label]),
+            ((), True, [label]),
+            ((closed,), False, []),
+            ((), False, []),
+        ):
+            record = _RegionRecord(
+                "p1", (), (), gaps, False, K, picture_fill=picture_fill
+            )
+            with self.subTest(gaps=gaps, picture_fill=picture_fill):
+                self.assertEqual(
+                    [value for value, _reason in module._region_notes(record)], expected
+                )
 
     def walled_page(self):
         rooms = []
@@ -4091,7 +4156,8 @@ class LeakGuardTests(ProposalTestCase):
             [
                 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_IN_OPENING_NOT_CLOSED.format(
                     length_in=39.0
-                )
+                ),
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT,
             ],
         )
 
@@ -4272,7 +4338,10 @@ class WallWidthSuggestionTests(ProposalTestCase):
         )["data"]
         self.assertEqual(
             [note["value"]["value"] for note in proposal["assumptions"]],
-            [AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER],
+            [
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT,
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_NO_WALL_WIDTH_FILTER,
+            ],
         )
 
     def test_walls_dominating_a_few_thin_lines_record_nothing(self):
@@ -7313,8 +7382,9 @@ class RegionGeometryAndGapOrderTests(ProposalTestCase):
         self.assertEqual(
             self.assumption_values(region),
             [
-                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN.format(length_in=length_in)
-                for length_in in (20.0, 30.0)
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN.format(length_in=20.0),
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_GAP_IN.format(length_in=30.0),
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT,
             ],
         )
 

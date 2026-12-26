@@ -241,6 +241,18 @@ class ThreejsExportLayerTests(unittest.TestCase):
             ],
         )
 
+    def test_a_hidden_page_image_layer_is_exported_hidden(self):
+        for visible in (False, True):
+            with self.subTest(visible=visible):
+                image = {"uid": "image", "name": "Image", "visible": visible}
+                scene = ThreejsMeshAdapter(ColorService()).build_scene_data(
+                    [(_triangle(), _metadata())],
+                    (0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
+                    "Page image",
+                    page_image_layer=image,
+                )
+                self.assertEqual(scene["layers"], [{**image, "sequence": 0}])
+
     def test_threejs_adapter_deduplicates_conditions_and_skips_empty_meshes(self):
         adapter = ThreejsMeshAdapter(ColorService())
         scene = adapter.build_scene_data(

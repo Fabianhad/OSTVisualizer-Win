@@ -358,6 +358,20 @@ class PointOrderTests(_AlignFixture):
         view.remove_last_overlay_alignment_point()
         self.assertEqual(banner.text(), view.overlay_alignment_status_text())
 
+    def test_the_whole_banner_text_fits_after_every_step(self):
+        view, _ = self._view()
+        view.show()
+        self.assertTrue(view.start_overlay_alignment())
+        banner = view._overlay_align_banner
+        for point in (None, (100.0, 100.0), (130.0, 90.0), (600.0, 780.0)):
+            with self.subTest(point):
+                if point is not None:
+                    view.add_overlay_alignment_point(point)
+                self.assertTrue(banner.wordWrap())
+                self.assertGreaterEqual(
+                    banner.height(), banner.heightForWidth(banner.width())
+                )
+
     def test_markers_lie_above_the_drawing_in_the_color_of_their_side(self):
         view, _ = self._start_with_a_pair()
         view.add_overlay_alignment_point((530.0, 90.0))
@@ -582,6 +596,14 @@ class RemoveAndCancelTests(_AlignFixture):
         self.assertFalse(view.remove_last_overlay_alignment_point())
         self.assertTrue(view.add_overlay_alignment_point((100.0, 100.0)))
         self.assertTrue(view.add_overlay_alignment_point((110.0, 100.0)))
+
+    def test_backspace_before_the_mouse_was_over_the_page_removes_the_point(self):
+        view, _ = self._start()
+        view.show()
+        view.add_overlay_alignment_point((100.0, 100.0))
+        self.assertIsNone(view._last_mouse_vp_pos)
+        view.keyPressEvent(_key_event(KEY_REMOVE_ALIGNMENT_POINT))
+        self.assertEqual(view._overlay_align_marker_items, [])
 
     def test_backspace_after_two_pairs_shows_the_first_pair_again(self):
         view, _ = self._start_with_a_pair()
@@ -1014,12 +1036,20 @@ class MouseTests(_AlignFixture):
             no_pen,
             spot,
         ).setZValue(1001.0)
-        view._update_overlay_align_magnifier(QtCore.QPoint(300, 200))
-        image = view._overlay_align_magnifier.pixmap().toImage()
-        self.assertEqual(
-            [image.pixelColor(at, at) for at in (50, 80, 90, 110)],
-            [background, spot, spot, background],
-        )
+        viewport = view.viewport()
+        for ratio in (1.0, 2.0):
+            with (
+                self.subTest(screen_scale=ratio),
+                patch.object(viewport, "devicePixelRatioF", lambda ratio=ratio: ratio),
+            ):
+                view._update_overlay_align_magnifier(QtCore.QPoint(300, 200))
+                magnifier = view._overlay_align_magnifier
+                self.assertEqual(magnifier.size(), QtCore.QSize(128, 128))
+                image = magnifier.pixmap().toImage()
+                self.assertEqual(
+                    [image.pixelColor(at, at) for at in (50, 80, 90, 110)],
+                    [background, spot, spot, background],
+                )
 
 
 class EdgeCaseTests(_AlignFixture):

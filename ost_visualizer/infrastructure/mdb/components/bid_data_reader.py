@@ -2,7 +2,6 @@ from typing import Any
 
 import pyodbc
 
-from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.area import UNASSIGNED_AREA_UID, BidArea
 from ....domain.entities.cdn_type import CdnType
 from ....domain.entities.condition import Condition
@@ -43,7 +42,7 @@ from ...parsers.ost_serializer import serialize_row
 from ...parsers.position_parser import extract_z_value_from_name
 from ...parsers.utils.parser import decode_value, parse_float
 from ..bid_settings_contract import fetch_optional_bid_settings_row
-from ..schema_contract import PAGE_SECTIONS, RAW_BID_TABLES, RAW_GLOBAL_TABLES
+from ..schema_compatibility import column_read_errors_raised, note_unread_table
 from .constants import PAGE_DELETE_CONFIRMATION_TABLES
 from .overlay_rect import EMPTY_OVERLAY_RECT, parse_overlay_rect_storage
 from .serialization import decode_text_blob, parse_position_storage
@@ -176,7 +175,7 @@ class BidDataReaderMixin:
             return conditions, folders
 
     def get_area_family(self, file_path: str, bid_uid: str) -> list[BidArea]:
-        with self._connection(file_path) as connection:
+        with self._connection(file_path) as connection, column_read_errors_raised():
             schema = self._schema(connection)
             with connection.cursor() as cursor:
                 require_existing_unique_bid_owned_uid_matches(
@@ -240,6 +239,10 @@ class BidDataReaderMixin:
             )
             bid_takeoffs, takeoff_extras = self._parse_bid_takeoffs_for_bid(
                 connection, bid_uid, schema
+            )
+            require_valid_unique_bid_owned_uids(
+                {takeoff.page_uid for takeoff in bid_takeoffs},
+                "BidTakeoffs.BidPageUID",
             )
             require_existing_bid_owned_references(
                 ((takeoff.uid, takeoff.condition_uid) for takeoff in bid_takeoffs),
@@ -317,11 +320,11 @@ class BidDataReaderMixin:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidSettings"):
             return None
-        schema.require_column("BidSettings", "BidUID")
-        if not schema.column_exists("BidSettings", "BidPageSelectedUID"):
-            schema.optional_column("BidSettings", "BidPageSelectedUID", "NULL")
-            return None
         try:
+            schema.require_column("BidSettings", "BidUID")
+            if not schema.column_exists("BidSettings", "BidPageSelectedUID"):
+                schema.optional_column("BidSettings", "BidPageSelectedUID", "NULL")
+                return None
             with connection.cursor() as cursor:
                 row = fetch_optional_bid_settings_row(
                     cursor,
@@ -352,14 +355,14 @@ class BidDataReaderMixin:
         areas: BidAreas = {}
         if schema.optional_table_missing("BidAreas"):
             return areas
-        schema.require_column("BidAreas", "UID")
-        schema.require_column("BidAreas", "BidUID")
-        parent_col = schema.optional_column("BidAreas", "ParentUID", "NULL")
-        name_col = schema.optional_column("BidAreas", "Name", "NULL")
-        sequence_col = schema.optional_column("BidAreas", "Sequence", "0")
-        guid_col = schema.optional_column("BidAreas", "GUID", "NULL")
-        order_clause = schema.order_by_existing("BidAreas", ("Sequence",), "[UID]")
         try:
+            schema.require_column("BidAreas", "UID")
+            schema.require_column("BidAreas", "BidUID")
+            parent_col = schema.optional_column("BidAreas", "ParentUID", "NULL")
+            name_col = schema.optional_column("BidAreas", "Name", "NULL")
+            sequence_col = schema.optional_column("BidAreas", "Sequence", "0")
+            guid_col = schema.optional_column("BidAreas", "GUID", "NULL")
+            order_clause = schema.order_by_existing("BidAreas", ("Sequence",), "[UID]")
             with connection.cursor() as cursor:
                 cursor.execute(
                     _PARSE_BID_AREAS_FOR_BID_SQL.format(
@@ -405,6 +408,7 @@ class BidDataReaderMixin:
         except pyodbc.Error as exc:
             if require_complete or self._record_caught_read_error(exc):
                 raise
+            note_unread_table("BidAreas")
         return areas
 
     def get_database_statistics(self, file_path: str) -> dict[str, int]:
@@ -431,26 +435,6 @@ class BidDataReaderMixin:
             return 0
         cursor.execute(_COUNT_TABLE_SQL.format(table=bracketed(table)))
         return int(cursor.fetchone()[0])
-
-    def get_raw_bid_data(self, file_path: str, bid_uid: str) -> RawBidData:
-        with self._connection(file_path) as connection:
-            result = RawBidData()
-            result.bid_row = self._select_all_single(connection, "Bids", "UID", bid_uid)
-            bid_tables_with_totals = [*list(RAW_BID_TABLES), "BidTakeoffTotals"]
-            for table in bid_tables_with_totals:
-                result.bid_tables[table] = self._select_all_filtered(
-                    connection, table, "BidUID", bid_uid
-                )
-            page_uids = [row["UID"] for row in result.bid_tables.get("BidPages", [])]
-            for table in PAGE_SECTIONS:
-                result.page_tables[table] = self._select_all_by_bid_or_page(
-                    connection, table, bid_uid, page_uids
-                )
-            for table in RAW_GLOBAL_TABLES:
-                result.global_tables[table] = self._select_all_unfiltered(
-                    connection, table
-                )
-            return result
 
     def _select_all_single(
         self,
@@ -694,6 +678,10 @@ class BidDataReaderMixin:
         with self._connection(file_path) as connection:
             return self._parse_bid_layers_for_sidebar(connection, bid_uid)
 
+    def get_bid_layers_to_edit(self, file_path: str, bid_uid: str) -> list[BidLayer]:
+        with self._connection(file_path) as connection, column_read_errors_raised():
+            return self._parse_bid_layers_for_sidebar(connection, bid_uid)
+
     def _parse_bid_layers_for_sidebar(self, connection, bid_uid: str) -> list[BidLayer]:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidLayers"):
@@ -729,7 +717,7 @@ class BidDataReaderMixin:
             return [self._bid_layer_from_row(row) for row in rows]
 
     def get_default_layers(self, file_path: str) -> list[BidLayer]:
-        with self._connection(file_path) as connection:
+        with self._connection(file_path) as connection, column_read_errors_raised():
             return self._parse_default_layers(connection)
 
     def _parse_default_layers(self, connection) -> list[BidLayer]:

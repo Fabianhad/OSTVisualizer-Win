@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pyodbc
 
 from ost_visualizer.infrastructure.mdb.schema_compatibility import (
+    MdbReadError,
     MdbSchemaInspector,
     UnsupportedMdbSchemaError,
 )
@@ -133,7 +134,7 @@ class SchemaCompatibilityCompatibilityTests(unittest.TestCase):
             {"missing optional table BidHotLinks"},
         )
 
-    def test_driver_errors_while_listing_tables_and_columns_report_missing(self):
+    def test_an_unread_table_is_never_reported_as_missing(self):
         class _RaisingCursor:
             def __enter__(self):
                 return self
@@ -157,7 +158,26 @@ class SchemaCompatibilityCompatibilityTests(unittest.TestCase):
                 return _RaisingCursor()
 
         inspector = MdbSchemaInspector(_RaisingConnection())
-        self.assertIs(inspector.table_exists("BidPages"), False)
+        for read, table, message in (
+            (lambda: inspector.table_exists("BidPages"), "", "list of tables"),
+            (lambda: inspector.require_table("BidPages"), "", "list of tables"),
+            (
+                lambda: MdbSchemaInspector(
+                    _RaisingConnection(), strict=True
+                ).column_exists("BidPages", "Name"),
+                "BidPages",
+                "pages",
+            ),
+        ):
+            with self.subTest(table=table), self.assertRaises(MdbReadError) as unread:
+                read()
+            self.assertEqual(unread.exception.table, table)
+            self.assertEqual(unread.exception.args[0], "42000")
+            self.assertEqual(
+                str(unread.exception),
+                f"The {message} could not be read. Close other programs that use the "
+                "database and try again.",
+            )
         self.assertIs(inspector.column_exists("BidPages", "Name"), False)
         self.assertEqual(inspector.report.detected_tables, set())
         self.assertEqual(
@@ -270,9 +290,11 @@ class SchemaInspectorCatalogQueryTests(unittest.TestCase):
         self.assertIs(inspector.table_exists("BidPages"), True)
         self.assertIs(inspector.table_exists("Bids"), True)
         self.assertEqual(connection.table_calls, [{"tableType": "TABLE"}])
-        self.assertEqual(connection.column_calls, [])
+        self.assertEqual(
+            connection.column_calls, [{"table": "BidPages"}, {"table": "Bids"}]
+        )
         self.assertEqual(inspector.report.detected_tables, {"BidPages", "Bids"})
-        self.assertEqual(connection.closed_cursors, 1)
+        self.assertEqual(connection.closed_cursors, 3)
 
     def test_column_listing_uses_table_keyword_and_is_cached_per_table(self):
         connection = _RecordingConnection(

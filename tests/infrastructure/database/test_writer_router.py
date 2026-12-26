@@ -15,6 +15,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
     InsertAnnotationSpec,
 )
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
+)
 from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
 )
@@ -872,7 +875,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
         writer._execute_update_values = fail_update
         with (
             patch("pyodbc.connect", return_value=raw),
-            self.assertRaises(pyodbc.DataError) as captured,
+            self.assertRaises(DatabaseWriteError) as captured,
         ):
             writer.execute(
                 _cleanup_support_DatabaseMutationRequest(
@@ -882,7 +885,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
                     "example.mdb", "7", {"job_name": "Bid"}
                 ),
             )
-        self.assertIs(captured.exception, original)
+        self.assertIs(captured.exception.__cause__, original)
         self.assertEqual(raw.commits, 0)
         self.assertEqual(raw.rollbacks, 1)
         self.assertEqual(raw.closes, 0)
@@ -917,7 +920,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
             ),
             patch.object(writer, "_next_uid", return_value=1),
             patch.object(writer, "_execute_annotation_insert", side_effect=original),
-            self.assertRaises(pyodbc.DataError) as captured,
+            self.assertRaises(DatabaseWriteError) as captured,
         ):
             writer.execute(
                 _cleanup_support_DatabaseMutationRequest(
@@ -926,7 +929,7 @@ class WriterRouterSqlCleanupTests(unittest.TestCase):
                 ),
                 lambda _recorder: writer.insert_annotations("example.mdb", "1", [spec]),
             )
-        self.assertIs(captured.exception, original)
+        self.assertIs(captured.exception.__cause__, original)
         self.assertEqual(connections.connection_value.commits, 0)
         self.assertEqual(connections.connection_value.rollbacks, 1)
 

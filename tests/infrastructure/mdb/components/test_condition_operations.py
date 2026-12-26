@@ -7,8 +7,6 @@ import unittest
 import uuid
 from pathlib import Path
 
-import pyodbc
-
 import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.collaboration_dtos import DatabaseMutationRequest
 from ost_visualizer.application.dtos.create_condition_spec_dto import (
@@ -17,6 +15,9 @@ from ost_visualizer.application.dtos.create_condition_spec_dto import (
 from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
+)
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
 )
 from ost_visualizer.application.services.database_session_registry import (
     DatabaseSessionRegistry,
@@ -3174,7 +3175,7 @@ class ConditionNumberLimitRealAccessTests(unittest.TestCase):
                         str(db_path), "11", ["1"]
                     ),
                 )
-            except pyodbc.Error as exc:
+            except DatabaseWriteError as exc:
                 if "Too few parameters" not in str(exc):
                     raise _partial_schema_error(exc) from exc
             else:

@@ -4,16 +4,21 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from ost_visualizer.application.app_controller import (
     AppController,
+    AppControllerBuilder,
     AppControllerServices,
 )
 from ost_visualizer.application.builders.orchestrator_builder import AppOrchestrators
 from ost_visualizer.application.dtos.file_dto import FileLoadResultDto
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.service_container import ServiceContainer
+from ost_visualizer.application.services.navigation_load_service import (
+    NavigationLoadService,
+)
+from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
@@ -103,6 +108,79 @@ class FakeCleanupObject:
 
     def cleanup(self):
         self.cleanup_calls += 1
+
+
+class AppControllerEventTests(unittest.TestCase):
+    def test_a_subscribed_callback_receives_the_published_event(self):
+        controller = _make_controller()
+        received = []
+        controller.subscribe_to_event(
+            AppEvents.FILE_UNLOADED, lambda **payload: received.append(payload)
+        )
+        payload = {"file_path": "a.mdb", "active_context_removed": True}
+        controller.event_bus.publish(AppEvents.FILE_UNLOADED, **payload)
+        self.assertEqual(received, [payload])
+
+    def _built_controller(self, infrastructure):
+        container = ServiceContainer()
+        for name in (
+            "sql_workspace_state_service",
+            "database_session_registry",
+            "database_concurrency_tokens",
+            "database_capability_service",
+        ):
+            container.register_instance(name, Mock())
+        repositories = MagicMock()
+        repositories.get_config_repository.return_value.load.return_value = Config()
+        controller = AppControllerBuilder(
+            container=container,
+            logger=logging.getLogger("test.builder"),
+            repository_provider=repositories,
+            infrastructure_provider=infrastructure,
+            api_client_provider=MagicMock(),
+            view_manager_factory=MagicMock(),
+            repository_factory=MagicMock(),
+            event_bus_factory=EventBus,
+            scene_notifier=MagicMock(),
+        ).build()
+        self.addCleanup(controller.cleanup)
+        return controller
+
+    def test_an_expired_license_closes_the_3d_view_of_the_built_application(self):
+        controller = self._built_controller(MagicMock())
+        view = controller.get_service("visualization_service")
+        with patch.object(view, "close_realtime_visualization") as close:
+            controller.event_bus.publish(AppEvents.LICENSE_EXPIRED)
+        close.assert_called_once_with()
+
+    def test_the_shutdown_of_the_built_application_releases_its_connections(self):
+        infrastructure = MagicMock()
+        with patch.object(
+            NavigationLoadService,
+            "cleanup",
+            autospec=True,
+            side_effect=NavigationLoadService.cleanup,
+        ) as loader_cleanup:
+            controller = self._built_controller(infrastructure)
+            workspace = controller.get_service("sql_workspace_state_service")
+            controller.orchestrators.lifecycle.shutdown()
+        loader_cleanup.assert_called_once()
+        connections = infrastructure.create_connection_manager.return_value
+        connections.close.assert_called_once_with()
+        workspace.cleanup.assert_called_once_with()
+
+    def test_the_built_application_registers_a_database_it_creates(self):
+        infrastructure = MagicMock()
+        controller = self._built_controller(infrastructure)
+        with patch.object(
+            controller.get_service("working_directory_service"),
+            "create_database",
+            return_value=Path("new.mdb"),
+        ):
+            created = controller.create_new_database()
+        self.assertEqual(created, "new.mdb")
+        registry = infrastructure.get_database_descriptor_registry.return_value
+        registry.register.assert_called_once()
 
 
 class AppControllerLifecycleTests(unittest.TestCase):
@@ -512,13 +590,51 @@ class AppControllerDatabaseRestoreTests(unittest.TestCase):
         state.update_entries.assert_not_called()
         sql.start_database.assert_not_called()
 
+    def test_a_failed_load_of_the_listed_files_returns_nothing_and_is_logged(self):
+        controller = _make_controller(
+            file_state_model=_FileStateModel([]),
+            working_directory_service=SimpleNamespace(
+                merge_discovered_into_file_state=Mock(return_value=[])
+            ),
+            load_files_from_config_use_case=SimpleNamespace(
+                execute=Mock(side_effect=_failed("load"))
+            ),
+        )
+        with self.assertLogs(controller.logger, level="ERROR") as logs:
+            self.assertEqual(controller.load_files_from_config(), [])
+        (record,) = logs.records
+        self.assertIn("Error loading files from config", record.getMessage())
+        self.assertIn("load failed", record.getMessage())
+        self.assertIs(record.exc_info[0], RuntimeError)
+
+    def test_a_discovery_without_new_files_does_not_write_the_list(self):
+        entry = FileEntry("C:/jobs/listed.mdb", is_checked=True)
+        state = _FileStateModel([entry])
+        state.update_entries = Mock()
+        controller = _make_controller(
+            file_state_model=state,
+            working_directory_service=SimpleNamespace(
+                merge_discovered_into_file_state=Mock(return_value=[entry])
+            ),
+            load_files_from_config_use_case=SimpleNamespace(
+                execute=Mock(return_value=[])
+            ),
+        )
+        for name in ("database_capability_service", "sql_collaboration_coordinator"):
+            controller.container.register_instance(name, Mock())
+        self.assertEqual(controller.load_files_from_config(), [])
+        state.update_entries.assert_not_called()
+
     def test_active_unload_captures_context_before_service_clears_it(self):
-        for current_path, target in (
-            ("C:/jobs/active.mdb", None),
-            ("C:/jobs/other.mdb", "c:\\JOBS\\ACTIVE.mdb"),
+        active = "C:/jobs/active.mdb"
+        for current_path, bid_path, target in (
+            (active, active, None),
+            ("C:/jobs/other.mdb", active, "c:\\JOBS\\ACTIVE.mdb"),
+            (active, None, None),
+            (active, None, active),
         ):
-            with self.subTest(target=target):
-                paths = {"current": current_path, "bid": "C:/jobs/active.mdb"}
+            with self.subTest(current=current_path, bid=bid_path, target=target):
+                paths = {"current": current_path, "bid": bid_path}
                 order = []
                 bus = EventBus()
                 bus.subscribe(

@@ -100,7 +100,7 @@ def _prepare_export_filename(
     if len(clean_names) == 1:
         suffix = f".{format_extension}"
         max_page_length = _MAX_EXPORT_FILENAME_LENGTH - len(suffix)
-        page_name = clean_names[0]
+        page_name = bid_name_for_filename(clean_names[0])
         if len(page_name) > max_page_length:
             page_name = page_name[: max_page_length - 3] + "..."
         return f"{page_name}{suffix}"

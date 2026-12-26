@@ -15,7 +15,6 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ost_visualizer.config.di_config import configure_application
 from ost_visualizer.domain.entities.bid import Bid
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -28,6 +27,7 @@ from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy
 from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.services.ai_takeoff_bridge import TakeoffCommandBridge
+from tests.helpers.app_composition import compose_isolated_application
 from tests.presentation.services.ai_takeoff_pdf_support import write_takeoff_pdf
 
 PAGE_HEIGHT = 792.0
@@ -146,7 +146,7 @@ class M1aEndToEndTests(unittest.TestCase):
                 patch.object(main_window_module, "TakeoffCommandBridge", bridge_class)
             )
             try:
-                container = configure_application(log_dir=self.home / "logs")
+                container = compose_isolated_application(stack, self.home)
                 controller = container.get("app_controller")
                 win = MainWindow(controller)
                 for item in self.project.patches(

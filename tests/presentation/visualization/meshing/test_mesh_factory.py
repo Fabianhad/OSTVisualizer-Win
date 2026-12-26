@@ -1,9 +1,13 @@
+import math
 import unittest
 from unittest.mock import patch
 
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
 from ost_visualizer.domain.services.uom_service import calculate_polygon_area
 from ost_visualizer.presentation.visualization.core.geometry.takeoff_geometry import (
     compute_takeoff_footprint_vertices,
@@ -459,3 +463,131 @@ class MeshFactoryWallAndDropStubGeometryTests(unittest.TestCase):
                     ).create_mesh_for_takeoff(takeoff, condition)
                 wall, stub, _metadata = union.call_args.args
                 self.assertEqual((_mesh_summary(wall), _mesh_summary(stub)), expected)
+
+    def test_a_curved_wall_follows_the_bulge_stored_in_its_position(self):
+        # Ends 100 apart and a bulge of 20 lie on a circle of radius
+        # (50^2 + 20^2) / (2 * 20) = 72.5 around (50, -52.5).
+        condition = Condition(
+            uid="wall", height=10.0, thickness=4.0, drop_run=True, drop_value=3.0
+        )
+        takeoff = Takeoff(
+            uid="t", condition_uid="wall", position=[0, 0, 100, 0, 0, 0, -20], curve=0
+        )
+        combined = MeshData(vertices=[(0.0, 0.0, 0.0)] * 3, faces=[(0, 1, 2)])
+        with patch(self.union_target, return_value=combined) as union:
+            MeshFactory(
+                _export_support__IdentityMeshCoordinateSystem()
+            ).create_mesh_for_takeoff(takeoff, condition)
+        wall, stub, _metadata = union.call_args.args
+        for name, mesh, heights in (("wall", wall, (0, 10)), ("stub", stub, (10, 13))):
+            with self.subTest(part=name):
+                radii = [math.hypot(x - 50, y + 52.5) for x, y, _z in mesh.vertices]
+                half = len(radii) // 2
+                quarter = half // 2
+                for start, radius in ((0, 74.5), (quarter, 70.5), (half, 74.5)):
+                    for value in radii[start : start + quarter]:
+                        self.assertAlmostEqual(value, radius, delta=0.01)
+                self.assertEqual({z for _x, _y, z in mesh.vertices}, set(heights))
+        self.assertAlmostEqual(min(v[0] for v in wall.vertices), -1.38, delta=0.05)
+        self.assertGreater(min(v[0] for v in stub.vertices), 90.0)
+
+
+class MeshFactorySlabTests(unittest.TestCase):
+    def test_a_slab_follows_its_elevation_top_anchor_slope_and_rotation(self):
+        # The 3D x axis runs against the plan: x = 100 is the high end of the slope.
+        flat = (7, 7, 7, 7)
+        for name, values, rotation, bottom, top in (
+            ("on the ground", {}, 0.0, 0, (4, 4, 4, 4)),
+            ("raised", {"z_value": 3.0}, 0.0, 3, flat),
+            ("top anchor", {"z_value": 3.0, "is_top": True}, 0.0, -1, (3, 3, 3, 3)),
+            (
+                "slope",
+                {"z_value": 3.0, "rise": 6.0, "run": 12.0},
+                0.0,
+                3,
+                (19, 7, 7, 19),
+            ),
+            (
+                "slope turned",
+                {"z_value": 3.0, "rise": 6.0, "run": 12.0},
+                math.pi / 2,
+                3,
+                (12, 12, 7, 7),
+            ),
+            ("rise only", {"z_value": 3.0, "rise": 6.0}, 0.0, 3, flat),
+            ("run only", {"z_value": 3.0, "run": 12.0}, 0.0, 3, flat),
+        ):
+            with self.subTest(slab=name):
+                mesh = MeshFactory(OSTCoordinateSystem()).create_mesh_for_takeoff(
+                    Takeoff(
+                        uid="t",
+                        condition_uid="slab",
+                        position=[100, 40, 124, 40, 124, 50, 100, 50],
+                        rotation=rotation,
+                    ),
+                    Condition(
+                        uid="slab",
+                        condition_type=Condition.TYPE_AREA,
+                        thickness=4.0,
+                        **values,
+                    ),
+                )
+                heights = [vertex[2] for vertex in mesh.vertices]
+                self.assertEqual(heights[:4], [bottom] * 4)
+                for actual, wanted in zip(heights[4:], top, strict=True):
+                    self.assertAlmostEqual(actual, wanted)
+                self.assertEqual(mesh.metadata["has_slope"], "slope" in name)
+
+
+def _ring(sides, x_radius, y_radius, first_angle=0.0):
+    angles = [first_angle + 2 * math.pi * index / sides for index in range(sides)]
+    return [(x_radius * math.cos(a), y_radius * math.sin(a)) for a in angles]
+
+
+class MeshFactoryCountShapeTests(unittest.TestCase):
+    SHAPES = (
+        ("square", shapes.SQUARE, [(-10, -10), (10, -10), (10, 10), (-10, 10)]),
+        ("rectangle", shapes.RECTANGLE, [(-10, -6), (10, -6), (10, 6), (-10, 6)]),
+        ("circle", shapes.CIRCLE, [*_ring(24, 10, 10), (0, 0)]),
+        ("ellipse", shapes.ELLIPSE, [*_ring(24, 10, 6), (0, 0)]),
+        ("triangle", shapes.TRIANGLE, [(0, -6), (10, 6), (-10, 6)]),
+        ("rhombus", shapes.RHOMBUS, [(0, -10), (5.75, 0), (0, 10), (-5.75, 0)]),
+        ("hexagon", shapes.HEXAGON, [*_ring(6, 10, 10), (0, 0)]),
+        ("octagon", shapes.OCTAGON, [*_ring(8, 10, 10, math.pi / 8), (0, 0)]),
+    )
+
+    def test_each_count_shape_has_its_own_footprint(self):
+        for name, shape, offsets in self.SHAPES:
+            for rotation in (0.0, 0.5):
+                with self.subTest(shape=name, rotation=rotation):
+                    mesh = MeshFactory(
+                        _export_support__IdentityMeshCoordinateSystem()
+                    ).create_mesh_for_takeoff(
+                        Takeoff(
+                            uid="t",
+                            condition_uid="count",
+                            position=[30.0, 40.0],
+                            rotation=rotation,
+                        ),
+                        Condition(
+                            uid="count",
+                            condition_type=Condition.TYPE_COUNT,
+                            shape=shape,
+                            width=20.0,
+                            depth=12.0,
+                            height=10.0,
+                            z_value=3.0,
+                        ),
+                    )
+                    cosine, sine = math.cos(rotation), math.sin(rotation)
+                    expected = [
+                        (30 + x * cosine + y * sine, 40 - x * sine + y * cosine, z)
+                        for x, y in offsets
+                        for z in (3, 13)
+                    ]
+                    self.assertEqual(len(mesh.vertices), len(expected))
+                    for vertex in expected:
+                        self.assertLess(
+                            min(math.dist(vertex, other) for other in mesh.vertices),
+                            1e-9,
+                        )

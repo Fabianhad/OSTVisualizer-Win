@@ -291,7 +291,7 @@ class RecordingDeferredPersistence:
         self.page_bitonal_callbacks.append(callbacks)
         return True
 
-    def flush_for_file(self, db_path):
+    def flush_for_file(self, db_path, *, overlay_told_by_caller=None):
         self.flush_calls.append(db_path)
         return self.flush_result
 

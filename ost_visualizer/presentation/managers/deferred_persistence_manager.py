@@ -1,6 +1,6 @@
 import logging
 from collections import Counter
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Collection, Hashable
 from dataclasses import dataclass, field, replace
 
 from PySide6 import QtCore
@@ -124,7 +124,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._timer.setInterval(self.DEBOUNCE_MS)
         self._timer.timeout.connect(self.flush)
         self._held_files: set[str] = set()
-        self._given_up_files: set[str] = set()
+        self._lost_settings = 0
         self._ended_waits: Counter[str] = Counter()
         self._after_hold: dict[str, Callable[[], None]] = {}
 
@@ -201,8 +201,6 @@ class DeferredPersistenceManager(QtCore.QObject):
             bid_uid,
             end=end or _SaveEnd(),
         )
-        if blocks_shutdown and len(key) > 1:
-            self._given_up_files.discard(str(key[1]))
         self._timer.start()
         return True
 
@@ -794,6 +792,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                 self._report_failed_save(
                     self._write_service.locked_bid_refusal(write.db_path, write.bid_uid)
                 )
+            self._note_lost_setting(key, write.setting_kind)
             self._discard_terminal_visual_state(key)
             return True
         try:
@@ -1358,8 +1357,18 @@ class DeferredPersistenceManager(QtCore.QObject):
     def has_held_settings(self, db_path: str) -> bool:
         return bool(self._held_settings(db_path))
 
-    def gave_up_settings(self, db_path: str) -> bool:
-        return str(db_path) in self._given_up_files
+    def databases_with_held_settings(self) -> tuple[str, ...]:
+        return tuple(
+            db_path
+            for db_path in sorted(self._held_files)
+            if self.has_held_settings(db_path)
+        )
+
+    def waiting_settings(self) -> int:
+        return sum(item.blocks_shutdown for item in self._pending.values())
+
+    def lost_settings(self) -> int:
+        return self._lost_settings
 
     def ended_waits(self, db_path: str) -> int:
         return self._ended_waits[str(db_path)]
@@ -1374,15 +1383,11 @@ class DeferredPersistenceManager(QtCore.QObject):
     def _give_up(self, db_path: str, given_up: list[DeferredPersistenceItem]) -> None:
         if not given_up:
             return
-        self._given_up_files.add(str(db_path))
+        self._lost_settings += len(given_up)
         for item in given_up:
             self._pending.pop(item.key)
         for item in given_up:
-            self._logger.warning(
-                "Deferred persistence gave up a waiting save: %s (%s)",
-                item.description,
-                item.key,
-            )
+            self._log_given_up(item.key, item.description)
             self._complete_visual_revision(item.key, item.visual_revision, False)
             item.end.settle(False)
         self._stop_timer_if_idle()
@@ -1406,7 +1411,9 @@ class DeferredPersistenceManager(QtCore.QObject):
             self._flushing = False
         return not failed
 
-    def flush_for_file(self, db_path: str) -> bool:
+    def flush_for_file(
+        self, db_path: str, *, overlay_told_by_caller: str | None = None
+    ) -> bool:
         if not db_path:
             return self.flush()
         if self._flushing or str(db_path) in self._held_files:
@@ -1422,7 +1429,15 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._timer.stop()
         self._flushing = True
         try:
-            failed = self._flush_keys(list(matching))
+            failed = self._flush_keys(
+                list(matching),
+                told_by_caller={
+                    key
+                    for key in matching
+                    if key[0] == "page_overlay_rect"
+                    and self._visual_resource_uid(key) == overlay_told_by_caller
+                },
+            )
         finally:
             self._flushing = False
         if failed:
@@ -1440,6 +1455,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         keys: list[DeferredPersistenceKey],
         *,
         warn_noncritical_failures: bool = True,
+        told_by_caller: Collection[DeferredPersistenceKey] = (),
     ) -> dict[DeferredPersistenceKey, DeferredPersistenceItem]:
         failed: dict[DeferredPersistenceKey, DeferredPersistenceItem] = {}
         layer_keys = iter(
@@ -1475,6 +1491,7 @@ class DeferredPersistenceManager(QtCore.QObject):
                         and item.kind not in SILENT_BEST_EFFORT_UI_STATE_KINDS
                     )
                 ),
+                told_by_caller=key in told_by_caller,
             ):
                 if self._pending.get(key) is item:
                     self._pending.pop(key, None)
@@ -1485,9 +1502,15 @@ class DeferredPersistenceManager(QtCore.QObject):
         }
 
     def _execute_item(
-        self, item: DeferredPersistenceItem, *, warn_on_failure: bool = True
+        self,
+        item: DeferredPersistenceItem,
+        *,
+        warn_on_failure: bool = True,
+        told_by_caller: bool = False,
     ) -> bool:
         if self._should_skip_expected_block(item):
+            if item.blocks_shutdown:
+                self._note_lost_setting(item.key, item.description)
             if item.visual_revision:
                 self._complete_visual_revision(item.key, item.visual_revision, False)
                 self._discard_terminal_visual_state(item.key)
@@ -1523,7 +1546,8 @@ class DeferredPersistenceManager(QtCore.QObject):
                 )
             if not item.failure_reported:
                 item.failure_reported = True
-                self._report_failed_save(None)
+                if not told_by_caller:
+                    self._report_failed_save(None)
         return success
 
     @staticmethod
@@ -1581,20 +1605,50 @@ class DeferredPersistenceManager(QtCore.QObject):
                 continue
             if self._pending.get(key) is item:
                 self._pending.pop(key, None)
+        held = [
+            key
+            for key, item in self._pending.items()
+            if item.blocks_shutdown
+            and self._is_held(key)
+            and self._should_skip_expected_block(item)
+        ]
         self._flushing = True
+        lost_before = self._lost_settings
         try:
             failed = self._flush_keys(
-                list(self._pending), warn_noncritical_failures=False
+                [key for key in self._pending if key not in held],
+                warn_noncritical_failures=False,
             )
         finally:
             self._flushing = False
-        blocking_failed = {
-            key: item for key, item in failed.items() if item.blocks_shutdown
-        }
-        if blocking_failed:
+        if (
+            held
+            or self._lost_settings != lost_before
+            or any(item.blocks_shutdown for item in failed.values())
+        ):
             self.abort_shutdown()
             return False
         return True
+
+    def _note_lost_setting(self, key: DeferredPersistenceKey, description: str) -> None:
+        self._lost_settings += 1
+        if self._shutdown_started:
+            self._log_given_up(key, description)
+
+    def _log_given_up(self, key: DeferredPersistenceKey, description: str) -> None:
+        self._logger.warning(
+            "Deferred persistence gave up a waiting save: %s (%s)", description, key
+        )
+
+    def drop_waiting_saves(self) -> None:
+        self.begin_shutdown()
+        dropped = tuple(self._pending.values())
+        self._pending.clear()
+        self._visual_states.clear()
+        for item in dropped:
+            if item.blocks_shutdown:
+                self._log_given_up(item.key, item.description)
+            item.end.settle(False)
 
     def abort_shutdown(self) -> None:
         if self._cleaned_up:
@@ -1606,7 +1660,9 @@ class DeferredPersistenceManager(QtCore.QObject):
     def cleanup(self) -> bool:
         if self._cleaned_up:
             return True
-        if not self.prepare_shutdown():
+        if not self.prepare_shutdown() and any(
+            item.blocks_shutdown for item in self._pending.values()
+        ):
             return False
         self._timer.stop()
         self._visual_states.clear()

@@ -250,10 +250,48 @@ def borrowed(self):
             ('from os import system\nsystem("x")\n', "os.system"),
             ('import os\nos.startfile("x")\n', "os.startfile"),
             ('from os import execv\nexecv("x", [])\n', "os.execv"),
+            (
+                'import subprocess\nsubprocess.check_call(["x"])\n',
+                f"subprocess.check_call {inheriting}",
+            ),
+            ('import os\nos.popen("x")\n', "os.popen"),
+            ('import os\nos.spawnl(0, "x")\n', "os.spawnl"),
+            (
+                'import asyncio\nasyncio.create_subprocess_exec("x")\n',
+                "asyncio.create_subprocess_exec",
+            ),
+            (
+                'import asyncio\nasyncio.create_subprocess_shell("x")\n',
+                "asyncio.create_subprocess_shell",
+            ),
         ):
             with self.subTest(source=source):
                 self.assertEqual(violations_in(source), [f"<source>:2: {finding}"])
                 self.assertRegex(source, _SPAWN_MARKERS)
+
+    def test_an_annotated_variable_is_isolated_only_when_the_helper_made_it(self):
+        for call, found in ((f"{HELPER}(self)", 0), ("dict(os.environ)", 1)):
+            with self.subTest(call=call):
+                source = (
+                    "import subprocess\n"
+                    f"env: dict = {call}\n"
+                    'subprocess.run(["x"], env=env)\n'
+                )
+                self.assertEqual(len(violations_in(source)), found)
+
+    def test_every_import_of_a_worker_pool_is_recognized(self):
+        for source, expected in (
+            ("import multiprocessing\n", True),
+            ("import os, multiprocessing.pool\n", True),
+            ("from multiprocessing import Pool\n", True),
+            ("from multiprocessing.pool import ThreadPool\n", True),
+            ("from concurrent.futures import ProcessPoolExecutor\n", True),
+            ("from concurrent.futures import ThreadPoolExecutor\n", False),
+            ("from . import support\n", False),
+            ("import os\n", False),
+        ):
+            with self.subTest(source=source):
+                self.assertIs(uses_worker_pool(source), expected)
 
     def test_a_child_started_under_another_name_may_be_isolated(self):
         self.assertEqual(

@@ -1,3 +1,4 @@
+import contextlib
 import unittest
 from copy import deepcopy
 from dataclasses import replace
@@ -20,6 +21,9 @@ class _Repository:
         self.persisted = (config or Config()).to_dict()
         self.saved = []
         self.fail = False
+
+    def saving_alone(self):
+        return contextlib.nullcontext()
 
     def load(self):
         return Config.from_dict(deepcopy(self.persisted))

@@ -129,7 +129,7 @@ HIDDEN_LAYERS_UNREAD = (
 )
 
 
-class UnreadablePanelsOfABidTests(UnreadableListTestCase):
+class PanelsOfABidTestCase(UnreadableListTestCase):
     """The Layers and Conditions panels of the Takeoff tab over an Access file."""
 
     def setUp(self):
@@ -229,7 +229,7 @@ class UnreadablePanelsOfABidTests(UnreadableListTestCase):
         coordinator._bid_data_cache = {}
         coordinator._is_cleaning_up = False
         coordinator._takeoff_workspace_bid_ref = None
-        coordinator._unread_panels_told_bid_ref = None
+        coordinator._unread_panels_told = (None, frozenset())
         coordinator._pending_takeoff_selected_area_uid = ""
         coordinator._pending_takeoff_place_condition_uid = None
         coordinator._pending_takeoff_page_uids = None
@@ -314,6 +314,8 @@ class UnreadablePanelsOfABidTests(UnreadableListTestCase):
             for item in self.conditions._folder_items.values()
         ]
 
+
+class UnreadablePanelsOfABidTests(PanelsOfABidTestCase):
     def test_the_panels_open_with_the_stored_lists(self):
         self.assertEqual(self.open_bid(), [])
         self.assert_layers_shown()
@@ -485,6 +487,84 @@ class UnreadablePanelsOfABidTests(UnreadableListTestCase):
         self.coordinator._sidebar.clear_sidebars()
         for panel in (self.layers, self.conditions):
             self.assertEqual(self.notice(panel), [])
+
+
+class UnreadableLayersOfASqlBidTests(PanelsOfABidTestCase):
+    """On SQL Server the panels show what the background bid load brought."""
+
+    def setUp(self):
+        super().setUp()
+        coordinator = self.coordinator
+        coordinator._project_write_service.uses_sql_collaboration_mutations = (
+            lambda _path: True
+        )
+        self.reads.read_bid_layers = lambda *_args: self.fail(
+            "SQL layers must not be read on the Qt thread"
+        )
+        self.loading = False
+        self.loads = []
+        coordinator.project_operations = SimpleNamespace(
+            navigation_load_in_progress=lambda: self.loading
+        )
+        coordinator.handle_bid_selection = self.load_again
+
+    def load_again(self, bid_ref, force=False):
+        self.loads.append((bid_ref, force))
+        self.assertTrue(self.loader.execute(bid_ref))
+        self.coordinator._takeoff_workspace_bid_ref = None
+        self.coordinator._sidebar.clear_sidebars()
+        self.coordinator._activate_takeoff_workspace()
+
+    def layers_unreadable(self):
+        return patch.object(self.file, "get_bid_layers_for_sidebar", _unread)
+
+    def test_the_panel_is_blocked_and_told_once_until_the_layers_are_read(self):
+        with self.layers_unreadable():
+            self.assertEqual(self.open_bid(), [("Open Bid", HIDDEN_LAYERS_UNREAD)])
+            self.assert_blocked(self.layers, LAYERS_UNREAD[1])
+            self.assertEqual(self.layers.get_layers(), [])
+            self.coordinator._sidebar.load_bid_layers_sidebar_from_memory()
+            self.assert_blocked(self.layers, LAYERS_UNREAD[1])
+            self.assertEqual(self.loads, [])
+            self.assertEqual(self.reopen(self.layers), [])
+            self.assert_blocked(self.layers, LAYERS_UNREAD[1])
+        self.assertEqual(self.reopen(self.layers), [])
+        self.assert_layers_shown()
+        self.assertEqual(self.reopen(self.layers), [])
+        self.assertEqual(self.loads, [(self.selected, True)] * 2)
+
+    def test_the_panel_recovers_when_the_bid_changes(self):
+        with self.layers_unreadable():
+            self.assertEqual(len(self.open_bid("8")), 1)
+        self.assertEqual(self.open_bid("7"), [])
+        self.assert_layers_shown()
+
+    def test_really_empty_layers_open_an_empty_panel(self):
+        self.database.execute(EMPTY_THE_TABLE.format(table="BidLayers"))
+        self.assertEqual(self.open_bid(), [])
+        self.assertFalse(self.layers.is_unread)
+        self.assertTrue(self.layers._add_btn.isVisible())
+
+    def test_no_load_starts_while_one_runs_or_the_app_closes_or_without_a_bid(self):
+        with self.layers_unreadable():
+            self.open_bid()
+        self.loading = True
+        self.reopen(self.layers)
+        self.loading = False
+        self.coordinator._is_cleaning_up = True
+        self.reopen(self.layers)
+        self.coordinator._is_cleaning_up = False
+        self.selected = None
+        self.coordinator._read_layers_panel_again()
+        self.assertEqual(self.loads, [])
+
+    def test_show_all_is_refused_without_loading_the_bid_again(self):
+        with self.layers_unreadable():
+            self.open_bid()
+        result = self.coordinator.update_all_layers_visibility_deferred(True)
+        self.assertFalse(result)
+        self.assertEqual(result.user_message, LAYERS_UNREAD[1])
+        self.assertEqual(self.loads, [])
 
 
 def _unread(*_args):

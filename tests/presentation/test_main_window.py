@@ -44,7 +44,6 @@ from ost_visualizer.application.use_cases.project import (
 from ost_visualizer.application.use_cases.project.condition_summary_service import (
     ConditionSummaryService,
 )
-from ost_visualizer.config.di_config import configure_application as _a3_configure
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_DIMENSION as _A3_DIMENSION,
@@ -217,6 +216,7 @@ from ost_visualizer.shared.texts import (
 from tests.application.services import (
     test_sql_collaboration_coordinator as sql_coordinator,
 )
+from tests.helpers.app_composition import compose_isolated_application
 from tests.helpers.call_recorder import bound_call_options
 from tests.helpers.startup_import import (
     FakeProjectView as _startup_import_FakeProjectView,
@@ -1059,6 +1059,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             _workspace_service(service),
             logger_=logging.getLogger("tests.close_pending_page_view"),
         )
+        self.addCleanup(_a3_delete, manager)
         shutdown_requests = []
 
         def request_shutdown(callback):
@@ -1104,16 +1105,19 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         aborts = []
         shows = []
         window._deferred_persistence_manager = SimpleNamespace(
-            abort_shutdown=lambda: aborts.append(True)
+            abort_shutdown=lambda: aborts.append(True), waiting_settings=lambda: 0
         )
         window.hide = lambda: None
         window.show = lambda: shows.append(True)
         window._flush_deferred_persistence_before_close = lambda: False
         event = FakeCloseEvent()
-        with patch.object(
-            QtCore.QTimer,
-            "singleShot",
-            side_effect=lambda _delay, callback: scheduled.append(callback),
+        with (
+            patch.object(
+                QtCore.QTimer,
+                "singleShot",
+                side_effect=lambda _delay, callback: scheduled.append(callback),
+            ),
+            patch("ost_visualizer.presentation.main_window.show_error") as critical,
         ):
             window.handlers = SimpleNamespace(
                 file_ops=SimpleNamespace(
@@ -1122,6 +1126,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             )
             MainWindow.closeEvent(window, event)
             scheduled.pop()()
+        critical.assert_called_once()
         self.assertTrue(event.ignored)
         self.assertFalse(window._collaboration_shutdown_pending)
         self.assertFalse(window._collaboration_shutdown_complete)
@@ -1135,6 +1140,7 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
             _workspace_service(service),
             logger_=logging.getLogger("tests.close_abort_deferred_persistence"),
         )
+        self.addCleanup(_a3_delete, manager)
         drain_callbacks = []
         abandoned = []
         collaboration = SimpleNamespace(
@@ -1758,6 +1764,8 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             begin_shutdown=lambda: events.append("begin_shutdown"),
             prepare_shutdown=lambda: events.append("prepare_shutdown") or flush_result,
             abort_shutdown=lambda: events.append("abort_shutdown"),
+            drop_waiting_saves=lambda: events.append("drop_waiting_saves"),
+            waiting_settings=lambda: 0,
         )
         collaboration = SimpleNamespace(
             shutdown_state=state,
@@ -1796,6 +1804,10 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             _flush_deferred_persistence_before_close=lambda: (
                 MainWindow._flush_deferred_persistence_before_close(host)
             ),
+            _on_settings_refused_while_closing=lambda: (
+                MainWindow._on_settings_refused_while_closing(host)
+            ),
+            _drop_refused_settings=lambda: MainWindow._drop_refused_settings(host),
             _on_shutdown_attempt_drained=lambda attempt, *answer: events.append(
                 ("drained", attempt is host._shutdown_attempt, *answer)
             ),
@@ -1825,12 +1837,15 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
                 MainWindow._begin_application_shutdown(host)
                 self.assertEqual(host.events, [])
 
-    def test_a_failed_flush_restores_the_window_and_the_deferred_callbacks(self):
+    def test_a_failed_flush_restores_the_window_and_tells_why(self):
         host = self.host(flush_result=False)
-        host._closing_anyway = True
-        MainWindow._begin_application_shutdown(host)
+        with patch.object(
+            main_window_module,
+            "show_error",
+            lambda *args: host.events.append(("error", *args)),
+        ):
+            MainWindow._begin_application_shutdown(host)
         self.assertFalse(host._collaboration_shutdown_pending)
-        self.assertIs(host._closing_anyway, False)
         self.assertEqual(
             host.events,
             [
@@ -1839,9 +1854,36 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
                 "prepare_shutdown",
                 "abort_shutdown",
                 "show",
+                (
+                    "error",
+                    host,
+                    MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
+                    MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+                ),
                 "resume",
             ],
         )
+
+    def test_a_failed_flush_after_close_anyway_is_logged_and_the_close_goes_on(self):
+        host = self.host(flush_result=False)
+        host._closing_anyway = True
+        with self.assertLogs(main_window_module.logger, "WARNING") as logged:
+            MainWindow._begin_application_shutdown(host)
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            [
+                "Closing anyway; not everything was saved: "
+                + MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT
+            ],
+        )
+        self.assertTrue(host._collaboration_shutdown_pending)
+        self.assertIs(host._closing_anyway, True)
+        *flushed, (name, _answer) = host.events
+        self.assertEqual(
+            flushed,
+            ["capture", "begin_shutdown", "prepare_shutdown", "drop_waiting_saves"],
+        )
+        self.assertEqual(name, "drain")
 
     def test_a_flushed_window_hands_its_pending_mutations_to_the_collaboration_drain(
         self,
@@ -2248,8 +2290,10 @@ class MainWindowAbandonedCloseTests(sql_coordinator._SecondPassBase):
             SimpleNamespace(is_expected_deferred_write_blocked=lambda *_args: False),
             SimpleNamespace(uses_sql_workspace=lambda _path: False),
         )
+        self.addCleanup(_a3_delete, self.deferred)
         self.addCleanup(self.deferred.cleanup)
         self.guard = WaitingChangesCloseGuard(self.coordinator, self.deferred)
+        self.addCleanup(_a3_delete, self.guard)
         self.addCleanup(self.guard.stop_watching_shutdown)
         window = MainWindow.__new__(MainWindow)
         window._collaboration_shutdown_pending = False
@@ -2465,6 +2509,134 @@ class MainWindowAbandonedCloseTests(sql_coordinator._SecondPassBase):
         self.assertEqual(unloaded, [(True, "")])
         self.assertTrue(self.save(self.first, "after"))
         self.assertNotIn("stop", self.log)
+
+    def refuse_a_setting_of_another_file(self):
+        self.deferred.schedule(
+            "setting", ("setting", "other.mdb"), "refused setting", lambda: False
+        )
+
+    def answer_refused_settings(self, *answers):
+        self.window.close = lambda: MainWindow.closeEvent(self.window, FakeCloseEvent())
+        answers = iter(answers)
+
+        def answer(parent, count):
+            self.assertIs(parent, self.window)
+            self.log.append(f"asked {count}")
+            return next(answers)
+
+        patcher = patch.object(self.guard, "confirm_close_without_settings", answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def refuse_an_access_setting(self):
+        service = FakeProjectWriteService()
+        service.fail_methods.add("save_page_invert")
+        self.deferred._write_service = service
+        self.deferred.schedule_page_invert("other.mdb", "p1", True)
+        return service, "page invert"
+
+    def refuse_an_sql_setting(self):
+        self.second.stop_event.set()
+        self.coordinator._runtimes.pop(self.second.database_id)
+        self.delay(self.second, "sql setting")
+        return None, "sql setting"
+
+    def steps(self):
+        return [entry for entry in self.log if isinstance(entry, str)]
+
+    def test_a_setting_that_can_never_be_saved_offers_close_anyway(self):
+        for refuse in (self.refuse_an_access_setting, self.refuse_an_sql_setting):
+            with self.subTest(refuse.__name__):
+                self.log.clear()
+                _service, kind = refuse()
+                self.answer_refused_settings(False, False, True)
+                for _attempt in range(2):
+                    self.close_again()
+                    self.assertEqual(self.steps(), ["hide", "show", "asked 1"])
+                    self.assertFalse(self.window._collaboration_shutdown_pending)
+                    self.log.clear()
+                with self.assertLogs("ost_visualizer", "WARNING") as logged:
+                    self.close_again()
+                self.assertEqual(
+                    self.steps(), ["hide", "show", "asked 1", "hide", "stop"]
+                )
+                [lost] = [
+                    line for line in logged.output if "gave up a waiting save" in line
+                ]
+                self.assertIn(kind, lost)
+                self.assertIn(
+                    "Closing anyway; not everything was saved", "".join(logged.output)
+                )
+                self.assertEqual(self.deferred.pending_count, 0)
+                self.window._collaboration_shutdown_pending = False
+                self.deferred.abort_shutdown()
+
+    def test_a_refused_setting_is_saved_when_its_file_comes_back(self):
+        service, _kind = self.refuse_an_access_setting()
+        self.answer_refused_settings(False)
+        self.close_again()
+        service.fail_methods.clear()
+        service.calls.clear()
+        self.log.clear()
+        self.close_again()
+        self.assertEqual(service.calls, [("page_invert", "other.mdb", "p1", True)])
+        self.assertEqual(self.log, ["hide", "stop"])
+
+    def test_a_setting_held_after_the_close_began_is_asked_about_as_waiting(self):
+        service = FakeProjectWriteService()
+        self.deferred._write_service = service
+        self.deferred.schedule_page_invert(self.first.database_id, "p1", True)
+        self.answer_refused_settings()
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.deferred.hold_file(self.first.database_id)
+        service.expected_deferred_write_blocked = True
+        self.run_timers()
+        self.assertEqual(self.steps(), ["hide", "show"])
+        self.assertIn("1 change is waiting", self.guard.prompt.text())
+        self.assertEqual(self.deferred.waiting_settings(), 1)
+        self.guard.prompt.escapeButton().click()
+
+    def test_close_anyway_for_a_refused_setting_still_asks_about_waiting_changes(self):
+        self.refuse_a_setting_of_another_file()
+        self.save(self.first, "waiting")
+
+        def answer(_parent, _count):
+            self.coordinator._keep_queued_writes(self.first)
+            return True
+
+        self.answer_refused_settings()
+        self.guard.confirm_close_without_settings = answer
+        self.close_again()
+        self.assertNotIn("stop", self.log)
+        self.assertIn("1 change is waiting", self.guard.prompt.text())
+        self.guard.prompt.escapeButton().click()
+
+    def test_close_anyway_closes_when_a_setting_of_another_file_is_refused(self):
+        self.save(self.first, "waiting")
+        self.coordinator._keep_queued_writes(self.first)
+        self.refuse_a_setting_of_another_file()
+        self.window.close = lambda: MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.window.close()
+        [anyway] = [
+            button
+            for button in self.guard.prompt.buttons()
+            if button.text() == WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY
+        ]
+        anyway.click()
+        with self.assertLogs(main_window_module.logger, "WARNING") as logged:
+            self.run_timers()
+        self.assertIn(
+            MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+            logged.records[0].getMessage(),
+        )
+        self.assertEqual(self.log, ["hide", "stop"])
+        self.assertIsNone(self.guard.prompt)
+        with self.assertNoLogs("ost_visualizer", "WARNING"):
+            self.assertTrue(self.deferred.cleanup())
+        self.assertFalse(self.deferred._timer.isActive())
+        self.assertFalse(
+            self.deferred.schedule("setting", ("setting", "x"), "late", lambda: True)
+        )
 
     def test_the_status_bar_says_a_save_is_running_until_it_ends(self):
         self.panel.set_collaboration_state("healthy", "")
@@ -8342,7 +8514,7 @@ class MainWindowA3RealWiringTests(unittest.TestCase):
             (_A3AiSidecarRebindPrompt, "offer", "ai_rebind.offer"),
         ):
             stack.enter_context(patch.object(owner, name, class_spy(owner, name, tag)))
-        cls.container = _a3_configure(log_dir=root / "logs")
+        cls.container = compose_isolated_application(stack, root)
         cls.controller = cls.container.get("app_controller")
         cls.saved_rect_style = _A3AnnotationStyle(color="#123456", line_width=7.0)
         model = cls.controller.get_service("workspace_state_model")
@@ -9211,7 +9383,7 @@ class MainWindowA3StartupArgumentTests(unittest.TestCase):
                 side_effect=lambda definition: definition,
             )
         )
-        controller = _a3_configure(log_dir=root / "logs").get("app_controller")
+        controller = compose_isolated_application(stack, root).get("app_controller")
         window = MainWindow(controller, **kwargs)
 
         def close():

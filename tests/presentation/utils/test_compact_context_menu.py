@@ -102,6 +102,13 @@ class CompactMenuContinuationTests(unittest.TestCase):
         self.assertEqual([a.text() for a in menu.actions()], [*numbers(0, 21), NEXT])
         self.assertEqual(menu.property("ost_compact_overflow_item_count"), 23)
 
+    def test_a_last_page_that_fits_exactly_has_no_next_action(self):
+        menu = self._populate_and_show(list(range(42)))
+        self._click_overflow(menu, -1)
+        self.assertEqual(
+            [a.text() for a in menu.actions()], [PREVIOUS, *numbers(21, 42)]
+        )
+
     def test_previous_page_returns_to_first_page_and_before_render_runs_each_page(
         self,
     ):

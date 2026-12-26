@@ -15,7 +15,6 @@ from ost_visualizer.application.app_controller import AppController
 from ost_visualizer.application.services.working_directory_service import (
     WorkingDirectoryService,
 )
-from ost_visualizer.config.di_config import configure_application
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.presentation.actions.action_ids import ACTION_KEYBOARD_SHORTCUTS
 from ost_visualizer.presentation.components.mesh_view import OpenGLViewer
@@ -35,6 +34,7 @@ from ost_visualizer.presentation.texts import (
     MENU_BUILDER_ACTION_KEYBOARD_SHORTCUTS,
 )
 from ost_visualizer.presentation.windows.mesh_view_window import MeshViewWindow
+from tests.helpers.app_composition import compose_isolated_application
 from tests.helpers.qt_leaks import flush_deferred_deletes
 from tests.presentation.windows.detached_controls_support import FakeWindowIconProvider
 
@@ -248,7 +248,7 @@ class RealWindowShortcutTests(unittest.TestCase):
                 side_effect=lambda definition: definition,
             )
         )
-        container = configure_application(log_dir=home / "logs")
+        container = compose_isolated_application(stack, home)
         cls.controller = container.get("app_controller")
         cls.window = MainWindow(cls.controller)
 

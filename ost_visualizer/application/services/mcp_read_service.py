@@ -165,6 +165,10 @@ def _unknown_page_uid(page_uid) -> McpReadError:
     return McpReadError(f"Unknown page_uid: {page_uid}")
 
 
+def _layers_could_not_be_read() -> McpReadError:
+    return McpReadError("The layers could not be read")
+
+
 def _unknown_condition_uid(condition_uid) -> McpReadError:
     return McpReadError(f"Unknown condition_uid: {condition_uid}")
 
@@ -1241,6 +1245,8 @@ class McpReadService:
         limit: int = 500,
     ) -> list[McpLayerDto]:
         bid_data = self._load_bid(database_id, bid_uid)
+        if bid_data.bid_layers_unread:
+            raise _layers_could_not_be_read()
         condition_counts: dict[str, int] = defaultdict(int)
         takeoff_counts: dict[str, int] = defaultdict(int)
         annotation_counts: dict[str, int] = defaultdict(int)

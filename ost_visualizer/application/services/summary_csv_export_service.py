@@ -62,6 +62,11 @@ from ..dtos.condition_summary_dtos import (
     ConditionSummaryValues,
 )
 from ..dtos.export_dto import ExportErrorCode, ExportResultDto
+from ..dtos.unread_tables import (
+    SUMMARY_TABLES,
+    unread_tables_message,
+    unread_when_opened_message,
+)
 from ..use_cases.project.condition_summary_service import ConditionSummaryService
 
 if TYPE_CHECKING:
@@ -161,7 +166,18 @@ class SummaryCsvExportService:
         filename: str,
         strip_condition_elevations: bool = False,
     ) -> ExportResultDto:
-        areas = [_marked_area(area) for area in self._current_areas()]
+        unread_tables = self._project_data.get_unread_tables() & SUMMARY_TABLES
+        if unread_tables:
+            return self._unread_result(
+                unread_when_opened_message(self.FORMAT_NAME, unread_tables)
+            )
+        try:
+            areas = [_marked_area(area) for area in self._current_areas()]
+        except Exception:
+            logger.exception("Summary CSV export could not read the bid areas")
+            return self._unread_result(
+                unread_tables_message(self.FORMAT_NAME, {"BidAreas"})
+            )
         pages = [_marked_page(page) for page in self._project_data.get_all_pages()]
         root = self.build_current_summary(grouping, areas, pages)
         if root is None or not root.children:
@@ -234,8 +250,14 @@ class SummaryCsvExportService:
         bid_ref = self._project_data.get_current_bid_ref()
         if not bid_ref:
             return []
-        return (
-            self._project_read.get_bid_areas(bid_ref.file_path, bid_ref.bid_uid) or []
+        return self._project_read.get_area_family(bid_ref.file_path, bid_ref.bid_uid)
+
+    def _unread_result(self, message: str) -> ExportResultDto:
+        return ExportResultDto(
+            success=False,
+            format_name=self.FORMAT_NAME,
+            error_message=message,
+            error_code=ExportErrorCode.UNEXPECTED,
         )
 
     def _current_bid_is_metric(self) -> bool:

@@ -1,6 +1,8 @@
+import contextlib
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from ost_visualizer.domain.aggregates.config_aggregate import ConfigAggregate
 from ost_visualizer.domain.entities.config import Config
@@ -18,6 +20,9 @@ class _ConfigRepository:
         self.config = config
         self.saved = []
         self.save_error = None
+
+    def saving_alone(self):
+        return contextlib.nullcontext()
 
     def load(self):
         return Config.from_dict(self.config.to_dict())
@@ -175,6 +180,9 @@ class _ScriptedConfigRepository:
         self.save_error = save_error
         self.saved = []
 
+    def saving_alone(self):
+        return contextlib.nullcontext()
+
     def load(self):
         if isinstance(self.outcome, BaseException):
             raise self.outcome
@@ -192,6 +200,85 @@ def _loaded(config, logger=None, **kwargs):
         ConfigAggregate(repository, logger) if logger else ConfigAggregate(repository)
     )
     return aggregate, repository
+
+
+class _SavingSteps:
+    def __init__(self, stored):
+        self.stored = stored
+        self.steps = []
+
+    @contextlib.contextmanager
+    def saving_alone(self):
+        self.steps.append("lock")
+        try:
+            yield
+        finally:
+            self.steps.append("unlock")
+
+    def load(self):
+        self.steps.append("load")
+        if isinstance(self.stored, BaseException):
+            raise self.stored
+        return self.stored
+
+    def save(self, state):
+        self.steps.append("save")
+        self.stored = state
+
+
+class ConfigAggregateSavingStepsTests(unittest.TestCase):
+    ONE_STEP = ("lock", "load", "save", "unlock")
+
+    def test_each_kind_of_save_reads_and_writes_in_one_step(self):
+        for stored in (
+            FileNotFoundError("none"),
+            ValueError("damaged"),
+            Config(theme="purple"),
+        ):
+            with self.subTest(first_file=stored):
+                repository = _SavingSteps(stored)
+                ConfigAggregate(repository, _RecordingLogger())
+                self.assertEqual(repository.steps, ["load", *self.ONE_STEP])
+        repository = _SavingSteps(Config())
+        aggregate = ConfigAggregate(repository)
+        repository.steps.clear()
+        aggregate.update_options(Config(grayscale_enabled=True))
+        self.assertEqual(repository.steps, [*self.ONE_STEP])
+        repository.stored = Config(theme=Config.THEME_NORD)
+        for changed in (["grayscale_enabled"], []):
+            repository.steps.clear()
+            self.assertEqual(
+                aggregate.update_options(Config(), replace_stored=True), changed
+            )
+            self.assertEqual(repository.steps, [*self.ONE_STEP])
+            self.assertEqual(repository.stored, Config())
+
+    def test_a_wrong_value_another_copy_wrote_is_corrected_in_the_same_step(self):
+        repository = _SavingSteps(Config())
+        aggregate = ConfigAggregate(repository, _RecordingLogger())
+        repository.stored = Config(theme="purple")
+        repository.steps.clear()
+        aggregate.update_options(Config(grayscale_enabled=True))
+        self.assertEqual(repository.steps, [*self.ONE_STEP])
+        self.assertEqual(repository.stored, Config(grayscale_enabled=True))
+        repository.steps.clear()
+        readings = [Config(theme="purple"), Config(theme="pink")]
+        with patch.object(repository, "load", side_effect=readings):
+            ConfigAggregate(repository, _RecordingLogger())
+        self.assertEqual(repository.steps, ["lock", "save", "unlock"])
+        self.assertEqual(repository.stored, Config())
+
+    def test_a_change_kept_in_memory_is_saved_in_one_step(self):
+        repository = _SavingSteps(OSError("in use"))
+        aggregate = ConfigAggregate(repository, _RecordingLogger())
+        aggregate.update_options(Config(grayscale_enabled=True))
+        self.assertTrue(aggregate.has_unsaved_changes)
+        self.assertEqual(repository.steps, ["load", "lock", "load", "unlock"])
+        repository.stored = Config()
+        repository.steps.clear()
+        aggregate.update_options(aggregate.snapshot(), frozenset({""}))
+        self.assertEqual(repository.steps, [*self.ONE_STEP])
+        self.assertFalse(aggregate.has_unsaved_changes)
 
 
 class ConfigAggregatePropertyTests(unittest.TestCase):

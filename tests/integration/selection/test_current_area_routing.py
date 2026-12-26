@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6 import QtWidgets
+from shiboken6 import delete
 
 from tests.integration.selection.area_routing_support import (
     _Access as _area_routing_support__Access,
@@ -26,6 +27,8 @@ class CurrentAreaSelectionRoutingTests(unittest.TestCase):
         self.detached.close()
         self.shell.close()
         _area_routing_support__app().processEvents()
+        delete(self.detached)
+        delete(self.shell)
 
     def test_main_view_selection_uses_main_area(self):
         with (

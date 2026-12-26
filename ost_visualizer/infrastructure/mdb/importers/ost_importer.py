@@ -29,6 +29,7 @@ from ..raw_bid_integrity import (
     resolve_takeoff_graph,
     validate_raw_bid_integrity,
 )
+from ..schema_compatibility import MdbReadError
 from ..schema_contract import (
     BID_SECTIONS,
     BID_TAIL_SECTIONS,
@@ -60,6 +61,7 @@ _BID_INTERNAL_UID_FIELDS: set[str] = {
     "BidUID",
     "BidPageUID",
     "BidConditionUID",
+    "ConditionUID",
     "BidLayerUID",
     "BidZoneUID",
     "BidAreaUID",
@@ -165,6 +167,9 @@ class OstImporter:
         except OstImportRefusedError as exc:
             logger.exception("Failed to import OST file %s", ost_file_path)
             return ImportResult(exc.status, str(exc))
+        except MdbReadError as exc:
+            logger.exception("Failed to import OST file %s", ost_file_path)
+            return ImportResult(ImportStatus.UNEXPECTED, str(exc))
         except Exception:
             logger.exception("Failed to import OST file %s", ost_file_path)
             return IMPORT_FAILED_UNEXPECTEDLY

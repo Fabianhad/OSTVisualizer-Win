@@ -22,9 +22,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceRef,
 )
+from ost_visualizer.presentation.managers import deferred_persistence_manager
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceItem,
-    DeferredPersistenceManager,
 )
 from tests.presentation.managers.deferred_persistence_support import (
     FakeProjectWriteService,
@@ -36,6 +36,7 @@ import gc
 import pathlib
 import weakref
 
+import shiboken6
 from PySide6.QtWidgets import QApplication
 
 from ost_visualizer.application.dtos.collaboration_dtos import MutationRejectionReason
@@ -45,6 +46,27 @@ from ost_visualizer.application.utils.non_cryptographic_random import (
 
 _ALL_LAYERS_VALUE_COUNT = 2
 _FAILED_ATTEMPTS = 2
+
+
+_created_managers = weakref.WeakSet()
+
+
+class DeferredPersistenceManager(
+    deferred_persistence_manager.DeferredPersistenceManager
+):
+    """The real manager, remembered so its test deletes it in the main thread. A
+    garbage collection in a worker thread would delete its timer there and crash."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _created_managers.add(self)
+
+
+def _delete_created_managers():
+    for manager in list(_created_managers):
+        if shiboken6.isValid(manager):
+            shiboken6.delete(manager)
+    _created_managers.clear()
 
 
 DEFAULT_CHAOS_SEEDS = (101, 202, 303, 404, 505)
@@ -587,6 +609,7 @@ class _DeferredPersistenceManagerFixture(unittest.TestCase):
         cls._app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
+        self.addCleanup(_delete_created_managers)
         self.service = FakeProjectWriteService()
         self.logger = logging.getLogger("tests.deferred_persistence_manager")
         self.logger.disabled = True
@@ -880,27 +903,26 @@ class DeferredPersistenceManagerHeldFileTests(_DeferredPersistenceManagerFixture
         self.manager.give_up_saves("a.mdb")
         self.assertEqual(failures, [None])
 
-    def test_given_up_settings_are_known_until_a_newer_setting_waits(self):
+    def test_every_lost_setting_is_counted(self):
+        lost = 0
         for give_up in (self.manager.give_up_held_saves, self.manager.give_up_saves):
             with self.subTest(give_up.__name__):
                 self.manager.hold_file("a.mdb")
-                give_up("a.mdb")
-                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
-                self.manager.schedule_page_invert("a.mdb", "p1", True)
-                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
-                give_up("a.mdb")
-                self.assertTrue(self.manager.gave_up_settings("a.mdb"))
-                self.assertFalse(self.manager.gave_up_settings("b.mdb"))
-                self.manager.release_file("a.mdb")
                 self.manager.schedule_page_view_state(
                     "a.mdb", "b1", "p1", 1.0, 2.0, 3.0
                 )
                 self.manager.schedule_page_invert("b.mdb", "p1", True)
-                self.assertTrue(self.manager.gave_up_settings("a.mdb"))
+                give_up("a.mdb")
+                self.assertEqual(self.manager.lost_settings(), lost)
                 self.manager.schedule_page_invert("a.mdb", "p1", True)
-                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
+                self.manager.schedule_page_invert("a.mdb", "p2", True)
+                self.assertEqual(self.manager.lost_settings(), lost)
+                give_up("a.mdb")
+                lost += 2
+                self.assertEqual(self.manager.lost_settings(), lost)
+                self.manager.schedule_page_invert("a.mdb", "p1", True)
                 self.manager.cancel_for_file("a.mdb")
-                self.assertFalse(self.manager.gave_up_settings("a.mdb"))
+                self.assertEqual(self.manager.lost_settings(), lost)
 
     def test_every_ended_wait_of_a_database_is_counted(self):
         self.assertEqual(self.manager.ended_waits("a.mdb"), 0)
@@ -1269,6 +1291,51 @@ class DeferredPersistenceManagerFailedSaveNoticeTests(
             outcome_status=status,
             **options,
         )
+
+    def _align(self, page_uid="p1"):
+        self.manager.schedule_page_overlay_placement(
+            "a.mdb", page_uid, (0.0, 0.0, 1.0, 1.0), 0.0, True, 0.0, bid_uid="b1"
+        )
+
+    def test_a_failed_alignment_told_by_its_caller_is_not_announced(self):
+        self.service.fail_methods.add("save_page_overlay_placement_result")
+        self._align()
+        self.assertFalse(
+            self.manager.flush_for_file("a.mdb", overlay_told_by_caller="p1")
+        )
+        self.assertFalse(self.manager.flush())
+        self.assertEqual(self.failures, [])
+        self._align()
+        self.assertFalse(self.manager.flush_for_file("a.mdb"))
+        self.assertEqual(self.failures, [None])
+
+    def test_the_other_settings_of_the_file_are_still_announced(self):
+        self.service.fail_methods.update(
+            ("save_page_overlay_placement_result", "save_page_bitonal")
+        )
+        for other in (
+            lambda: self._align("p2"),
+            lambda: self.manager.schedule_page_bitonal("a.mdb", "p1", True),
+        ):
+            self.failures.clear()
+            self.manager.cancel_for_file("a.mdb")
+            other()
+            self._align()
+            self.assertFalse(
+                self.manager.flush_for_file("a.mdb", overlay_told_by_caller="p1")
+            )
+            self.assertEqual(self.failures, [None])
+
+    def test_an_alignment_saved_after_a_hold_is_announced_when_it_fails(self):
+        self.service.fail_methods.add("save_page_overlay_placement_result")
+        self.manager.hold_file("a.mdb")
+        self._align()
+        self.assertTrue(
+            self.manager.flush_for_file("a.mdb", overlay_told_by_caller="p1")
+        )
+        self.manager.release_file("a.mdb")
+        self.manager.flush()
+        self.assertEqual(self.failures, [None])
 
     def test_a_failed_access_save_is_announced_once_and_a_new_one_again(self):
         self.service.fail_methods.add("save_page_bitonal")
@@ -3981,6 +4048,9 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
+    def setUp(self):
+        self.addCleanup(_delete_created_managers)
+
     def test_noncritical_page_view_is_abandoned_on_shutdown_for_either_backend(self):
         for backend in ("mdb", "sql"):
             with self.subTest(backend=backend):
@@ -4011,6 +4081,9 @@ class DeferredPersistenceChaosHarnessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = _chaos_app()
+
+    def setUp(self):
+        self.addCleanup(_delete_created_managers)
 
     def test_deferred_persistence_chaos_default_seeds(self):
         steps = _env_int("PRESENTATION_CHAOS_STEPS", DEFAULT_CHAOS_STEPS)
@@ -7309,6 +7382,117 @@ class DeferredPersistenceManagerShutdownBoundaryTests(
         self.assertCountEqual(
             asked, ["blocked.mdb", "blocked.mdb", "free.mdb", "free.mdb"]
         )
+
+    def test_a_blocked_setting_is_told_as_lost_by_the_shutdown_flush_once(self):
+        self.service.expected_deferred_write_blocked = True
+        manager = self.make()
+        self.logger.disabled = False
+        shown = []
+        failures = []
+        manager.save_failed.connect(failures.append)
+        manager.schedule_page_invert(
+            "a.mdb", "p1", True, restore_authoritative=lambda: shown.append("stored")
+        )
+        manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        with self.assertLogs(self.logger, "WARNING") as logged:
+            self.assertFalse(manager.prepare_shutdown())
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn("page invert state for page p1", logged.output[0])
+        self.assertEqual((shown, len(failures)), (["stored"], 1))
+        self.assertEqual((manager.pending_count, manager.lost_settings()), (0, 1))
+        self.assertTrue(manager.schedule("s", ("s", "a.mdb"), "s", lambda: True))
+        with self.assertNoLogs(self.logger, "WARNING"):
+            self.assertTrue(manager.prepare_shutdown())
+        self.assertEqual(self.service.calls, [])
+
+    def test_a_blocked_page_view_is_silent_in_the_shutdown_flush(self):
+        self.service.expected_deferred_write_blocked = True
+        manager = self.make()
+        self.logger.disabled = False
+        for sql_workspace in (False, True):
+            manager.schedule(
+                "page_view_state",
+                ("page_view_state", "a.mdb", "b1", str(sql_workspace)),
+                "view",
+                lambda: False,
+                skippable_when_blocked=True,
+                blocks_shutdown=False,
+                sql_workspace=sql_workspace,
+            )
+        with self.assertNoLogs(self.logger, "WARNING"):
+            self.assertTrue(manager.prepare_shutdown())
+
+    def test_a_setting_the_sql_queue_refuses_is_told_as_lost_when_closing(self):
+        manager = self.make()
+        self.service.queue_page_setting_if_sql = lambda *_args, **_options: False
+        manager.schedule_page_invert("sql", "p1", True)
+        self.logger.disabled = False
+        with self.assertLogs(self.logger, "WARNING"):
+            self.assertFalse(manager.prepare_shutdown())
+        self.assertEqual(manager.pending_count, 0)
+        self.assertTrue(manager.prepare_shutdown())
+
+    def test_the_shutdown_flush_keeps_a_held_setting_and_refuses(self):
+        manager = self.make()
+        blocked = {"a.mdb"}
+        self.service.is_expected_deferred_write_blocked = lambda db_path, _bid=None: (
+            db_path in blocked
+        )
+        manager.hold_file("a.mdb")
+        manager.schedule_page_invert("a.mdb", "p1", True)
+        manager.schedule_page_invert("b.mdb", "p1", True)
+        self.assertFalse(manager.prepare_shutdown())
+        self.assertEqual(manager.held_count("a.mdb"), 1)
+        self.assertEqual(self.service.calls, [("page_invert", "b.mdb", "p1", True)])
+        blocked.clear()
+        self.assertTrue(manager.prepare_shutdown())
+        self.assertEqual(manager.pending_count, 0)
+        self.assertIn(("page_invert", "a.mdb", "p1", True), self.service.calls)
+
+    def test_a_blocked_setting_does_not_stop_the_final_cleanup(self):
+        self.service.expected_deferred_write_blocked = True
+        manager = self.make()
+        manager.schedule_page_invert("a.mdb", "p1", True)
+        self.assertTrue(manager.cleanup())
+        self.assertFalse(manager._timer.isActive())
+        self.assertFalse(manager.schedule("s", ("s", "x"), "s", lambda: True))
+
+    def test_dropped_saves_are_not_tried_again_at_the_final_cleanup(self):
+        manager = self.make()
+        attempts = []
+        settled = []
+        manager.schedule(
+            "s",
+            ("s", "a.mdb"),
+            "s",
+            lambda: attempts.append(True),
+            end=deferred_persistence_manager._SaveEnd((settled.append,)),
+        )
+        manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.assertEqual(manager.waiting_settings(), 1)
+        self.assertFalse(manager.prepare_shutdown())
+        manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.logger.disabled = False
+        with self.assertLogs(self.logger, "WARNING") as logged:
+            manager.drop_waiting_saves()
+        self.assertEqual(len(logged.output), 1)
+        self.assertIn("gave up a waiting save: s", logged.output[0])
+        self.assertEqual((manager.waiting_settings(), manager.pending_count), (0, 0))
+        self.assertEqual(settled, [False])
+        self.assertFalse(manager._timer.isActive())
+        self.assertFalse(manager.schedule("s", ("s", "x"), "s", lambda: True))
+        self.assertTrue(manager.cleanup())
+        self.assertEqual(attempts, [True])
+
+    def test_only_databases_with_a_held_setting_are_named(self):
+        manager = self.make()
+        for database_id in ("b", "a", "view", "empty"):
+            manager.hold_file(database_id)
+        manager.schedule_page_invert("a", "p1", True)
+        manager.schedule_page_invert("b", "p1", True)
+        manager.schedule_page_invert("free", "p1", True)
+        manager.schedule_page_view_state("view", "b1", "p1", 1.0, 2.0, 3.0)
+        self.assertEqual(manager.databases_with_held_settings(), ("a", "b"))
 
     def test_a_write_that_flushes_again_during_the_shutdown_flush_does_not_re_enter(
         self,

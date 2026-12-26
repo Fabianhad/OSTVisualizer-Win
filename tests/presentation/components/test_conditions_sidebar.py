@@ -24,6 +24,7 @@ from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.pattern import SOLID
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.uom_service import CALC_COUNT, UOM_EACH
 from ost_visualizer.presentation.components import (
@@ -43,6 +44,7 @@ from ost_visualizer.presentation.utils.compact_context_menu import (
     COMPACT_CONTEXT_MENU_NEXT_TEXT,
     COMPACT_CONTEXT_MENU_PREVIOUS_TEXT,
 )
+from ost_visualizer.presentation.utils.condition_icon import make_condition_color_icon
 from ost_visualizer.presentation.utils.persistent_header import (
     PersistentHeaderController,
 )
@@ -187,6 +189,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_delayed_condition_assignment_overflow_rejects_rebuilt_tree(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         assigned = []
         sidebar.condition_layer_change_requested.connect(
             lambda uids, layer_uid: assigned.append((list(uids), layer_uid))
@@ -275,6 +278,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_rebuild_clears_stale_selection_cache(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         sidebar.load_conditions(
             {"c1": Condition(uid="c1", name="Condition 1", ref_no=1)},
             {},
@@ -298,6 +302,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_passive_reload_does_not_reapply_stale_scroll(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80, "a"), {}, "Project A")
@@ -316,6 +321,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_highlight_scrolls_to_revealed_condition(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -335,6 +341,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_explicit_highlight_expands_condition_path(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions, folders = self._foldered_conditions()
         sidebar.load_conditions(conditions, folders, "Project")
@@ -356,6 +363,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
                 return iter(("linear", "area"))
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = {
             "linear": Condition(
@@ -394,6 +402,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
                 return iter(("area", "linear"))
 
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = {
             "linear": Condition(
@@ -422,6 +431,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_passive_restore_does_not_expand_condition_path(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions, folders = self._foldered_conditions()
         sidebar.load_conditions(conditions, folders, "Project")
@@ -437,6 +447,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -455,6 +466,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions, folders = self._foldered_conditions()
         sidebar.load_conditions(conditions, folders, "Project")
@@ -467,6 +479,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_passive_reload_preserves_scroll_for_same_project(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -481,6 +494,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_highlight_visible_condition_does_not_scroll(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -493,6 +507,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_reveal_above_viewport_positions_near_top(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -507,6 +522,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_reveal_below_viewport_positions_near_bottom(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -521,6 +537,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_reveal_positions_item_without_qt_auto_scroll(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         self._show_compact_sidebar(sidebar)
         sidebar.load_conditions(self._make_conditions(80), {}, "Project")
@@ -548,6 +565,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_reload_preserves_expanded_state(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions, folders = self._foldered_conditions()
         sidebar.load_conditions(conditions, folders, "Project")
@@ -559,6 +577,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_delete_refresh_preserves_expanded_state(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions, folders = self._foldered_conditions()
         sidebar.load_conditions(conditions, folders, "Project")
@@ -575,6 +594,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_duplicate_refresh_preserves_expanded_state(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions, folders = self._foldered_conditions()
         sidebar.load_conditions(conditions, folders, "Project")
@@ -594,6 +614,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(4)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -601,6 +622,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_delete_replacement_uses_next_when_no_previous(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(3)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -608,6 +630,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_delete_replacement_uses_previous_for_multi_delete(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(5)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -615,6 +638,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_delete_replacement_clears_when_all_deleted(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = self._make_conditions(2)
         sidebar.load_conditions(conditions, {}, "Project")
@@ -622,6 +646,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_delete_replacement_skips_deleted_neighbours(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(self._make_conditions(4), {}, "Project")
         self.assertEqual(sidebar.condition_selection_after_delete(["c1", "c2"]), "c3")
@@ -632,6 +657,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_layer_visibility_update_preserves_quantities(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         condition = Condition(uid="c1", name="Condition 1", ref_no=1)
         sidebar.load_conditions({"c1": condition}, {}, "Project")
         sidebar.update_quantities({"c1": (12.0, 0.0, 0.0)})
@@ -684,6 +710,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_refreshes_restore_caller_owned_tree_state(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         condition = Condition(uid="c1", name="Condition 1", ref_no=1)
         sidebar.load_conditions({"c1": condition}, {}, "Project")
@@ -702,6 +729,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_rebuild_restores_tree_state_after_failure(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         condition = Condition(uid="c1", name="Condition 1", ref_no=1)
         original_state = (
@@ -729,6 +757,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_cut_paste_to_root_and_folder_uses_structure_permission(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         pasted = []
         sidebar.paste_requested.connect(
             lambda uids, target: pasted.append((list(uids), dict(target)))
@@ -763,6 +792,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_clipboard_paste_permission_follows_clipboard_mode(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         pasted = []
         sidebar.paste_requested.connect(
@@ -806,6 +836,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_cut_clipboard_retains_unconfirmed_and_partial_sources(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(
             {
@@ -833,6 +864,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_older_condition_cut_completion_preserves_newer_cut_clipboard(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         pasted = []
         sidebar.paste_requested.connect(
@@ -860,6 +892,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_stale_condition_context_targets_are_rejected_after_tree_rebuild(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         pasted = []
         sidebar.paste_requested.connect(
             lambda uids, target: pasted.append((list(uids), dict(target)))
@@ -901,6 +934,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_clipboard_drops_sources_deleted_by_remote_rebuild(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         pasted = []
         sidebar.paste_requested.connect(
@@ -925,6 +959,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_clipboard_pastes_only_survivors_of_remote_rebuild(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         pasted = []
         sidebar.paste_requested.connect(
@@ -956,6 +991,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_context_delete_keeps_original_selection_target(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         deleted = []
         sidebar.delete_requested.connect(lambda uids: deleted.append(list(uids)))
         sidebar.load_conditions(self._make_conditions(2), {}, "Project")
@@ -976,6 +1012,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_context_folder_delete_keeps_original_selection_target(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         deleted_folders = []
         deleted_conditions = []
@@ -1018,6 +1055,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_context_new_keeps_right_clicked_folder_target(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         created = []
         sidebar.create_requested.connect(created.append)
@@ -1048,6 +1086,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         created_folders = []
         created_conditions = []
@@ -1082,6 +1121,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_context_new_actions_are_disabled_without_permission(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         created = []
         sidebar.create_requested.connect(created.append)
@@ -1103,6 +1143,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_tree_rebuild_cancels_active_drag_identity(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         sidebar.load_conditions(self._make_conditions(1), {}, "Project")
         sidebar.tree._drag_uid = "c1"
         sidebar.load_conditions(
@@ -1114,6 +1155,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_drop_after_model_rebuild_is_ignored_without_mutation(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         moved = []
         sidebar.condition_folder_move_requested.connect(
@@ -1147,6 +1189,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_drop_requests_move_only_for_valid_targets_and_permission(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         moved = []
         sidebar.condition_folder_move_requested.connect(
@@ -1194,6 +1237,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_tree_rebuild_cancels_active_folder_editor(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         sidebar.load_conditions(
             {}, {"f1": BidConditionFolder(uid="f1", name="Original")}, "Project"
         )
@@ -1212,6 +1256,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_folder_rename_reverts_when_structure_access_is_revoked(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         renamed = []
         sidebar.folder_renamed.connect(lambda uid, name: renamed.append((uid, name)))
         sidebar.load_conditions(
@@ -1228,6 +1273,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_pending_condition_folder_edit_does_not_open_after_access_loss(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         sidebar.load_conditions(
             {}, {"f1": BidConditionFolder(uid="f1", name="Original")}, "Project"
         )
@@ -1238,6 +1284,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.set_create_folder_enabled(True)
         sidebar.show()
@@ -1268,6 +1315,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self,
     ):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         renamed = []
         sidebar.folder_renamed.connect(lambda uid, name: renamed.append((uid, name)))
@@ -1301,6 +1349,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_folder_delete_uses_structure_not_condition_delete(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         deleted = []
         sidebar.folder_delete_requested.connect(lambda uids: deleted.append(list(uids)))
         sidebar.load_conditions(
@@ -1324,6 +1373,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_folder_nodes_use_folder_icon(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         sidebar.load_conditions(
             {},
             {"f1": BidConditionFolder(uid="f1", name="Folder")},
@@ -1338,6 +1388,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_cdn_type_group_rows_are_bold(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         sidebar.load_conditions(
             {
                 "c1": Condition(
@@ -1365,6 +1416,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_condition_sidebar_groups_unassigned_conditions_before_named_types(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         conditions = {
             "c1": Condition(
@@ -1389,6 +1441,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_group_by_type_toggle_rebuilds_tree_restores_selection_and_notifies(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         notifications = []
         sidebar.group_by_type_changed.connect(notifications.append)
@@ -1443,6 +1496,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def _make_sidebar_with_selected_condition(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         deleted = []
         sidebar.delete_requested.connect(lambda uids: deleted.append(list(uids)))
         sidebar.load_conditions(
@@ -1456,6 +1510,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_resolve_paste_target_maps_each_tree_item_kind(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(
             {
@@ -1512,6 +1567,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
 
     def test_pending_condition_selection_is_applied_by_next_rebuild(self):
         sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions(
             {"c1": Condition(uid="c1", name="Condition 1", ref_no=1)},
@@ -1822,6 +1878,1535 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
             self.assertEqual(
                 warning.call_args.args[1], CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION
             )
+
+
+class ConditionsSidebarTreeActionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def sidebar(self, conditions=(), folders=(), *, grouped=True, grayscale=False):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
+        sidebar.set_group_by_type(grouped)
+        sidebar.load_conditions(
+            {condition.uid: condition for condition in conditions},
+            {folder.uid: folder for folder in folders},
+            "Project",
+            grayscale,
+        )
+        return sidebar
+
+    def shape(self, item):
+        return [
+            (child.text(0), self.shape(child)) if child.childCount() else child.text(0)
+            for child in (item.child(index) for index in range(item.childCount()))
+        ]
+
+    def root_shape(self, sidebar):
+        return self.shape(sidebar.tree.topLevelItem(0))
+
+    def emitted(self, signal):
+        values = []
+        signal.connect(lambda *args: values.append(args))
+        return values
+
+    def context_actions(self, sidebar, item):
+        sidebar.resize(400, 400)
+        sidebar.show()
+        self.app.processEvents()
+        menus = []
+        with patch.object(
+            conditions_sidebar_module,
+            "exec_transient_menu",
+            lambda menu, _position: menus.append(menu),
+        ):
+            sidebar._on_context_menu(sidebar.tree.visualItemRect(item).center())
+        (menu,) = menus
+        return {action.text(): action for action in menu.actions() if action.text()}
+
+    def test_folders_nest_and_nothing_with_an_unknown_parent_is_lost(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="Inside", ref_no=1, folder_uid="f2"),
+                Condition(uid="c2", name="Lost", ref_no=2, folder_uid="gone"),
+                Condition(uid="c3", name="Free", ref_no=3),
+            ],
+            [
+                BidConditionFolder(uid="f1", name="Outer"),
+                BidConditionFolder(uid="f2", name="Inner", parent_uid="f1"),
+                BidConditionFolder(uid="f3", name="Stray", parent_uid="gone"),
+            ],
+        )
+        self.assertEqual(
+            self.root_shape(sidebar),
+            [
+                ("(unassigned)", ["2", "3"]),
+                ("Outer", [("Inner", [("(unassigned)", ["1"])])]),
+                "Stray",
+            ],
+        )
+
+    def test_the_tree_sorts_names_without_case_and_numbers_by_value(self):
+        def condition(uid, ref_no, type_name, name):
+            return Condition(
+                uid=uid,
+                name=name,
+                ref_no=ref_no,
+                cdn_type_uid=type_name,
+                cdn_type_name=type_name,
+            )
+
+        sidebar = self.sidebar(
+            [
+                condition("c1", 10, "Post", "beam"),
+                condition("c2", 9, "Post", "Column"),
+                condition("c3", 11, "Post", "Arch"),
+                condition("c4", 1, "door", "x"),
+                condition("c5", 2, "Edge", "y"),
+            ],
+            [
+                BidConditionFolder(uid="f1", name="B"),
+                BidConditionFolder(uid="f2", name="a"),
+                BidConditionFolder(uid="f3", name="C"),
+            ],
+        )
+        post = ("Post", ["9", "10", "11"])
+        self.assertEqual(
+            self.root_shape(sidebar),
+            ["a", "B", "C", ("door", ["1"]), ("Edge", ["2"]), post],
+        )
+        sidebar.update_quantities({"c1": (100.0, 0, 0), "c2": (20.0, 0, 0)})
+        for column, expected in (
+            (1, ["11", "10", "9"]),
+            (2, ["11", "9", "10"]),
+        ):
+            with self.subTest(column=column):
+                sidebar.tree.sortByColumn(column, Qt.SortOrder.AscendingOrder)
+                self.assertIn(("Post", expected), self.root_shape(sidebar))
+                sidebar.tree.sortByColumn(column, Qt.SortOrder.DescendingOrder)
+                self.assertIn(("Post", expected[::-1]), self.root_shape(sidebar))
+
+    def test_folders_and_conditions_side_by_side_sort_without_type_groups(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="Ten", ref_no=10),
+                Condition(uid="c2", name="Two", ref_no=2),
+            ],
+            [
+                BidConditionFolder(uid="f1", name="Walls"),
+                BidConditionFolder(uid="f2", name="1st floor"),
+            ],
+            grouped=False,
+        )
+        self.assertEqual(self.root_shape(sidebar), ["1st floor", "Walls", "2", "10"])
+        sidebar.tree.sortByColumn(0, Qt.SortOrder.DescendingOrder)
+        self.assertEqual(self.root_shape(sidebar), ["10", "2", "Walls", "1st floor"])
+        sidebar.tree.sortByColumn(1, Qt.SortOrder.AscendingOrder)
+        self.assertEqual(self.root_shape(sidebar)[2:], ["10", "2"])
+
+    def icon_image(self, icon):
+        return icon.pixmap(16, 16).toImage()
+
+    def test_hidden_layers_and_grayscale_show_grey_icons_and_free_the_buttons(self):
+        def conditions(*, visible):
+            return {
+                "c1": Condition(
+                    uid="c1",
+                    name="Wall",
+                    ref_no=1,
+                    layer_uid="l1",
+                    layer_visible=visible,
+                    color_fill=255,
+                    pattern=SOLID,
+                )
+            }
+
+        coloured, grey = (
+            self.icon_image(make_condition_color_icon(255, SOLID, grayscale))
+            for grayscale in (False, True)
+        )
+        self.assertNotEqual(coloured, grey)
+        sidebar = self.sidebar(conditions(visible=True).values())
+        sidebar.set_edit_enabled(True)
+        sidebar.highlight_conditions({"c1"})
+        item = sidebar._condition_items["c1"]
+        for visible, grayscale, expected in (
+            (False, False, grey),
+            (True, False, coloured),
+            (True, True, grey),
+            (True, False, coloured),
+        ):
+            with self.subTest(visible=visible, grayscale=grayscale):
+                sidebar.apply_layer_visibility_state(
+                    conditions(visible=visible), grayscale, "l1"
+                )
+                self.assertEqual(self.icon_image(item.icon(0)), expected)
+                self.assertIs(sidebar._edit_btn.isEnabled(), visible)
+        for visible, grayscale, expected in (
+            (True, False, coloured),
+            (False, False, grey),
+            (True, True, grey),
+        ):
+            with self.subTest("load", visible=visible, grayscale=grayscale):
+                sidebar.load_conditions(
+                    conditions(visible=visible), {}, "Project", grayscale
+                )
+                self.assertEqual(
+                    self.icon_image(sidebar._condition_items["c1"].icon(0)), expected
+                )
+
+    def test_a_grayscale_change_lasts_through_a_rebuild(self):
+        conditions = {
+            "c1": Condition(uid="c1", name="W", color_fill=255, pattern=SOLID)
+        }
+        sidebar = self.sidebar(conditions.values())
+        sidebar.apply_layer_visibility_state(conditions, grayscale=True)
+        sidebar.set_group_by_type(False)
+        self.assertEqual(
+            self.icon_image(sidebar._condition_items["c1"].icon(0)),
+            self.icon_image(make_condition_color_icon(255, SOLID, True)),
+        )
+
+    def test_only_one_condition_can_be_dragged_and_only_with_permission(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="One", ref_no=1),
+                Condition(uid="c2", name="Two", ref_no=2),
+            ],
+            [BidConditionFolder(uid="f1", name="Folder")],
+        )
+        tree = sidebar.tree
+        rows = {**sidebar._condition_items, **sidebar._folder_items}
+        for allowed, selected, dragged in (
+            (False, ("c1",), []),
+            (True, (), []),
+            (True, ("f1",), []),
+            (True, ("c1", "c2"), []),
+            (True, ("c2",), ["c2"]),
+        ):
+            with self.subTest(allowed=allowed, selected=selected):
+                sidebar.set_create_folder_enabled(allowed)
+                tree.clearSelection()
+                for uid in selected:
+                    rows[uid].setSelected(True)
+                started = []
+                with patch.object(
+                    QtWidgets.QTreeWidget,
+                    "startDrag",
+                    lambda dragging, _actions, started=started: started.append(
+                        dragging._drag_uid
+                    ),
+                ):
+                    tree.startDrag(Qt.DropAction.MoveAction)
+                self.assertEqual(started, dragged)
+                self.assertIsNone(tree._drag_uid)
+
+    def test_a_drag_is_accepted_only_for_a_condition_over_a_folder_or_the_root(self):
+        sidebar = self.sidebar(
+            [Condition(uid="c1", name="One", ref_no=1)],
+            [BidConditionFolder(uid="f1", name="Folder")],
+        )
+        tree = sidebar.tree
+        root, folder = tree.topLevelItem(0), sidebar._folder_items["f1"]
+        row = sidebar._condition_items["c1"]
+
+        def answer(handler, target=None):
+            answers = []
+            tree.itemAt = lambda _position: target
+            handler(
+                SimpleNamespace(
+                    position=QtCore.QPointF,
+                    acceptProposedAction=lambda: answers.append(True),
+                    ignore=lambda: answers.append(False),
+                )
+            )
+            return answers
+
+        sidebar.set_create_folder_enabled(True)
+        self.assertEqual(answer(tree.dragEnterEvent), [False])
+        self.assertEqual(answer(tree.dragMoveEvent, folder), [False])
+        tree._drag_uid = "c1"
+        self.assertEqual(answer(tree.dragEnterEvent), [True])
+        for target, accepted in (
+            (folder, True),
+            (root, True),
+            (row, False),
+            (row.parent(), False),
+            (None, False),
+        ):
+            self.assertEqual(answer(tree.dragMoveEvent, target), [accepted])
+        sidebar.set_create_folder_enabled(False)
+        self.assertEqual(answer(tree.dragMoveEvent, folder), [False])
+
+    def test_the_context_menu_sets_the_layer_and_type_of_the_selected_conditions(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="One", ref_no=1, cdn_type_uid="t1"),
+                Condition(uid="c2", name="Two", ref_no=2, cdn_type_uid="t2"),
+            ],
+            grouped=False,
+        )
+        sidebar.set_edit_enabled(True)
+        sidebar.highlight_conditions({"c1", "c2"})
+        row = sidebar._condition_items["c1"]
+        for name, supply, items, signal in (
+            (
+                "Set Type",
+                sidebar.set_available_condition_types,
+                [CdnType("t1", "Base"), CdnType("t2", "Slab")],
+                sidebar.condition_type_change_requested,
+            ),
+            (
+                "Set Layer",
+                sidebar.set_available_layers,
+                [
+                    BidLayer("l1", "7", "Low", True, 1),
+                    BidLayer("l2", "7", "Up", True, 2),
+                ],
+                sidebar.condition_layer_change_requested,
+            ),
+        ):
+            with self.subTest(name):
+                sidebar.set_edit_enabled(True)
+                requested = self.emitted(signal)
+                supply([])
+                action = self.context_actions(sidebar, row)[name]
+                self.assertFalse(action.menu().isEnabled())
+                supply(items)
+                choices = self.context_actions(sidebar, row)[name].menu()
+                self.assertTrue(choices.isEnabled())
+                first, last = choices.actions()
+                self.assertEqual([first.isChecked(), last.isChecked()], [False, False])
+                last.trigger()
+                ((uids, item_uid),) = requested
+                self.assertEqual((sorted(uids), item_uid), (["c1", "c2"], items[1].uid))
+                sidebar.set_edit_enabled(False)
+                first.trigger()
+                self.assertEqual(len(requested), 1)
+                action = self.context_actions(sidebar, row)[name]
+                self.assertFalse(action.menu().isEnabled())
+
+    def test_the_new_folder_button_creates_inside_the_selected_folder(self):
+        sidebar = self.sidebar(folders=[BidConditionFolder(uid="f1", name="Folder")])
+        requested = self.emitted(sidebar.create_folder_requested)
+        sidebar._new_folder_btn.click()
+        sidebar._on_new_folder_clicked()
+        self.assertEqual(requested, [])
+        sidebar.set_create_folder_enabled(True)
+        sidebar._new_folder_btn.click()
+        sidebar.tree.setCurrentItem(sidebar._folder_items["f1"])
+        sidebar._new_folder_btn.click()
+        self.assertEqual(requested, [("",), ("f1",)])
+
+    def test_the_context_menu_deletes_a_folder_only_while_that_is_allowed(self):
+        folders = [
+            BidConditionFolder(uid="f1", name="First"),
+            BidConditionFolder(uid="f2", name="Second"),
+        ]
+        sidebar = self.sidebar(folders=folders)
+        requested = self.emitted(sidebar.folder_delete_requested)
+        sidebar.set_create_folder_enabled(True)
+        delete_folder = self.context_actions(sidebar, sidebar._folder_items["f1"])[
+            "Delete"
+        ]
+        delete_folder.trigger()
+        self.assertEqual(requested, [(["f1"],)])
+        sidebar.set_create_folder_enabled(False)
+        delete_folder.trigger()
+        sidebar.set_create_folder_enabled(True)
+        sidebar.load_conditions({}, {"f2": folders[1]}, "Project")
+        delete_folder.trigger()
+        self.assertEqual(requested, [(["f1"],)])
+
+    def test_a_cleared_panel_keeps_nothing_of_the_closed_bid(self):
+        layers = [BidLayer("l1", "7", "Low", True, 1)]
+        condition = Condition(uid="c1", name="One", ref_no=1, folder_uid="f1")
+        folder = BidConditionFolder(uid="f1", name="Folder")
+        sidebar = self.sidebar([condition], [folder])
+        sidebar.set_available_layers(layers)
+        sidebar.set_available_condition_types([CdnType("t1", "Base")])
+        for allow in (
+            sidebar.set_copy_enabled,
+            sidebar.set_create_enabled,
+            sidebar.set_create_folder_enabled,
+            sidebar.set_delete_enabled,
+            sidebar.set_duplicate_enabled,
+        ):
+            allow(True)
+        sidebar.set_edit_enabled(True)
+        sidebar.highlight_conditions({"c1"})
+        sidebar._folder_items["f1"].setSelected(True)
+        sidebar._cut_selected_conditions()
+        cut_revision = sidebar._condition_clipboard_revision
+        sidebar.tree._drag_uid = "c1"
+        sidebar.set_pending_condition_selection("c9")
+        sidebar.set_unread(True)
+        sidebar.clear()
+        self.assertFalse(sidebar.is_unread)
+        self.assertEqual(sidebar.tree.topLevelItemCount(), 0)
+        self.assertEqual(sidebar.collect_ordered_condition_uids(), [])
+        self.assertEqual(sidebar.get_condition_name("c1"), "c1")
+        self.assertEqual(sidebar.get_selected_condition_uids(), [])
+        self.assertIsNone(sidebar.get_active_condition_uid())
+        self.assertEqual(
+            (sidebar._available_layers, sidebar._available_condition_types), ([], [])
+        )
+        self.assertIsNone(sidebar.tree._drag_uid)
+        for button in sidebar.findChildren(QtWidgets.QPushButton):
+            self.assertFalse(button.isEnabled())
+        pasted = self.emitted(sidebar.paste_requested)
+        deleted = self.emitted(sidebar.folder_delete_requested)
+        sidebar.load_conditions(
+            {"c1": condition, "c9": Condition(uid="c9", name="Nine", ref_no=9)},
+            {"f1": folder},
+            "Other",
+        )
+        self.assertEqual(sidebar.get_selected_condition_uids(), [])
+        sidebar.set_create_folder_enabled(True)
+        sidebar.set_duplicate_enabled(True)
+        sidebar._on_delete_clicked()
+        sidebar._paste_copied_conditions(sidebar._folder_items["f1"])
+        self.assertEqual((pasted, deleted), ([], []))
+        sidebar.highlight_conditions({"c1"})
+        sidebar._cut_selected_conditions()
+        sidebar.complete_cut_paste(["c1"], cut_revision)
+        sidebar._paste_copied_conditions(sidebar._folder_items["f1"])
+        self.assertEqual(len(pasted), 1)
+
+    def test_a_menu_of_a_closed_bid_does_nothing(self):
+        sidebar = self.sidebar([Condition(uid="c1", name="One", ref_no=1)])
+        actions = self.context_actions(sidebar, sidebar._condition_items["c1"])
+        sidebar.clear()
+        toggled = self.emitted(sidebar.group_by_type_changed)
+        actions["Group by Type"].trigger()
+        self.assertEqual(toggled, [])
+
+    def test_clearing_ends_an_open_folder_rename(self):
+        sidebar = self.sidebar(folders=[BidConditionFolder(uid="f1", name="Folder")])
+        renamed = self.emitted(sidebar.folder_renamed)
+        sidebar.set_create_folder_enabled(True)
+        sidebar.start_folder_edit("f1")
+        sidebar.clear()
+        sidebar._on_folder_editor_closed()
+        self.assertEqual(renamed, [])
+        folder = BidConditionFolder(uid="f2", name="Next")
+        sidebar.load_conditions({}, {"f2": folder}, "Project")
+        sidebar.set_create_folder_enabled(True)
+        sidebar.start_folder_edit("f2")
+        item = sidebar._folder_items["f2"]
+        self.assertTrue(item.flags() & Qt.ItemFlag.ItemIsEditable)
+        item.setText(0, "Renamed")
+        sidebar._on_folder_editor_closed()
+        self.assertEqual(renamed, [("f2", "Renamed")])
+
+    def test_a_condition_renamed_to_its_own_name_asks_for_nothing(self):
+        sidebar = self.sidebar([Condition(uid="c1", name="Wall", ref_no=1)])
+        sidebar.set_edit_enabled(True)
+        renamed = self.emitted(sidebar.condition_renamed)
+        sidebar._condition_items["c1"].setText(1, "Wall ")
+        sidebar._condition_items["c1"].setText(0, "7")
+        self.assertEqual(renamed, [])
+
+    def test_a_folder_may_be_named_like_a_condition_number_and_is_locked_again(self):
+        sidebar = self.sidebar(
+            [Condition(uid="c1", name="Wall", ref_no=5)],
+            [BidConditionFolder(uid="f1", name="Folder")],
+            grouped=False,
+        )
+        sidebar.set_create_folder_enabled(True)
+        renamed = self.emitted(sidebar.folder_renamed)
+        item = sidebar._folder_items["f1"]
+        sidebar.start_folder_edit("f1")
+        item.setText(0, "5")
+        with patch.object(conditions_sidebar_module, "show_warning") as warning:
+            sidebar._on_folder_editor_closed()
+        warning.assert_not_called()
+        self.assertEqual(renamed, [("f1", "5")])
+        self.assertFalse(item.flags() & Qt.ItemFlag.ItemIsEditable)
+        self.assertTrue(item.flags() & Qt.ItemFlag.ItemIsSelectable)
+
+    def test_a_passive_highlight_moves_the_current_row_only_in_open_folders(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="One", ref_no=1, folder_uid="f1"),
+                Condition(uid="c2", name="Two", ref_no=2, folder_uid="f2"),
+            ],
+            [
+                BidConditionFolder(uid="f1", name="Closed"),
+                BidConditionFolder(uid="f2", name="Open"),
+            ],
+        )
+        closed, opened = (sidebar._folder_items[uid] for uid in ("f1", "f2"))
+        closed.setExpanded(False)
+        sidebar.tree.setCurrentItem(opened)
+        selections = self.emitted(sidebar.condition_selected)
+        sidebar.highlight_conditions({"c1"}, reveal=False)
+        self.assertFalse(closed.isExpanded())
+        self.assertIs(sidebar.tree.currentItem(), opened)
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c1"])
+        sidebar.highlight_conditions({"c2"}, reveal=False)
+        self.assertIs(sidebar.tree.currentItem(), sidebar._condition_items["c2"])
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+        sidebar.highlight_conditions({"c1"})
+        self.assertTrue(closed.isExpanded())
+        self.assertIs(sidebar.tree.currentItem(), sidebar._condition_items["c1"])
+        self.assertEqual(selections, [])
+        opened.setSelected(True)
+        self.assertEqual(selections, [("c1",)])
+
+    RIGHTS = ("copy", "create", "create_folder", "delete", "duplicate", "edit")
+    ALWAYS = frozenset(
+        {
+            "Group by Type",
+            "Expand All Types",
+            "Collapse All Types",
+            "Expand All Folders",
+            "Collapse All Folders",
+        }
+    )
+
+    def allow(self, sidebar, *rights):
+        for right in self.RIGHTS:
+            getattr(sidebar, f"set_{right}_enabled")(right in rights)
+
+    def two_and_a_folder(self, **options):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="One", ref_no=1),
+                Condition(uid="c2", name="Two", ref_no=2),
+            ],
+            [BidConditionFolder(uid="f1", name="Folder")],
+            **options,
+        )
+        rows = {
+            **sidebar._condition_items,
+            **sidebar._folder_items,
+            "root": sidebar.tree.topLevelItem(0),
+            "type": sidebar._condition_items["c1"].parent(),
+        }
+        return sidebar, rows
+
+    def select(self, sidebar, rows, *uids):
+        sidebar.tree.clearSelection()
+        for uid in uids:
+            sidebar.tree.setCurrentItem(
+                rows[uid], 0, QtCore.QItemSelectionModel.SelectionFlag.Select
+            )
+
+    def enabled_actions(self, sidebar, item):
+        actions = self.context_actions(sidebar, item)
+        offered = {
+            name
+            for name, action in actions.items()
+            if action.isEnabled() and action.menu() is None
+        }
+        self.assertLessEqual(self.ALWAYS, offered)
+        offered -= self.ALWAYS
+        for action in actions["New"].menu().actions():
+            if action.isEnabled():
+                offered.add(f"New {action.text()}")
+        return offered
+
+    def test_each_right_offers_its_own_context_actions(self):
+        sidebar, rows = self.two_and_a_folder()
+        allowed = {
+            (): (set(), set(), set()),
+            ("copy",): ({"Copy"}, set(), set()),
+            ("create",): ({"New Condition"},) * 3,
+            ("create_folder",): (
+                {"New Folder", "Cut"},
+                {"New Folder", "Delete", "Rename"},
+                {"New Folder"},
+            ),
+            ("delete",): ({"Delete"}, set(), set()),
+            ("duplicate",): ({"Duplicate"}, set(), set()),
+            ("edit",): ({"Change Properties", "Rename"}, set(), set()),
+        }
+        for rights, expected in allowed.items():
+            self.allow(sidebar, *rights)
+            for selected, wanted in zip(
+                (("c1",), ("f1",), ("root",)), expected, strict=True
+            ):
+                with self.subTest(rights=rights, selected=selected):
+                    self.select(sidebar, rows, *selected)
+                    self.assertEqual(
+                        self.enabled_actions(sidebar, rows[selected[0]]), wanted
+                    )
+        self.allow(sidebar)
+        sidebar.set_edit_enabled(False, read_only_enabled=True)
+        self.select(sidebar, rows, "c1")
+        self.assertEqual(
+            self.enabled_actions(sidebar, rows["c1"]), {"Change Properties"}
+        )
+
+    def test_the_context_actions_follow_what_is_selected(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        create = {"New Condition", "New Folder"}
+        self.select(sidebar, rows, "c1", "c2")
+        self.assertEqual(
+            self.enabled_actions(sidebar, rows["c1"]),
+            create | {"Duplicate", "Cut", "Copy", "Delete"},
+        )
+        for target in ("type", "root"):
+            with self.subTest(target):
+                self.select(sidebar, rows, "c1")
+                self.assertEqual(self.enabled_actions(sidebar, rows[target]), create)
+        self.select(sidebar, rows, "c1", "f1")
+        self.context_actions(sidebar, rows["c2"])
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+        self.assertFalse(rows["f1"].isSelected())
+        self.assertIs(sidebar.tree.currentItem(), rows["c2"])
+        sidebar._copy_selected_conditions()
+        for target in ("c1", "f1", "root", "type"):
+            with self.subTest(paste=target):
+                self.assertIn("Paste", self.enabled_actions(sidebar, rows[target]))
+        sidebar.set_duplicate_enabled(False)
+        self.assertNotIn("Paste", self.enabled_actions(sidebar, rows["f1"]))
+
+    def test_the_context_actions_act_on_the_clicked_conditions(self):
+        for name, right, signal, expected in (
+            ("Change Properties", "edit", "edit_requested", (["c1"],)),
+            ("Duplicate", "duplicate", "duplicate_requested", (["c1"],)),
+            ("Delete", "delete", "delete_requested", (["c1"],)),
+        ):
+            with self.subTest(name):
+                sidebar, rows = self.two_and_a_folder()
+                requested = self.emitted(getattr(sidebar, signal))
+                self.allow(sidebar, right)
+                action = self.context_actions(sidebar, rows["c1"])[name]
+                self.select(sidebar, rows, "c2")
+                action.trigger()
+                self.assertEqual(requested, [expected])
+                self.allow(sidebar)
+                action.trigger()
+                self.assertEqual(requested, [expected])
+
+    def test_context_cut_and_copy_fill_the_clipboard_while_allowed(self):
+        for name, right, cut in (
+            ("Copy", "copy", False),
+            ("Cut", "create_folder", True),
+        ):
+            with self.subTest(name):
+                sidebar, rows = self.two_and_a_folder()
+                pasted = self.emitted(sidebar.paste_requested)
+                self.allow(sidebar, right)
+                action = self.context_actions(sidebar, rows["c1"])[name]
+                self.allow(sidebar)
+                action.trigger()
+                self.allow(sidebar, "duplicate", "create_folder")
+                sidebar._paste_copied_conditions(rows["f1"])
+                self.assertEqual(pasted, [])
+                self.allow(sidebar, *self.RIGHTS)
+                self.select(sidebar, rows, "c2")
+                sidebar._cut_selected_conditions()
+                sidebar._copy_selected_conditions()
+                older = sidebar._condition_clipboard_revision
+                action.trigger()
+                self.context_actions(sidebar, rows["f1"])["Paste"].trigger()
+                ((uids, target),) = pasted
+                self.assertEqual(
+                    (uids, target["cut"], target["folder_uid"]), (["c1"], cut, "f1")
+                )
+                self.assertGreater(target["clipboard_revision"], older)
+
+    def test_a_copy_replaces_a_cut_and_outdates_its_completion(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        pasted = self.emitted(sidebar.paste_requested)
+        self.select(sidebar, rows, "c1")
+        sidebar._cut_selected_conditions()
+        sidebar._paste_copied_conditions(rows["f1"])
+        sidebar._copy_selected_conditions()
+        sidebar._cut_selected_conditions()
+        sidebar.complete_cut_paste(["c1"], pasted[0][1]["clipboard_revision"])
+        sidebar._paste_copied_conditions(rows["f1"])
+        sidebar._copy_selected_conditions()
+        sidebar._paste_copied_conditions(rows["f1"])
+        self.assertEqual(
+            [target["cut"] for _uids, target in pasted], [True, True, False]
+        )
+
+    def test_the_context_rename_opens_the_editor_of_the_clicked_row(self):
+        for uid, right, column in (("c1", "edit", 1), ("f1", "create_folder", 0)):
+            with self.subTest(uid):
+                sidebar, rows = self.two_and_a_folder()
+                self.allow(sidebar, right)
+                rename = self.context_actions(sidebar, rows[uid])["Rename"]
+                with patch.object(sidebar.tree, "editItem") as edit:
+                    self.allow(sidebar)
+                    rename.trigger()
+                    edit.assert_not_called()
+                    self.allow(sidebar, right)
+                    rename.trigger()
+                    edit.assert_called_once_with(rows[uid], column)
+
+    def test_a_folder_name_typed_in_the_editor_is_requested_once_per_edit(self):
+        sidebar, _rows = self.two_and_a_folder()
+        sidebar.set_create_folder_enabled(True)
+        sidebar.show()
+        renamed = self.emitted(sidebar.folder_renamed)
+        for name in ("First", "Second"):
+            sidebar.start_folder_edit("f1")
+            (editor,) = [
+                found
+                for found in sidebar.tree.viewport().findChildren(QtWidgets.QLineEdit)
+                if found.isVisible()
+            ]
+            editor.setText(name)
+            QTest.keyClick(editor, Qt.Key.Key_Return)
+            self.app.processEvents()
+        self.assertEqual(renamed, [("f1", "First"), ("f1", "Second")])
+
+    def test_the_context_menu_groups_expands_and_collapses(self):
+        sidebar = self.sidebar(
+            [Condition(uid="c1", name="One", ref_no=1, folder_uid="f1")],
+            [BidConditionFolder(uid="f1", name="Folder")],
+        )
+        folder = sidebar._folder_items["f1"]
+        kind = folder.child(0)
+        actions = self.context_actions(sidebar, folder)
+        for name, expected in (
+            ("Collapse All Types", (True, False)),
+            ("Collapse All Folders", (False, False)),
+            ("Expand All Types", (False, True)),
+            ("Expand All Folders", (True, True)),
+        ):
+            with self.subTest(name):
+                actions[name].trigger()
+                self.assertEqual((folder.isExpanded(), kind.isExpanded()), expected)
+        self.assertTrue(sidebar.tree.topLevelItem(0).isExpanded())
+        toggle = actions["Group by Type"]
+        self.assertTrue(toggle.isChecked())
+        toggle.trigger()
+        self.assertEqual(self.root_shape(sidebar), [("Folder", ["1"])])
+        toggle = self.context_actions(sidebar, sidebar._folder_items["f1"])[
+            "Group by Type"
+        ]
+        self.assertTrue(toggle.isCheckable())
+        self.assertFalse(toggle.isChecked())
+
+    def test_the_supplied_condition_commands_run_from_the_context_menu(self):
+        visible = Condition(uid="c1", name="One", ref_no=1)
+        hidden = Condition(uid="c2", name="Two", ref_no=2, layer_visible=False)
+        sidebar = self.sidebar([visible, hidden])
+        rows = sidebar._condition_items
+        ran = []
+        for name, set_factory, hidden_offered in (
+            ("Select Objects", sidebar.set_select_objects_command_factory, False),
+            (
+                "Duplicate and Reassign Takeoff",
+                sidebar.set_duplicate_reassign_command_factory,
+                True,
+            ),
+        ):
+            with self.subTest(name):
+                sidebar.set_duplicate_enabled(True)
+                action = self.context_actions(sidebar, rows["c1"])[name]
+                self.assertFalse(action.isEnabled())
+                set_factory(lambda condition: lambda: ran.append(condition.uid))
+                action = self.context_actions(sidebar, rows["c1"])[name]
+                self.assertTrue(action.isEnabled())
+                ran.clear()
+                action.trigger()
+                self.assertEqual(ran, ["c1"])
+                action = self.context_actions(sidebar, rows["c2"])[name]
+                self.assertIs(action.isEnabled(), hidden_offered)
+                set_factory(lambda _condition: None)
+                action = self.context_actions(sidebar, rows["c1"])[name]
+                self.assertFalse(action.isEnabled())
+        sidebar.set_duplicate_reassign_command_factory(lambda _condition: ran.clear)
+        sidebar.set_duplicate_enabled(False)
+        name = "Duplicate and Reassign Takeoff"
+        action = self.context_actions(sidebar, rows["c1"])[name]
+        self.assertFalse(action.isEnabled())
+
+    def test_the_buttons_follow_the_rights_and_the_selection(self):
+        sidebar, rows = self.two_and_a_folder()
+        buttons = {
+            "new": sidebar._new_btn,
+            "edit": sidebar._edit_btn,
+            "delete": sidebar._delete_btn,
+            "duplicate": sidebar._duplicate_btn,
+            "folder": sidebar._new_folder_btn,
+        }
+
+        def enabled():
+            return {name for name, button in buttons.items() if button.isEnabled()}
+
+        self.assertEqual(enabled(), set())
+        for right, nothing, one, two, folder in (
+            ("copy", set(), set(), set(), set()),
+            ("create", {"new"}, {"new"}, {"new"}, {"new"}),
+            ("create_folder", {"folder"}, {"folder"}, {"folder"}, {"folder", "delete"}),
+            ("delete", set(), {"delete"}, {"delete"}, set()),
+            ("duplicate", set(), {"duplicate"}, {"duplicate"}, set()),
+            ("edit", set(), {"edit"}, set(), set()),
+        ):
+            for selected, expected in (
+                ((), nothing),
+                (("c1",), one),
+                (("c1", "c2"), two),
+                (("f1",), folder),
+            ):
+                with self.subTest(right=right, selected=selected):
+                    self.allow(sidebar)
+                    self.select(sidebar, rows, *selected)
+                    self.assertEqual(enabled(), set())
+                    self.allow(sidebar, right)
+                    self.assertEqual(enabled(), expected)
+                    self.select(sidebar, rows)
+                    self.select(sidebar, rows, *selected)
+                    self.assertEqual(enabled(), expected)
+
+    def test_the_edit_right_of_each_condition_decides(self):
+        sidebar, rows = self.two_and_a_folder()
+        edited = self.emitted(sidebar.edit_requested)
+
+        def shown(uid):
+            self.select(sidebar, rows, uid)
+            return sidebar._edit_btn.isEnabled()
+
+        for edit, read_only, check, expected in (
+            (True, False, lambda uid: uid == "c2", (False, True)),
+            (False, True, lambda _uid: False, (True, True)),
+            (False, True, None, (True, True)),
+            (True, False, None, (True, True)),
+            (False, False, None, (False, False)),
+        ):
+            with self.subTest(edit=edit, read_only=read_only):
+                sidebar.set_edit_enabled(edit, read_only, check)
+                self.assertEqual((shown("c1"), shown("c2")), expected)
+                edited.clear()
+                sidebar._on_edit_clicked()
+                self.assertEqual(edited, [(["c2"],)] if expected[1] else [])
+
+    def test_the_buttons_act_on_the_selection(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        self.select(sidebar, rows, "c1")
+        for button, signal, expected in (
+            (sidebar._edit_btn, sidebar.edit_requested, (["c1"],)),
+            (sidebar._duplicate_btn, sidebar.duplicate_requested, (["c1"],)),
+            (sidebar._delete_btn, sidebar.delete_requested, (["c1"],)),
+            (sidebar._new_btn, sidebar.create_requested, ("",)),
+        ):
+            requested = self.emitted(signal)
+            button.click()
+            self.assertEqual(requested, [expected])
+        created = self.emitted(sidebar.create_requested)
+        self.select(sidebar, rows, "f1")
+        sidebar._new_btn.click()
+        self.assertEqual(created, [("f1",)])
+        sidebar.set_create_enabled(False)
+        sidebar._on_new_clicked()
+        self.assertEqual(created, [("f1",)])
+        edited = self.emitted(sidebar.edit_requested)
+        self.select(sidebar, rows, "c1", "c2")
+        sidebar._on_edit_clicked()
+        self.assertEqual(edited, [])
+
+    def test_a_new_or_cleared_panel_allows_nothing_until_rights_are_given(self):
+        conditions = {"c1": Condition(uid="c1", name="One", ref_no=1)}
+        folders = {"f1": BidConditionFolder(uid="f1", name="Folder")}
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
+        for cleared in (False, True):
+            with self.subTest(cleared=cleared):
+                if cleared:
+                    sidebar.set_edit_enabled(True, True, lambda _uid: True)
+                    self.allow(sidebar, *self.RIGHTS)
+                    sidebar.set_edit_enabled(True, True, lambda _uid: True)
+                    sidebar.clear()
+                sidebar.load_conditions(conditions, folders, "Project")
+                for uid, row in (
+                    ("c1", sidebar._condition_items["c1"]),
+                    ("f1", sidebar._folder_items["f1"]),
+                ):
+                    self.select(sidebar, {uid: row}, uid)
+                    self.assertEqual(self.enabled_actions(sidebar, row), set())
+                    for button in sidebar.findChildren(QtWidgets.QPushButton):
+                        self.assertFalse(button.isEnabled())
+
+    def click(self, sidebar, item, modifiers=Qt.KeyboardModifier.NoModifier):
+        QTest.mouseClick(
+            sidebar.tree.viewport(),
+            Qt.MouseButton.LeftButton,
+            modifiers,
+            sidebar.tree.visualItemRect(item).center(),
+        )
+
+    def test_mouse_and_keys_select_edit_and_open_the_menu(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        sidebar.resize(500, 400)
+        sidebar.show()
+        self.app.processEvents()
+        selected = self.emitted(sidebar.condition_selected)
+        self.click(sidebar, rows["c1"])
+        self.assertEqual(selected[-1], ("c1",))
+        selected.clear()
+        self.click(sidebar, rows["c1"])
+        self.assertEqual(selected, [("c1",)])
+        self.click(sidebar, rows["c2"], Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(sorted(sidebar.get_selected_condition_uids()), ["c1", "c2"])
+        selected.clear()
+        self.click(sidebar, rows["c2"], Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(selected, [("c1",)])
+        self.click(sidebar, rows["f1"])
+        self.assertEqual(selected[1:], [("",)])
+        removed = self.emitted(sidebar.folder_delete_requested)
+        deleted = self.emitted(sidebar.delete_requested)
+        self.click(sidebar, rows["c1"])
+        QTest.keyClick(sidebar.tree, Qt.Key.Key_Down)
+        self.assertIs(sidebar.tree.currentItem(), rows["c2"])
+        self.assertEqual((removed, deleted), ([], []))
+        edited = self.emitted(sidebar.edit_requested)
+        sidebar.tree.itemDoubleClicked.emit(rows["c1"], 0)
+        self.assertEqual(edited, [(["c1"],)])
+        menus = []
+        with patch.object(
+            conditions_sidebar_module,
+            "exec_transient_menu",
+            lambda menu, _position: menus.append(menu),
+        ):
+            for row, count in ((rows["c1"], 1), (None, 1)):
+                where = (
+                    sidebar.tree.visualItemRect(row).center()
+                    if row
+                    else QtCore.QPoint(5, sidebar.tree.viewport().height() - 2)
+                )
+                QtWidgets.QApplication.sendEvent(
+                    sidebar.tree.viewport(),
+                    QtGui.QContextMenuEvent(
+                        QtGui.QContextMenuEvent.Reason.Mouse, where
+                    ),
+                )
+                self.assertEqual(len(menus), count)
+
+    def test_conditions_can_be_dragged_and_rows_accept_drops(self):
+        tree = self.sidebar().tree
+        self.assertTrue(tree.dragEnabled())
+        self.assertTrue(tree.acceptDrops())
+        self.assertEqual(
+            tree.dragDropMode(), QtWidgets.QAbstractItemView.DragDropMode.DragDrop
+        )
+
+    def test_each_quantity_stands_in_its_column_with_its_unit(self):
+        sidebar = ConditionsSidebar(None, uom_label_fn=lambda code: f"unit{code}")
+        self.addCleanup(delete, sidebar)
+        condition = Condition(uid="c1", name="One", ref_no=1, uom1=1, uom2=2, uom3=3)
+        sidebar.load_conditions({"c1": condition}, {}, "Project")
+        header = sidebar.tree.headerItem()
+        self.assertEqual(
+            [header.text(column) for column in range(sidebar.tree.columnCount())],
+            ["No.", "Name", "Qty 1", "Qty 2", "Qty 3"],
+        )
+        row = sidebar._condition_items["c1"]
+        for quantities, expected in (
+            ({"c1": (10.0, 20.0, 30.0)}, ("10", "20", "30")),
+            ({}, ("0", "0", "0")),
+        ):
+            sidebar.update_quantities(quantities)
+            for column, (number, unit) in enumerate(
+                zip(expected, ("unit1", "unit2", "unit3"), strict=True), start=2
+            ):
+                self.assertTrue(row.text(column).startswith(number), row.text(column))
+                self.assertIn(unit, row.text(column))
+
+    def test_a_theme_change_recolours_the_conditions_of_hidden_layers(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="One", ref_no=1),
+                Condition(uid="c2", name="Two", ref_no=2, layer_visible=False),
+            ]
+        )
+        visible, hidden = (sidebar._condition_items[uid] for uid in ("c1", "c2"))
+        shown = visible.foreground(1)
+        colour = QtGui.QColor(1, 2, 3)
+        renamed = self.emitted(sidebar.condition_renamed)
+        with patch.object(
+            conditions_sidebar_module, "get_app_disabled_text_color", lambda: colour
+        ):
+            QtWidgets.QApplication.sendEvent(
+                sidebar, QtCore.QEvent(QtCore.QEvent.Type.FontChange)
+            )
+            self.assertNotEqual(hidden.foreground(1).color(), colour)
+            QtWidgets.QApplication.sendEvent(
+                sidebar, QtCore.QEvent(QtCore.QEvent.Type.PaletteChange)
+            )
+        self.assertEqual(hidden.foreground(1).color(), colour)
+        self.assertEqual(visible.foreground(1), shown)
+        sidebar.set_edit_enabled(True)
+        visible.setText(1, "New")
+        self.assertEqual(renamed, [("c1", "New")])
+
+    def test_a_disabled_or_hidden_panel_forgets_the_folder_to_rename(self):
+        folder = {"f1": BidConditionFolder(uid="f1", name="Folder")}
+        for interrupt, expected in (
+            (lambda sidebar: None, True),
+            (lambda sidebar: sidebar.setFont(QtGui.QFont("Arial", 17)), True),
+            (
+                lambda sidebar: (sidebar.setEnabled(False), sidebar.setEnabled(True)),
+                False,
+            ),
+            (lambda sidebar: (sidebar.hide(), sidebar.show()), False),
+        ):
+            sidebar = self.sidebar()
+            sidebar.show()
+            sidebar.set_create_folder_enabled(True)
+            sidebar.set_pending_folder_edit("f1")
+            interrupt(sidebar)
+            sidebar.load_conditions({}, folder, "Project")
+            self.assertIs(sidebar._editing_folder is not None, expected)
+
+    def test_a_row_that_is_already_shown_is_edited_or_selected_at_once(self):
+        sidebar, rows = self.two_and_a_folder()
+        sidebar.set_create_folder_enabled(True)
+        sidebar.set_pending_condition_selection("c2")
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+        sidebar.set_pending_folder_edit("f1")
+        self.assertIsNotNone(sidebar._editing_folder)
+        self.assertIs(sidebar.tree.currentItem(), rows["f1"])
+
+    def test_an_update_leaves_the_tree_usable(self):
+        conditions = {
+            uid: Condition(uid=uid, name=name, ref_no=ref_no, layer_uid=layer)
+            for uid, name, ref_no, layer in (
+                ("c1", "One", 1, "l1"),
+                ("c2", "Two", 2, "l2"),
+                ("c3", "Three", 3, None),
+            )
+        }
+        for name, update in (
+            ("reload", lambda bar: bar.load_conditions(conditions, {}, "Project")),
+            ("layers", lambda bar: bar.apply_layer_visibility_state(conditions)),
+            ("quantities", lambda bar: bar.update_quantities({"c1": (1.0, 0, 0)})),
+            ("colours", lambda bar: bar._refresh_condition_text_colors()),
+        ):
+            with self.subTest(name):
+                sidebar = self.sidebar(conditions.values())
+                sidebar.set_edit_enabled(True)
+                self.select(sidebar, sidebar._condition_items, "c1")
+                selected = self.emitted(sidebar.condition_selected)
+                renamed = self.emitted(sidebar.condition_renamed)
+                update(sidebar)
+                self.assertEqual((selected, renamed), ([], []))
+                self.assertTrue(sidebar.tree.updatesEnabled())
+                self.select(sidebar, sidebar._condition_items, "c2")
+                self.assertEqual(selected[-1], ("c2",))
+                sidebar._condition_items["c2"].setText(1, "New")
+                self.assertEqual(renamed, [("c2", "New")])
+
+    def test_a_layer_update_with_a_newer_name_asks_for_no_rename(self):
+        sidebar = self.sidebar([Condition(uid="c1", name="Old", ref_no=1)])
+        sidebar.set_edit_enabled(True)
+        renamed = self.emitted(sidebar.condition_renamed)
+        sidebar.apply_layer_visibility_state(
+            {"c1": Condition(uid="c1", name="New", ref_no=1, layer_visible=False)}
+        )
+        self.assertEqual(renamed, [])
+
+    def test_a_layer_change_greys_only_the_conditions_of_that_layer(self):
+        def conditions(*, visible):
+            return {
+                uid: Condition(
+                    uid=uid,
+                    name=uid,
+                    ref_no=ref_no,
+                    layer_uid=layer,
+                    layer_visible=visible,
+                )
+                for uid, ref_no, layer in (
+                    ("c1", 1, None),
+                    ("c2", 2, "l2"),
+                    ("c3", 3, "l1"),
+                    ("c4", 4, "l1"),
+                )
+            }
+
+        for layer_uid, greyed in (
+            ("l1", ["c3", "c4"]),
+            ("", ["c1"]),
+            (None, ["c1", "c2", "c3", "c4"]),
+        ):
+            with self.subTest(layer_uid=layer_uid):
+                sidebar = self.sidebar(conditions(visible=True).values())
+                sidebar.apply_layer_visibility_state(
+                    conditions(visible=False), layer_uid=layer_uid
+                )
+                self.assertEqual(
+                    [
+                        uid
+                        for uid, item in sidebar._condition_items.items()
+                        if not item.flags() & Qt.ItemFlag.ItemIsEditable
+                    ],
+                    greyed,
+                )
+        changed = conditions(visible=False)
+        del changed["c1"]
+        sidebar = self.sidebar(conditions(visible=True).values())
+        sidebar.apply_layer_visibility_state(changed)
+        flags = sidebar._condition_items["c4"].flags()
+        self.assertFalse(flags & Qt.ItemFlag.ItemIsEditable)
+
+    def test_another_project_starts_open_with_nothing_selected(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, rows = self.two_and_a_folder()
+                rows["type"].setExpanded(False)
+                self.select(sidebar, rows, uid)
+                sidebar.load_conditions(sidebar._conditions, sidebar._folders, "Other")
+                self.assertEqual(sidebar.tree.selectedItems(), [])
+                self.assertEqual(sidebar.get_selected_condition_uids(), [])
+                kind = sidebar._condition_items["c1"].parent()
+                self.assertTrue(kind.isExpanded())
+
+    def test_a_passive_highlight_replaces_the_selection(self):
+        sidebar, rows = self.two_and_a_folder()
+        rows["type"].setExpanded(False)
+        self.select(sidebar, rows, "c1")
+        sidebar.highlight_conditions({"c2"}, reveal=False)
+        self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+        self.assertEqual(sidebar.get_active_condition_uid(), "c2")
+        sidebar.highlight_conditions(set(), reveal=False)
+        self.assertEqual(sidebar.get_selected_condition_uids(), [])
+        self.assertIsNone(sidebar.get_active_condition_uid())
+
+    def test_a_condition_of_a_hidden_layer_can_not_be_edited(self):
+        hidden = Condition(uid="c1", name="One", ref_no=1, layer_visible=False)
+        shown = Condition(uid="c1", name="One", ref_no=1)
+        sidebar = self.sidebar([shown])
+        edited = self.emitted(sidebar.edit_requested)
+        self.allow(sidebar, "edit")
+        row = sidebar._condition_items["c1"]
+        change = self.context_actions(sidebar, row)["Change Properties"]
+        sidebar.apply_layer_visibility_state({"c1": hidden})
+        self.assertEqual(self.enabled_actions(sidebar, row), set())
+        self.allow(sidebar, "edit")
+        self.assertFalse(sidebar._edit_btn.isEnabled())
+        change.trigger()
+        sidebar._on_edit_clicked()
+        self.assertEqual(edited, [])
+
+    def test_a_menu_creates_with_the_right_it_needs_and_only_while_it_has_it(self):
+        for right, name, signal in (
+            ("create", "Condition", "create_requested"),
+            ("create_folder", "Folder", "create_folder_requested"),
+        ):
+            with self.subTest(name):
+                sidebar, rows = self.two_and_a_folder()
+                requested = self.emitted(getattr(sidebar, signal))
+                self.allow(sidebar, right)
+                menu = self.context_actions(sidebar, rows["f1"])["New"].menu()
+                (action,) = [a for a in menu.actions() if a.text() == name]
+                action.trigger()
+                self.assertEqual(requested, [("f1",)])
+                self.allow(sidebar, *(r for r in self.RIGHTS if r != right))
+                action.trigger()
+                self.assertEqual(requested, [("f1",)])
+
+    def test_a_context_copy_right_after_a_cut_pastes_as_a_copy(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        pasted = self.emitted(sidebar.paste_requested)
+        copy = self.context_actions(sidebar, rows["c1"])["Copy"]
+        sidebar._cut_selected_conditions()
+        copy.trigger()
+        sidebar._paste_copied_conditions(rows["f1"])
+        self.assertIs(pasted[0][1]["cut"], False)
+
+    def test_names_differing_only_in_case_clash_only_with_other_rows(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name="wall", ref_no=1),
+                Condition(uid="c2", name="Slab", ref_no=2),
+            ],
+            [
+                BidConditionFolder(uid="f1", name="First"),
+                BidConditionFolder(uid="f2", name="Second"),
+            ],
+        )
+        self.allow(sidebar, *self.RIGHTS)
+        conditions = self.emitted(sidebar.condition_renamed)
+        folders = self.emitted(sidebar.folder_renamed)
+        self.assertEqual(
+            self.root_shape(sidebar), [("(unassigned)", ["1", "2"]), "First", "Second"]
+        )
+        with patch.object(conditions_sidebar_module, "show_warning") as warning:
+            sidebar._condition_items["c1"].setText(1, "Wall")
+            warning.assert_not_called()
+            sidebar.start_folder_edit("f1")
+            sidebar._folder_items["f1"].setText(0, "SECOND")
+            sidebar._on_folder_editor_closed()
+            self.assertEqual(warning.call_count, 1)
+        self.assertEqual((conditions, folders), ([("c1", "Wall")], []))
+        self.assertEqual(sidebar._folder_items["f1"].text(0), "First")
+
+    def test_editing_an_unknown_folder_does_nothing(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        sidebar.start_folder_edit("gone")
+        sidebar.start_folder_edit("f1")
+        self.assertTrue(rows["f1"].flags() & Qt.ItemFlag.ItemIsEditable)
+
+    def test_the_clipboard_keys_need_their_right_and_a_target(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        pasted = self.emitted(sidebar.paste_requested)
+        self.select(sidebar, rows, "c1")
+        sidebar._cut_selected_conditions()
+        self.allow(sidebar)
+        self.select(sidebar, rows, "c2")
+        sidebar._copy_selected_conditions()
+        sidebar._cut_selected_conditions()
+        sidebar._paste_copied_conditions(rows["f1"])
+        self.assertEqual(pasted, [])
+        self.allow(sidebar, *self.RIGHTS)
+        sidebar.tree.setCurrentItem(None)
+        sidebar._paste_copied_conditions()
+        self.assertEqual(pasted, [])
+        sidebar._paste_copied_conditions(rows["f1"])
+        ((uids, target),) = pasted
+        self.assertEqual((uids, target["cut"]), (["c1"], True))
+
+    def test_the_edit_keys_do_nothing_without_the_right_or_a_selection(self):
+        for right, handler, signal in (
+            ("duplicate", "_on_duplicate_clicked", "duplicate_requested"),
+            ("delete", "_on_delete_clicked", "delete_requested"),
+        ):
+            with self.subTest(right):
+                sidebar, rows = self.two_and_a_folder()
+                requested = self.emitted(getattr(sidebar, signal))
+                self.select(sidebar, rows, "c1")
+                getattr(sidebar, handler)()
+                self.allow(sidebar, right)
+                self.select(sidebar, rows)
+                getattr(sidebar, handler)()
+                self.assertEqual(requested, [])
+                self.select(sidebar, rows, "c1")
+                getattr(sidebar, handler)()
+                self.assertEqual(requested, [(["c1"],)])
+
+    def test_the_tree_claims_only_its_own_shortcuts(self):
+        sidebar, _rows = self.two_and_a_folder()
+        for sequence, claimed in (
+            (ShortcutManager.sequence("copy"), True),
+            (QtGui.QKeySequence("Ctrl+Shift+F9"), False),
+        ):
+            with self.subTest(sequence.toString()):
+                keys = sequence[0]
+                event = QtGui.QKeyEvent(
+                    QtCore.QEvent.Type.ShortcutOverride,
+                    keys.key(),
+                    keys.keyboardModifiers(),
+                )
+                event.ignore()
+                sidebar.tree.event(event)
+                self.assertIs(event.isAccepted(), claimed)
+
+    def test_the_last_selected_condition_is_active_when_the_current_row_is_not(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.select(sidebar, rows, "c1", "c2")
+        sidebar.tree.setCurrentItem(
+            rows["f1"], 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        )
+        self.assertEqual(
+            sidebar.get_active_condition_uid(),
+            sidebar.get_selected_condition_uids()[-1],
+        )
+        self.assertEqual(len(sidebar.get_selected_condition_uids()), 2)
+
+    def test_closed_groups_stay_closed_only_within_the_open_bid(self):
+        sidebar, _rows = self.two_and_a_folder()
+
+        def closed():
+            return {
+                uid
+                for uid, item in (
+                    ("root", sidebar.tree.topLevelItem(0)),
+                    ("f1", sidebar._folder_items["f1"]),
+                    ("type", sidebar._condition_items["c1"].parent()),
+                )
+                if not item.isExpanded()
+            }
+
+        conditions = {
+            **sidebar._conditions,
+            "c3": Condition(uid="c3", name="Three", ref_no=3, folder_uid="f1"),
+        }
+        sidebar.load_conditions(conditions, sidebar._folders, "Project")
+        sidebar.expand_all_folders()
+        sidebar.collapse_all_types()
+        sidebar.tree.topLevelItem(0).setExpanded(False)
+        renamed = {"f1": BidConditionFolder(uid="f1", name="Renamed")}
+        sidebar.load_conditions(conditions, renamed, "Project")
+        self.assertEqual(closed(), {"type"})
+        sidebar.collapse_all_folders()
+        sidebar.set_group_by_type(False)
+        self.assertFalse(sidebar._folder_items["f1"].isExpanded())
+        sidebar.set_group_by_type(True)
+        sidebar.clear()
+        sidebar.load_conditions(conditions, renamed, "Project")
+        self.assertEqual(closed(), set())
+
+    def test_a_reload_keeps_a_selected_folder_and_another_project_frees_it(self):
+        sidebar, rows = self.two_and_a_folder()
+        sidebar.set_create_folder_enabled(True)
+        self.select(sidebar, rows, "f1")
+        self.assertTrue(sidebar._delete_btn.isEnabled())
+        for project, selected in (("Project", ["f1"]), ("Other", [])):
+            with self.subTest(project):
+                sidebar.load_conditions(sidebar._conditions, sidebar._folders, project)
+                self.assertEqual(
+                    [
+                        uid
+                        for uid, item in sidebar._folder_items.items()
+                        if item.isSelected()
+                    ],
+                    selected,
+                )
+                self.assertIs(sidebar._delete_btn.isEnabled(), bool(selected))
+
+    def test_the_folder_right_alone_frees_delete_for_a_selected_folder(self):
+        sidebar, rows = self.two_and_a_folder()
+        for uid in ("f1", "root"):
+            self.select(sidebar, rows, uid)
+            for allowed in (True, False):
+                with self.subTest(uid=uid, allowed=allowed):
+                    sidebar.set_create_folder_enabled(allowed)
+                    self.assertIs(
+                        sidebar._delete_btn.isEnabled(), allowed and uid == "f1"
+                    )
+
+    def test_an_empty_panel_stays_empty_when_grouping_changes(self):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
+        sidebar.set_group_by_type(False)
+        self.assertEqual(sidebar.tree.topLevelItemCount(), 0)
+
+    def test_grouping_makes_the_first_selected_row_current(self):
+        for uids in (("f1", "c1"), ("c1", "c2")):
+            with self.subTest(uids):
+                sidebar, rows = self.two_and_a_folder()
+                self.select(sidebar, rows, *uids)
+                first = (
+                    sidebar._selected_folder_uids + sidebar._selected_condition_uids
+                )[0]
+                sidebar.set_group_by_type(False)
+                rows = {**sidebar._condition_items, **sidebar._folder_items}
+                self.assertIs(sidebar.tree.currentItem(), rows[first])
+                self.assertEqual(
+                    {uid for uid, row in rows.items() if row.isSelected()}, set(uids)
+                )
+
+    def test_a_condition_missing_from_an_update_is_left_alone(self):
+        sidebar, rows = self.two_and_a_folder()
+        sidebar.set_edit_enabled(True)
+        self.assertEqual([rows["c1"].text(column) for column in (2, 3, 4)], [""] * 3)
+        self.assertEqual(sidebar.get_condition_name("c1"), "One")
+        self.select(sidebar, rows, "c1")
+        sidebar.apply_layer_visibility_state({"c2": sidebar._conditions["c2"]})
+        self.assertFalse(sidebar._edit_btn.isEnabled())
+        sidebar._refresh_condition_text_colors()
+        sidebar.update_quantities({"c2": (1.0, 0, 0)})
+        self.assertEqual(rows["c1"].text(0), "1")
+
+    def test_highlighting_keeps_the_active_condition_and_skips_unknown_ones(self):
+        conditions = [
+            Condition(uid=f"c{number}", name=str(number), ref_no=number)
+            for number in range(1, 5)
+        ]
+        sidebar = self.sidebar(conditions)
+        for uid in ("c2", "c3"):
+            sidebar.tree.setCurrentItem(sidebar._condition_items[uid])
+            sidebar.highlight_conditions({"c1", "c2", "c3", "c4"}, reveal=False)
+            self.assertEqual(sidebar.get_active_condition_uid(), uid)
+        for reveal in (True, False):
+            sidebar.highlight_conditions({"gone"}, reveal=reveal)
+            self.assertEqual(sidebar.get_selected_condition_uids(), [])
+
+    def test_equal_ids_of_types_folders_and_conditions_are_not_mixed_up(self):
+        sidebar = self.sidebar(
+            [Condition(uid="7", name="Wall", ref_no=1, cdn_type_uid="7")],
+            [BidConditionFolder(uid="7", name="Folder")],
+        )
+        self.allow(sidebar, *self.RIGHTS)
+        edited = self.emitted(sidebar.edit_requested)
+        condition = sidebar._condition_items["7"]
+        with patch.object(sidebar.tree, "editItem") as edit:
+            for row in (condition.parent(), sidebar._folder_items["7"]):
+                for column in (0, 1):
+                    sidebar.tree.itemDoubleClicked.emit(row, column)
+            edit.assert_not_called()
+        self.assertEqual(edited, [])
+        sidebar.tree.itemDoubleClicked.emit(condition, 0)
+        self.assertEqual(edited, [(["7"],)])
+
+    def test_type_rows_can_not_be_selected_and_names_open_only_on_request(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.assertFalse(rows["type"].flags() & Qt.ItemFlag.ItemIsSelectable)
+        self.assertEqual(
+            sidebar.tree.editTriggers(),
+            QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers,
+        )
+
+    def test_a_menu_ignores_conditions_selected_with_a_folder_or_the_root(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        create = {"New Condition", "New Folder"}
+        for target, expected in (
+            ("f1", create | {"Delete", "Rename"}),
+            ("root", create),
+        ):
+            with self.subTest(target):
+                self.select(sidebar, rows, "c1", target)
+                self.assertEqual(self.enabled_actions(sidebar, rows[target]), expected)
+                self.assertNotIn(
+                    "Set Layer", self.context_actions(sidebar, rows[target])
+                )
+
+    def test_two_selected_folders_can_be_deleted_but_not_renamed(self):
+        sidebar = self.sidebar(
+            folders=[
+                BidConditionFolder(uid="f1", name="First"),
+                BidConditionFolder(uid="f2", name="Second"),
+            ]
+        )
+        self.allow(sidebar, "create_folder")
+        self.select(sidebar, sidebar._folder_items, "f1", "f2")
+        self.assertEqual(
+            self.enabled_actions(sidebar, sidebar._folder_items["f1"]),
+            {"New Folder", "Delete"},
+        )
+        sidebar.start_folder_edit("f1")
+        sidebar.start_folder_edit("f2")
+        self.assertEqual(
+            [
+                bool(item.flags() & Qt.ItemFlag.ItemIsEditable)
+                for item in sidebar._folder_items.values()
+            ],
+            [True, False],
+        )
+
+    def test_grouping_changes_also_in_a_bid_without_a_name(self):
+        condition = Condition(uid="c1", name="One", ref_no=1)
+        sidebar = self.sidebar()
+        sidebar.load_conditions({"c1": condition}, {}, "")
+        self.assertEqual(self.root_shape(sidebar), [("(unassigned)", ["1"])])
+        sidebar.set_group_by_type(False)
+        self.assertEqual(self.root_shape(sidebar), ["1"])
+
+    def test_a_right_click_below_the_rows_opens_no_menu(self):
+        sidebar, _rows = self.two_and_a_folder()
+        sidebar.resize(400, 400)
+        with patch.object(conditions_sidebar_module, "exec_transient_menu") as menu:
+            sidebar._on_context_menu(QtCore.QPoint(5, 5000))
+        menu.assert_not_called()
+
+    def test_the_context_menu_shows_the_shortcut_of_each_command(self):
+        sidebar, rows = self.two_and_a_folder()
+        actions = self.context_actions(sidebar, rows["c1"])
+        create = {action.text(): action for action in actions["New"].menu().actions()}
+        for action, key in (
+            (create["Condition"], "add"),
+            (create["Folder"], "new_folder"),
+            (actions["Change Properties"], "edit"),
+            (actions["Duplicate"], "duplicate"),
+            (actions["Cut"], "cut"),
+            (actions["Copy"], "copy"),
+            (actions["Paste"], "paste"),
+            (actions["Delete"], "delete"),
+        ):
+            with self.subTest(key):
+                self.assertEqual(action.shortcut(), ShortcutManager.sequence(key))
+                self.assertFalse(action.icon().isNull())
+                self.assertFalse(action.isCheckable())
+
+    def test_a_new_folder_is_named_once_the_panel_is_visible_and_enabled(self):
+        for hidden, disabled, edited in (
+            (False, False, True),
+            (True, False, False),
+            (False, True, False),
+        ):
+            with self.subTest(hidden=hidden, disabled=disabled):
+                sidebar, _rows = self.two_and_a_folder()
+                sidebar.set_create_folder_enabled(True)
+                sidebar.setVisible(not hidden)
+                sidebar.setEnabled(not disabled)
+                sidebar.set_pending_folder_edit("f2")
+                folder = BidConditionFolder(uid="f2", name="New")
+                sidebar.load_conditions({}, {"f2": folder}, "Project")
+                flags = sidebar._folder_items["f2"].flags()
+                self.assertIs(bool(flags & Qt.ItemFlag.ItemIsEditable), edited)
+        sidebar.set_pending_folder_edit("f3")
+        sidebar.setEnabled(True)
+        folder = BidConditionFolder(uid="f3", name="Next")
+        sidebar.load_conditions({}, {"f3": folder}, "Project")
+        flags = sidebar._folder_items["f3"].flags()
+        self.assertTrue(flags & Qt.ItemFlag.ItemIsEditable)
+
+    def test_the_clipboard_survives_keys_without_a_selection_or_in_a_text_field(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, *self.RIGHTS)
+        pasted = self.emitted(sidebar.paste_requested)
+        self.select(sidebar, rows, "c1")
+        sidebar._copy_selected_conditions()
+        self.select(sidebar, rows)
+        sidebar._copy_selected_conditions()
+        sidebar._cut_selected_conditions()
+        self.select(sidebar, rows, "c2")
+        field = QtWidgets.QLineEdit()
+        self.addCleanup(delete, field)
+        with patch.object(QtWidgets.QApplication, "focusWidget", return_value=field):
+            sidebar._copy_selected_conditions()
+            sidebar._cut_selected_conditions()
+            sidebar._paste_copied_conditions(rows["f1"])
+        self.assertEqual(pasted, [])
+        sidebar._paste_copied_conditions(rows["f1"])
+        ((uids, target),) = pasted
+        self.assertEqual((uids, target["cut"]), (["c1"], False))
+
+    def test_new_without_a_current_row_uses_the_selected_folder(self):
+        sidebar, rows = self.two_and_a_folder()
+        self.allow(sidebar, "create")
+        created = self.emitted(sidebar.create_requested)
+        rows["f1"].setSelected(True)
+        sidebar.tree.setCurrentItem(
+            None, 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        )
+        sidebar._new_btn.click()
+        sidebar.tree.clearSelection()
+        sidebar._new_btn.click()
+        sidebar.tree.setCurrentItem(
+            rows["f1"], 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        )
+        sidebar._new_btn.click()
+        self.assertEqual(created, [("f1",), ("",), ("f1",)])
+
+    def test_after_the_first_condition_is_deleted_the_next_is_selected(self):
+        sidebar = self.sidebar(
+            Condition(uid=f"c{number}", name=str(number), ref_no=number)
+            for number in range(1, 5)
+        )
+        self.assertEqual(sidebar.condition_selection_after_delete(["c1"]), "c2")
+        self.assertEqual(sidebar.condition_selection_after_delete(["c1", "c2"]), "c3")
+
+    def test_a_closed_bid_can_not_be_reached_and_the_next_one_works(self):
+        sidebar, _rows = self.two_and_a_folder()
+        conditions, folders = sidebar._conditions, sidebar._folders
+        sidebar.clear()
+        sidebar.set_create_folder_enabled(True)
+        sidebar.highlight_conditions({"c1"})
+        sidebar.update_quantities({"c1": (1.0, 0, 0)})
+        sidebar.start_folder_edit("f1")
+        self.assertEqual(sidebar.get_selected_condition_uids(), [])
+        sidebar.load_conditions(conditions, folders, "Project")
+        sidebar.set_edit_enabled(True)
+        renamed = self.emitted(sidebar.condition_renamed)
+        sidebar._condition_items["c1"].setText(1, "New")
+        self.assertEqual(renamed, [("c1", "New")])
 
 
 class ConditionFolderContinuationTests(unittest.TestCase):

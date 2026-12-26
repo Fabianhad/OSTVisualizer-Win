@@ -4,7 +4,11 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtGui
 
-from ..texts import AREA_COMBO_LABEL_ALL_AREAS, AREA_COMBO_LABEL_UNASSIGNED
+from ..texts import (
+    AREA_COMBO_LABEL_ALL_AREAS,
+    AREA_COMBO_LABEL_AREAS_NOT_READ,
+    AREA_COMBO_LABEL_UNASSIGNED,
+)
 from .tree_popup_combo import TreePopupComboBoxBase
 
 if TYPE_CHECKING:
@@ -21,6 +25,7 @@ class AreaComboBox(TreePopupComboBoxBase):
         self._open_popup_on_line_edit_press()
         self._area_items: dict[str, QtGui.QStandardItem] = {}
         self._selected_uid: str = ""
+        self._is_unread = False
         self._block_signals: bool = False
         self._tree.clicked.connect(self._on_tree_clicked)
 
@@ -31,6 +36,7 @@ class AreaComboBox(TreePopupComboBoxBase):
         selected_uid: str | None = None,
     ) -> None:
         self._block_signals = True
+        self._is_unread = False
         self._model.clear()
         self._area_items.clear()
         takeoff_set = areas_with_takeoff or set()
@@ -106,7 +112,9 @@ class AreaComboBox(TreePopupComboBoxBase):
 
     def _update_display_text(self) -> None:
         item = self._area_items.get(self._selected_uid)
-        if item:
+        if self._is_unread:
+            self.setEditText(AREA_COMBO_LABEL_AREAS_NOT_READ)
+        elif item:
             self.setEditText(item.text())
         else:
             self.setEditText("")
@@ -128,8 +136,14 @@ class AreaComboBox(TreePopupComboBoxBase):
             font.setBold(uid in areas_with_takeoff)
             item.setFont(font)
 
+    def show_unread(self) -> None:
+        self.clear_areas()
+        self._is_unread = True
+        self._update_display_text()
+
     def clear_areas(self) -> None:
         self._block_signals = True
+        self._is_unread = False
         self._model.clear()
         self._area_items.clear()
         self._select_uid("", emit=False)

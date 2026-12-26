@@ -174,6 +174,100 @@
 - **SQL Server tools.** A failed setup does not remove a database or login that
   somebody else created, a failed password change leaves the server and the file
   with the same password, and restore and the backup check accept long paths.
+- **Shared databases after a lost connection.** A change made just as the
+  connection comes back is no longer lost, and your own unconfirmed save no
+  longer looks like another user's change. A shared database can be edited again
+  sooner, and a placement you undid while the connection was down is no longer
+  reported as not saved.
+- **Damaged rows in a shared database.** When a row was damaged outside the app,
+  only the bid with that row stops updating. Its last good version stays on the
+  screen, one message names the table and the row, waiting changes are kept, and
+  Reload works again after the repair.
+- **Closing the app.** The question about waiting changes also covers page and
+  layer settings that wait for a reload. The app always says why it stayed open,
+  no longer reports a problem when everything was saved, and Close Anyway closes
+  it also when a setting cannot be saved because its file or database is not
+  available.
+- **Two open copies of the program.** They keep each other's settings and
+  database lists, and a removed database no longer comes back. Reset all
+  settings resets every saved setting, also those changed in the other copy.
+- **Refused changes on Access databases.** When Access refuses a change to a
+  page, layer, takeoff, annotation, condition or condition folder, the app now
+  says that the change was not saved. This also covers pasting, new condition
+  types and a layer or page change lost because an earlier change could not be
+  saved.
+- **Refused page and layer changes.** Rotating or flipping a page, changing its
+  scale or overlay image, and adding, moving or renaming a layer now say why
+  when the change was not saved.
+- **Undo and Redo.** A plan edit that fails while it is being prepared no longer
+  leaves items marked as saving or blocks Undo and Redo. Undo and Redo of an
+  overlay alignment now say when the bid is locked.
+- **Layers.** On shared databases, the Layers panel says when the layers cannot
+  be read instead of showing an empty list, and conditions cannot be created or
+  edited without them. Layers whose names differ only in outer spaces are shown
+  as one, and Edit Condition no longer removes a layer that is missing from the
+  list.
+- **Areas that cannot be read.** One message says so, the area box no longer
+  shows "(All Areas)", and drawing, pasting takeoffs and "Assign to Current
+  Area" are switched off until the areas can be read again. Closing the Areas
+  window of the page toolbar no longer deletes the area of the page in that
+  case.
+- **Import, Duplicate Bid and Delete.** They stop and change nothing when
+  something they need cannot be read, and the message names what it was. Opening
+  a bid also names what could not be read; open the bid again to try again.
+- **Exports with unreadable data.** When part of a bid cannot be read, the .ost,
+  .osp, PDF or Summary CSV file is no longer written with missing data. The
+  message says what could not be read, and an older file with the same name
+  stays as it was.
+- **Typical areas in .ost and .osp files.** The counts of typical areas are now
+  exported and come back on import, and the extra user value of a condition
+  stays with its condition.
+- **Read-only export files.** A refused export no longer leaves a hidden
+  temporary file in the folder.
+- **Edit Condition.** Esc now asks first when something was changed, like the
+  close button, and typed changes are kept while a save is running. Changing
+  only the name no longer moves the condition to another layer of the same name
+  or clears a type that is missing from the list.
+- **Open Files, Employees, Job Statuses and Rename Page.** Esc in Open Files
+  keeps your changes to the list. Employees and Job Statuses opened from the
+  menu ask before changes are lost, and Rename Page asks before Next or Previous
+  drops a typed name.
+- **Conditions list.** The app no longer crashes when Group by Type is off and
+  folders stand beside conditions without a folder. Names are sorted without
+  regard to capitals.
+- **Creating a project.** It works again after you add a job status or an
+  employee with the "..." buttons; before, it ended with "Failed to create bid."
+- **Job statuses, payroll classes and employees.** An entry that was saved while
+  the list could not be refreshed is no longer called unsaved or stored twice.
+- **Cover Sheet entries.** A typed job status or estimator that is not added
+  brings the previous entry back, also when another user deleted the one you had
+  chosen. OK refuses a bid number or takeoff increment that cannot be used,
+  names the field and keeps the typed text.
+- **Drawing.** The plan flashes red when the closing side of an area or backout,
+  or any side of a polygon or cloud, is refused. A side that runs through an
+  earlier corner is refused, too. Snap to right angle lands exactly on the right
+  angle, also when a length step is set, and pasting many backouts follows the
+  mouse much faster.
+- **AI takeoff in rotated buildings.** Rooms with a recess and holes that lie
+  against a wall are no longer refused. When a room is filled from the picture
+  of the lines, the notice says that pits and columns inside it are not left out
+  of the area.
+- **AI takeoff holes.** A hole that lies against a wall and covers a column on it,
+  and overlapping holes whose edges meet only at corners, are refused instead of
+  giving a wrong area.
+- **Edit Condition layer.** It shows the name of the condition's own layer when
+  only another layer of the same name is in the list.
+- **Align Overlay Image.** A failed alignment is reported once, in its dialog.
+- **AI takeoff and layers.** It finds the default layer regardless of capitals
+  and outer spaces, and it no longer creates conditions without a layer or a
+  second folder when the layers or folders could not be read.
+- **License file in use.** If another program holds the license file while the
+  app starts, the app reads it at the next license check instead of staying
+  without a license.
+- **SQL logins.** Moving to the SQL Server container, changing its client
+  password and uninstalling it no longer touch a SQL login that the deployment
+  did not create, unless you confirm it. The setup refuses a client login that
+  is the administrator login or sa.
 
 ### Changed
 

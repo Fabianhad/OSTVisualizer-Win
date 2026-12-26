@@ -65,8 +65,8 @@ class _RecordingReadService:
         self._events.append(("get_employees_and_pay_classes", db_path))
         return ["stored employee"], ["stored pay class"]
 
-    def get_bid_areas(self, db_path, bid_uid):
-        self._events.append(("get_bid_areas", db_path, bid_uid))
+    def get_bid_areas_to_edit(self, db_path, bid_uid):
+        self._events.append(("get_bid_areas_to_edit", db_path, bid_uid))
         return ["stored area"]
 
 
@@ -92,7 +92,7 @@ class CoverSheetContextReloadTests(unittest.TestCase):
             [
                 ("get_job_statuses", "a.mdb"),
                 ("get_employees_and_pay_classes", "a.mdb"),
-                ("get_bid_areas", "a.mdb", "bid-1"),
+                ("get_bid_areas_to_edit", "a.mdb", "bid-1"),
             ],
         )
 

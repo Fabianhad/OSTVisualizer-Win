@@ -1610,6 +1610,70 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
         )
         self.assertEqual(stored.calls, [])
 
+    def test_a_rename_may_change_only_upper_and_lower_case(self):
+        stored = _StoredLayers()
+        dialog = self._dialog(stored)
+        dialog.tree.topLevelItem(1).setText(2, "LAYER 2")
+        self.warning.assert_not_called()
+        self.assertEqual(stored.calls, [("rename", "layer-2", "LAYER 2")])
+        self.assertEqual(self._names(dialog), ["Layer 1", "LAYER 2", "Layer 3"])
+
+    def test_a_locked_and_a_shared_layer_cannot_be_renamed_moved_or_deleted(self):
+        for fixed in ({"is_locked": True}, {"is_template": True, "bid_uid": ""}):
+            with self.subTest(fixed=fixed):
+                stored = _StoredLayers()
+                stored.rows[1] = replace(stored.rows[1], **fixed)
+                dialog = self._dialog(stored)
+                for row, changeable in ((0, True), (1, False)):
+                    self._select(dialog, row)
+                    self.assertEqual(
+                        bool(
+                            dialog.tree.topLevelItem(row).flags()
+                            & QtCore.Qt.ItemFlag.ItemIsEditable
+                        ),
+                        changeable,
+                    )
+                    self.assertEqual(dialog.btn_delete.isEnabled(), changeable)
+                    self.assertEqual(dialog.btn_move_down.isEnabled(), changeable)
+                    self.assertTrue(dialog.btn_select.isEnabled())
+                dialog.tree.topLevelItem(1).setText(2, "Doors")
+                self.assertEqual(stored.calls, [])
+
+    def test_the_picked_layer_is_known_by_its_name_and_its_uid(self):
+        dialog = self._dialog(_StoredLayers())
+        self.assertEqual((dialog.selected_name(), dialog.selected_uid()), ("", ""))
+        self._select(dialog, 1)
+        self._click(dialog.btn_select)
+        self.assertEqual(
+            (dialog.selected_name(), dialog.selected_uid()), ("Layer 2", "layer-2")
+        )
+
+    def test_the_check_buttons_change_every_default_layer_shown(self):
+        written = []
+        layers = [
+            replace(row, bid_uid="", is_template=True) for row in _StoredLayers().rows
+        ]
+        dialog = _master_data_support_MasterLayersDialog(
+            _master_data_support_FakeIconProvider(),
+            layers=layers,
+            mode=LayersDialogMode.DEFAULT_LAYERS,
+            callbacks=LayersDialogCallbacks(
+                update_all_show_fn=lambda show: written.append(show) or True
+            ),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.cleanup)
+        for button, shown in (
+            (dialog.btn_uncheck_all, False),
+            (dialog.btn_check_all, True),
+        ):
+            button.click()
+            self.assertEqual(written.pop(), shown)
+            self.assertEqual(
+                [box.isChecked() for box in dialog._checkboxes], [shown] * 3
+            )
+            self.assertEqual([layer.show for layer in layers], [shown] * 3)
+
     def test_the_check_buttons_show_or_hide_every_layer(self):
         for queued in (False, True):
             with self.subTest(queued=queued):

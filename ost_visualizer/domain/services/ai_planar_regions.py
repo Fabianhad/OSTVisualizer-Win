@@ -476,12 +476,13 @@ def _close_gaps(
 ) -> list[tuple[int, int]]:
     if gap_close <= 0.0:
         return []
+    reach = gap_close * (1.0 + 1e-9) + 1e-9
     closures = []
     neighbours = _adjacency(edges)
     dangling = sorted(vertex for vertex, near in neighbours.items() if len(near) == 1)
     order = {vertex: position for position, vertex in enumerate(sorted(neighbours))}
-    near_dangling = _NearVertices(index.points, dangling, gap_close)
-    near_any = _NearVertices(index.points, list(neighbours), gap_close)
+    near_dangling = _NearVertices(index.points, dangling, reach)
+    near_any = _NearVertices(index.points, list(neighbours), reach)
     used: set[int] = set()
     for checked, vertex in enumerate(dangling):
         if checked % DEADLINE_CHECK_EVERY == 0:
@@ -490,7 +491,7 @@ def _close_gaps(
             continue
         point = index.points[vertex]
         best = None
-        best_distance = gap_close
+        best_distance = reach
         for other in sorted(near_dangling.near(point)):
             if (
                 other == vertex

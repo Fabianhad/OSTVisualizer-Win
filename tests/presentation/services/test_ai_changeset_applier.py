@@ -100,6 +100,8 @@ from tests.application.services.test_project_write_service import _Harness, _Seq
 DB = "C:/jobs/a.mdb"
 SQUARE = (0.0, 0.0, 480.0, 0.0, 480.0, 360.0, 0.0, 360.0)
 HOLE = (120.0, 120.0, 240.0, 120.0, 240.0, 240.0, 120.0, 240.0)
+LAYERS_UNREAD = "The layers could not be read."
+FOLDERS_UNREAD = "The condition folders could not be read."
 
 
 def _registry_unavailable() -> LookupError:
@@ -130,6 +132,14 @@ class FakeProjectData:
         self.folders = {}
         self.takeoffs = [Takeoff("t-old", "42", "p1", position=[1.0, 2.0, 3.0, 4.0])]
         self.locked = False
+        self.layers_unread = False
+        self.folders_unread = False
+
+    def are_bid_layers_unread(self):
+        return self.layers_unread
+
+    def are_condition_folders_unread(self):
+        return self.folders_unread
 
     def get_current_bid_ref(self):
         return self.bid_ref
@@ -579,6 +589,39 @@ class ElementApplyTests(ApplierTestCase):
         self.approve_and_apply(_elements())
         self.assertIsNone(self.write.calls[2][3].existing_folder_uid)
 
+    def test_new_conditions_are_refused_while_their_layers_or_folders_are_unread(self):
+        cases = (
+            (True, False, LAYERS_UNREAD),
+            (False, True, FOLDERS_UNREAD),
+            (True, True, f"{LAYERS_UNREAD}\n{FOLDERS_UNREAD}"),
+        )
+        for sql in (False, True):
+            for layers, folders, message in cases:
+                with self.subTest(sql=sql, layers=layers, folders=folders):
+                    self.setUp()
+                    self.write.sql = sql
+                    self.project.layers_unread = layers
+                    self.project.folders_unread = folders
+                    _uid, outcome = self.approve_and_apply(_elements())
+                    self.assertEqual(
+                        (outcome.success, outcome.code, outcome.message),
+                        (False, "apply_failed", message),
+                    )
+                    self.assertEqual(self.write.calls, [])
+                    self.project.layers_unread = self.project.folders_unread = False
+                    self.assertTrue(self.approve_and_apply(_elements())[1].success)
+
+    def test_unread_lists_do_not_stop_what_does_not_need_them(self):
+        self.project.layers_unread = self.project.folders_unread = True
+        for changeset in (
+            _elements(condition_key="existing:42", conditions=()),
+            _scale_changeset(),
+        ):
+            with self.subTest(changeset.kind):
+                uid, outcome = self.approve_and_apply(changeset)
+                self.assertTrue(outcome.success, outcome.message)
+                self.assertTrue(self.undo(uid).success)
+
     def test_denied_access_writes_nothing(self):
         self.denial = "AI takeoff needs permission to place takeoffs."
         _uid, outcome = self.approve_and_apply(_elements())
@@ -1018,6 +1061,26 @@ class UndoTests(ApplierTestCase):
         )
         self.assertTrue(self.undo(uid).success)
         self.assertEqual(self.write.calls[-1][1].folder_uid, "101")
+
+    def test_the_session_folder_is_not_removed_while_the_folders_are_unread(self):
+        uid, _outcome = self.approve_and_apply(_elements())
+        reused_uid, _outcome = self.approve_and_apply(_elements())
+        stored = dict(self.project.folders)
+        self.project.folders = {}
+        self.project.folders_unread = True
+        written = len(self.write.calls)
+        outcome = self.undo(uid)
+        self.assertEqual(
+            (outcome.success, outcome.code, outcome.message),
+            (False, "apply_failed", FOLDERS_UNREAD),
+        )
+        self.assertEqual(len(self.write.calls), written)
+        self.assertEqual(self.store.get(uid).status, STATUS_APPLIED)
+        self.assertTrue(self.undo(reused_uid).success)
+        self.project.folders = stored
+        self.project.folders_unread = False
+        self.assertTrue(self.undo(uid).success)
+        self.assertEqual(self.project.folders, {})
 
     def test_a_folder_nested_in_the_session_folder_keeps_it(self):
         uid, _ = self.approve_and_apply(_elements())

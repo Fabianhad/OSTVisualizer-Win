@@ -215,6 +215,64 @@ class _PastedShape(NamedTuple):
         )
 
 
+class _BackoutHost:
+    def __init__(
+        self,
+        cs,
+        takeoffs: dict[str, Takeoff],
+        conditions: dict[str, Condition],
+        uid: str,
+        exclude_uid: str | None = None,
+    ) -> None:
+        self._cs = cs
+        self._takeoffs = takeoffs
+        self._conditions = conditions
+        self._uid = uid
+        self._exclude_uid = exclude_uid
+
+    def refuses(self, outline: PlanOutline) -> bool:
+        if self._outline is None or not outline.is_inside(self._outline):
+            return True
+        symbols, backouts = self._children
+        return path_intersects_any(outline.path, symbols) or any(
+            outline.overlaps(backout) for backout in backouts
+        )
+
+    @cached_property
+    def _outline(self) -> PlanOutline | None:
+        host = self._takeoffs.get(self._uid)
+        return None if host is None else self._outline_at(host.position)
+
+    @cached_property
+    def _children(self) -> tuple[list[QPainterPath], list[PlanOutline]]:
+        symbols, backouts = [], []
+        for child in self._takeoffs.values():
+            condition = self._conditions.get(child.condition_uid)
+            if (
+                child.parent_uid != self._uid
+                or child.uid == self._exclude_uid
+                or condition is None
+            ):
+                continue
+            position = self._cs.parse_position(child.position)
+            if condition.is_attachment and len(position) == _POINT_COORDINATE_COUNT:
+                corners = _point_takeoff_corners(child, condition)
+                symbols.append(
+                    position_polygon_path(
+                        self._cs, [value for corner in corners for value in corner]
+                    )
+                )
+            elif condition.is_area and (outline := self._outline_at(child.position)):
+                backouts.append(outline)
+        return symbols, backouts
+
+    def _outline_at(self, position) -> PlanOutline | None:
+        values = self._cs.parse_position(position)
+        if len(values) < _MIN_AREA_POSITION_LENGTH:
+            return None
+        return PlanOutline(self._cs.transform_vertices_to_2d(values))
+
+
 def _is_same_point(first: tuple[float, float], second: tuple[float, float]) -> bool:
     return math.dist(first, second) <= _COINCIDENT_POINT_TOLERANCE
 
@@ -223,8 +281,12 @@ def _outline_is_blocked(points: list[tuple[float, float]]) -> bool:
     return (
         polyline_self_intersects(points)
         or _runs_straight_back(points)
-        or _ends_on_earlier_side(points)
+        or _touches_earlier_side(points)
     )
+
+
+def _touches_earlier_side(points: list[tuple[float, float]]) -> bool:
+    return _ends_on_earlier_side(points) or _runs_through_earlier_corner(points)
 
 
 def _ends_on_earlier_side(points: list[tuple[float, float]]) -> bool:
@@ -232,6 +294,14 @@ def _ends_on_earlier_side(points: list[tuple[float, float]]) -> bool:
         point_to_segment_distance(*points[-1], *start, *corner)
         <= _OUTLINE_EDGE_TOLERANCE
         for start, corner in itertools.pairwise(points[:-2])
+    )
+
+
+def _runs_through_earlier_corner(points: list[tuple[float, float]]) -> bool:
+    return any(
+        point_to_segment_distance(*corner, *points[-2], *points[-1])
+        <= _OUTLINE_EDGE_TOLERANCE
+        for corner in points[:-3]
     )
 
 
@@ -298,6 +368,7 @@ _DRAG_ANNOTATION_TYPES = (
     - _INK_ANNOTATION_TYPES
     - _POINT_ANNOTATION_TYPES
 )
+_REFUSED_COLOR = QColor(200, 0, 0)
 _TEXT_SELECTION_OUTLINE_COLOR = QColor(128, 128, 128)
 
 
@@ -522,15 +593,20 @@ class PlacementModeMixin:
         if not self._snap_to_right_angle_enabled or not self._place_points:
             return target_x, target_y, False
         first_x, first_y = self._place_points[0]
-        first_scene = self._ost_to_scene_pos(first_x, first_y)
-        target_scene = self._ost_to_scene_pos(target_x, target_y)
-        first_vp = self.mapFromScene(first_scene)
-        target_vp = self.mapFromScene(target_scene)
+        target_vp = self.mapFromScene(self._ost_to_scene_pos(target_x, target_y))
+        beside_vp = self.mapFromScene(self._ost_to_scene_pos(first_x, target_y))
+        level_vp = self.mapFromScene(self._ost_to_scene_pos(target_x, first_y))
         threshold_px = float(self._snap_to_right_angle_threshold_px)
         if threshold_px <= 0.0:
             return target_x, target_y, False
-        snap_x = abs(target_vp.x() - first_vp.x()) <= threshold_px
-        snap_y = abs(target_vp.y() - first_vp.y()) <= threshold_px
+        snap_x = (
+            math.hypot(beside_vp.x() - target_vp.x(), beside_vp.y() - target_vp.y())
+            <= threshold_px
+        )
+        snap_y = (
+            math.hypot(level_vp.x() - target_vp.x(), level_vp.y() - target_vp.y())
+            <= threshold_px
+        )
         if snap_x:
             target_x = first_x
         if snap_y:
@@ -562,13 +638,17 @@ class PlacementModeMixin:
         candidate_x, candidate_y = target_x, target_y
         if right_angle_candidate_active:
             candidate_x, candidate_y = right_x, right_y
-        final_x, final_y = self._snap_angle_for_placement(
-            origin_x, origin_y, candidate_x, candidate_y, snap_kind
+        final_x, final_y = self._snap_angle(
+            origin_x, origin_y, candidate_x, candidate_y
         )
         right_angle_indicator_active = (
             right_angle_candidate_active
             and self._is_right_angle_aligned_to_first_point(final_x, final_y)
         )
+        if not right_angle_indicator_active:
+            final_x, final_y = self._snap_angle_for_placement(
+                origin_x, origin_y, candidate_x, candidate_y, snap_kind
+            )
         return AreaPlacementEndpoint(
             final_x=final_x,
             final_y=final_y,
@@ -1324,6 +1404,8 @@ class PlacementModeMixin:
         self._add_preview_item(item, page_transform)
 
     def update_annotation_place_preview(self, cursor_scene: QtCore.QPointF) -> None:
+        if self._place_flashing:
+            return
         self.clear_place_preview()
         if self._annotation_place_type not in PLACEABLE_ANNOTATION_TYPES:
             return
@@ -1418,6 +1500,9 @@ class PlacementModeMixin:
     def handle_annotation_place_press(self, event) -> bool:
         if self._annotation_place_type not in PLACEABLE_ANNOTATION_TYPES:
             return False
+        if self._place_flashing:
+            event.accept()
+            return True
         scene_pos = self.mapToScene(event.position().toPoint())
         if self._annotation_place_type in _POINT_ANNOTATION_TYPES:
             return self._press_point_annotation(event, scene_pos)
@@ -1476,17 +1561,24 @@ class PlacementModeMixin:
         if self._is_annotation_close_to_first(scene_pos) or self._returns_to_first(
             self._annotation_place_points, target, (ost_x, ost_y)
         ):
-            position = [v for point in self._annotation_place_points for v in point]
-            self._commit_annotation_placement(self._annotation_place_type, position)
+            if polygon_is_valid(self._annotation_place_points):
+                position = [v for point in self._annotation_place_points for v in point]
+                self._commit_annotation_placement(self._annotation_place_type, position)
+            else:
+                self.update_annotation_place_preview(scene_pos)
+                self._flash_refused_annotation()
             event.accept()
             return True
         candidate = [*self._annotation_place_points, (ost_x, ost_y)]
         is_repeated = event.type() == QtCore.QEvent.Type.MouseButtonDblClick or (
             _is_same_point(self._annotation_place_points[-1], (ost_x, ost_y))
         )
-        if not is_repeated and not _outline_is_blocked(candidate):
+        is_blocked = not is_repeated and _outline_is_blocked(candidate)
+        if not is_repeated and not is_blocked:
             self._annotation_place_points.append((ost_x, ost_y))
         self.update_annotation_place_preview(scene_pos)
+        if is_blocked:
+            self._flash_refused_annotation()
         event.accept()
         return True
 
@@ -1662,8 +1754,6 @@ class PlacementModeMixin:
     def _flash_invalid_preview(self, condition_color: QColor) -> None:
         if self._place_flashing:
             return
-        self._place_flashing = True
-        red = QColor(200, 0, 0)
         fill_item = next(
             (
                 it
@@ -1674,12 +1764,23 @@ class PlacementModeMixin:
             None,
         )
         if fill_item is None:
-            self._place_flashing = False
             return
-        fill_item.setPen(QPen(condition_color))
-        fill_item.setBrush(QBrush(condition_color))
+        self._flash_preview_item(
+            fill_item, condition_color, QPen(_REFUSED_COLOR), QBrush(_REFUSED_COLOR)
+        )
+
+    def _flash_refused_annotation(self) -> None:
+        item = self._place_preview_items[0]
+        self._flash_preview_item(item, _REFUSED_COLOR, item.pen(), item.brush())
+
+    def _flash_preview_item(
+        self, flashed: QGraphicsPathItem, color: QColor, pen: QPen, brush: QBrush
+    ) -> None:
+        self._place_flashing = True
+        flashed.setPen(QPen(color))
+        flashed.setBrush(QBrush(color))
         weak_self = weakref.ref(self)
-        weak_item = weakref.ref(fill_item)
+        weak_item = weakref.ref(flashed)
 
         def _restore() -> None:
             view = weak_self()
@@ -1688,8 +1789,8 @@ class PlacementModeMixin:
                 return
             if not view._place_flashing or item not in view._place_preview_items:
                 return
-            item.setPen(QPen(red))
-            item.setBrush(QBrush(red))
+            item.setPen(pen)
+            item.setBrush(brush)
             view._place_flashing = False
 
         QtCore.QTimer.singleShot(220, _restore)
@@ -1896,14 +1997,11 @@ class PlacementModeMixin:
         polyline_pts = [*scene_pts, snapped_end]
         end = (endpoint.final_x, endpoint.final_y)
         outline = [*pts, end]
+        closes = self._is_near_first_corner(
+            cs, context.cursor
+        ) or self._returns_to_first(pts, (context.ost_x, context.ost_y), end)
         is_invalid = (
-            polyline_self_intersects(polyline_pts)
-            or _runs_straight_back(outline)
-            or (
-                _ends_on_earlier_side(outline)
-                and not self._is_near_first_corner(cs, context.cursor)
-                and not self._returns_to_first(pts, (context.ost_x, context.ost_y), end)
-            )
+            not polygon_is_valid(pts) if closes else _outline_is_blocked(outline)
         )
         path = QPainterPath()
         path.moveTo(scene_pts[0][0], scene_pts[0][1])
@@ -1941,14 +2039,13 @@ class PlacementModeMixin:
         self, context: _PlacePreviewContext, path: QPainterPath, *, is_invalid: bool
     ) -> None:
         page_transform = context.page_transform
-        fill_color = QColor(200, 0, 0) if is_invalid else context.qcolor
         if self._backout_parent_uid and not is_invalid:
             self._update_parent_hole_preview(path)
         elif is_invalid:
             item = QGraphicsPathItem()
             item.setPath(path)
-            item.setPen(QPen(fill_color))
-            item.setBrush(QBrush(fill_color))
+            item.setPen(QPen(_REFUSED_COLOR))
+            item.setBrush(QBrush(_REFUSED_COLOR))
             item.setOpacity(context.preview_opacity)
             item.setZValue(TAKEOFF_PREVIEW_BODY_Z)
             self._add_preview_item(item, page_transform)
@@ -2038,7 +2135,7 @@ class PlacementModeMixin:
         self, event, scene_pos, cs, active_uid, ost_x, ost_y, snap_kind
     ) -> None:
         if self._is_near_first_corner(cs, event.position().toPoint()):
-            self._close_area_placement()
+            self._close_area_placement(active_uid)
             return
         last_ox, last_oy = self._place_points[-1]
         endpoint = self._area_final_endpoint_for_placement(
@@ -2047,14 +2144,13 @@ class PlacementModeMixin:
         target = (ost_x, ost_y)
         ost_x, ost_y = endpoint.final_x, endpoint.final_y
         if self._returns_to_first(self._place_points, target, (ost_x, ost_y)):
-            self._close_area_placement()
+            self._close_area_placement(active_uid)
             return
         if _is_same_point(self._place_points[-1], (ost_x, ost_y)):
             return
         candidate = [*self._place_points, (ost_x, ost_y)]
         if _outline_is_blocked(candidate):
-            flash_hex, _ = self._condition_preview_color_and_opacity(active_uid)
-            self._flash_invalid_preview(QColor(flash_hex))
+            self._flash_refused_area(active_uid)
         elif not self._backout_parent_uid or (
             self.is_inside_parent(ost_x, ost_y)
             and not self._point_in_sibling_hole(ost_x, ost_y)
@@ -2063,6 +2159,8 @@ class PlacementModeMixin:
             self.update_place_preview(scene_pos)
 
     def _is_near_first_corner(self, cs, cursor: QtCore.QPoint) -> bool:
+        if len(self._place_points) < _MIN_POLYGON_POINTS:
+            return False
         first_ost_x, first_ost_y = self._place_points[0]
         factor = cs.scale_ratio / (72.0 * cs.view_scale)
         first_scene = self._pt_to_scene(first_ost_x / factor, first_ost_y / factor)
@@ -2070,10 +2168,7 @@ class PlacementModeMixin:
         dist = (
             (cursor.x() - first_vp.x()) ** 2 + (cursor.y() - first_vp.y()) ** 2
         ) ** 0.5
-        return (
-            dist <= _POLYGON_CLOSE_SNAP_PX
-            and len(self._place_points) >= _MIN_POLYGON_POINTS
-        )
+        return dist <= _POLYGON_CLOSE_SNAP_PX
 
     def _returns_to_first(
         self, points: list[tuple[float, float]], *targets: tuple[float, float]
@@ -2082,8 +2177,13 @@ class PlacementModeMixin:
             _is_same_point(points[0], target) for target in targets
         )
 
-    def _close_area_placement(self) -> None:
+    def _flash_refused_area(self, active_uid: str) -> None:
+        flash_hex, _ = self._condition_preview_color_and_opacity(active_uid)
+        self._flash_invalid_preview(QColor(flash_hex))
+
+    def _close_area_placement(self, active_uid: str) -> None:
         if not polygon_is_valid(self._place_points):
+            self._flash_refused_area(active_uid)
             return
         pos_flat = [v for pt in self._place_points for v in pt]
         if self._backout_parent_uid:
@@ -2373,41 +2473,14 @@ class PlacementModeMixin:
         if not parent_uid:
             return False
         cs = self._scene_builder.get_coordinate_system()
-        new_outline = PlanOutline(cs.transform_vertices_to_2d(pos_flat))
-        parent = self._current_takeoffs.get(parent_uid)
-        if parent is None:
-            return True
-        parent_pos = cs.parse_position(parent.position)
-        if len(parent_pos) < _MIN_AREA_POSITION_LENGTH:
-            return True
-        parent_outline = PlanOutline(cs.transform_vertices_to_2d(parent_pos))
-        if not new_outline.is_inside(parent_outline):
-            return True
-        for child in self._current_takeoffs.values():
-            condition = self._current_conditions.get(child.condition_uid)
-            if (
-                child.parent_uid != parent_uid
-                or child.uid == exclude_uid
-                or condition is None
-            ):
-                continue
-            child_pos = cs.parse_position(child.position)
-            if condition.is_attachment and len(child_pos) == _POINT_COORDINATE_COUNT:
-                corners = _point_takeoff_corners(child, condition)
-                footprint = position_polygon_path(
-                    cs, [value for corner in corners for value in corner]
-                )
-                if path_intersects_any(new_outline.path, [footprint]):
-                    return True
-            elif (
-                condition.is_area
-                and len(child_pos) >= _MIN_AREA_POSITION_LENGTH
-                and new_outline.overlaps(
-                    PlanOutline(cs.transform_vertices_to_2d(child_pos))
-                )
-            ):
-                return True
-        return False
+        host = _BackoutHost(
+            cs,
+            self._current_takeoffs,
+            self._current_conditions,
+            parent_uid,
+            exclude_uid,
+        )
+        return host.refuses(PlanOutline(cs.transform_vertices_to_2d(pos_flat)))
 
     def _find_attachment_parent_at(
         self,
@@ -2569,6 +2642,7 @@ class PlacementModeMixin:
         cs = self._scene_builder.get_coordinate_system()
         pending_shapes: dict[object, list[_PastedShape]] = {}
         accepted_paths = {}
+        hosts: dict[str, _BackoutHost] = {}
         for index in ordered:
             pos = translated_list[index]
             source = sources[index] if index < len(sources) else {}
@@ -2630,8 +2704,16 @@ class PlacementModeMixin:
                             [position_polygon_path(cs, hole) for hole in holes],
                         ):
                             continue
-                    elif self._check_hole_overlap(pos, parent_uid=parent.uid):
-                        continue
+                    else:
+                        if parent.uid not in hosts:
+                            hosts[parent.uid] = _BackoutHost(
+                                cs,
+                                self._current_takeoffs,
+                                self._current_conditions,
+                                parent.uid,
+                            )
+                        if hosts[parent.uid].refuses(shape.outline):
+                            continue
                     obstacles = [
                         other
                         for other in pending_shapes.get(parent.uid, ())

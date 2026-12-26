@@ -792,6 +792,308 @@ class ScaleTests(unittest.TestCase):
             (plan.status, plan.candidate.label), ("resolved", '1/8"=1\'-0"')
         )
 
+    def assert_asks(self, text):
+        plan = self.plan_of(text, "FOUNDATION PLAN")
+        self.assertEqual((plan.status, plan.candidate), ("ambiguous", None))
+        loose = self.plan_of(text, "NOTES")
+        self.assertIn(loose.status, ("ambiguous", "none"))
+        self.assertIsNone(loose.candidate)
+
+    def test_a_number_glued_to_a_word_of_two_letters_makes_the_app_ask(self):
+        foot = '" = 1\'-0"'
+        for text, labels in (
+            ("FOUNDATION PLAN1 1/2", ("1 1/2", "1/2")),
+            ("DETAIL1 1/2", ("1 1/2", "1/2")),
+            ("PLAN1-1/2", ("1 1/2", "1/2")),
+            ("Plan12 1/8", ("12 1/8", "1/8")),
+            ("AD1 1/8", ("1 1/8", "1/8")),
+            ("PLAN1, 1/2", ("1, 1/2",)),
+            ("PLAN1.1/2", ("1.1/2",)),
+            ("PLAN1 .5", ("1 .5",)),
+            ("PLAN5'-6", ("5'-6", "6")),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    [hit[0] for hit in parse_scale_label(text + foot)],
+                    [f'{label}"=1\'-0"' for label in labels],
+                )
+                self.assert_asks(text + foot)
+
+    def test_a_number_glued_to_one_letter_is_a_sheet_name(self):
+        for text in ("A1 1/8", "A12 1/8", "SHEET A1 1/8", "A1, 1/8", "A1-1/8"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    parse_scale_label(f'{text}" = 1\'-0"'),
+                    [('1/8"=1\'-0"', 0.125, 12.0)],
+                )
+
+    def test_a_mark_between_the_whole_number_and_the_fraction_makes_the_app_ask(self):
+        for inches in (
+            *('1"1/2', "1;1/2", "1:1/2", "1#1/2", "1\u00b01/2", "1|1/2", "1@1/2"),
+            *("1%1/2", "1=1/2", "1)1/2", "1(1/2", "1''1/2", "1 ;1/2", '1 "1/2'),
+            *('1" 1/2', "1'' 1/2", '1 " 1/2', '1"  1/2', '1"-1/2', '1" - 1/2'),
+            *('1", 1/2', '1";1/2', "1;-1/2", "1 IN 1/2", "1 INCH 1/2", "1 IN;1/2"),
+            *("8'-6\" 1/2", "8'-0\" 1/2", "1[1/2", "1]1/2", "1{1/2", "1}1/2"),
+            *("1-''1/2", '1-"1/2'),
+            *('1"1.5', '1" .5', '24" X 36"1/4', '24"X36"1/4'),
+        ):
+            for prefix in ("", "SCALE: ", "SCALE"):
+                text = f'{prefix}{inches}" = 1\'-0"'
+                with self.subTest(text=ascii(text)):
+                    ((label, sf1, sf2),) = parse_scale_label(text)
+                    self.assertEqual((sf1, sf2), (None, None))
+                    self.assertTrue(inches.endswith(label.split('"=1')[0]), label)
+                    self.assert_asks(text)
+
+    def test_a_sheet_size_or_a_separated_number_before_the_scale_stays_clear(self):
+        for text in (
+            *('24" X 36"', '24" x 36"', '24"X36"', '24" \u00d7 36"', "24X36"),
+            *('24" X 36",', '24" X 36" -', "24 IN X 36 IN", "24 INCHES X 36 INCHES"),
+            *('11" X 8.5"', '11" X 8 1/2"', "SHEET 3;", "SHEET 3:", "SHEET 3 #"),
+            *("SHEET 3 |", "(3)", "SCALE 1:48 =", '12" SLAB', "24X36,"),
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(
+                    parse_scale_label(f'{text} 1/4" = 1\'-0"'),
+                    [('1/4"=1\'-0"', 0.25, 12.0)],
+                )
+        for text in ("DETAIL 3 (", "SCALE 1:48 (", "NO. 3: [", "NO. 3 {"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    parse_scale_label(f'{text}1/4" = 1\'-0"'),
+                    [('1/4"=1\'-0"', 0.25, 12.0)],
+                )
+
+    def test_a_scale_glued_to_the_scale_before_it_stays_clear(self):
+        eighth = ('1/8"=1\'-0"', 0.125, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, hits in (
+            ('1/8"=1\'-0"', [eighth]),
+            ('1/8"=1\'-0";', [eighth]),
+            ('1/8"=1\'-0" ', [eighth]),
+            ('1/8" = 1 FOOT 0 INCHES ', [eighth]),
+            ('1"=20\'-0"', [twenty]),
+            ("1\"=20'", [twenty]),
+        ):
+            with self.subTest(text=text):
+                self.assertCountEqual(
+                    parse_scale_label(text + '1/4"=1\'-0"'),
+                    [*hits, ('1/4"=1\'-0"', 0.25, 12.0)],
+                )
+
+    def test_scales_written_with_whole_words_are_read(self):
+        quarter = ('1/4"=1\'-0"', 0.25, 12.0)
+        half = ('1 1/2"=1\'-0"', 1.5, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, hit in (
+            ("1 INCH = 20 FEET", twenty),
+            ("1 inch = 20 feet", twenty),
+            ("SCALE: 1 INCH = 20'", twenty),
+            ('1" = 20 FEET', twenty),
+            ("1 INCH = 20 FEET 0 INCHES", twenty),
+            ("1 INCH = 20 FEET.", twenty),
+            ("1 INCH = 1 FOOT", ('1"=1\'-0"', 1.0, 12.0)),
+            ('1/4" = 1 FOOT', quarter),
+            ("1/4 INCH = 1 FOOT", quarter),
+            ("1/4 INCH = 1'-0\"", quarter),
+            ("1/4 INCH = 1 FOOT-0 INCHES", quarter),
+            ("1 1/2 INCHES = 1 FOOT", half),
+            ("1-1/2 INCHES = 1 FOOT", half),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [hit])
+                plan = self.plan_of(text, "ROOF PLAN")
+                self.assertEqual(
+                    (plan.status, plan.candidate.label), ("resolved", hit[0])
+                )
+
+    def test_words_that_are_not_exactly_inch_or_foot_are_not_read(self):
+        for text in (
+            "1 INCHS = 20 FEET",
+            "1 INCH = 20 FEETS",
+            '1/4" = 1 FOOTING',
+            '1/4" = 1 FOOTER',
+            "1 INCH = 20 FEET 6 INCHES",
+            "1 INCH = 20 FEET 6 INCH",
+            "1 INCH = 20 FEET-6 INCHES",
+            "1 INCH = 20 FEET, 6 INCHES",
+            "1 INCH = 20 FEET AND 6 INCHES",
+            "1 INCH = 20 FEET & 6 1/2 INCHES",
+            "1/4 INCH = 1 FOOT 3/4 INCH",
+            "1\"=20' 6 INCHES",
+            "ONE INCH = 20 FEET",
+            "1 INCH EQUALS 20 FEET",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [])
+
+    def test_an_unclear_number_before_a_worded_scale_makes_the_app_ask(self):
+        for text in (
+            "1 AND 1/2 INCHES = 1 FOOT",
+            "1 INCH 1/2 INCH = 1 FOOT",
+            "PLAN1 1/2 INCHES = 1 FOOT",
+            "5 FEET 6 INCHES = 1 FOOT",
+            "5 FEET, 6 INCHES = 1 FOOT",
+            "5 FEET AND 6 INCHES = 1 FOOT",
+            "5 FEET & 6 INCHES = 1 FOOT",
+            "5', 6 INCHES = 1 FOOT",
+            "5', 6\" = 1 FOOT",
+            "5' AND 6 INCHES = 1 FOOT",
+            "0.1 INCH = 20 FEET",
+            "1 INCH = 15 FEET",
+        ):
+            with self.subTest(text=text):
+                self.assert_asks(text)
+
+    def test_a_number_written_as_a_word_before_the_scale_makes_the_app_ask(self):
+        for text in (
+            "ONE AND 1/2 INCH = 1 FOOT",
+            "One and 1/2 inches = 1 foot",
+            "ONE & 1/2 INCH = 1 FOOT",
+            "ONE 1/2 INCH = 1 FOOT",
+            "ONE-1/2 INCH = 1 FOOT",
+            "TWELVE AND 1/2 INCH = 1 FOOT",
+            "A 1/2 INCH = 1 FOOT",
+            "HALF 1 INCH = 20 FEET",
+            "QUARTER 1 INCH = 20 FEET",
+            "AND 1/2 INCH = 1 FOOT",
+            "& 1/2 INCH = 1 FOOT",
+            "FIVE FEET 6 INCHES = 1 FOOT",
+            "FIVE FEET, 6 INCHES = 1 FOOT",
+            'ONE AND 1/2" = 1 FOOT',
+            'ONE AND 1/2" = 1\'-0"',
+            'SCALE: ONE & 1/2" = 1\'-0"',
+            'TWELVE AND 1/2" = 1\'-0"',
+        ):
+            with self.subTest(text=text):
+                self.assert_asks(text)
+        for text in (
+            "1 INCH = 20 FEET SIX INCHES",
+            "1 INCH = 20 FEET AND SIX INCHES",
+            "1 INCH = 20 FEET, ONE HALF INCH",
+            "1 INCH = 20' SIX INCHES",
+            "1 INCH = 20', 6 INCHES",
+            "1 INCH = 20', 6 1/2 INCHES",
+            '1 INCH = 20 FEET, 6"',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [])
+
+    def test_every_count_word_and_spaced_numbers_before_the_scale_make_the_app_ask(
+        self,
+    ):
+        for before in (
+            *("TWO AND 1/2", "THREE AND 1/2", "FOUR AND 1/2", "SEVEN AND 1/2"),
+            *("EIGHT AND 1/2", "NINE AND 1/2", "TEN AND 1/2", "ELEVEN AND 1/2"),
+            *("5 ' - 1/2", "1 / 2 3"),
+            *("UPSCALE 1 1/2", '24X36"1/2', "24'X36\"1/2", "X_1 .5"),
+            "1/4\" = 1'-6",
+        ):
+            with self.subTest(before=before):
+                self.assert_asks(f'{before}" = 1\'-0"')
+
+    def test_inches_after_the_feet_are_never_dropped_in_any_spelling(self):
+        for text in (
+            *('1/4" = 1\'6-1/2"', '1/4" = 1\'6 - 1/2"', '1/4" = 1\'6 1 / 2"'),
+            *('1/4" = 1\'1 / 2"', '1/4" = 1\'0 - 6"', '1/4" = 1\'0.5"'),
+            *('1/4" = 1\'10"', '1/4" = 1\'-0.5"', '1/4" = 1\'-0 - 6"'),
+            *("1/4\" = 1'-11", '1/4" = 1\'-.5"', '1" = 20\' .5"'),
+            *('1 INCH = 20 FEET, 6.5"', '1 INCH = 20 FEET, 6-1/2"'),
+            *('1 INCH = 20 FEET, 6 1 / 2"', "1 INCH = 20 FEET, .5 INCH"),
+            '1 INCH = 20 FEET, .5"',
+            *("1 INCH = 20', .5 INCH", "1 INCH = 20', 1/2 INCH"),
+            *("1 INCH = 20 FEET-ONE INCH", "1 INCH = 20 FEET & ONE INCH"),
+            "1 INCH = 20 FEET ONE-HALF INCH",
+            *('1" = 20 FT. 6 IN.', '1/4" = 1 FT. 6 IN.', '1/4" = 1 FT.-6 IN.'),
+            *("1 INCH = 20 FT. 6 INCHES", "1 INCH = 20 FT., 6 INCHES"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [])
+
+    def test_points_sizes_and_spaces_that_drop_nothing_keep_the_scale(self):
+        quarter = ('1/4"=1\'-0"', 0.25, 12.0)
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text, hit in (
+            ('1 / 4" = 1\'-0"', quarter),
+            ('24" X 8-1/2" 1/4" = 1\'-0"', quarter),
+            ('24" X 8 - 1 / 2" 1/4" = 1\'-0"', quarter),
+            ('ELEV 3 @ 1/4" = 1\'-0"', quarter),
+            ('1/4" = 1 FT.', quarter),
+            ('1/4" = 1 FT.-0 IN.', quarter),
+            ("1\" = 20', 24 INCHES X 36 INCHES", twenty),
+            ("1\" = 20', 6 INCHES X 9 INCHES", twenty),
+            ('1" = 20\' 6" \u00d7 9"', twenty),
+            ("1\" = 20'-6 X 9", twenty),
+            ("1 IN. = 20 FT. 0 IN.", twenty),
+            ('1 IN. = 20 FT. 24" X 36"', twenty),
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(parse_scale_label(text), [hit])
+
+    def test_plain_words_and_heights_before_the_scale_keep_it_clear(self):
+        quarter = ('1/4"=1\'-0"', 0.25, 12.0)
+        for before in (
+            "SCALE AND NOTES: ",
+            "PLAN AND ",
+            "STONE AND ",
+            "PLAN & ",
+            "DETAIL A ",
+            "LEVEL ONE ",
+            "AT 8', ",
+            "AT 8 FT, ",
+            "AT 8 FEET, ",
+            "AT 8' AND ",
+        ):
+            with self.subTest(before=before):
+                self.assertEqual(parse_scale_label(before + '1/4" = 1\'-0"'), [quarter])
+        for after in ("", " A TYPICAL 12 INCH MAIN", ", 24 INCH MAIN", ", 0 INCHES"):
+            with self.subTest(after=after):
+                self.assertEqual(
+                    parse_scale_label(f"1\" = 20'{after}"), [("1\"=20'", 1.0, 240.0)]
+                )
+        for before in ("SCALE AND NOTES: ", "FOUNDATION PLAN ", "SHEET ONE: "):
+            with self.subTest(before=before):
+                self.assertEqual(
+                    parse_scale_label(before + "1/4 INCH = 1 FOOT"), [quarter]
+                )
+        self.assertEqual(
+            parse_scale_label("AT 5', 12 INCHES = 1 FOOT"), [('12"=1\'-0"', 12.0, 12.0)]
+        )
+
+    def test_two_worded_scales_on_one_line_stay_apart(self):
+        for joiner in (" AND ", ", ", " & "):
+            with self.subTest(joiner=joiner):
+                self.assertEqual(
+                    parse_scale_label(
+                        f"1 INCH = 20 FEET{joiner}1/4 INCH = 1 FOOT 0 INCHES"
+                        f"{joiner}1/8 INCH = 1 FOOT"
+                    ),
+                    [
+                        ('1/4"=1\'-0"', 0.25, 12.0),
+                        ('1/8"=1\'-0"', 0.125, 12.0),
+                        ("1\"=20'", 1.0, 240.0),
+                    ],
+                )
+
+    def test_apostrophes_with_a_space_between_them_are_no_feet(self):
+        for text in (
+            "1\" = 10' '",
+            "1\" = 10 '  '",
+            "1/8\" = 1' '",
+            '1"=20\u2019 \u2032',
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(parse_scale_label(text), [])
+
+    def test_an_engineering_scale_glued_to_the_word_scale_is_read(self):
+        twenty = ("1\"=20'", 1.0, 240.0)
+        for text in ("SCALE1\"=20'", 'Scale1" = 20\'-0"', "SCALE1 INCH = 20 FEET"):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [twenty])
+        for text in ("SCALE11\"=20'", "PLAN1\"=20'", "UPSCALE1\"=20'"):
+            with self.subTest(text=text):
+                self.assertEqual(parse_scale_label(text), [])
+
     def test_a_mixed_number_after_a_scale_word_colon_or_bracket_stays_whole(self):
         for text in (
             '1 1/2" = 1\'-0"',

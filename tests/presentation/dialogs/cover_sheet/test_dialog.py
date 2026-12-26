@@ -47,6 +47,9 @@ from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
 from ost_visualizer.presentation.dialogs.cover_sheet.pdf_metadata_loader import (
     PdfMetadataSnapshot,
 )
+from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
+    EmployeeDetailDialog,
+)
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialog
 from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesDialog
 from ost_visualizer.presentation.dtos.picker_dialog_result_dto import PickerDialogResult
@@ -59,10 +62,18 @@ from ost_visualizer.presentation.texts import (
     COVER_SHEET_DIALOG_LABEL_MILLIMETERS,
     COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
     COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT,
+    COVER_SHEET_DIALOG_MESSAGE_THE_BID_NUMBER_MUST_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS,
+    COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS,
+    COVER_SHEET_DIALOG_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE,
+    COVER_SHEET_DIALOG_MESSAGE_THE_TAKEOFF_INCREMENT_MUST_BE,
     COVER_SHEET_DIALOG_TITLE_BID_AREAS_UNAVAILABLE,
     COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
     COVER_SHEET_DIALOG_TITLE_DELETE_VERIFICATION,
     COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED,
     UTILS_DIALOG_BUTTON_NEW,
 )
 from ost_visualizer.presentation.utils.image_show_mode import SHOW_LABELS
@@ -3563,6 +3574,24 @@ class CoverSheetDialogOpenBidAreasDialogTests(_DialogCoverSheetPathFixture):
             dialog.deleteLater()
         return refresh_calls, warnings
 
+    def test_a_missing_bid_area_list_does_not_open_an_empty_editor(self):
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            _path_support__cover_sheet_data(),
+            sources=CoverSheetDialogSources(
+                reload_bid_areas_fn=lambda: None,
+                save_bid_areas_fn=lambda _changes: {},
+            ),
+        )
+        self.addCleanup(dialog.deleteLater)
+        module = importlib.import_module(
+            "ost_visualizer.presentation.dialogs.cover_sheet.dialog"
+        )
+        with mock.patch.object(module, "BidAreasDialog") as areas_dialog:
+            dialog._open_bid_areas_dialog()
+        areas_dialog.assert_not_called()
+
     def test_cover_sheet_bid_area_refresh_failure_after_save_warns_once(self):
         refresh_calls, warnings = self._open_bid_areas_with_fake_dialog(
             saved_changes=True, refresh_result=False
@@ -3780,7 +3809,7 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             dialog.close()
             dialog.deleteLater()
 
-    def test_bid_date_time_and_invalid_takeoff_increment_round_trip_to_updates(self):
+    def test_bid_date_time_and_emptied_numbers_round_trip_to_updates(self):
         data = _path_support__cover_sheet_data()
         data.bid_date = "2026 03 15 10 30 00"
         data.measure_base = 1
@@ -3797,8 +3826,8 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             self.assertEqual(updates["bid_date"], dt.datetime(2026, 3, 15, 10, 30))
             self.assertEqual(updates["bid_no"], 1)
             self.assertEqual(updates["takeoff_increments"], 2.5)
-            dialog.edit_takeoff_increments.setText("not a number")
-            dialog.edit_bid_no.setText("abc")
+            dialog.edit_takeoff_increments.clear()
+            dialog.edit_bid_no.clear()
             updates = dialog.get_updates()
             self.assertEqual(updates["takeoff_increments"], 10.0)
             self.assertIsNone(updates["bid_no"])
@@ -5595,6 +5624,58 @@ class CoverSheetDialogStoredValueTests(_DialogCoverSheetPathFixture):
         dialog.ok_button.click()
         self.assertFalse(dialog.isVisible())
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_ok_refuses_a_number_that_cannot_be_used_and_keeps_the_text(self):
+        bid = COVER_SHEET_DIALOG_MESSAGE_THE_BID_NUMBER_MUST_BE
+        increment = COVER_SHEET_DIALOG_MESSAGE_THE_TAKEOFF_INCREMENT_MUST_BE
+        for name, message, tab, refused in (
+            ("edit_bid_no", bid, 0, ("12A", "abc", "-1", "-5", "2.5", "nan", "inf")),
+            (
+                "edit_takeoff_increments",
+                increment,
+                1,
+                ("12A", "abc", "-1", "-5", "2,5", "nan", "inf", "-inf", "1e999"),
+            ),
+        ):
+            for text in refused:
+                with self.subTest(name, text=text):
+                    dialog, saves = self._open()
+                    field = getattr(dialog, name)
+                    field.setText(text)
+                    with mock.patch(
+                        "ost_visualizer.presentation.dialogs.cover_sheet.dialog."
+                        "show_warning"
+                    ) as warning:
+                        dialog.ok_button.click()
+                    warning.assert_called_once_with(
+                        dialog,
+                        COVER_SHEET_DIALOG_TITLE_COVER_SHEET,
+                        message,
+                        validation=True,
+                    )
+                    self.assertEqual(saves, [])
+                    self.assertTrue(dialog.isVisible())
+                    self.assertEqual(field.selectedText(), text)
+                    self.assertIs(dialog.focusWidget(), field)
+                    self.assertEqual(dialog._tab_widget.currentIndex(), tab)
+                    field.setText("7")
+                    self._ok(dialog)
+                    self.assertEqual([list(row.values()) for row in saves], [[7]])
+
+    def test_ok_accepts_zero_an_emptied_number_and_a_stored_negative_one(self):
+        for bid_no, increments, texts, expected in (
+            ("3", 2.5, ("0", "0"), {"bid_no": 0, "takeoff_increments": 0.0}),
+            ("3", 2.5, ("", ""), {"bid_no": None, "takeoff_increments": 10.0}),
+            ("-3", -2.5, None, {}),
+        ):
+            with self.subTest(texts=texts):
+                dialog, saves = self._open(bid_no=bid_no, takeoff_increments=increments)
+                if texts is not None:
+                    dialog.edit_bid_no.setText(texts[0])
+                    dialog.edit_takeoff_increments.setText(texts[1])
+                dialog.edit_job_id.setText("J 9")
+                self._ok(dialog)
+                self.assertEqual(saves, [{"job_id": "J 9", **expected}])
 
     def test_a_stored_value_outside_the_lists_is_shown_and_left_alone(self):
         def text(name):
@@ -7480,6 +7561,14 @@ class CoverSheetDialogPathFieldKeysTests(_DialogCoverSheetPathFixture):
         self.assertEqual(self.editor.text(), "new.pdf")
         self.assertEqual(self.committed, ["folder/new.pdf"])
 
+    def test_a_path_set_during_the_edit_does_not_replace_the_typed_text(self):
+        self.editor.begin_path_edit()
+        QtTest.QTest.keyClicks(self.editor, "half typed")
+        self.editor.set_path("folder/other.pdf")
+        self.assertEqual(self.editor.text(), "half typed")
+        QtTest.QTest.keyClick(self.editor, QtCore.Qt.Key.Key_Escape)
+        self.assertEqual(self.editor.text(), "other.pdf")
+
     def test_escape_ends_the_edit_and_only_the_next_one_closes_the_sheet(self):
         self.editor.begin_path_edit()
         QtTest.QTest.keyClicks(self.editor, "half typed")
@@ -7623,6 +7712,464 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                 self.assertEqual(reload.call_count, 2)
                 self.assertEqual(field.itemText(0), "Shown before")
                 self.assertEqual(dialog.get_changes(), {})
+
+    def _add_an_entry(
+        self,
+        combo,
+        *,
+        accept=True,
+        typed_name=None,
+        clear=False,
+        chosen=None,
+        create_mode=False,
+        readable=False,
+        saved=None,
+    ):
+        data = _editable_stored_bid()
+        if saved is None:
+            saved = {"new_0": "99"}
+        if create_mode:
+            data.job_status_uid = data.estimator_uid = ""
+        saves = []
+        reload = Mock()
+        if combo == "combo_job_status":
+            button, _combo, window = self.PICKERS[0]
+            listed = data.job_statuses
+            sources = {
+                "reload_job_statuses_fn": reload,
+                "save_job_statuses_fn": lambda _changes: saved,
+            }
+        else:
+            button, _combo, window = self.PICKERS[1]
+            listed = (data.employees, data.pay_classes)
+            sources = {
+                "reload_employees_fn": reload,
+                "save_employees_fn": lambda _changes: saved,
+            }
+        reload.side_effect = [listed, listed if readable else None]
+        dialog = _path_support_CoverSheetDialog(
+            _path_support__FakeIconProvider(),
+            None,
+            data,
+            create_mode=create_mode,
+            sources=CoverSheetDialogSources(
+                save_cover_sheet_fn=lambda updates: saves.append(updates) or True,
+                **sources,
+            ),
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+
+        def add_details(form):
+            form.edit_first_name.setText("Newman")
+            form.accept()
+            return form.result()
+
+        def execute(picker):
+            if typed_name is None:
+                if window is JobStatusesDialog:
+                    picker._on_new_with_name("Newman")
+                else:
+                    picker.btn_new.click()
+            if accept:
+                picker.btn_select.click()
+                self.assertEqual(picker.get_result().selected_uid, "99")
+            else:
+                picker.reject()
+            return picker.result()
+
+        field = getattr(dialog, combo)
+        if chosen is not None:
+            field.setCurrentIndex(field.findText(chosen))
+        if clear:
+            field.lineEdit().clear()
+        with (
+            patch.object(window, "exec", execute),
+            patch.object(EmployeeDetailDialog, "exec", add_details),
+            patch(self.MODULE + "confirm_not_found", return_value=True),
+            patch(self.MODULE + "show_warning") as warning,
+        ):
+            if typed_name is None:
+                getattr(dialog, button).click()
+            else:
+                field.setEditText(typed_name)
+                dialog.ok_button.click()
+        self.assertEqual(reload.call_count, 2)
+        return dialog, field, warning, saves
+
+    UNREAD_AFTER_ADDING = (
+        (
+            "combo_job_status",
+            "Won",
+            COVER_SHEET_DIALOG_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE,
+            (True,),
+        ),
+        (
+            "combo_estimator",
+            "Bob",
+            COVER_SHEET_DIALOG_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE,
+            (True, False),
+        ),
+    )
+
+    def test_an_added_entry_that_cannot_be_read_again_keeps_the_previous_one(self):
+        for combo, stored, message, endings in self.UNREAD_AFTER_ADDING:
+            for accept in endings:
+                for typed_name in (None, "Newman"):
+                    with self.subTest(combo, accept=accept, typed_name=typed_name):
+                        dialog, field, warning, saves = self._add_an_entry(
+                            combo, accept=accept, typed_name=typed_name
+                        )
+                        self.assertEqual(field.currentText(), stored)
+                        warning.assert_called_once_with(
+                            dialog, COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR, message
+                        )
+                        self.assertEqual(dialog.get_changes(), {})
+                        dialog.edit_project_name.setText("Pier House")
+                        dialog.ok_button.click()
+                        self.assertEqual(saves, [{"job_name": "Pier House"}])
+
+    def test_an_added_entry_that_cannot_be_read_again_keeps_a_new_choice(self):
+        for (combo, *_rest), chosen in zip(
+            self.UNREAD_AFTER_ADDING, ("Open", "Alice"), strict=True
+        ):
+            with self.subTest(combo):
+                _dialog, field, warning, _saves = self._add_an_entry(
+                    combo, chosen=chosen
+                )
+                self.assertEqual(field.currentText(), chosen)
+                warning.assert_called_once()
+
+    def test_a_failed_refresh_and_an_unreadable_list_are_told_once(self):
+        saved = WriteReloadResult({"new_0": "99"}, write_success=True)
+        for (combo, stored, _message, _endings), message in zip(
+            self.UNREAD_AFTER_ADDING,
+            (
+                UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED,
+                UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT,
+            ),
+            strict=True,
+        ):
+            with self.subTest(combo):
+                dialog, field, warning, _saves = self._add_an_entry(combo, saved=saved)
+                self.assertEqual(field.currentText(), stored)
+                warning.assert_called_once_with(
+                    dialog, COVER_SHEET_DIALOG_TITLE_REFRESH_ERROR, message
+                )
+
+    def test_an_unknown_name_keeps_the_previous_entry_when_the_list_is_unreadable(self):
+        for (_button, combo, window), option, stored in (
+            (self.PICKERS[0], "reload_job_statuses_fn", "Won"),
+            (self.PICKERS[1], "reload_employees_fn", "Bob"),
+        ):
+            with self.subTest(combo):
+                saves = []
+                dialog = self._open(
+                    _editable_stored_bid(),
+                    save_cover_sheet_fn=lambda updates, saves=saves: (
+                        saves.append(updates) or True
+                    ),
+                    **{option: Mock(return_value=None)},
+                )
+                field = getattr(dialog, combo)
+                field.setEditText("Newman")
+                with (
+                    patch.object(window, "exec") as picker,
+                    patch(self.MODULE + "confirm_not_found", return_value=True),
+                ):
+                    dialog.ok_button.click()
+                picker.assert_not_called()
+                self.assertEqual(saves, [])
+                self.assertEqual(field.currentText(), stored)
+                self.assertEqual(dialog.get_changes(), {})
+                dialog.edit_project_name.setText("Pier House")
+                dialog.ok_button.click()
+                self.assertEqual(saves, [{"job_name": "Pier House"}])
+
+    def test_a_picker_button_leaves_the_text_alone_when_the_list_is_unreadable(self):
+        for (button, combo, window), option in (
+            (self.PICKERS[0], "reload_job_statuses_fn"),
+            (self.PICKERS[1], "reload_employees_fn"),
+        ):
+            for text in ("", "Newman"):
+                with self.subTest(combo, text=text):
+                    dialog = self._open(
+                        _editable_stored_bid(), **{option: Mock(return_value=None)}
+                    )
+                    field = getattr(dialog, combo)
+                    field.setEditText(text)
+                    with patch.object(window, "exec") as picker:
+                        getattr(dialog, button).click()
+                    picker.assert_not_called()
+                    self.assertEqual(field.currentText(), text)
+
+    def test_an_unknown_name_that_is_not_added_brings_the_previous_entry_back(self):
+        for (_button, combo, window), stored in zip(
+            self.PICKERS[:2], ("Won", "Bob"), strict=True
+        ):
+            for add_it in (False, True):
+                with self.subTest(combo, add_it=add_it):
+                    saves = []
+                    dialog = self._open(
+                        _editable_stored_bid(),
+                        save_cover_sheet_fn=lambda updates, saves=saves: (
+                            saves.append(updates) or True
+                        ),
+                    )
+                    field = getattr(dialog, combo)
+                    field.setEditText("Newman")
+                    opened = []
+
+                    def execute(picker, opened=opened):
+                        opened.append(picker)
+                        picker.reject()
+                        return picker.result()
+
+                    with (
+                        patch(self.MODULE + "confirm_not_found", return_value=add_it),
+                        patch.object(window, "exec", execute),
+                        patch.object(
+                            EmployeeDetailDialog,
+                            "exec",
+                            lambda _form: QtWidgets.QDialog.DialogCode.Rejected,
+                        ),
+                    ):
+                        dialog.ok_button.click()
+                    self.assertEqual(len(opened), int(add_it))
+                    self.assertEqual(saves, [])
+                    self.assertEqual(field.currentText(), stored)
+                    dialog.edit_project_name.setText("Pier House")
+                    dialog.ok_button.click()
+                    self.assertEqual(saves, [{"job_name": "Pier House"}])
+
+    GONE = (
+        (
+            PICKERS[0],
+            "job_statuses",
+            "Open",
+            "Won",
+            COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS,
+        ),
+        (
+            PICKERS[1],
+            "employees",
+            "Alice",
+            "Bob",
+            COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS,
+        ),
+    )
+
+    def _open_and_choose(self, combo, chosen):
+        bus = EventBus()
+        data = _editable_stored_bid()
+        lists = {
+            "job_statuses": list(data.job_statuses),
+            "employees": list(data.employees),
+        }
+        dialog = self._open(
+            data,
+            event_bus=bus,
+            database_id="db",
+            reload_job_statuses_fn=lambda: list(lists["job_statuses"]),
+            reload_employees_fn=lambda: (list(lists["employees"]), []),
+        )
+        field = getattr(dialog, combo)
+        index = field.findText(chosen)
+        self.assertGreaterEqual(index, 0)
+        field.setCurrentIndex(index)
+
+        def remove():
+            uid = field.itemData(field.findText(chosen))
+            for rows in lists.values():
+                rows[:] = [row for row in rows if row.uid != uid]
+
+        return dialog, field, bus, remove
+
+    def test_a_chosen_entry_another_user_deleted_gives_way_to_the_stored_one(self):
+        for (button, combo, window), family, chosen, stored, message in self.GONE:
+            for picker_open in (False, True):
+                with self.subTest(combo, picker_open=picker_open):
+                    dialog, field, bus, remove = self._open_and_choose(combo, chosen)
+
+                    def execute(picker, bus=bus, family=family, remove=remove):
+                        remove()
+                        self._publish(bus, family)
+                        self.app.processEvents()
+                        picker.reject()
+                        return picker.result()
+
+                    with (
+                        patch.object(window, "exec", execute),
+                        patch(self.MODULE + "show_warning") as warning,
+                    ):
+                        if picker_open:
+                            getattr(dialog, button).click()
+                        else:
+                            remove()
+                            self._publish(bus, family)
+                            warning.assert_not_called()
+                        self.app.processEvents()
+                    self.assertEqual(field.currentText(), stored)
+                    self.assertEqual(dialog.get_changes(), {})
+                    warning.assert_called_once_with(
+                        dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                    )
+
+    def test_a_deleted_choice_is_told_over_the_open_picker(self):
+        for (button, combo, window), family, chosen, _stored, message in self.GONE:
+            with self.subTest(combo):
+                dialog, _field, bus, remove = self._open_and_choose(combo, chosen)
+                pickers = []
+
+                def execute(
+                    picker, bus=bus, family=family, remove=remove, pickers=pickers
+                ):
+                    pickers.append(picker)
+                    picker.setModal(True)
+                    picker.show()
+                    remove()
+                    self._publish(bus, family)
+                    self.app.processEvents()
+                    picker.reject()
+                    return picker.result()
+
+                with (
+                    patch.object(window, "exec", execute),
+                    patch(self.MODULE + "show_warning") as warning,
+                ):
+                    getattr(dialog, button).click()
+                warning.assert_called_once_with(
+                    pickers[0], COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                )
+
+    def test_a_chosen_entry_that_is_gone_when_the_picker_closes_is_told(self):
+        for (button, combo, window), _family, chosen, stored, message in self.GONE:
+            for draft, shown, told in (
+                (None, stored, 1),
+                ("Typed", "Typed", 0),
+                ("", "", 0),
+            ):
+                with self.subTest(combo, draft=draft):
+                    dialog, field, _bus, remove = self._open_and_choose(combo, chosen)
+                    if draft is not None:
+                        field.setEditText(draft)
+
+                    def execute(picker, remove=remove):
+                        remove()
+                        picker.reject()
+                        return picker.result()
+
+                    with (
+                        patch.object(window, "exec", execute),
+                        patch(self.MODULE + "show_warning") as warning,
+                    ):
+                        getattr(dialog, button).click()
+                    self.assertEqual(field.currentText(), shown)
+                    self.assertEqual(
+                        warning.call_args_list,
+                        [
+                            mock.call(
+                                dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                            )
+                        ]
+                        * told,
+                    )
+
+    def test_a_deleted_choice_is_not_told_over_a_draft_or_a_closed_sheet(self):
+        for (_button, combo, _window), family, chosen, _stored, _message in self.GONE:
+            for draft, close in (("Typed", False), (None, True)):
+                with self.subTest(combo, close=close):
+                    dialog, field, bus, remove = self._open_and_choose(combo, chosen)
+                    if draft is not None:
+                        field.setEditText(draft)
+                    with patch(self.MODULE + "show_warning") as warning:
+                        remove()
+                        self._publish(bus, family)
+                        if close:
+                            dialog.reject()
+                        self.app.processEvents()
+                    warning.assert_not_called()
+                    if draft is not None:
+                        self.assertEqual(field.currentText(), draft)
+
+    def test_an_unreadable_list_leaves_a_field_the_user_emptied_empty(self):
+        for combo, _stored, _message, endings in self.UNREAD_AFTER_ADDING:
+            for options in ({"clear": True}, {"create_mode": True}):
+                for accept in endings:
+                    with self.subTest(combo, accept=accept, **options):
+                        _dialog, field, warning, _saves = self._add_an_entry(
+                            combo, accept=accept, **options
+                        )
+                        self.assertEqual(field.currentText(), "")
+                        warning.assert_called_once()
+
+    def test_a_cancelled_new_status_is_not_said_to_be_saved(self):
+        _dialog, field, warning, _saves = self._add_an_entry(
+            "combo_job_status", accept=False
+        )
+        self.assertEqual(field.currentText(), "Won")
+        warning.assert_not_called()
+
+    def test_a_list_that_was_read_again_decides_what_the_field_shows(self):
+        for (_picker, _family, _chosen, stored, message), (combo, *_rest) in zip(
+            self.GONE, self.UNREAD_AFTER_ADDING, strict=True
+        ):
+            for options, told in (
+                ({}, True),
+                ({"clear": True}, True),
+                ({"accept": False, "typed_name": "Newman"}, False),
+            ):
+                with self.subTest(combo, **options):
+                    dialog, field, warning, _saves = self._add_an_entry(
+                        combo, readable=True, **options
+                    )
+                    self.assertEqual(field.currentText(), stored)
+                    self.assertEqual(
+                        warning.call_args_list,
+                        [
+                            mock.call(
+                                dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                            )
+                        ]
+                        * told,
+                    )
+
+    def test_an_existing_choice_is_kept_when_the_list_cannot_be_read_again(self):
+        for (button, combo, window), option, listed, chosen in (
+            (
+                self.PICKERS[0],
+                "reload_job_statuses_fn",
+                lambda data: data.job_statuses,
+                "Open",
+            ),
+            (
+                self.PICKERS[1],
+                "reload_employees_fn",
+                lambda data: (data.employees, data.pay_classes),
+                "Alice",
+            ),
+        ):
+            for draft in (None, "Typed"):
+                with self.subTest(combo, draft=draft):
+                    data = _editable_stored_bid()
+                    dialog = self._open(
+                        data, **{option: Mock(side_effect=[listed(data), None])}
+                    )
+                    if draft is not None:
+                        getattr(dialog, combo).setEditText(draft)
+
+                    def execute(picker):
+                        picker.tree.setCurrentItem(picker.tree.topLevelItem(0))
+                        picker.btn_select.click()
+                        return picker.result()
+
+                    with (
+                        patch.object(window, "exec", execute),
+                        patch(self.MODULE + "show_warning") as warning,
+                    ):
+                        getattr(dialog, button).click()
+                    self.assertEqual(getattr(dialog, combo).currentText(), chosen)
+                    warning.assert_not_called()
 
     def test_cancel_after_a_choice_that_was_not_saved_keeps_the_stored_status(self):
         save = Mock(return_value=None)
@@ -7794,9 +8341,12 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                 self.assertEqual(options[used], in_use)
                 self.assertIs(options["parent"], dialog)
                 for field, source in handed_on.items():
-                    self.assertIs(
-                        getattr(options[bundle], field), shared[source], field
-                    )
+                    handed = getattr(options[bundle], field)
+                    if field in ("save_fn", "pay_classes_save_fn"):
+                        self.assertIs(handed("change"), shared[source].return_value)
+                        shared[source].assert_called_once_with("change")
+                    else:
+                        self.assertIs(handed, shared[source], field)
 
     def _publish(self, bus, *families):
         bus.publish(
@@ -7971,8 +8521,10 @@ class CoverSheetDialogMasterDataWiringTests(_DialogCoverSheetPathFixture):
         options = self._open_picker(
             dialog, "BidAreasDialog", dialog._open_bid_areas_dialog, saved_changes=True
         )
-        self.reads.get_bid_areas.assert_called_once_with("stored.mdb", "7")
-        self.assertIs(options["bid_areas"], self.reads.get_bid_areas.return_value)
+        self.reads.get_bid_areas_to_edit.assert_called_once_with("stored.mdb", "7")
+        self.assertIs(
+            options["bid_areas"], self.reads.get_bid_areas_to_edit.return_value
+        )
         self.assertEqual(options["used_uids_fn"](), {"used"})
         self.assertEqual(options["bid_ref"], BidRef("stored.mdb", "7"))
         self.assertIs(options["has_license"], True)

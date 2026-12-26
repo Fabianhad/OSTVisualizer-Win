@@ -1,3 +1,4 @@
+import threading
 import unittest
 import uuid
 from dataclasses import replace
@@ -20,6 +21,10 @@ from ost_visualizer.shared.texts import (
 
 SYSTEM_UUID = uuid.UUID("00112233-4455-6677-8899-AABBCCDDEEFF")
 NOW = datetime(2026, 9, 30, 12, tzinfo=UTC)
+
+
+def _hardware_unavailable() -> HardwareIdentityError:
+    return HardwareIdentityError("unavailable")
 
 
 class FixedDatetime(datetime):
@@ -260,8 +265,10 @@ class _ScriptedRepository:
         self.load_error = load_error
         self.save_error = save_error
         self.clear_error = clear_error
+        self.cancel_error = None
         self.saves = []
         self.clears = 0
+        self.cancelled = 0
 
     def load(self):
         if self.load_error is not None:
@@ -281,6 +288,11 @@ class _ScriptedRepository:
         if self.clear_error is not None:
             raise self.clear_error
         self.value = None
+
+    def cancel_refusal(self):
+        if self.cancel_error is not None:
+            raise self.cancel_error
+        self.cancelled += 1
 
 
 def _valid_license(**changes):
@@ -652,22 +664,170 @@ class LicenseAggregateRefusalTests(_LicenseClockFixture):
         self.assertIs(aggregate.can_use_offline_grace(), True)
         self.assertIs(_aggregate(repository, cached).can_use_offline_grace(), True)
 
-    def test_a_confirmation_that_cannot_be_stored_leaves_the_grace_ended(self):
-        cached = _valid_license()
+    def confirm(self, aggregate, cached):
+        return aggregate.update(
+            license_key="LIC-1",
+            expiry_date=cached.expiry_date,
+            signature="signed",
+            hwid=TEST_HWID,
+            hwid_version=HWID_VERSION,
+            signed_expiry_date=cached.signed_expiry_date,
+        )
+
+    def test_a_confirmation_that_cannot_be_stored_cancels_the_refusal(self):
+        cached = _valid_license(last_validated=NOW - timedelta(hours=1))
         repository = _ScriptedRepository(cached)
         aggregate = _aggregate(repository, cached, logger=_CapturingLogger())
         aggregate.end_offline_grace("LIC-1")
         repository.save_error = OSError("disk full")
-        with self.assertRaises(OSError):
-            aggregate.update(
-                license_key="LIC-1",
-                expiry_date=cached.expiry_date,
-                signature="signed",
-                hwid=TEST_HWID,
-                hwid_version=HWID_VERSION,
-                signed_expiry_date=cached.signed_expiry_date,
-            )
+        self.confirm(aggregate, cached)
+        self.assertEqual(repository.cancelled, 1)
+        self.assertIs(aggregate.can_use_offline_grace(), True)
+        self.assertEqual(aggregate.last_validated, NOW - timedelta(hours=1))
+        self.assertIs(aggregate.license_is_stored, False)
+        self.confirm(aggregate, cached)
+        self.assertEqual(repository.cancelled, 1)
+        repository.save_error = None
+        self.confirm(aggregate, cached)
+        self.assertIs(aggregate.license_is_stored, True)
+        self.assertEqual(aggregate.last_validated, NOW)
+
+    def test_a_refusal_that_cannot_be_cancelled_keeps_the_grace_ended(self):
+        cached = _valid_license()
+        logger = _CapturingLogger()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached, logger=logger)
+        aggregate.end_offline_grace("LIC-1")
+        repository.save_error = OSError("disk full")
+        repository.cancel_error = OSError("busy")
+        self.confirm(aggregate, cached)
+        self.assertIs(aggregate.has_valid_license(), True)
         self.assertIs(aggregate.can_use_offline_grace(), False)
+        self.assertIn(
+            ("warning", "Unable to cancel the license refusal: busy"), logger.records
+        )
+        repository.cancel_error = None
+        self.confirm(aggregate, cached)
+        self.assertIs(aggregate.can_use_offline_grace(), True)
+
+    def test_a_hardware_failure_during_an_unstored_confirmation_extends_nothing(self):
+        cached = _valid_license(last_validated=NOW - timedelta(hours=73))
+        repository = _ScriptedRepository(cached, save_error=OSError("disk full"))
+        aggregate = _aggregate(repository, cached, logger=_CapturingLogger())
+        working_provider = aggregate.hwid_provider
+
+        def failing_provider():
+            raise _hardware_unavailable()
+
+        aggregate.hwid_provider = failing_provider
+        with self.assertRaises(HardwareIdentityError):
+            self.confirm(aggregate, cached)
+        aggregate.hwid_provider = working_provider
+        self.assertIs(aggregate.has_valid_license(), True)
+        self.assertIs(aggregate.can_use_offline_grace(), False)
+
+    def test_a_removed_license_gives_no_grace_to_an_unstored_activation(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached, logger=_CapturingLogger())
+        self.assertIs(aggregate.clear(), True)
+        repository.save_error = OSError("disk full")
+        self.confirm(aggregate, cached)
+        self.assertIs(aggregate.has_valid_license(), True)
+        self.assertIs(aggregate.can_use_offline_grace(), False)
+
+    def test_an_answer_counts_only_when_the_license_did_not_change_meanwhile(self):
+        cached = _valid_license()
+        aggregate = _aggregate(_ScriptedRepository(cached), cached)
+        asked = aggregate.license_version
+        with aggregate.answer_to(asked) as counts:
+            self.assertIs(counts, True)
+        self.confirm(aggregate, cached)
+        with aggregate.answer_to(asked) as counts:
+            self.assertIs(counts, False)
+        asked = aggregate.license_version
+        aggregate.clear()
+        with aggregate.answer_to(asked) as counts:
+            self.assertIs(counts, False)
+
+    def change_while_a_check_is_being_stored(self, change):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached)
+        finished = []
+
+        def run_change():
+            change(aggregate)
+            finished.append(True)
+
+        worker = threading.Thread(target=run_change)
+
+        def save_slowly(value):
+            del repository.save
+            worker.start()
+            worker.join(0.1)
+            self.assertEqual(finished, [])
+            repository.save(value)
+
+        repository.save = save_slowly
+        self.confirm(aggregate, cached)
+        worker.join(5)
+        self.assertEqual(finished, [True])
+        return aggregate, repository
+
+    def test_a_release_waits_for_a_check_that_is_being_stored(self):
+        aggregate, repository = self.change_while_a_check_is_being_stored(
+            lambda aggregate: aggregate.clear()
+        )
+        self.assertIs(aggregate.has_license(), False)
+        self.assertIsNone(repository.value)
+
+    def test_a_refusal_waits_for_a_check_that_is_being_stored(self):
+        aggregate, repository = self.change_while_a_check_is_being_stored(
+            lambda aggregate: aggregate.end_offline_grace("LIC-1")
+        )
+        self.assertIs(aggregate.can_use_offline_grace(), False)
+        self.assertIs(repository.value.refused_by_server, True)
+
+    def test_an_answer_older_than_a_refusal_of_the_license_does_not_count(self):
+        cached = _valid_license()
+        aggregate = _aggregate(_ScriptedRepository(cached), cached)
+        asked = aggregate.license_version
+        aggregate.end_offline_grace("LIC-OTHER")
+        with aggregate.answer_to(asked) as counts:
+            self.assertIs(counts, True)
+        aggregate.end_offline_grace("LIC-1")
+        with aggregate.answer_to(asked) as counts:
+            self.assertIs(counts, False)
+
+    def test_an_accepted_license_tells_its_version(self):
+        cached = _valid_license()
+        aggregate = _aggregate(_ScriptedRepository(cached), cached)
+        self.assertEqual(self.confirm(aggregate, cached), aggregate.license_version)
+
+    def test_an_answer_waits_for_an_activation_that_is_being_stored(self):
+        cached = _valid_license()
+        repository = _ScriptedRepository(cached)
+        aggregate = _aggregate(repository, cached)
+        asked = aggregate.license_version
+        counted = []
+
+        def old_answer():
+            with aggregate.answer_to(asked) as counts:
+                counted.append(counts)
+
+        worker = threading.Thread(target=old_answer)
+
+        def save_slowly(value):
+            _ScriptedRepository.save(repository, value)
+            worker.start()
+            worker.join(0.1)
+            self.assertEqual(counted, [])
+
+        repository.save = save_slowly
+        self.confirm(aggregate, cached)
+        worker.join(5)
+        self.assertEqual(counted, [False])
 
     def test_a_refusal_that_cannot_be_stored_still_ends_the_grace(self):
         cached = _valid_license()
@@ -717,18 +877,42 @@ class LicenseAggregateRefusalTests(_LicenseClockFixture):
                 cached.is_expired((moment + second).replace(tzinfo=None)), True
             )
 
+    def test_the_time_zone_of_the_signed_expiry_date_is_used(self):
+        for text, hour in (("+09:00", 3), ("", 12), ("+00:00", 12)):
+            with self.subTest(zone=text):
+                stored = _valid_license(signed_expiry_date="2026-10-30T12:00:00" + text)
+                self.assertEqual(
+                    License.from_dict(stored.to_dict()).expiry_date,
+                    datetime(2026, 10, 30, hour, tzinfo=UTC),
+                )
+
     def test_a_license_without_an_expiry_date_is_expired(self):
         self.assertIs(License().is_expired(NOW), True)
 
     def test_a_cache_with_an_unreadable_date_is_refused_and_an_empty_one_is_blank(self):
-        for field in ("expiry_date", "last_validated"):
+        for field, named in (
+            ("signed_expiry_date", "expiry_date"),
+            ("last_validated", "last_validated"),
+        ):
             with (
                 self.subTest(field=field),
                 self.assertRaisesRegex(
-                    ValueError, f"^Invalid license cache: invalid {field}$"
+                    ValueError, f"^Invalid license cache: invalid {named}$"
                 ),
             ):
                 License.from_dict(_valid_license().to_dict() | {field: "soon"})
+        for field in ("license_key", "signature", "hwid", "signed_expiry_date"):
+            for missing in (None, " "):
+                with (
+                    self.subTest(field=field, missing=missing),
+                    self.assertRaisesRegex(
+                        ValueError,
+                        f"^Invalid license cache: missing required fields {field}$",
+                    ),
+                ):
+                    License.from_dict(_valid_license().to_dict() | {field: missing})
+        with self.assertRaises(ValueError):
+            License.from_dict([1])
         self.assertEqual(License.from_dict({}), License())
         blank = License().to_dict()
         self.assertIsNone(blank["expiry_date"])
@@ -822,6 +1006,7 @@ class LicenseAggregateUpdateTests(_LicenseClockFixture):
             "Saved license cache failed validation: signature_invalid",
         )
         self.assertEqual(aggregate.license_key, "OLD")
+        self.assertIs(aggregate.license_is_stored, True)
         self.assertEqual(repository.value, previous)
         self.assertEqual(
             [saved.license_key for saved in repository.saves], ["LIC-NEW", "OLD"]
@@ -839,7 +1024,7 @@ class LicenseAggregateUpdateTests(_LicenseClockFixture):
         self.assertEqual(repository.clears, 1)
         self.assertIsNone(repository.value)
 
-    def test_a_save_failure_reraises_restores_the_previous_license_and_logs_a_failed_restore(
+    def test_an_accepted_license_that_cannot_be_saved_is_used_without_a_stored_check(
         self,
     ):
         values = self.new_values()
@@ -849,31 +1034,121 @@ class LicenseAggregateUpdateTests(_LicenseClockFixture):
         aggregate = _aggregate(
             repository, machine=TEST_HWID, verifier=self.verifier(values), logger=logger
         )
-        with self.assertRaises(OSError):
-            aggregate.update(**values)
+        aggregate.update(**values)
+        self.assertEqual(aggregate.license_key, "LIC-NEW")
+        self.assertTrue(aggregate.has_valid_license())
+        self.assertIsNone(aggregate.last_validated)
+        self.assertFalse(aggregate.can_use_offline_grace())
+        self.assertEqual(repository.value, previous)
+        self.assertEqual(
+            logger.records, [("exception", "Error saving license: disk full")]
+        )
+
+    def test_an_unsaved_license_that_is_not_valid_here_is_not_used(self):
+        previous = _valid_license(license_key="OLD")
+        repository = _ScriptedRepository(previous, save_error=OSError("disk full"))
+        logger = _CapturingLogger()
+        aggregate = _aggregate(
+            repository, verifier=SignatureVerifier({}), logger=logger
+        )
+        with self.assertRaises(ValueError):
+            aggregate.update(**self.new_values())
+        self.assertEqual(
+            logger.records, [("exception", "Error saving license: disk full")]
+        )
+        self.assertEqual(aggregate.license_key, "OLD")
+        self.assertIs(aggregate.license_is_stored, True)
+        self.assertEqual(repository.clears, 0)
+        self.assertEqual(repository.value, previous)
+
+    def test_a_failed_update_puts_the_stored_license_back_not_the_unstored_one(self):
+        stored = _valid_license(license_key="OLD")
+        repository = _ScriptedRepository(stored, save_error=OSError("disk full"))
+        values = self.new_values()
+        aggregate = _aggregate(
+            repository, verifier=self.verifier(values), logger=_CapturingLogger()
+        )
+        aggregate.update(**values)
+        self.assertIs(aggregate.license_is_stored, False)
+        repository.save_error = None
+        with self.assertRaises(ValueError):
+            aggregate.update(**self.new_values(license_key="LIC-FALSE"))
+        self.assertEqual(repository.value, stored)
+        self.assertEqual(aggregate.license_key, "LIC-NEW")
+        self.assertIs(aggregate.license_is_stored, False)
+
+    def test_a_saved_license_that_cannot_be_read_back_stays_in_use(self):
+        for previous in (None, _valid_license(license_key="OLD")):
+            with self.subTest(previous=previous):
+                values = self.new_values()
+                repository = _ScriptedRepository(previous)
+                aggregate = _aggregate(
+                    repository,
+                    verifier=self.verifier(values),
+                    logger=_CapturingLogger(),
+                )
+                repository.load_error = OSError("in use")
+                aggregate.update(**values)
+                self.assertTrue(aggregate.has_valid_license())
+                self.assertIs(aggregate.license_is_stored, True)
+                self.assertTrue(aggregate.can_use_offline_grace())
+                self.assertEqual(repository.value.license_key, "LIC-NEW")
+                self.assertEqual(repository.clears, 0)
+                aggregate.end_offline_grace("LIC-NEW")
+                self.assertIs(repository.value.refused_by_server, True)
+                self.assertFalse(aggregate.can_use_offline_grace())
+
+    def test_a_saved_license_that_is_gone_or_damaged_lasts_for_the_session(self):
+        for error in (FileNotFoundError(), ValueError("damaged")):
+            with self.subTest(error=type(error).__name__):
+                values = self.new_values()
+                repository = _ScriptedRepository(_valid_license())
+                aggregate = _aggregate(
+                    repository,
+                    verifier=self.verifier(values),
+                    logger=_CapturingLogger(),
+                )
+                repository.load_error = error
+                aggregate.update(**values)
+                self.assertTrue(aggregate.has_valid_license())
+                self.assertIs(aggregate.license_is_stored, False)
+                self.assertFalse(aggregate.can_use_offline_grace())
+
+    def test_a_failed_restore_is_reported(self):
+        previous = _valid_license(license_key="OLD")
+        logger = _CapturingLogger()
+        repository = _ScriptedRepository(previous)
+        aggregate = _aggregate(
+            repository, verifier=SignatureVerifier({}), logger=logger
+        )
+
+        def save_once(value):
+            _ScriptedRepository.save(repository, value)
+            repository.save_error = OSError("disk full")
+            repository.save = lambda value: _ScriptedRepository.save(repository, value)
+
+        repository.save = save_once
+        with self.assertRaises(ValueError):
+            aggregate.update(**self.new_values())
         self.assertEqual(aggregate.license_key, "OLD")
         self.assertEqual(
             logger.records,
             [
-                ("exception", "Error saving license: disk full"),
                 (
                     "warning",
                     "Unable to restore previous license cache after failed update: disk full",
-                ),
+                )
             ],
         )
 
     def test_a_failed_restore_of_an_empty_previous_state_is_also_reported(self):
-        values = self.new_values()
         logger = _CapturingLogger()
-        repository = _ScriptedRepository(
-            save_error=OSError("disk full"), clear_error=OSError("busy")
-        )
+        repository = _ScriptedRepository(clear_error=OSError("busy"))
         aggregate = _aggregate(
-            repository, machine=TEST_HWID, verifier=self.verifier(values), logger=logger
+            repository, verifier=SignatureVerifier({}), logger=logger
         )
-        with self.assertRaises(OSError):
-            aggregate.update(**values)
+        with self.assertRaises(ValueError):
+            aggregate.update(**self.new_values())
         self.assertFalse(aggregate.has_license())
         self.assertIn(
             (
@@ -1053,6 +1328,28 @@ class LicenseAggregateHwidAndSignatureHelperTests(_LicenseClockFixture):
 
 
 class LicenseAggregateReloadAndPersistenceTests(_LicenseClockFixture):
+    def test_a_license_that_could_not_be_read_is_loaded_once_it_can_be(self):
+        readable = _ScriptedRepository(_valid_license())
+        self.assertIs(_aggregate(readable).load_unread_license(), False)
+        for name, error, value, loaded in (
+            ("readable", None, _valid_license(), True),
+            ("empty", None, License(), False),
+            ("missing", FileNotFoundError(), None, False),
+            ("damaged", ValueError("corrupt"), None, False),
+        ):
+            with self.subTest(name=name):
+                repository = _ScriptedRepository(value, load_error=OSError("locked"))
+                aggregate = _aggregate(repository, logger=_CapturingLogger())
+                aggregate.ensure_hwid()
+                self.assertIs(aggregate.load_unread_license(), False)
+                self.assertFalse(aggregate.has_license())
+                repository.load_error = error
+                self.assertIs(aggregate.load_unread_license(), loaded)
+                self.assertIs(aggregate.has_license(), loaded)
+                self.assertEqual(aggregate.hwid, TEST_HWID)
+                self.assertIs(aggregate.license_is_stored, True)
+                self.assertIs(aggregate.load_unread_license(), False)
+
     def test_reloading_after_the_cache_becomes_corrupt_or_unreadable_drops_the_old_license(
         self,
     ):

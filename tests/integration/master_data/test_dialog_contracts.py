@@ -1,5 +1,6 @@
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
@@ -387,7 +388,7 @@ class MasterDataDialogContractTests(unittest.TestCase):
                     self.assertFalse(item.isHidden())
                     self.assertEqual(item.data(dialog._uid_col, dialog._UID_ROLE), uid)
                 finally:
-                    dialog.close()
+                    dialog.reject()
                     dialog.cleanup()
                     dialog.deleteLater()
 
@@ -508,7 +509,12 @@ class MasterDataDialogContractTests(unittest.TestCase):
                         dialog.reject()
                     else:
                         dialog.show()
-                        QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)
+                        with patch(
+                            "ost_visualizer.presentation.utils.dialog"
+                            ".confirm_save_discard_cancel",
+                            return_value=False,
+                        ):
+                            QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)
                     self.app.processEvents()
                     self.assertEqual(save_calls, [], action)
                     self.assertFalse(dialog._save_done, action)

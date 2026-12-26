@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import os
+import re
+import sqlite3
 import time
 from typing import TYPE_CHECKING
 from unittest.mock import patch
@@ -11,9 +14,61 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _LAST_REPLACE_ATTEMPT = 39
+_QUOTENAME_LIMIT = 128
+
+HOSTILE_PASSWORDS = (
+    "plain",
+    "o'neil",
+    "a]b",
+    "b}{",
+    "x;--",
+    "p%s",
+    "l1\nl2",
+    "'",
+)
 
 
 SQL_SERVER_ROOT = REPO_ROOT / "sql_server"
+
+
+def _quotename(value, quote="["):
+    """SQL Server's QUOTENAME: NULL above 128 characters."""
+    if value is None or len(value) > _QUOTENAME_LIMIT:
+        return None
+    closing = {"[": "]", "'": "'"}[quote]
+    return quote + value.replace(closing, closing * 2) + closing
+
+
+def built_statements(sql: str, parameters: tuple) -> list[str]:
+    """The dynamic statements a batch assembles, evaluated from its own expressions."""
+    remaining = list(parameters)
+    secret = None
+    header = re.match(r"DECLARE @secret nvarchar\(128\)=\?;", sql)
+    if header:
+        secret = remaining.pop(0)
+        sql = sql[header.end() :]
+    statements = []
+    position = 0
+    with contextlib.closing(sqlite3.connect(":memory:")) as database:
+        database.create_function("QUOTENAME", -1, _quotename)
+        database.create_function("NCHAR", 1, chr)
+        for match in re.finditer(
+            r"@(?:sql|statement|remap)(?: nvarchar\(max\))?=((?:N?'(?:[^']|'')*'|[^';])*);",
+            sql,
+        ):
+            remaining = remaining[sql[position : match.start()].count("?") :]
+            position = match.end()
+            expression = match[1].replace("N'", "'").replace("+", "||")
+            count = expression.count("?")
+            bound = {"secret": secret}
+            for index in range(count):
+                expression = expression.replace("?", f":p{index}", 1)
+                bound[f"p{index}"] = remaining[index]
+            remaining = remaining[count:]
+            expression = expression.replace("@secret", ":secret")
+            [statement] = database.execute(f"SELECT {expression}", bound).fetchone()
+            statements.append(statement)
+    return statements
 
 
 def _environment_text(state_root: Path) -> str:

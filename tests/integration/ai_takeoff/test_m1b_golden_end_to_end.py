@@ -1,5 +1,4 @@
 import functools
-import importlib
 import json
 import os
 import threading
@@ -21,6 +20,7 @@ from ost_visualizer.mcp_takeoff.pipe_client import TakeoffPipeClient
 from ost_visualizer.mcp_takeoff.proxy import TakeoffProxy
 from ost_visualizer.presentation import main_window as main_window_module
 from ost_visualizer.presentation.services.ai_takeoff_bridge import TakeoffCommandBridge
+from tests.helpers.app_composition import compose_isolated_application
 from tests.integration.ai_takeoff.access_app_support import (
     dump_tables,
     run_in_access_child,
@@ -255,12 +255,8 @@ class M1bGoldenEndToEndTests(unittest.TestCase):
             stack.enter_context(
                 patch.object(main_window_module, "TakeoffCommandBridge", bridge_class)
             )
-            configure_application = importlib.import_module(
-                "ost_visualizer.config.di_config"
-            ).configure_application
-
             try:
-                container = configure_application(log_dir=self.home / "logs")
+                container = compose_isolated_application(stack, self.home)
                 controller = container.get("app_controller")
                 win = main_window_module.MainWindow(controller)
                 controller._database_descriptor_registry.register(

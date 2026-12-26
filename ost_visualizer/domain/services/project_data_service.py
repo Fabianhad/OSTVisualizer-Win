@@ -355,7 +355,18 @@ class ProjectDataService:
         if self.model.current_bid_ref != bid_ref:
             return False
         self.model.bid_areas = {str(area.uid): area for area in areas}
+        self.model.unread_tables -= {"BidAreas"}
         return True
+
+    def record_bid_areas_read(
+        self, bid_ref: BidRef, areas: Iterable[BidArea] | None
+    ) -> None:
+        if self.model.current_bid_ref != bid_ref:
+            return
+        if areas is None:
+            self.model.unread_tables |= {"BidAreas"}
+        elif self.are_bid_areas_unread():
+            self.replace_bid_areas(bid_ref, areas)
 
     def replace_bid_areas_after_local_save(
         self,
@@ -501,6 +512,7 @@ class ProjectDataService:
             for page in self.model.get_all_pages():
                 page.takeoffs = list(takeoffs_by_page.get(str(page.uid), ()))
         if layers_changed:
+            self.model.stored_layer_names = {}
             self._replace_bid_layer_visibility_state(bid_data.bid_layers)
         if annotations_changed or layers_changed:
             self._synchronize_annotation_visibility()
@@ -526,6 +538,7 @@ class ProjectDataService:
     def _replace_bid_layer_visibility_state(self, layers: Iterable[BidLayer]) -> None:
         layer_list = list(layers)
         self.model.bid_layers = layer_list
+        self.model.bid_layers_unread = False
         self.model.bid_layer_visibility = {}
         self.model.bid_layer_names_by_uid = {}
         self.model.bid_layer_visibility_by_name = {}
@@ -535,6 +548,7 @@ class ProjectDataService:
             layer_uid = str(layer.uid)
             layer_name = normalize_layer_name(layer.name)
             visible = bool(layer.show)
+            self.model.stored_layer_names[layer_uid] = layer.name or ""
             self.model.bid_layer_visibility[layer_uid] = visible
             if layer_name:
                 self.model.bid_layer_names_by_uid[layer_uid] = layer_name
@@ -544,12 +558,29 @@ class ProjectDataService:
         self._replace_bid_layer_visibility_state(layers)
         self._synchronize_annotation_visibility()
 
+    def get_stored_layer_name(self, layer_uid: str) -> str:
+        return self.model.stored_layer_names.get(str(layer_uid), "")
+
     def get_hidden_layer_uids(self) -> set[str]:
         return {
             layer_uid
             for layer_uid, visible in self.model.bid_layer_visibility.items()
             if not visible
         }
+
+    def are_bid_layers_unread(self) -> bool:
+        return self.model.bid_layers_unread
+
+    def get_unread_tables(self) -> frozenset[str]:
+        unread = set(self.model.unread_tables)
+        if self.model.bid_layers_unread:
+            unread.add("BidLayers")
+        if self.model.condition_folders_unread:
+            unread.add("BidConditionFolders")
+        return frozenset(unread)
+
+    def are_bid_areas_unread(self) -> bool:
+        return "BidAreas" in self.get_unread_tables()
 
     def get_bid_layer_snapshot(self) -> list[BidLayer]:
         layers = list(self.model.bid_layers or [])

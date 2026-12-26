@@ -201,7 +201,9 @@ class MdbFileParserDelegationTests(unittest.TestCase):
                 self.subTest(error=type(error).__name__),
                 self.assertLogs(self.parser.logger, "WARNING") as logs,
             ):
-                self.assertEqual(self.parser.load_bid_data("a.mdb", "1").bid_layers, [])
+                bid_data = self.parser.load_bid_data("a.mdb", "1")
+            self.assertEqual(bid_data.bid_layers, [])
+            self.assertIs(bid_data.bid_layers_unread, True)
             self.assertEqual(len(logs.records), 1)
 
 

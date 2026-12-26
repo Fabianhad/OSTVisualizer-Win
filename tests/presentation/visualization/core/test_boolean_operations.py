@@ -118,6 +118,29 @@ class BooleanRuleContractTests(unittest.TestCase):
             )
         native.assert_called_once_with([(mesh, positive), (mesh, negative)])
 
+    def test_a_failed_cut_is_logged_and_keeps_every_positive_uncut(self):
+        meshes = [
+            MeshData(vertices=[(x, 0.0, 0.0)] * 3, faces=[(0, 1, 2)]) for x in range(3)
+        ]
+        first = {"IsNegativeQuantity": False, "condition_type": 2, "takeoff_uid": "a"}
+        negative = {"IsNegativeQuantity": True, "condition_type": 2, "takeoff_uid": "b"}
+        unmarked = {"condition_type": 2, "takeoff_uid": "c"}
+        with (
+            patch(self.native, side_effect=RuntimeError("manifold failed")),
+            self.assertLogs(
+                "ost_visualizer.presentation.visualization.core.boolean_operations",
+                level="ERROR",
+            ) as logs,
+        ):
+            results = apply_boolean_operations(
+                list(zip(meshes, (first, negative, unmarked), strict=True))
+            )
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("manifold failed", logs.output[0])
+        self.assertEqual(results, [(meshes[0], first), (meshes[2], unmarked)])
+        self.assertIs(results[0][0], meshes[0])
+        self.assertIs(results[1][0], meshes[2])
+
 
 def _signed_volume(mesh):
     total = 0.0
@@ -527,6 +550,27 @@ class SlabCutVolumeTests(unittest.TestCase):
                     )
                     self.assertAlmostEqual(_signed_volume(cut), volume, delta=1.0)
                     self.assertEqual(_open_edges(cut), [])
+
+    def test_a_negative_listed_before_the_slab_is_cut_from_it(self):
+        ((cut, _),) = apply_boolean_operations(
+            [
+                (
+                    self._slab(_OPENING, [], 0.0, (0, 0), 8.0),
+                    {
+                        "IsNegativeQuantity": True,
+                        "condition_type": Condition.TYPE_AREA,
+                    },
+                ),
+                (
+                    self._slab(_SLAB, [], 0.0, (0, 0)),
+                    {
+                        "IsNegativeQuantity": False,
+                        "condition_type": Condition.TYPE_AREA,
+                    },
+                ),
+            ]
+        )
+        self.assertAlmostEqual(_signed_volume(cut), 33600, delta=1.0)
 
     def test_a_cut_that_is_not_possible_is_logged_with_the_takeoff(self):
         slab = self._slab(_SLAB, [], 0.0, (0, 0))

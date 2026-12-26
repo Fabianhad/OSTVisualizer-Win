@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
 
@@ -14,3 +15,4 @@ class IConfigRepository(Protocol):
 
     def load(self) -> Config: ...
     def save(self, config: Config) -> None: ...
+    def saving_alone(self) -> AbstractContextManager[None]: ...

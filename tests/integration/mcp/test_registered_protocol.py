@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from ost_visualizer.mcp_server.registry import DatabaseRegistry
 from ost_visualizer.mcp_server.server import build_mcp_server
 
@@ -211,14 +212,14 @@ class McpRegisteredProtocolTests(unittest.TestCase):
         for name in ("demo.mdb", "unchecked.mdb", "notes.txt"):
             (root / name).write_text("", encoding="utf-8")
         entries = [
-            {"file_path": str(root / "demo.mdb"), "is_checked": True},
-            {"file_path": str(root / "demo.mdb"), "is_checked": True},
-            {"file_path": str(root / "unchecked.mdb"), "is_checked": False},
-            {"file_path": str(root / "missing.mdb"), "is_checked": True},
-            {"file_path": str(root / "notes.txt"), "is_checked": True},
+            FileEntry(str(root / "demo.mdb")),
+            FileEntry(str(root / "demo.mdb")),
+            FileEntry(str(root / "unchecked.mdb"), is_checked=False),
+            FileEntry(str(root / "missing.mdb")),
+            FileEntry(str(root / "notes.txt")),
         ]
         (root / "file_state.json").write_text(
-            json.dumps({"file_entries": entries}), encoding="utf-8"
+            json.dumps(FileState(entries).to_dict()), encoding="utf-8"
         )
         self.server = build_mcp_server(DatabaseRegistry(app_data_dir=root))
         with self.assertLogs(level="WARNING"):
@@ -258,9 +259,7 @@ class McpRegisteredProtocolTests(unittest.TestCase):
         db_path.parent.mkdir()
         db_path.write_text("", encoding="utf-8")
         (root / "file_state.json").write_text(
-            json.dumps(
-                {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
-            ),
+            json.dumps(FileState([FileEntry(str(db_path))]).to_dict()),
             encoding="utf-8",
         )
         (root / "workspace_state.json").write_text(
@@ -296,9 +295,7 @@ class McpRegisteredProtocolTests(unittest.TestCase):
         db_path.parent.mkdir()
         db_path.write_text("", encoding="utf-8")
         (root / "file_state.json").write_text(
-            json.dumps(
-                {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
-            ),
+            json.dumps(FileState([FileEntry(str(db_path))]).to_dict()),
             encoding="utf-8",
         )
 

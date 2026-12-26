@@ -22,6 +22,7 @@ from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_PROTECTED_OSTV_TABLES,
     SQL_CLIENT_SCHEMA_VISIBILITY,
     apply_sql_client_permissions,
+    drain_results,
 )
 from ost_visualizer.infrastructure.sql.connection_manager import (
     SqlConnectionManager,
@@ -483,6 +484,7 @@ def _configure_client_login_and_permissions(
             f"ALTER LOGIN [{CLIENT_LOGIN}] ENABLE; "
             f"ALTER LOGIN [{CLIENT_LOGIN}] WITH DEFAULT_DATABASE=[{CLIENT_DATABASE}]"
         )
+        drain_results(cursor)
     finally:
         cursor.close()
     target = pyodbc.connect(
@@ -613,7 +615,7 @@ def _collect_teardown_inventory(connection, marker: str) -> TeardownInventory:
         )
         cursor.execute(
             "SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id<>@@SPID "
-            "AND (login_name IN (?,?) OR login_name LIKE N'OSTV_IT_TMP[_]%' "
+            "AND (login_name IN (?,?) OR login_name LIKE N'OSTV[_]IT[_]TMP[_]%' "
             "OR database_id IN (SELECT database_id FROM sys.databases "
             "WHERE database_id>4))",
             CLIENT_LOGIN,
@@ -654,6 +656,7 @@ def _drop_verified_owned_database(
             f"ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
             f"DROP DATABASE {quoted}"
         )
+        drain_results(cursor)
     finally:
         cursor.close()
 
@@ -663,7 +666,7 @@ def _remove_owned_master_objects(connection) -> None:
     try:
         cursor.execute(
             "SELECT [name] FROM sys.server_principals WHERE "
-            "[name] COLLATE Latin1_General_100_BIN2 LIKE N'OSTV_IT_TMP[_]%'"
+            "[name] COLLATE Latin1_General_100_BIN2 LIKE N'OSTV[_]IT[_]TMP[_]%'"
         )
         temporary_logins = tuple(str(row[0]) for row in cursor.fetchall())
         for login_name in temporary_logins:
@@ -690,6 +693,7 @@ def _remove_owned_master_objects(connection) -> None:
             f"DROP LOGIN [{INTEGRATION_LOGIN}]; "
             "IF SCHEMA_ID(N'ostv_it') IS NOT NULL DROP SCHEMA [ostv_it]"
         )
+        drain_results(cursor)
         for property_name in (
             ENVIRONMENT_MARKER_PROPERTY,
             "OSTVisualizerDisposableTestServer",

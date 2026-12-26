@@ -26,7 +26,7 @@ from ...application.dtos.update_condition_dto import (
     UpdateConditionResultDto,
 )
 from ...domain.entities.condition import Condition
-from ...domain.entities.layer import Layer
+from ...domain.entities.layer import Layer, normalize_layer_name
 from ...domain.entities.pattern import TRANSPARENT as PAT_TRANSPARENT
 from ...domain.services.dimension_format_service import mm_to_inches
 from ...shared.texts import (
@@ -103,7 +103,11 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
 )
-from ..utils.lock_refusal import notify_values_may_be_stale
+from ..utils.lock_refusal import (
+    notify_values_may_be_stale,
+    publish_lost_edit,
+    refused_local_save_result,
+)
 from ..utils.messagebox import (
     DB_LOCKED_HINT,
     confirm,
@@ -114,6 +118,7 @@ from ..utils.messagebox import (
     show_warning,
 )
 from ..utils.ost_blocking import exec_with_ost_blocking
+from ..utils.plan_edit_preparation import PlanEditPreparation
 from ..utils.qt_lifecycle import delete_later_if_valid
 
 logger = logging.getLogger(__name__)
@@ -380,6 +385,11 @@ class ConditionActionHandler:
             self._coordinator.tell_bid_locked_before_the_save()
         return False
 
+    def _loaded_bid_layers(self):
+        if self._project_data.are_bid_layers_unread():
+            return None
+        return self._project_data.get_bid_layer_snapshot()
+
     def _layer_dialog_callbacks(self, bid_ref, write_service) -> dict:
         uses_sql_queue = self._uses_sql_queue(bid_ref)
 
@@ -391,12 +401,13 @@ class ConditionActionHandler:
 
         callbacks = {
             "layer_reload_fn": (
-                self._project_data.get_bid_layer_snapshot
+                self._loaded_bid_layers
                 if uses_sql_queue
-                else lambda: self._read_service.read_bid_layers(
+                else lambda: self._read_service.read_bid_layers_to_edit(
                     bid_ref.file_path, bid_ref.bid_uid
                 )
             ),
+            "stored_layer_name_fn": self._project_data.get_stored_layer_name,
             "layer_used_uids_fn": (
                 self._project_data.get_layer_uids_in_use
                 if uses_sql_queue
@@ -610,12 +621,13 @@ class ConditionActionHandler:
 
     def _read_dialog_lists(self, bid_ref, uses_sql_queue: bool, title: str):
         if uses_sql_queue:
-            return (
-                self._project_data.get_cdn_types(),
-                self._project_data.get_bid_layer_snapshot(),
+            cdn_types = self._project_data.get_cdn_types()
+            layers = self._loaded_bid_layers()
+        else:
+            cdn_types = self._read_service.read_cdn_types(bid_ref.file_path)
+            layers = self._read_service.read_bid_layers_to_edit(
+                bid_ref.file_path, bid_ref.bid_uid
             )
-        cdn_types = self._read_service.read_cdn_types(bid_ref.file_path)
-        layers = self._read_service.read_bid_layers(bid_ref.file_path, bid_ref.bid_uid)
         unread = [
             message
             for values, message in (
@@ -726,7 +738,9 @@ class ConditionActionHandler:
         }
         default_layer_uid = None
         for bl in all_layers:
-            if bl.name == "Default" and str(bl.bid_uid or "") == str(bid_ref.bid_uid):
+            if normalize_layer_name(bl.name) == "default" and str(
+                bl.bid_uid or ""
+            ) == str(bid_ref.bid_uid):
                 default_layer_uid = bl.uid
                 break
         metric = self._is_metric()
@@ -1093,11 +1107,15 @@ class ConditionActionHandler:
             return
         if context_is_current is not None and not context_is_current():
             return
-        reassignment = (
-            self._prepare_duplicate_reassignment(request, bid_owner)
-            if reassign_takeoffs is not None
-            else _DuplicateReassignment()
-        )
+        reassignment = _DuplicateReassignment()
+        if reassign_takeoffs is not None:
+            plan_handler = self._coordinator._plan_view_handler
+            with plan_handler.sql_edit_preparation(bid_ref.file_path) as preparation:
+                reassignment = self._prepare_duplicate_reassignment(
+                    request, bid_owner, preparation
+                )
+            if preparation.failed:
+                return
         property_complete = reassignment.property_complete
         abort = reassignment.abort
 
@@ -1155,7 +1173,10 @@ class ConditionActionHandler:
             abort()
 
     def _prepare_duplicate_reassignment(
-        self, request: _ConditionDuplicateRequest, bid_owner
+        self,
+        request: _ConditionDuplicateRequest,
+        bid_owner,
+        preparation: PlanEditPreparation,
     ) -> _DuplicateReassignment:
         bid_ref = request.bid_ref
         reassign_takeoffs = request.reassign_takeoffs
@@ -1192,6 +1213,7 @@ class ConditionActionHandler:
                 ),
             )
         )
+        preparation.on_failure(abort)
         selection_revision = plan.selection_revision
 
         def selection_is_current():
@@ -1421,13 +1443,15 @@ class ConditionActionHandler:
                     CONDITION_ACTION_HANDLER_TITLE_PASTE_CONDITIONS,
                     result.user_message,
                 )
+            elif result is not _SKIPPED_DUPLICATE:
+                self._tell_lost_condition_change(bid_ref, condition_uids)
             return
         if result.refresh_failed:
             self._warn_condition_refresh_failed(
                 CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DUPLICATED_BUT_THE_CONDITIONS
             )
             return
-        target_applied = False
+        applied_uids = []
         for condition_uid in new_uids:
             dto = UpdateConditionDto()
             dto.set("folder_uid", target.get("folder_uid") or None)
@@ -1447,8 +1471,10 @@ class ConditionActionHandler:
                     result.error,
                 )
             else:
-                target_applied = True
-        if target_applied:
+                applied_uids.append(condition_uid)
+        if len(applied_uids) < len(new_uids):
+            self._tell_lost_condition_change(bid_ref, new_uids)
+        if applied_uids:
             write_service.reload_conditions_and_notify(
                 bid_ref.file_path,
                 bid_ref.bid_uid,
@@ -1491,6 +1517,8 @@ class ConditionActionHandler:
                 condition_uid,
                 result.error,
             )
+        if len(moved_uids) < len(condition_uids):
+            self._tell_lost_condition_change(bid_ref, condition_uids)
         if not moved_uids:
             return
         changed_fields = ["folder_uid"]
@@ -1573,6 +1601,15 @@ class ConditionActionHandler:
             message,
             context=context,
             logger=logger,
+        )
+
+    def _tell_lost_condition_change(self, bid_ref, condition_uids: list) -> None:
+        if self._project_data.is_current_bid_locked():
+            return
+        publish_lost_edit(
+            self._coordinator.event_bus,
+            refused_local_save_result(bid_ref.file_path),
+            condition_uids,
         )
 
     def _free_folder_name(self, parent_uid) -> str:
@@ -1944,6 +1981,7 @@ class ConditionActionHandler:
             self._coordinator.refresh_conditions_ui()
             if sidebar:
                 self._coordinator.highlight_sidebar({condition_uid})
+            self._tell_lost_condition_change(bid_ref, [condition_uid])
 
     def _revert_blocked_condition_rename(self, condition_uid: str, sidebar) -> None:
         self._coordinator.refresh_conditions_ui()
@@ -2075,6 +2113,7 @@ class ConditionActionHandler:
             logger.warning(
                 "Failed to move condition %s to folder %s", condition_uid, folder_uid
             )
+            self._tell_lost_condition_change(bid_ref, [condition_uid])
 
     def on_condition_layer_change_requested(
         self, condition_uids: list, layer_uid: str
@@ -2143,6 +2182,8 @@ class ConditionActionHandler:
                 field_name,
                 result.error,
             )
+        if len(changed_uids) < len(condition_uids):
+            self._tell_lost_condition_change(bid_ref, condition_uids)
         if not changed_uids:
             return
         if not write_service.reload_conditions_and_notify(

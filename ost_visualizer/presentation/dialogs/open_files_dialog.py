@@ -59,6 +59,7 @@ from ..texts import (
     OPEN_FILES_DIALOG_TITLE_SQL_SERVER,
 )
 from ..utils.condition_tree_style import apply_tree_indentation
+from ..utils.dialog import closed_by_cancel_key
 from ..utils.messagebox import confirm, show_info, show_warning
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
@@ -593,6 +594,10 @@ class OpenFilesDialog(QtWidgets.QDialog):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._window_state.apply_show_state()
+
+    def keyPressEvent(self, event) -> None:
+        if not closed_by_cancel_key(self, event):
+            super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
         if self._maintenance_busy:

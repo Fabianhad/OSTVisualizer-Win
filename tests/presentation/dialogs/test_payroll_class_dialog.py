@@ -375,6 +375,31 @@ class PayrollClassSaveTests(_PayrollClassTests):
         )
         self.assertEqual(self._shown(dialog), [("1", "By the hour"), ("2", "Salary")])
 
+    def test_another_class_renamed_elsewhere_does_not_stop_a_running_delete(self):
+        queued = []
+        dialog = self._dialog(
+            [PayClass("1", "Hourly"), PayClass("2", "Salary")],
+            selected_uid="1",
+            sources={
+                "save_async_fn": lambda _changes, completed: (
+                    queued.append(completed) or True
+                )
+            },
+        )
+        with (
+            patch.object(
+                QtWidgets.QMessageBox,
+                "question",
+                return_value=QtWidgets.QMessageBox.StandardButton.Yes,
+            ),
+            patch("ost_visualizer.presentation.utils.dialog.show_warning") as warning,
+        ):
+            dialog.btn_delete.click()
+            self._publish(PayClass("1", "Hourly"), PayClass("2", "Fixed"))
+            queued[0](True, {})
+        warning.assert_not_called()
+        self.assertEqual(self._shown(dialog), [("2", "Fixed")])
+
 
 class PayrollClassDialogLayoutTests(unittest.TestCase):
     @classmethod

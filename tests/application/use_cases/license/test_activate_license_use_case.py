@@ -35,10 +35,6 @@ SIGNED_SUCCESS = {
 }
 
 
-def _storage_failed() -> OSError:
-    return OSError("disk full")
-
-
 def _identity_unavailable() -> LicenseActivationIdentityError:
     return LicenseActivationIdentityError("no identity")
 
@@ -51,6 +47,9 @@ class FakeModel:
         self.signature_checks = []
         self.updates = []
         self.refused_keys = []
+        self.license_is_stored = True
+        self.license_key = None
+        self.signature = "signature"
 
     def verify_response_signature(self, license_key, expiry_text, hwid, signature):
         self.signature_checks.append((license_key, expiry_text, hwid, signature))
@@ -63,6 +62,7 @@ class FakeModel:
         self.updates.append(values)
         if self.update_error is not None:
             raise self.update_error
+        return 7
 
 
 class FakeApiClient:
@@ -266,28 +266,68 @@ class ActivateLicenseUseCaseBranchTests(unittest.TestCase):
             ],
         )
 
-    def test_local_storage_failure_after_a_valid_signature_is_reported(self):
-        for error in (_storage_failed(), ValueError("bad expiry")):
-            with self.subTest(error=type(error).__name__):
-                model = FakeModel(update_error=error)
+    def test_the_server_text_is_logged_without_private_values(self):
+        model = FakeModel()
+        model.license_key = "OLD-key-9876"
+        error = f"LICKEY1234, {TEST_HWID[3:]}, old key 9876 and signature: seat taken"
+        _result, records = self.execute(
+            model,
+            FakeApiClient(
+                (
+                    False,
+                    {
+                        "success": False,
+                        "error": error,
+                        "error_name": "LICENSE_REVOKED",
+                        "error_code": 1003,
+                    },
+                )
+            ),
+            "LIC-key-1234",
+        )
+        self.assertEqual(
+            [record.getMessage() for record in records],
+            [
+                (
+                    "License activation failed: [hidden], [hidden], [hidden] and "
+                    "[hidden]: seat taken (code: 1003)"
+                )
+            ],
+        )
+
+    def test_local_failure_after_a_valid_signature_is_reported(self):
+        model = FakeModel(update_error=ValueError("bad expiry"))
+        result, records = self.execute(
+            model, FakeApiClient((True, dict(SIGNED_SUCCESS)))
+        )
+        self.assertEqual(result.operation_status, LicenseOperationStatus.FAILED)
+        self.assertEqual(
+            result.message,
+            ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD,
+        )
+        self.assertEqual(len(model.updates), 1)
+        self.assertEqual(
+            [(r.levelno, r.getMessage()) for r in records],
+            [
+                (
+                    logging.ERROR,
+                    "License activation local verification failed: bad expiry",
+                )
+            ],
+        )
+
+    def test_an_accepted_license_that_cannot_be_stored_succeeds_and_says_so(self):
+        for stored in (True, False):
+            with self.subTest(stored=stored):
+                model = FakeModel()
+                model.license_is_stored = stored
                 result, records = self.execute(
                     model, FakeApiClient((True, dict(SIGNED_SUCCESS)))
                 )
-                self.assertEqual(result.operation_status, LicenseOperationStatus.FAILED)
-                self.assertEqual(
-                    result.message,
-                    ACTIVATE_LICENSE_USE_CASE_MESSAGE_ACTIVATION_SUCCEEDED_BUT_THE_LICENSE_COULD,
-                )
-                self.assertEqual(len(model.updates), 1)
-                self.assertEqual(
-                    [(r.levelno, r.getMessage()) for r in records],
-                    [
-                        (
-                            logging.ERROR,
-                            f"License activation local verification failed: {error}",
-                        )
-                    ],
-                )
+                self.assertIs(result.success, True)
+                self.assertIs(result.license_stored, stored)
+                self.assertEqual(result.license_version, 7)
+                self.assertEqual(records, [])
 
 
 class _Capture(logging.Handler):

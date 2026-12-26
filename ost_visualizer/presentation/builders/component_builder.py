@@ -894,7 +894,16 @@ class ComponentBuilder:
         def load_bid_areas(file_path, bid_uid):
             if parts.project_write_service.uses_sql_collaboration_mutations(file_path):
                 return parts.project_data_service.get_bid_area_snapshot()
-            return parts.project_read_service.get_bid_areas(file_path, bid_uid)
+            areas = parts.project_read_service.read_bid_areas(file_path, bid_uid)
+            parts.project_data_service.record_bid_areas_read(
+                BidRef(file_path, str(bid_uid)), areas
+            )
+            return areas
+
+        def load_bid_areas_to_edit(file_path, bid_uid):
+            if parts.project_write_service.uses_sql_collaboration_mutations(file_path):
+                return parts.project_data_service.get_bid_area_snapshot()
+            return parts.project_read_service.get_bid_areas_to_edit(file_path, bid_uid)
 
         def refresh_bid_areas(file_path, bid_uid, deleted_uids):
             try:
@@ -914,6 +923,7 @@ class ComponentBuilder:
             event_bus=parts.event_bus,
             area_callbacks=SettingsBarAreaCallbacks(
                 load_areas_fn=load_bid_areas,
+                load_areas_to_edit_fn=load_bid_areas_to_edit,
                 used_area_uids_fn=parts.project_data_service.get_area_uids_with_takeoff,
                 save_areas_fn=parts.project_write_service.save_bid_areas_result,
                 save_areas_async_fn=parts.ui_event_handler.save_bid_areas_async,

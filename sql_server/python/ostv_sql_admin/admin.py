@@ -18,10 +18,12 @@ import pyodbc
 
 from .common import (
     BACKUP_PROPERTY,
+    CLIENT_LOGIN_PROPERTY,
     DATABASE_PROPERTY,
     DEPLOYMENT_KIND_PROPERTY,
     DEPLOYMENT_PROPERTY,
     DISPOSABLE_PROPERTY,
+    GENERATED_CREDENTIAL_PREFIX,
     PRIVATE_STATE_ROOT,
     REPOSITORY_ROOT,
     ConnectionSecret,
@@ -60,6 +62,7 @@ from ost_visualizer.infrastructure.database.descriptor_registry import (
 from ost_visualizer.infrastructure.sql.client_permissions import (
     SQL_CLIENT_DATABASE_ROLES,
     apply_sql_client_permissions,
+    drain_results,
     require_sql_client_editability,
 )
 from ost_visualizer.infrastructure.sql.collaboration_store import (
@@ -95,11 +98,13 @@ from .errors import (
     bootstrap_credential_is_invalid,
     change_tracking_collaboration_feed_versions,
     cleanup_failed,
+    client_login_password_was_not_changed,
     client_password_rotation_and_rollback_both,
     configured_database_already_exists_without,
     database_provisioning_ended_without_canonical_validation,
     dedicated_administrator_access_is_not_available,
     dedicated_administrator_did_not_receive_sysadmin,
+    existing_client_login_is_not_ours,
     existing_secret_has_a_different_ownership,
     expected_migration_fingerprint_is_unreadable,
     initial_collaboration_feed_reconciliation,
@@ -137,6 +142,7 @@ _SUPPORTED_SQL_SERVER_MAJOR_VERSION = 17
 
 APPLICATION_VERSION = "container-server"
 CONTAINER_DEPLOYMENT_KIND = "container"
+_LOGIN_REFUSED_SQLSTATE = "28000"
 RESTORE_DATABASE_NAME = re.compile(
     r"\AOSTV_(?:RESTORE|MIGRATE)_[0-9]{8}_[0-9]{6}_[0-9a-f]{8}\Z", re.ASCII
 )
@@ -153,7 +159,7 @@ def _secret_path(config: DeploymentConfig, role: str) -> Path:
 
 def _password() -> str:
     # SQL Server accepts 128 characters; this includes all policy character groups.
-    return "Ov!" + secrets.token_urlsafe(72)
+    return GENERATED_CREDENTIAL_PREFIX + secrets.token_urlsafe(72)
 
 
 def create_secrets(config: DeploymentConfig) -> dict[str, object]:
@@ -262,6 +268,7 @@ def bootstrap_admin(config: DeploymentConfig) -> dict[str, object]:
                 config.admin_login,
                 config.admin_login,
             )
+            drain_results(cursor)
             set_extended_property(cursor, DEPLOYMENT_PROPERTY, admin.ownership_marker)
             set_extended_property(
                 cursor,
@@ -451,6 +458,60 @@ def _drop_disposable_property(connection: pyodbc.Connection) -> None:
         cursor.close()
 
 
+def _client_login_exists(
+    connection: pyodbc.Connection, config: DeploymentConfig
+) -> bool:
+    return bool(
+        scalar(
+            connection,
+            "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
+            config.client_login,
+        )
+    )
+
+
+def _client_login_identity(
+    connection: pyodbc.Connection, config: DeploymentConfig, admin: ConnectionSecret
+) -> str:
+    sid = scalar(
+        connection,
+        "SELECT CONVERT(varchar(172), SUSER_SID(?), 1)",
+        config.client_login,
+    )
+    return f"{admin.ownership_marker}:{sid}"
+
+
+def _stored_password_refusal(client: ConnectionSecret) -> pyodbc.Error | None:
+    try:
+        with connect(
+            client, database="master", app="OSTV Client Credential Verification"
+        ):
+            return None
+    except pyodbc.Error as exc:
+        if exc.args[0] != _LOGIN_REFUSED_SQLSTATE:
+            raise
+        return exc
+
+
+def _client_login_confirmation(config: DeploymentConfig) -> str:
+    return f"change-client-login-{config.client_login}"
+
+
+def _client_login_may_change(
+    connection: pyodbc.Connection, config: DeploymentConfig, admin: ConnectionSecret
+) -> bool:
+    recorded = scalar(
+        connection,
+        "SELECT CONVERT(nvarchar(256), value) FROM sys.extended_properties "
+        "WHERE class=0 AND name=?",
+        CLIENT_LOGIN_PROPERTY,
+    )
+    return recorded == _client_login_identity(connection, config, admin) or (
+        os.environ.get("OSTV_CONFIRM_CLIENT_LOGIN_CHANGE")
+        == _client_login_confirmation(config)
+    )
+
+
 def _configure_client(
     config: DeploymentConfig,
     admin_master: ConnectionSecret,
@@ -458,27 +519,22 @@ def _configure_client(
     client: ConnectionSecret,
     *,
     rotate: bool,
+    migrating: bool = False,
     login_created: Callable[[], None] | None = None,
 ) -> None:
     with connect(admin_master, database="master") as connection:
         _require_owned_server(connection, admin, config)
-        login_exists = bool(
-            scalar(
-                connection,
-                "SELECT CASE WHEN SUSER_ID(?) IS NULL THEN 0 ELSE 1 END",
-                config.client_login,
-            )
-        )
+        login_exists = _client_login_exists(connection, config)
         if login_exists and not rotate:
-            try:
-                with connect(
-                    client,
-                    database=config.database,
-                    app="OSTV Client Credential Verification",
-                ):
-                    pass
-            except pyodbc.Error as exc:
-                raise stored_client_credential_no_longer_authenticates() from exc
+            refusal = _stored_password_refusal(client)
+            if refusal is not None:
+                if not migrating:
+                    raise stored_client_credential_no_longer_authenticates() from refusal
+                if not _client_login_may_change(connection, config, admin):
+                    raise existing_client_login_is_not_ours(
+                        config.client_login, _client_login_confirmation(config)
+                    ) from refusal
+                rotate = True
         if not login_exists:
             cursor = connection.cursor()
             try:
@@ -492,10 +548,15 @@ def _configure_client(
                     config.client_login,
                     config.database,
                 )
+                if login_created is not None:
+                    login_created()
+                set_extended_property(
+                    cursor,
+                    CLIENT_LOGIN_PROPERTY,
+                    _client_login_identity(connection, config, admin),
+                )
             finally:
                 cursor.close()
-            if login_created is not None:
-                login_created()
         elif rotate:
             cursor = connection.cursor()
             try:
@@ -508,6 +569,7 @@ def _configure_client(
                     config.client_login,
                     config.client_login,
                 )
+                drain_results(cursor)
             finally:
                 cursor.close()
     with connect(admin, database=config.database) as connection:
@@ -754,6 +816,14 @@ def repair_permissions(config: DeploymentConfig) -> dict[str, object]:
 def rotate_client_password(config: DeploymentConfig) -> dict[str, object]:
     admin = read_secret(_secret_path(config, "admin"))
     old = read_secret(_secret_path(config, "client"))
+    with connect(replace(admin, database="master"), database="master") as connection:
+        _require_owned_server(connection, admin, config)
+        if _client_login_exists(connection, config) and not _client_login_may_change(
+            connection, config, admin
+        ):
+            raise client_login_password_was_not_changed(
+                config.client_login, _client_login_confirmation(config)
+            )
     replacement = replace(old, password=_password())
     temporary = config.secrets_directory / "client.next.json"
     write_secret(temporary, replacement)
@@ -824,7 +894,7 @@ def _backup(
             "RESTORE VERIFYONLY FROM DISK=@path WITH CHECKSUM;",
             str(sql_path),
         )
-        _drain_results(cursor)
+        drain_results(cursor)
     finally:
         cursor.close()
     if not path.is_file() or path.stat().st_size == 0:
@@ -967,7 +1037,7 @@ def _restore_database_files(
             str(data_path),
             str(log_path),
         )
-        _drain_results(cursor)
+        drain_results(cursor)
     finally:
         cursor.close()
 
@@ -1006,14 +1076,30 @@ def _drop_created_database(
                 require_marker(
                     str(value or ""), disposable_marker, "temporary database"
                 )
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                f"ALTER DATABASE {quote_identifier(target)} SET SINGLE_USER "
-                f"WITH ROLLBACK IMMEDIATE; DROP DATABASE {quote_identifier(target)}"
-            )
-        finally:
-            cursor.close()
+        _drop_database(connection, target)
+
+
+def _drop_database(connection: pyodbc.Connection, name: str) -> None:
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            f"ALTER DATABASE {quote_identifier(name)} SET SINGLE_USER "
+            f"WITH ROLLBACK IMMEDIATE; DROP DATABASE {quote_identifier(name)}"
+        )
+        drain_results(cursor)
+    finally:
+        cursor.close()
+
+
+def _drop_client_login(connection: pyodbc.Connection, config: DeploymentConfig) -> None:
+    cursor = connection.cursor()
+    try:
+        cursor.execute(
+            "DECLARE @sql nvarchar(max)=N'DROP LOGIN ' + QUOTENAME(?); EXEC(@sql);",
+            config.client_login,
+        )
+    finally:
+        cursor.close()
 
 
 def _drop_created_client_login(
@@ -1026,14 +1112,7 @@ def _drop_created_client_login(
         _require_owned_server(connection, admin, config)
         if scalar(connection, "SELECT SUSER_ID(?)", config.client_login) is None:
             return
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                "DECLARE @sql nvarchar(max)=N'DROP LOGIN ' + QUOTENAME(?); EXEC(@sql);",
-                config.client_login,
-            )
-        finally:
-            cursor.close()
+        _drop_client_login(connection, config)
 
 
 def _raise_after_cleanup(
@@ -1186,6 +1265,7 @@ def _adopt_restored_database_identity(connection: pyodbc.Connection) -> bool:
             old_guid,
             current_guid,
         )
+        drain_results(cursor)
         return True
     finally:
         cursor.close()
@@ -1247,7 +1327,8 @@ def restore_migration(
             admin_master,
             restored,
             read_secret(_secret_path(config, "client")),
-            rotate=True,
+            rotate=False,
+            migrating=True,
             login_created=progress.note_client_login_created,
         )
         validation = validate_environment(config, run_backup=False)
@@ -1434,24 +1515,26 @@ def uninstall_database(config: DeploymentConfig) -> dict[str, object]:
             require_marker(
                 database_marker(database_connection), admin.ownership_marker, "database"
             )
+        login_exists = _client_login_exists(connection, config)
+        login_removable = login_exists and _client_login_may_change(
+            connection, config, admin
+        )
         backup = _backup(config, connection, config.database, prefix="pre-uninstall")
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                f"ALTER DATABASE {quote_identifier(config.database)} SET SINGLE_USER "
-                f"WITH ROLLBACK IMMEDIATE; DROP DATABASE {quote_identifier(config.database)}"
-            )
-            cursor.execute(
-                "DECLARE @sql nvarchar(max); IF SUSER_ID(?) IS NOT NULL BEGIN "
-                "SET @sql=N'DROP LOGIN ' + QUOTENAME(?); EXEC(@sql); END",
-                config.client_login,
-                config.client_login,
-            )
-        finally:
-            cursor.close()
+        _drop_database(connection, config.database)
+        if login_removable:
+            _drop_client_login(connection, config)
+    if login_removable:
+        login_result = "was removed."
+    elif login_exists:
+        login_result = (
+            "was kept because it is not marked as created by this deployment."
+        )
+    else:
+        login_result = "did not exist."
     return {
         "status": "owned-database-removed",
         "recovery_backup": str(backup),
+        "client_login": f"The SQL login {config.client_login} {login_result}",
         "sql_package_removed": False,
     }
 
@@ -1501,14 +1584,7 @@ def cleanup_restore_databases(config: DeploymentConfig) -> dict[str, object]:
                 if not disposable.startswith("restore-"):
                     raise restore_database_lacks_the_expected_disposable()
                 uuid.UUID(disposable.removeprefix("restore-"))
-            cursor = connection.cursor()
-            try:
-                cursor.execute(
-                    f"ALTER DATABASE {quote_identifier(name)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
-                    f"DROP DATABASE {quote_identifier(name)}"
-                )
-            finally:
-                cursor.close()
+            _drop_database(connection, name)
             removed.append(name)
     return {"status": "restore-cleanup-complete", "removed": removed}
 
@@ -1637,9 +1713,12 @@ def _location(secret: ConnectionSecret, database: str) -> SqlServerDatabaseLocat
     )
 
 
-def _drain_results(cursor: pyodbc.Cursor) -> None:
-    while cursor.nextset():
-        pass
+def _error_lines(error: Exception, indent: str = "") -> list[str]:
+    lines = [f"{indent}{type(error).__name__}: {error}"]
+    if isinstance(error, ExceptionGroup):
+        for reason in error.exceptions:
+            lines.extend(_error_lines(reason, f"{indent}  "))
+    return lines
 
 
 def _redacted_error(error: Exception) -> str:
@@ -1652,8 +1731,7 @@ def _redacted_error(error: Exception) -> str:
             passwords.append(read_secret(path).password)
         except RuntimeError:
             continue
-    message = f"{type(error).__name__}: {error}"
-    return redact_text(message, tuple(passwords))
+    return redact_text("\n".join(_error_lines(error)), tuple(passwords))
 
 
 def main(argv: list[str] | None = None) -> int:

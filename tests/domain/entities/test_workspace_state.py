@@ -1338,3 +1338,32 @@ class WorkspaceStateDefaultsAndKeyCoercionTests(unittest.TestCase):
         self.assertEqual(set(loaded), {"text", "rect"})
         self.assertEqual(loaded["text"].text_align, 2)
         self.assertEqual(loaded["text"].color, "#ff0000")
+
+
+class SavedPartsThatCouldNotBeReadTests(unittest.TestCase):
+    def test_only_damaged_parts_of_a_saved_layout_are_named(self):
+        def layout(width):
+            return {
+                "header_layouts": {
+                    "summary": {"widths": {"name": width}, "order": ["name"]}
+                }
+            }
+
+        def takeoff(name, value):
+            return {"takeoff_workspace": {name: value}}
+
+        sizes = "takeoff_workspace.dropdown_popup_sizes"
+        for saved, unreadable in (
+            (WorkspaceState().to_dict(), ()),
+            (layout(220.0), ()),
+            (layout("220"), ("header_layouts.summary.widths.name",)),
+            (takeoff("annotation_styles", [1]), ()),
+            (takeoff("dropdown_popup_sizes", {"a": [6, 7]}), ()),
+            (takeoff("dropdown_popup_sizes", {"a": ["x", 1], "b": [0, 1]}), (sizes,)),
+            ({"main_window": {"is_maximized": 1}}, ("main_window.is_maximized",)),
+        ):
+            with self.subTest(saved=saved):
+                data = json.loads(json.dumps(saved))
+                state, names = WorkspaceState.from_saved(data)
+                self.assertEqual(names, unreadable)
+                self.assertEqual(state, WorkspaceState.from_dict(data))

@@ -15,6 +15,7 @@ from ....application.dtos.import_result import (
     ImportStatus,
 )
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
+from ....domain.services.file_names import bid_name_for_filename
 from ....presentation.visualization.exporters import ost_cab
 from ....shared.texts import (
     OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED,
@@ -334,7 +335,7 @@ class OspImporter:
             ost_path = _cab_member_path(tmp_path, package.ost_member_name)
             if not ost_path.is_file():
                 raise _embedded_ost_member_was_not_extracted(package.ost_member_name)
-            bid_name = ost_path.stem
+            bid_name = bid_name_for_filename(ost_path.stem.rstrip(". "))
             dest_dir = get_default_working_dir() / bid_name
             self._extract_images(
                 tmp_path,

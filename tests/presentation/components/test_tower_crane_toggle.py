@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtWidgets
+from shiboken6 import delete
 
 from ost_visualizer.application.dtos.mesh_geometry_dto import MeshSceneIdentity
 from ost_visualizer.domain.dtos.tower_crane_placement_dto import (
@@ -76,6 +77,7 @@ class OpenGLViewerTowerCraneTests(unittest.TestCase):
     def tearDown(self):
         self.viewer._renderer = None
         self.viewer.cleanup()
+        delete(self.viewer)
 
     def _apply(self, cranes, colors=None):
         self.generation += 1
@@ -305,6 +307,7 @@ class TowerCraneToggleTests(unittest.TestCase):
     def tearDown(self):
         self.viewer._renderer = None
         self.viewer.cleanup()
+        delete(self.viewer)
 
     def test_toggle_starts_on_and_is_disabled_without_cranes(self):
         toggle = TowerCraneToggle(self.viewer)

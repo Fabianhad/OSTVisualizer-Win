@@ -30,6 +30,17 @@ from ost_visualizer.mcp_server.registry import (
 )
 
 
+def _access_entry(path, checked=True):
+    return {
+        "descriptor": DatabaseDescriptor.for_access(str(path)).to_dict(),
+        "is_checked": checked,
+    }
+
+
+def _file_list(*paths):
+    return {"version": 2, "database_entries": [_access_entry(path) for path in paths]}
+
+
 class DatabaseRegistryTests(unittest.TestCase):
     def test_reads_checked_access_descriptor_from_version_two_file_state(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -79,22 +90,22 @@ class DatabaseRegistryTests(unittest.TestCase):
             unchecked_path.write_text("", encoding="utf-8")
             unspecified_path = root / "unspecified.mdb"
             unspecified_path.write_text("", encoding="utf-8")
+            unspecified = _access_entry(unspecified_path)
+            del unspecified["is_checked"]
             txt_path = root / "notes.txt"
             txt_path.write_text("", encoding="utf-8")
             (root / "file_state.json").write_text(
                 json.dumps(
                     {
-                        "file_entries": [
-                            {"file_path": str(db_path), "is_checked": True},
-                            {"file_path": str(unchecked_path), "is_checked": False},
-                            {"file_path": str(unspecified_path)},
-                            {"file_path": str(txt_path), "is_checked": True},
+                        "version": 2,
+                        "database_entries": [
+                            _access_entry(db_path),
+                            _access_entry(unchecked_path, checked=False),
+                            unspecified,
+                            _access_entry(txt_path),
                             str(root / "string-entry.mdb"),
-                            {
-                                "file_path": str(root / "missing.mdb"),
-                                "is_checked": True,
-                            },
-                        ]
+                            _access_entry(root / "missing.mdb"),
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -109,9 +120,7 @@ class DatabaseRegistryTests(unittest.TestCase):
             db_path = root / "demo.mdb"
             db_path.write_text("", encoding="utf-8")
             (root / "file_state.json").write_text(
-                json.dumps(
-                    {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
-                ),
+                json.dumps(_file_list(db_path)),
                 encoding="utf-8",
             )
             (root / "workspace_state.json").write_text(
@@ -161,13 +170,6 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
     def registry(self):
         return DatabaseRegistry(app_data_dir=self.root, logger=self.logger)
 
-    @staticmethod
-    def access_entry(path, checked=True):
-        return {
-            "descriptor": DatabaseDescriptor.for_access(str(path)).to_dict(),
-            "is_checked": checked,
-        }
-
     def test_descriptor_entries_keep_only_checked_existing_access_mdb_files(self):
         good = self.make_db("good.mdb")
         unchecked = self.make_db("unchecked.mdb")
@@ -179,11 +181,11 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             schema_version=1,
         )
         entries = [
-            self.access_entry(good),
-            self.access_entry(unchecked, checked=False),
-            self.access_entry(text),
-            self.access_entry(folder),
-            self.access_entry(self.root / "missing.mdb"),
+            _access_entry(good),
+            _access_entry(unchecked, checked=False),
+            _access_entry(text),
+            _access_entry(folder),
+            _access_entry(self.root / "missing.mdb"),
             {"descriptor": sql_descriptor.to_dict(), "is_checked": True},
             {"descriptor": {"backend": "access"}, "is_checked": True},
             {"descriptor": "not-a-dict", "is_checked": True},
@@ -196,36 +198,26 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             [("good", str(good.resolve()))],
         )
 
-    def test_descriptor_entries_take_precedence_over_legacy_file_entries(self):
-        descriptor_db = self.make_db("descriptor.mdb")
-        legacy_db = self.make_db("legacy.mdb")
-        self.write_state(
-            "file_state.json",
-            {
-                "database_entries": [self.access_entry(descriptor_db)],
-                "file_entries": [{"file_path": str(legacy_db), "is_checked": True}],
-            },
-        )
-        self.assertEqual(
-            [db.display_name for db in self.registry().databases], ["descriptor"]
-        )
+    def test_the_old_formats_of_the_list_are_not_read(self):
+        old_entry = {"file_path": str(self.make_db()), "is_checked": True}
+        for payload in (
+            {"file_entries": [old_entry]},
+            {"database_entries": [], "file_entries": [old_entry]},
+            {"version": 2, "database_entries": [old_entry]},
+        ):
+            with self.subTest(payload=payload):
+                self.write_state("file_state.json", payload)
+                self.assertEqual(self.registry().databases, [])
 
     def test_only_boolean_true_counts_as_checked(self):
         db = self.make_db()
         for flag in ("true", 1, None):
             with self.subTest(flag=flag):
-                self.write_state(
-                    "file_state.json",
-                    {"file_entries": [{"file_path": str(db), "is_checked": flag}]},
-                )
-                self.assertEqual(self.registry().databases, [])
-                entry = self.access_entry(db)
+                entry = _access_entry(db)
                 entry["is_checked"] = flag
                 self.write_state("file_state.json", {"database_entries": [entry]})
                 self.assertEqual(self.registry().databases, [])
-        self.write_state(
-            "file_state.json", {"database_entries": [self.access_entry(db)]}
-        )
+        self.write_state("file_state.json", {"database_entries": [_access_entry(db)]})
         self.assertEqual(len(self.registry().databases), 1)
 
     def test_paths_are_resolved_and_home_relative_paths_are_expanded(self):
@@ -233,26 +225,33 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         (self.root / "sub").mkdir()
         self.write_state(
             "file_state.json",
-            {
-                "file_entries": [
-                    {
-                        "file_path": str(self.root / "sub" / ".." / "demo.mdb"),
-                        "is_checked": True,
-                    }
-                ]
-            },
+            _file_list(self.root / "sub" / ".." / "demo.mdb"),
         )
         self.assertEqual(
             [d.file_path for d in self.registry().databases], [str(db.resolve())]
         )
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": "~/demo.mdb", "is_checked": True}]},
+            _file_list("~/demo.mdb"),
         )
         home = {"USERPROFILE": str(self.root), "HOME": str(self.root)}
         with patch.dict(os.environ, home):
             registry = self.registry()
         self.assertEqual([d.file_path for d in registry.databases], [str(db.resolve())])
+
+    def test_a_list_of_files_that_is_not_a_list_gives_no_databases(self):
+        for value in (5, True, None, "text", {"a": 1}):
+            with self.subTest(value=value):
+                self.write_state(
+                    "file_state.json", {"version": 2, "database_entries": value}
+                )
+                self.assertEqual(self.registry().databases, [])
+
+    def test_a_database_after_a_repeated_one_is_listed_too(self):
+        first, last = self.make_db("a.mdb"), self.make_db("b.mdb")
+        self.write_state("file_state.json", _file_list(first, first, last))
+        names = [database.display_name for database in self.registry().databases]
+        self.assertEqual(names, ["a", "b"])
 
     def test_duplicate_paths_collapse_to_one_database(self):
         db = self.make_db()
@@ -260,13 +259,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         roundabout = self.root / "sub" / ".." / "demo.mdb"
         self.write_state(
             "file_state.json",
-            {
-                "file_entries": [
-                    {"file_path": str(db), "is_checked": True},
-                    {"file_path": str(roundabout), "is_checked": True},
-                    {"file_path": str(db), "is_checked": True},
-                ]
-            },
+            _file_list(db, roundabout, db),
         )
         registry = self.registry()
         self.assertEqual([d.file_path for d in registry.databases], [str(db.resolve())])
@@ -276,12 +269,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         second = self.make_db("second.mdb")
         self.write_state(
             "file_state.json",
-            {
-                "file_entries": [
-                    {"file_path": str(first), "is_checked": True},
-                    {"file_path": str(second), "is_checked": True},
-                ]
-            },
+            _file_list(first, second),
         )
         ids = [db.database_id for db in self.registry().databases]
         self.assertEqual(len(set(ids)), 2)
@@ -303,7 +291,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         self.assertEqual(registry.databases, [])
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": str(db), "is_checked": True}]},
+            _file_list(db),
         )
         self.assertEqual(registry.databases, [])
         registry.reload()
@@ -313,7 +301,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         selection.bid_uid = "changed"
         self.assertEqual(len(registry.databases), 1)
         self.assertIsNone(registry.workspace_selection.bid_uid)
-        self.write_state("file_state.json", {"file_entries": []})
+        self.write_state("file_state.json", _file_list())
         registry.reload()
         self.assertEqual(registry.databases, [])
 
@@ -328,7 +316,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
                 self.assertEqual(registry.workspace_selection, McpWorkspaceSelection())
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": str(db), "is_checked": True}]},
+            _file_list(db),
         )
         self.assertEqual(len(self.registry().databases), 1)
 
@@ -340,12 +328,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         text.write_text("", encoding="utf-8")
         self.write_state(
             "file_state.json",
-            {
-                "file_entries": [
-                    {"file_path": str(secret_dir / "gone.mdb"), "is_checked": True},
-                    {"file_path": str(text), "is_checked": True},
-                ]
-            },
+            _file_list(secret_dir / "gone.mdb", text),
         )
         with self.assertLogs(self.logger, level="WARNING") as logged:
             self.registry()
@@ -362,7 +345,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         db = self.make_db()
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": str(db), "is_checked": True}]},
+            _file_list(db),
         )
         selected = {
             WORKSPACE_KEY_KIND: "project",
@@ -425,23 +408,6 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         )
         self.assertEqual(self.registry().workspace_selection, McpWorkspaceSelection())
 
-    def test_legacy_file_entries_skip_values_that_are_not_objects(self):
-        db = self.make_db()
-        self.write_state(
-            "file_state.json",
-            {
-                "file_entries": [
-                    "not-an-object",
-                    7,
-                    None,
-                    {"file_path": str(db), "is_checked": True},
-                ]
-            },
-        )
-        self.assertEqual(
-            [item.display_name for item in self.registry().databases], ["demo"]
-        )
-
     def test_an_invalid_descriptor_before_any_valid_one_is_skipped(self):
         db = self.make_db("later.mdb")
         self.write_state(
@@ -449,8 +415,10 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             {
                 "version": 2,
                 "database_entries": [
+                    7,
+                    None,
                     {"descriptor": {"backend": "access"}, "is_checked": True},
-                    self.access_entry(db),
+                    _access_entry(db),
                 ],
             },
         )
@@ -474,7 +442,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
     def test_a_path_that_cannot_be_resolved_is_logged_and_ignored(self):
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": "C:/odd/path.mdb", "is_checked": True}]},
+            _file_list("C:/odd/path.mdb"),
         )
         with (
             patch.object(Path, "resolve", side_effect=OSError("bad path")),
@@ -491,9 +459,9 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         db = self.make_db()
         for name, raw in (
             ("invalid utf-8", b"\xff\xfe\x00{"),
-            ("latin-1 text", '{"file_entries": ["café"]}'.encode("latin-1")),
-            ("utf-16", '{"file_entries": []}'.encode("utf-16")),
-            ("truncated json", b'{"file_entries": [{"file_path": '),
+            ("latin-1 text", '{"database_entries": ["café"]}'.encode("latin-1")),
+            ("utf-16", '{"database_entries": []}'.encode("utf-16")),
+            ("truncated json", b'{"database_entries": [{"descriptor": '),
         ):
             with self.subTest(content=name):
                 (self.root / "file_state.json").write_bytes(raw)
@@ -507,7 +475,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         (self.root / "workspace_state.json").unlink()
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": str(db), "is_checked": True}]},
+            _file_list(db),
         )
         registry = self.registry()
         self.assertEqual(
@@ -526,9 +494,8 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         )
         self.assertEqual(MCP_OUTPUT_DIR_NAME, "mcp_outputs")
 
-    def write_legacy_entries(self, *paths):
-        entries = [{"file_path": str(path), "is_checked": True} for path in paths]
-        self.write_state("file_state.json", {"file_entries": entries})
+    def write_file_list(self, *paths):
+        self.write_state("file_state.json", _file_list(*paths))
 
     def test_database_id_is_the_first_sixteen_hex_digits_of_sha256_of_the_path(self):
         """Characterisation of the current id scheme, not an owner decision.
@@ -548,7 +515,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_a_listed_database_id_is_derived_from_the_normalized_resolved_path(self):
         db = self.make_db("Mixed Case.mdb")
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         normalized = DatabaseRegistry._normalize(str(db.resolve()))
         self.assertEqual(
             [item.database_id for item in self.registry().databases],
@@ -557,7 +524,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_path_lookup_normalizes_dot_segments_relative_paths_and_case(self):
         db = self.make_db()
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         registry = self.registry()
         database_id = registry.databases[0].database_id
         (self.root / "sub").mkdir()
@@ -575,14 +542,14 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_the_mdb_suffix_check_ignores_case(self):
         db = self.make_db("UPPER.MDB")
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         self.assertEqual(
             [(item.display_name, item.file_path) for item in self.registry().databases],
             [("UPPER", str(db.resolve()))],
         )
 
     def test_a_home_relative_path_that_cannot_be_expanded_is_logged_and_ignored(self):
-        self.write_legacy_entries("~/demo.mdb")
+        self.write_file_list("~/demo.mdb")
         with (
             patch.object(Path, "expanduser", side_effect=RuntimeError("no home")),
             self.assertLogs(self.logger, level="WARNING") as logged,
@@ -627,19 +594,15 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         self.assertEqual(selection.file_path, "5")
         self.assertIsNone(selection.database_id)
 
-    def test_checked_legacy_entries_without_a_file_path_are_skipped_silently(self):
+    def test_checked_entries_without_a_file_path_are_skipped_silently(self):
         db = self.make_db()
-        self.write_state(
-            "file_state.json",
-            {
-                "file_entries": [
-                    {"is_checked": True},
-                    {"file_path": None, "is_checked": True},
-                    {"file_path": "", "is_checked": True},
-                    {"file_path": str(db), "is_checked": True},
-                ]
-            },
-        )
+        entries = [{"is_checked": True}]
+        for file_path in (None, ""):
+            entry = _access_entry(db)
+            entry["descriptor"]["location"]["file_path"] = file_path
+            entries.append(entry)
+        entries.append(_access_entry(db))
+        self.write_state("file_state.json", {"version": 2, "database_entries": entries})
         with self.assertNoLogs(self.logger, level="WARNING"):
             registry = self.registry()
         self.assertEqual([item.display_name for item in registry.databases], ["demo"])
@@ -653,7 +616,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
         )
         entries = [
             {"descriptor": sql_descriptor.to_dict(), "is_checked": True},
-            self.access_entry(db),
+            _access_entry(db),
         ]
         self.assertEqual(DatabaseRegistry._read_descriptor_paths(entries), [str(db)])
         self.write_state("file_state.json", {"database_entries": entries})
@@ -663,7 +626,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_without_an_app_data_dir_the_default_app_data_dir_is_used(self):
         db = self.make_db()
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         target = "ost_visualizer.mcp_server.registry.get_app_data_dir"
         with patch(target, return_value=self.root) as default_dir:
             registry = DatabaseRegistry(logger=self.logger)
@@ -676,13 +639,13 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_a_text_app_data_dir_is_accepted_and_converted_to_a_path(self):
         db = self.make_db()
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         registry = DatabaseRegistry(app_data_dir=str(self.root), logger=self.logger)
         self.assertEqual([item.display_name for item in registry.databases], ["demo"])
         self.assertEqual(registry.output_artifacts_dir, self.root / MCP_OUTPUT_DIR_NAME)
 
     def test_without_a_logger_rejections_go_to_the_module_logger(self):
-        self.write_legacy_entries(self.root / "gone.mdb")
+        self.write_file_list(self.root / "gone.mdb")
         with self.assertLogs(
             "ost_visualizer.mcp_server.registry", level="WARNING"
         ) as logged:
@@ -708,7 +671,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             {"descriptor": None, "is_checked": True},
             {"descriptor": "text", "is_checked": True},
             {"descriptor": [], "is_checked": True},
-            self.access_entry(db),
+            _access_entry(db),
         ]
         self.assertEqual(DatabaseRegistry._read_descriptor_paths(entries), [str(db)])
         self.write_state("file_state.json", {"database_entries": entries})
@@ -716,22 +679,9 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
             [item.display_name for item in self.registry().databases], ["demo"]
         )
 
-    def test_an_empty_database_entries_list_does_not_fall_back_to_legacy_entries(self):
-        legacy = self.make_db("legacy.mdb")
-        self.write_state(
-            "file_state.json",
-            {
-                "database_entries": [],
-                "file_entries": [{"file_path": str(legacy), "is_checked": True}],
-            },
-        )
-        registry = self.registry()
-        self.assertEqual(registry._read_file_state_paths(), [])
-        self.assertEqual(registry.databases, [])
-
     def test_an_empty_text_app_data_dir_means_the_default_app_data_dir(self):
         db = self.make_db()
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         target = "ost_visualizer.mcp_server.registry.get_app_data_dir"
         with patch(target, return_value=self.root) as default_dir:
             registry = DatabaseRegistry(app_data_dir="", logger=self.logger)
@@ -763,7 +713,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
                 self.assertEqual(registry.workspace_selection, McpWorkspaceSelection())
         self.write_state(
             "file_state.json",
-            {"file_entries": [{"file_path": str(db), "is_checked": True}]},
+            _file_list(db),
         )
         registry = self.registry()
         self.assertEqual(len(registry.databases), 1)
@@ -816,7 +766,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
                 DatabaseRegistry._read_json(state)
 
     def test_a_configured_path_longer_than_windows_allows_is_ignored(self):
-        self.write_legacy_entries("a" * 40000 + ".mdb")
+        self.write_file_list("a" * 40000 + ".mdb")
         with self.assertLogs(self.logger, level="WARNING") as logged:
             registry = self.registry()
         self.assertEqual(registry.databases, [])
@@ -827,7 +777,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_only_os_runtime_and_value_errors_make_a_configured_path_invalid(self):
         db = self.make_db()
-        self.write_legacy_entries(db)
+        self.write_file_list(db)
         for error in (OSError("os"), RuntimeError("rt"), ValueError("val")):
             with self.subTest(error=type(error).__name__):
                 with (
@@ -850,9 +800,7 @@ class DatabaseRegistryValidationTests(unittest.TestCase):
 
     def test_only_type_and_value_errors_make_a_descriptor_invalid(self):
         db = self.make_db()
-        self.write_state(
-            "file_state.json", {"database_entries": [self.access_entry(db)]}
-        )
+        self.write_state("file_state.json", {"database_entries": [_access_entry(db)]})
         target = "ost_visualizer.mcp_server.registry.DatabaseDescriptor.from_dict"
         for error in (TypeError("t"), ValueError("v")):
             with (

@@ -11,10 +11,11 @@ from ...application.dtos.update_condition_dto import (
     MAX_CONDITION_NUMBER,
     UpdateConditionDto,
 )
+from ...application.utils.user_text import user_error_message
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
 from ...domain.entities.identity_refs import UsedItems
-from ...domain.entities.layer import BidLayer, Layer
+from ...domain.entities.layer import BidLayer, Layer, normalize_layer_name
 from ...domain.entities.pattern import (
     BACKWARD_DIAG,
     CROSSHATCH,
@@ -172,6 +173,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
 )
 from ..utils.button_policy import apply_no_highlight_button_policy
+from ..utils.dialog import closed_by_cancel_key
 from ..utils.messagebox import (
     confirm_not_found,
     confirm_save_discard_cancel,
@@ -316,6 +318,10 @@ class _DimensionLineEdit(QtWidgets.QLineEdit):
         super().focusOutEvent(event)
 
 
+def _no_stored_layer_name(_layer_uid: str) -> str:
+    return ""
+
+
 @dataclass(frozen=True)
 class EditConditionDialogDependencies:
     cdn_types: dict[str, CdnType]
@@ -330,6 +336,7 @@ class EditConditionDialogDependencies:
     condition_type_blocked_delete_uids_fn: object = None
     condition_type_delete_fn: object = None
     layer_reload_fn: object = None
+    stored_layer_name_fn: Callable[[str], str] = _no_stored_layer_name
     layer_used_uids_fn: object = None
     layer_insert_fn: object = None
     layer_delete_many_fn: object = None
@@ -405,6 +412,7 @@ class EditConditionDialog(QtWidgets.QDialog):
         )
         self._condition_type_delete_fn = dependencies.condition_type_delete_fn
         self._layer_reload_fn = dependencies.layer_reload_fn
+        self._stored_layer_name_fn = dependencies.stored_layer_name_fn
         self._layer_used_uids_fn = dependencies.layer_used_uids_fn
         self._layer_insert_fn = dependencies.layer_insert_fn
         self._layer_delete_many_fn = dependencies.layer_delete_many_fn
@@ -428,6 +436,9 @@ class EditConditionDialog(QtWidgets.QDialog):
         self._active_sub_dialog: QtWidgets.QDialog | None = None
         self._closed = False
         self._type_edit_identity_uid: str | None = None
+        self._type_edit_identity_name = ""
+        self._layer_edit_identity_uid: str | None = None
+        self._layer_edit_identity_name = ""
         self._general_tab_built = False
         self._init_form_widget_slots()
         self._setup_ui()
@@ -1039,8 +1050,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             self._set_combo_by_data(self._style_combo, cond.condition_type)
             self._style_type = cond.condition_type
             self._update_style_combo_state()
-            self._type_edit.setText(self._cdn_type_name_for_condition(cond))
-            self._type_edit_identity_uid = cond.cdn_type_uid
+            self._show_type(cond.cdn_type_uid, self._cdn_type_name_for_condition(cond))
             parts = parse_elevation(cond.name)
             self._name_edit.setText(parts.base_name)
             if parts.type == 1:
@@ -1048,7 +1058,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             else:
                 self._elev_top_btn.setChecked(True)
             self._elev_value_edit.setText(parts.value)
-            self._layer_edit.setText(self._layer_name_for_condition(cond))
+            self._show_layer(cond.layer_uid, self._layer_name_for_condition(cond))
             self._ref_no_edit.setText(str(cond.ref_no))
             ct = cond.condition_type
             self._load_dimension_fields(cond)
@@ -1083,6 +1093,16 @@ class EditConditionDialog(QtWidgets.QDialog):
             self._update_apply_button()
         finally:
             self._building = False
+
+    def _show_type(self, uid: str | None, name: str) -> None:
+        self._type_edit_identity_uid = uid
+        self._type_edit_identity_name = name
+        self._type_edit.setText(name)
+
+    def _show_layer(self, uid: str | None, name: str) -> None:
+        self._layer_edit_identity_uid = uid
+        self._layer_edit_identity_name = name
+        self._layer_edit.setText(name)
 
     def _load_dimension_fields(self, cond: Condition) -> None:
         ct = cond.condition_type
@@ -1302,9 +1322,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             accepted = result == QtWidgets.QDialog.DialogCode.Accepted
             self._reload_condition_types()
             if accepted:
-                selected_name = dialog.selected_name()
-                self._type_edit_identity_uid = dialog.selected_uid() or None
-                self._type_edit.setText(selected_name)
+                self._show_type(dialog.selected_uid() or None, dialog.selected_name())
         finally:
             self._active_sub_dialog = None
             try:
@@ -1314,18 +1332,28 @@ class EditConditionDialog(QtWidgets.QDialog):
 
     def _create_condition_type(self, name: str) -> str | None:
         temp_uid = "new_condition_type"
-        result = self._condition_type_save_fn(
-            {
-                "new": [{"uid": temp_uid, "name": name}],
-                "updated": [],
-                "deleted_uids": [],
-            }
-        )
+        try:
+            result = self._condition_type_save_fn(
+                {
+                    "new": [{"uid": temp_uid, "name": name}],
+                    "updated": [],
+                    "deleted_uids": [],
+                }
+            )
+        except Exception as exc:
+            show_warning(
+                self,
+                EDIT_CONDITION_DIALOG_TITLE_CONDITION_TYPES,
+                user_error_message(
+                    exc, EDIT_CONDITION_DIALOG_MESSAGE_FAILED_TO_CREATE_CONDITION_TYPE
+                ),
+                exc,
+            )
+            return None
         created_uid = result.get(temp_uid) if result else None
         self._reload_condition_types()
         if created_uid:
-            self._type_edit_identity_uid = str(created_uid)
-            self._type_edit.setText(name)
+            self._show_type(str(created_uid), name)
             return created_uid
         show_warning(
             self,
@@ -1336,9 +1364,15 @@ class EditConditionDialog(QtWidgets.QDialog):
 
     def _resolve_condition_type_uid(self):
         type_name = self._type_edit.text().strip()
+        target = type_name.lower()
+        stored_uid = self._current_condition().cdn_type_uid
+        if (
+            self._type_edit_identity_uid == stored_uid
+            and self._type_edit_identity_name.strip().lower() == target
+        ):
+            return stored_uid
         if not type_name:
             return None
-        target = type_name.lower()
         if self._type_edit_identity_uid:
             selected = self._cdn_types.get(self._type_edit_identity_uid)
             if selected is not None and selected.name.strip().lower() == target:
@@ -1361,6 +1395,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             return False
         if matching:
             self._type_edit_identity_uid = matching[0]
+            self._type_edit_identity_name = type_name
             return matching[0]
         if confirm_not_found(self, type_name):
             created_uid = self._create_condition_type(type_name)
@@ -1372,6 +1407,10 @@ class EditConditionDialog(QtWidgets.QDialog):
     def _layer_name_for_condition(self, cond: Condition) -> str:
         if cond.layer_uid and cond.layer_uid in self._layers:
             return self._layers[cond.layer_uid].name
+        if cond.layer_uid:
+            stored_name = self._stored_layer_name_fn(cond.layer_uid)
+            if self._find_layer_uid_by_name(stored_name):
+                return stored_name
         return ""
 
     def _find_layer_uid_by_name(self, name: str) -> str | None:
@@ -1446,8 +1485,7 @@ class EditConditionDialog(QtWidgets.QDialog):
             accepted = result == QtWidgets.QDialog.DialogCode.Accepted
             self._reload_layers()
             if accepted:
-                selected_name = dialog.selected_name()
-                self._layer_edit.setText(selected_name)
+                self._show_layer(dialog.selected_uid(), dialog.selected_name())
         finally:
             self._active_sub_dialog = None
             try:
@@ -1457,6 +1495,14 @@ class EditConditionDialog(QtWidgets.QDialog):
 
     def _resolve_layer_uid(self):
         layer_name = self._layer_edit.text().strip()
+        identity_uid = self._layer_edit_identity_uid
+        if normalize_layer_name(self._layer_edit_identity_name) == normalize_layer_name(
+            layer_name
+        ) and (
+            identity_uid == self._current_condition().layer_uid
+            or identity_uid in self._layers
+        ):
+            return identity_uid
         if not layer_name:
             return None
         uid = self._find_layer_uid_by_name(layer_name)
@@ -2320,6 +2366,10 @@ class EditConditionDialog(QtWidgets.QDialog):
         active_sub_dialog = self._active_sub_dialog
         if active_sub_dialog:
             active_sub_dialog.set_interactive(editable)
+
+    def keyPressEvent(self, event) -> None:
+        if not closed_by_cancel_key(self, event):
+            super().keyPressEvent(event)
 
     def done(self, result: int) -> None:
         self._closed = True

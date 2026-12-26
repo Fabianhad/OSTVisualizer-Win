@@ -1,8 +1,6 @@
 from collections.abc import Callable
 from typing import Any
 
-import pyodbc
-
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.services.ost_text_values import parse_ost_datetime
 from ...database.connection_wrapper import ConnectionWrapper
@@ -23,6 +21,7 @@ from ...database.settings_cardinality import (
 )
 from ...database.sql_text import bracketed
 from ..raw_bid_integrity import BID_RELATIONSHIPS
+from ..schema_compatibility import MdbReadError
 from ..schema_contract import PAGE_SECTIONS, RAW_BID_TABLES
 from .constants import BID_TABLES_WRITE_ORDER, NUMERIC_TYPE_SUBSTRINGS
 from .identity_allocation import AccessIdentityAllocationMixin
@@ -89,6 +88,8 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                     remapped.bid_row["BidProjectUID"] = None
                 self._write_to_db(conn, remapped)
                 return True
+        except MdbReadError:
+            raise
         except Exception:
             self.logger.exception("Failed to write imported OST data to %s", db_path)
             return False
@@ -106,16 +107,15 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         cursor = connection.cursor()
         try:
             for table in tables_to_check:
-                try:
-                    cursor.execute(
-                        _GET_MAX_UID_SELECT_SQL.format(table=bracketed(table))
-                    )
-                    row = cursor.fetchone()
-                    if row and row[0] is not None:
-                        val = int(row[0])
-                        max_uid = max(max_uid, val)
-                except pyodbc.Error:
-                    pass
+                if schema.optional_table_missing(table) or not schema.column_exists(
+                    table, "UID"
+                ):
+                    continue
+                cursor.execute(_GET_MAX_UID_SELECT_SQL.format(table=bracketed(table)))
+                row = cursor.fetchone()
+                if row and row[0] is not None:
+                    val = int(row[0])
+                    max_uid = max(max_uid, val)
             checked_references: set[tuple[str, str]] = set()
             target_tables = set(tables_to_check)
             for relationship in BID_RELATIONSHIPS:
@@ -134,18 +134,15 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                     relationship.child_table, relationship.child_column
                 ):
                     continue
-                try:
-                    cursor.execute(
-                        _GET_MAX_UID_SELECT_2_SQL.format(
-                            child_column=bracketed(relationship.child_column),
-                            child_table=bracketed(relationship.child_table),
-                        )
+                cursor.execute(
+                    _GET_MAX_UID_SELECT_2_SQL.format(
+                        child_column=bracketed(relationship.child_column),
+                        child_table=bracketed(relationship.child_table),
                     )
-                    row = cursor.fetchone()
-                    if row and row[0] is not None:
-                        max_uid = max(max_uid, int(row[0]))
-                except pyodbc.Error:
-                    pass
+                )
+                row = cursor.fetchone()
+                if row and row[0] is not None:
+                    max_uid = max(max_uid, int(row[0]))
         finally:
             cursor.close()
         return max_uid
@@ -457,8 +454,6 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                 )
             )
             rows = cursor.fetchall()
-        except pyodbc.Error:
-            rows = []
         finally:
             cursor.close()
         return build_master_data_candidate_index(rows, table, column)
@@ -496,8 +491,6 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                 key = self._employee_identity_key(row_data)
                 if key:
                     add_master_data_candidate(existing_by_key, key, row_data["UID"])
-        except pyodbc.Error:
-            pass
         finally:
             cursor.close()
         return existing_by_key
@@ -539,8 +532,6 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
             rows = cursor.columns(table=table).fetchall()
             for col in rows:
                 cols.add(col.column_name)
-        except pyodbc.Error:
-            pass
         finally:
             cursor.close()
         return cols
@@ -554,8 +545,6 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
             rows = cursor.columns(table=table).fetchall()
             for col in rows:
                 types[col.column_name] = (col.type_name or "").lower()
-        except pyodbc.Error:
-            pass
         finally:
             cursor.close()
         return types

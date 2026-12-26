@@ -1564,6 +1564,29 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertEqual(len(service._save_employees.calls), 2)
         self.assertEqual(service._save_employees.results, [])
 
+    def test_master_data_saves_say_saved_when_the_refresh_raises(self):
+        for save, use_case, new in (
+            ("save_job_statuses", "_save_job_statuses", {"uid": "new_0"}),
+            ("save_pay_classes", "_save_pay_classes", {"uid": "new_0"}),
+            ("save_employees_result", "_save_employees", Employee(uid="new_0")),
+        ):
+            with self.subTest(save):
+                project_data = _permissions__ProjectData()
+                service, *_ = _permissions__write_service(project_data)
+                setattr(service, use_case, _permissions__UseCase({"new_0": "9"}))
+                with (
+                    patch.object(
+                        service, "reload_and_notify", side_effect=RuntimeError("driver")
+                    ),
+                    self.assertLogs(service.logger, level="ERROR"),
+                ):
+                    result = getattr(service, save)(
+                        project_data.bid_ref.file_path, {"new": [new]}
+                    )
+                self.assertEqual(result.value, {"new_0": "9"})
+                self.assertIs(result.write_success, True)
+                self.assertTrue(result.refresh_failed)
+
     def test_employee_save_result_can_skip_database_refresh(self):
         project_data = _permissions__ProjectData()
         service, *_ = _permissions__write_service(project_data)
@@ -3562,8 +3585,9 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
             "an empty changeset must not rebuild the hierarchy"
         )
         empty = {"new": [], "updated": [], "deleted_uids": []}
-        self.assertEqual(service.save_job_statuses("database.mdb", empty), {})
-        self.assertEqual(service.save_pay_classes("database.mdb", empty), {})
+        unchanged = WriteReloadResult({}, write_success=True, reload_success=True)
+        self.assertEqual(service.save_job_statuses("database.mdb", empty), unchanged)
+        self.assertEqual(service.save_pay_classes("database.mdb", empty), unchanged)
 
 
 class QueuedProjectSnapshotTests(unittest.TestCase):
@@ -6194,7 +6218,8 @@ _LOCAL_EXPECTED = {
         "record page:20@7 update fields=['show_mode']\n"
     ),
     "save_page_overlay_image": (
-        "result=True\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_page_overlay_image.execute('C:/jobs/test.mdb', '20', 'C:/o.png')\n"
         "request page:20@7 child=False editors=False type=project_write\n"
         "value True\n"
@@ -6257,7 +6282,8 @@ _LOCAL_EXPECTED = {
         "record page:20@7 update fields=['bitonal']\n"
     ),
     "save_page_image_adjustments": (
-        "result=True\n"
+        "result=WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_page_image_adjustments.execute('C:/jobs/test.mdb', ['20', '21'], 90, True, False, True, False)\n"
         "request page:20@7,page:21@7 child=False editors=False type=project_write\n"
         "value True\n"
@@ -6437,7 +6463,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_job_statuses": (
-        "result={'n': '5'}\n"
+        "result=WriteReloadResult(value={'n': '5'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_job_statuses.execute('C:/jobs/test.mdb', {'new': [{'uid': 'n'}]})\n"
         "request job_statuses_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '5'}\n"
@@ -6456,7 +6483,8 @@ _LOCAL_EXPECTED = {
         "event REFRESH\n"
     ),
     "save_pay_classes": (
-        "result={'n': '7'}\n"
+        "result=WriteReloadResult(value={'n': '7'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
         "call save_pay_classes.execute('C:/jobs/test.mdb', {'deleted_uids': ['9']})\n"
         "request pay_classes_collection:database@None child=False editors=False type=project_write\n"
         "value {'n': '7'}\n"
@@ -6464,7 +6492,10 @@ _LOCAL_EXPECTED = {
         "reload C:/jobs/test.mdb\n"
         "event REFRESH\n"
     ),
-    "save_job_statuses unchanged": ("result={}\n"),
+    "save_job_statuses unchanged": (
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+    ),
     "create_project": (
         "result='9'\n"
         "call create_project.execute('C:/jobs/test.mdb', 'North')\n"
@@ -6606,7 +6637,10 @@ _LOCAL_EXPECTED = {
     "delete_takeoffs empty": ("result=False\n"),
     "save_takeoffs_condition empty": ("result=False\n"),
     "save_page_scales empty": ("result=False\n"),
-    "save_page_image_adjustments empty": ("result=False\n"),
+    "save_page_image_adjustments empty": (
+        "result=WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[])\n"
+    ),
     "delete_pages empty": ("result=False\n"),
     "delete_layers empty": (
         "result=BatchWriteResult(requested_uids=[], succeeded_uids=[], failed_uids=[], reload_success=False)\n"
@@ -6844,7 +6878,10 @@ _LOCAL_EXPECTED = {
         "reload C:/jobs/test.mdb\n"
         "event REFRESH\n"
     ),
-    "save_pay_classes unchanged": ("result={}\n"),
+    "save_pay_classes unchanged": (
+        "result=WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[])\n"
+    ),
     "save_takeoffs_condition": (
         "result=True\n"
         "call save_takeoffs_condition.execute('C:/jobs/test.mdb', ['30'], '11')\n"
@@ -9908,34 +9945,44 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|failure": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|locked": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|conflict": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['page:20@7'] records=0 values=[None] verify=0 "
         "reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_overlay_image|unknown": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_page_overlay_image|reload_failed": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=[]"
     ),
     "save_page_overlay_image|other_database": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@None'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_image|equivalent_path": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_overlay_rect_result|failure": (
@@ -10165,35 +10212,45 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['page:20@7'] records=1 values=[True] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|failure": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7,page:21@7'] records=0 values=[False] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|locked": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|conflict": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['page:20@7,page:21@7'] records=0 values=[None] "
         "verify=0 reloads=0 events=['SynchronizationConflictEvent']"
     ),
     "save_page_image_adjustments|unknown": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments|reload_failed": (
-        "False | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[True] verify=0 reloads=1 events=[]"
     ),
     "save_page_image_adjustments|other_database": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@None,page:21@None'] records=2 "
         "values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_page_image_adjustments|equivalent_path": (
-        "True | "
+        "WriteReloadResult(value=None, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['page:20@7,page:21@7'] records=2 values=[True] "
         "verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
@@ -10892,43 +10949,52 @@ _LOCAL_SCENARIO_EXPECTED = {
         "calls=1 requests=['bid:7@7'] records=1 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses|failure": (
-        "None | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['job_statuses_collection:database@None'] records=0 "
         "values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|denied": (
-        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|locked": (
-        "{'n': '5'} | "
+        "WriteReloadResult(value={'n': '5'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
         "values=[{'n': '5'}] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses|conflict": (
-        "None | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['job_statuses_collection:database@None'] records=0 "
         "values=[None] verify=0 reloads=0 "
         "events=['SynchronizationConflictEvent']"
     ),
     "save_job_statuses|unknown": (
-        "None | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
         "values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses|reload_failed": (
-        "None | "
+        "WriteReloadResult(value={'n': '5'}, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
         "values=[{'n': '5'}] verify=0 reloads=1 events=[]"
     ),
     "save_job_statuses|other_database": (
-        "{'n': '5'} | "
+        "WriteReloadResult(value={'n': '5'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
         "values=[{'n': '5'}] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses|equivalent_path": (
-        "{'n': '5'} | "
+        "WriteReloadResult(value={'n': '5'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['job_statuses_collection:database@None'] records=1 "
         "values=[{'n': '5'}] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
@@ -10983,66 +11049,89 @@ _LOCAL_SCENARIO_EXPECTED = {
         "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes|failure": (
-        "None | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['pay_classes_collection:database@None'] records=0 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes|denied": (
-        "None | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes|locked": (
-        "{'n': '7'} | "
+        "WriteReloadResult(value={'n': '7'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
         "values=[{'n': '7'}] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes|conflict": (
-        "None | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=0 requests=['pay_classes_collection:database@None'] records=0 "
         "values=[None] verify=0 reloads=0 "
         "events=['SynchronizationConflictEvent']"
     ),
     "save_pay_classes|unknown": (
-        "None | "
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['pay_classes_collection:database@None'] records=1 values=[None] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes|reload_failed": (
-        "None | "
+        "WriteReloadResult(value={'n': '7'}, write_success=True, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
         "values=[{'n': '7'}] verify=0 reloads=1 events=[]"
     ),
     "save_pay_classes|other_database": (
-        "{'n': '7'} | "
+        "WriteReloadResult(value={'n': '7'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
         "values=[{'n': '7'}] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "save_pay_classes|equivalent_path": (
-        "{'n': '7'} | "
+        "WriteReloadResult(value={'n': '7'}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
         "calls=1 requests=['pay_classes_collection:database@None'] records=1 "
         "values=[{'n': '7'}] verify=0 reloads=1 "
         "events=['DatabaseRefreshedEvent']"
     ),
     "save_job_statuses unchanged|failure": ("no use case is reached"),
     "save_job_statuses unchanged|denied": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|locked": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|conflict": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|unknown": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|reload_failed": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|other_database": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_job_statuses unchanged|equivalent_path": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "create_project|failure": (
         "None | "
@@ -11711,25 +11800,39 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_page_image_adjustments empty|failure": ("no use case is reached"),
     "save_page_image_adjustments empty|denied": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|locked": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|conflict": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|unknown": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|reload_failed": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|other_database": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_page_image_adjustments empty|equivalent_path": (
-        "False | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value=None, write_success=False, "
+        "reload_success=False, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "delete_pages empty|failure": ("no use case is reached"),
     "delete_pages empty|denied": (
@@ -12654,25 +12757,39 @@ _LOCAL_SCENARIO_EXPECTED = {
     ),
     "save_pay_classes unchanged|failure": ("no use case is reached"),
     "save_pay_classes unchanged|denied": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|locked": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|conflict": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|unknown": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|reload_failed": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|other_database": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_pay_classes unchanged|equivalent_path": (
-        "{} | calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
+        "WriteReloadResult(value={}, write_success=True, "
+        "reload_success=True, failure_reason=None, blocked_uids=[]) | "
+        "calls=0 requests=[] records=0 values=[] verify=0 reloads=0 events=[]"
     ),
     "save_takeoffs_condition|failure": (
         "False | "
@@ -17604,8 +17721,8 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
                 "overlay_image",
                 "overlay_image",
                 lambda s, d, b: s.save_page_overlay_image(d, "20", "C:/o.png"),
-                yes,
-                no,
+                (None, True, True),
+                (None, False, False),
                 [["20", "C:/o.png"]],
             ),
             page(
@@ -17650,8 +17767,8 @@ class PageSettingPlanLockedBidParityTests(unittest.TestCase):
                 lambda s, d, b: s.save_page_image_adjustments(
                     d, ["20", "21"], 90, True, False, True, False
                 ),
-                yes,
-                no,
+                (None, True, True),
+                (None, False, False),
                 [
                     ["20", 90, True, False, True, False],
                     ["21", 90, True, False, True, False],
@@ -18913,8 +19030,14 @@ class ProjectWriteResultShapeSweepTests(unittest.TestCase):
             service.save_employees_result(self.DATABASE, None),
             WriteReloadResult({}, write_success=True, reload_success=True),
         )
-        self.assertEqual(service.save_job_statuses(self.DATABASE, None), {})
-        self.assertEqual(service.save_pay_classes(self.DATABASE, None), {})
+        self.assertEqual(
+            service.save_job_statuses(self.DATABASE, None),
+            WriteReloadResult({}, write_success=True, reload_success=True),
+        )
+        self.assertEqual(
+            service.save_pay_classes(self.DATABASE, None),
+            WriteReloadResult({}, write_success=True, reload_success=True),
+        )
         self.assertEqual((harness.calls, harness.executor.calls), ([], 0))
 
     def test_blocked_folder_delete_reports_the_whole_failure_result(self):
@@ -23894,6 +24017,17 @@ class SettingComparisonTests(unittest.TestCase):
                 self.assertEqual(saved, [self.PAGES[:1]])
                 self.assertEqual((self.answers, self.states), ([], []))
 
+    def test_an_item_refused_again_and_again_is_left_out_though_its_value_is_the_same(
+        self,
+    ):
+        self.answers = [self.conflict(1) for _ in range(3)] + [None]
+        self.states = [self.state(number) for number in (3, 4, 5)]
+        result, saved = self.send(leaves_out=True)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.COMMITTED)
+        self.assertEqual(result.authoritative_result.left_out_resources, self.PAGES[1:])
+        self.assertEqual(saved, [self.PAGES[:1]])
+        self.assertEqual(self.attempts[-1], {"20": self.token(5)})
+
     def test_a_held_item_is_left_out_and_the_rest_sent_without_a_comparison(self):
         for index, (held, kept) in enumerate((self.PAGES, self.PAGES[::-1])):
             with self.subTest(held=held.resource_id):
@@ -24474,6 +24608,24 @@ class QueuedSettingWriteTests(_ShownSettingsFixture):
             ),
         )
 
+    def test_a_layer_left_out_of_all_layers_is_not_written(self):
+        writes, recorded = [], []
+        self.service._send_settings = writes.append
+        self.service._update_all_layers_show = _SequenceUseCase(True)
+        self.send_all_layers()
+        self.queued[-1][1]()
+        kept = ResourceRef("layer", "2", 7)
+        writes[0].save(
+            SimpleNamespace(
+                record=lambda resource, *_args, **_options: recorded.append(resource)
+            ),
+            (kept,),
+        )
+        self.assertEqual(
+            self.service._update_all_layers_show.calls, [("sql-db", "7", True, ["2"])]
+        )
+        self.assertEqual(recorded, [kept, ResourceRef("layers_collection", "7", 7)])
+
     def test_bases_captured_earlier_are_used_as_given(self):
         writes = []
         self.service._send_settings = writes.append
@@ -24646,6 +24798,21 @@ class PositionsAtTheStoredScaleTests(unittest.TestCase):
             [(self.DATABASE, [("a1", "text", [2.0, 4.0, 6.0, 8.0, 0.5, 12.0])])],
         )
         self.assertEqual(self.reads, [(self.DATABASE, ("p1", "p2"))])
+
+    def test_a_page_with_a_new_scale_is_converted_after_one_without(self):
+        self.stored = {"p1": (1.0, 48.0), "p2": (1.0, 96.0)}
+        self.service._insert_takeoffs = _SequenceUseCase(["n1", "n2"])
+        self.place()
+        ((_database, _bid, specs),) = self.service._insert_takeoffs.calls
+        self.assertEqual(
+            [(spec.page_uid, spec.position) for spec in specs],
+            [("p1", [1.0, 2.0]), ("p2", [2.0, 4.0])],
+        )
+        self.move([("t1", [1.0, 2.0]), ("t2", [3.0, 4.0])])
+        self.assertEqual(
+            self.service._save_takeoff_positions.calls,
+            [(self.DATABASE, [("t1", [1.0, 2.0]), ("t2", [6.0, 8.0])])],
+        )
 
     def test_a_note_and_a_takeoff_with_the_same_number_keep_their_own_pages(self):
         self.move([("t1", [1.0, 2.0])], [("t1", "text", [1.0, 2.0, 3.0, 4.0])])
@@ -25019,6 +25186,14 @@ class QueuedPositionScaleTests(unittest.TestCase):
                 True,
             ),
             ("curve", kinds.TAKEOFF_PROPERTIES, curve, takeoff, (), False),
+            (
+                "curve with its scale",
+                kinds.TAKEOFF_PROPERTIES,
+                {**curve, "page_scales": scales},
+                takeoff,
+                (),
+                True,
+            ),
             ("overlay", kinds.PAGE_SETTINGS, overlay, page, (), False),
             (
                 "overlay with its version",
@@ -25032,6 +25207,7 @@ class QueuedPositionScaleTests(unittest.TestCase):
         ):
             with self.subTest(label):
                 harness = self._new_harness()
+                harness.tokens.guard = True
                 change = self._change(kind, payload, resource)
                 not_sent = harness.service.replay_waiting_changes(
                     _Harness.DATABASE,

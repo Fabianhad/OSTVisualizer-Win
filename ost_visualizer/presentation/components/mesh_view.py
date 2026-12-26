@@ -21,6 +21,7 @@ from ...domain.dtos.tower_crane_placement_dto import (
 from ...domain.entities.config import Config
 from ...domain.entities.file_state import normalize_path
 from ..actions.action_ids import (
+    ACTION_ASSIGN_AREA,
     ACTION_DELETE,
     ACTION_SHOW_ORIGINAL_IMAGE,
     ACTION_SHOW_OVERLAY_IMAGE,
@@ -734,9 +735,12 @@ class OpenGLViewer(QtWidgets.QWidget):
         )
 
     def _plan_item_edit_actions_enabled(self) -> bool:
+        return self._context_command_enabled(ACTION_DELETE)
+
+    def _context_command_enabled(self, action_key: str) -> bool:
         if self._context_menu_action_state is None:
             return False
-        state = self._context_menu_action_state(ACTION_DELETE) or {}
+        state = self._context_menu_action_state(action_key) or {}
         return bool(state.get("enabled", False))
 
     def _add_common_context_submenus(self, menu: QtWidgets.QMenu):
@@ -845,7 +849,8 @@ class OpenGLViewer(QtWidgets.QWidget):
                     ContextMenuManager.action_spec(
                         None,
                         MESH_VIEW_ACTION_ASSIGN_TO_CURRENT_AREA,
-                        enabled=edit_enabled,
+                        enabled=edit_enabled
+                        and self._context_command_enabled(ACTION_ASSIGN_AREA),
                     ),
                 )
             if selected_state.show_negative:

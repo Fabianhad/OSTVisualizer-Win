@@ -395,6 +395,14 @@ class SqlAdminHostStatePureTests(unittest.TestCase):
                 {"status": "container-identity-valid"},
             )
         self.assertEqual(run.call_args.args[0][-1], "owned")
+        with (
+            patch.object(host_state, "load_environment", return_value=values),
+            patch.object(
+                host_state, "_run_command", return_value=json.dumps(good)
+            ) as run,
+        ):
+            host_state.require_container_identity()
+        self.assertEqual(run.call_args.args[0][-1], "owned")
         for label, output in {
             "other deployment": json.dumps(
                 {**good, "com.ostvisualizer.deployment-id": "x"}
@@ -830,6 +838,13 @@ class SqlAdminHostStatePrivateFileTests(unittest.TestCase):
             self.assertEqual(after.port, 11433)
             self.assertEqual(after.password, before.password)
             self.assertEqual(after.username, before.username)
+
+    def test_a_changed_port_reaches_both_credentials(self):
+        directory, _admin, _client = self.seed_credentials()
+        self.values["OSTV_SQL_HOST_PORT"] = "1433"
+        host_state.sync_credential_endpoint()
+        for role in ("admin", "client"):
+            self.assertEqual(common.read_secret(directory / f"{role}.json").port, 1433)
 
     def test_credential_endpoint_sync_rolls_back_when_a_later_write_fails(self):
         directory, admin, client = self.seed_credentials()

@@ -1152,6 +1152,52 @@ class MainTests(_Case):
             ],
         )
 
+    def test_the_windows_installer_folder_is_never_a_finding_on_windows(self):
+        self.assertEqual(self._run("snapshot", windows=True)[0], 0)
+        self._folder("Config.Msi")
+        self.assertEqual(self._run("compare", windows=True), (0, _CLEAN, ""))
+        code, out, _err = self._run("compare", windows=False)
+        self.assertEqual(code, 1)
+        self.assertIn("NEW top-level folder: Config.Msi\n", out)
+        self.assertEqual(self._run("snapshot", "--replace", windows=True)[0], 0)
+        self._folder("Config.Msi", mtime=1_700_000_900)
+        self.assertEqual(self._run("compare", windows=True), (0, _CLEAN, ""))
+        code, out, _err = self._run("compare", windows=False)
+        self.assertEqual(code, 1)
+        self.assertIn("CHANGED top-level entry: Config.Msi (mtime_ns ", out)
+
+    def test_a_file_named_like_the_windows_installer_folder_is_reported(self):
+        self.assertEqual(self._run("snapshot", windows=True)[0], 0)
+        path = self._file("Config.Msi")
+        code, out, _err = self._run("compare", windows=True)
+        self.assertEqual(code, 1)
+        self.assertIn("NEW top-level file: Config.Msi\n", out)
+        self.assertEqual(self._run("snapshot", "--replace", windows=True)[0], 0)
+        os.remove(path)
+        self._folder("Config.Msi")
+        code, out, _err = self._run("compare", windows=True)
+        self.assertEqual(code, 1)
+        self.assertIn("CHANGED top-level entry: Config.Msi (kind file -> folder)", out)
+
+    def test_a_name_that_only_resembles_the_installer_folder_is_reported(self):
+        self.assertEqual(self._run("snapshot", windows=True)[0], 0)
+        self._folder("Config.Msi2")
+        code, out, _err = self._run("compare", windows=True)
+        self.assertEqual(code, 1)
+        self.assertIn("NEW top-level folder: Config.Msi2\n", out)
+
+    def test_the_installer_folder_does_not_hide_other_findings(self):
+        self.assertEqual(self._run("snapshot", windows=True)[0], 0)
+        self._folder("config.msi")
+        self._folder("OSTVTemp")
+        self._folder("Other")
+        code, out, _err = self._run("compare", windows=True)
+        self.assertEqual(code, 1)
+        self.assertNotIn("config.msi", out)
+        self.assertIn("STRAY top-level entry: OSTVTemp", out)
+        self.assertIn("NEW top-level folder: Other\n", out)
+        self.assertIn(f"2 stray finding(s){_SINCE}\n", out)
+
     def test_ignore_option_also_hides_a_new_entry_of_that_name(self):
         self.assertEqual(self._run("snapshot", windows=True)[0], 0)
         self._folder("Recovery")

@@ -172,6 +172,77 @@ class ShadingPreparationTests(unittest.TestCase):
         )
         self.assertEqual([(0.0, 1.0, 0.0)] * 3, degenerate)
 
+    def _assert_vectors(self, actual, expected):
+        for index, (vector, wanted) in enumerate(zip(actual, expected, strict=True)):
+            for value, wanted_value in zip(vector, wanted, strict=True):
+                self.assertAlmostEqual(value, wanted_value, places=12, msg=index)
+
+    def test_normals_of_oblique_faces_have_length_one_and_point_up(self):
+        third = 1 / math.sqrt(3)
+        for first, edge_1, edge_2, normal in (
+            ((500, 70, 11), (2, -1, 0), (2, 0, -1), (1 / 3, 2 / 3, 2 / 3)),
+            ((-40, 300, 20), (3, 2, 0), (0, 2, 1), (2 / 7, -3 / 7, 6 / 7)),
+            ((10, 20, 300), (1, 2, 3), (3, -1, 2), (-third, -third, third)),
+        ):
+            with self.subTest(normal=normal):
+                vertices = [
+                    tuple(map(float, first)),
+                    tuple(float(a + b) for a, b in zip(first, edge_1, strict=True)),
+                    tuple(float(a + b) for a, b in zip(first, edge_2, strict=True)),
+                ]
+                _, normals, _ = prepare_vertices_for_shading(vertices, [(0, 1, 2)])
+                self._assert_vectors(normals, [normal] * 3)
+
+    def test_a_face_joins_a_smooth_group_by_the_average_of_the_group(self):
+        across = (2 / 3, 1 / 3, 2 / 3)
+        up = (-2 / 3, 2 / 3, 1 / 3)
+        edge = (-1 / 3, -2 / 3, 2 / 3)
+        corner = (100.0, 40.0, 7.0)
+
+        def normal_at(degrees):
+            angle = math.radians(degrees)
+            return tuple(
+                math.cos(angle) * a + math.sin(angle) * b
+                for a, b in zip(across, up, strict=True)
+            )
+
+        def average(angles):
+            total = [sum(axis) for axis in zip(*map(normal_at, angles), strict=True)]
+            length = math.hypot(*total)
+            return tuple(value / length for value in total)
+
+        def moved(vector):
+            return tuple(a + b for a, b in zip(corner, vector, strict=True))
+
+        for angles, groups in (
+            ((0, 50, 80), ((0, 50, 80),)),
+            ((0, 50, 90), ((0, 50), (90,))),
+            ((0, 30, 80), ((0, 30), (80,))),
+            ((80, 30, 0), ((80, 30, 0),)),
+            ((90, 40, 0), ((90, 40), (0,))),
+        ):
+            with self.subTest(angles=angles):
+                vertices = [corner, moved(edge)]
+                for nx, ny, nz in map(normal_at, angles):
+                    ex, ey, ez = edge
+                    vertices.append(
+                        moved((ny * ez - nz * ey, nz * ex - nx * ez, nx * ey - ny * ex))
+                    )
+                _, normals, faces = prepare_vertices_for_shading(
+                    vertices, [(0, 1, 2), (0, 1, 3), (0, 1, 4)]
+                )
+                shared = [average(group) for group in groups]
+                self._assert_vectors(
+                    normals, [*shared, *shared, *map(normal_at, angles)]
+                )
+                self.assertEqual(
+                    [face[0] for face in faces],
+                    [
+                        next(i for i, group in enumerate(groups) if angle in group)
+                        for angle in angles
+                    ],
+                )
+
     def test_empty_input_returns_copies_and_unit_up_normals(self):
         source_vertices = [(1.0, 2.0, 3.0)]
         vertices, normals, faces = prepare_vertices_for_shading(source_vertices, [])
@@ -234,10 +305,8 @@ def _signed_volume(vertices, faces):
 class PrismTopologyTableTests(unittest.TestCase):
     """The face/edge tables must close every generated prism exactly once.
     Expected volume is the shoelace area of the bottom ring times the height,
-    which does not depend on the face tables. The orientation sign is
-    deliberately not asserted: the box and radial tables currently wind inward
-    while the triangle and rhombus tables wind outward, and shading forces +z
-    normals, so no outward-winding contract is documented.
+    which does not depend on the face tables. Every generator returns an
+    outward-facing mesh, so the signed volume is positive.
     """
 
     def setUp(self):
@@ -255,7 +324,7 @@ class PrismTopologyTableTests(unittest.TestCase):
         ring = [vertex[:2] for vertex in mesh.vertices[:ring_size]]
         self.assertAlmostEqual(
             _shoelace_area(ring) * height,
-            abs(_signed_volume(mesh.vertices, mesh.faces)),
+            _signed_volume(mesh.vertices, mesh.faces),
             places=9,
         )
         face_edges = {frozenset(pair) for pair in directed}
@@ -273,7 +342,7 @@ class PrismTopologyTableTests(unittest.TestCase):
                 self.assertEqual(12, len(get_box_edges()))
                 self.assert_closed_prism(mesh, 4, height, get_box_edges())
                 self.assertAlmostEqual(
-                    volume, abs(_signed_volume(mesh.vertices, mesh.faces)), places=9
+                    volume, _signed_volume(mesh.vertices, mesh.faces), places=9
                 )
 
     def test_radial_tables_close_cylinders_and_polygon_prisms(self):
@@ -288,7 +357,7 @@ class PrismTopologyTableTests(unittest.TestCase):
                 # Regular polygon, circumradius 2: area = n/2 * r^2 * sin(2pi/n).
                 self.assertAlmostEqual(
                     sides / 2 * 4 * math.sin(2 * math.pi / sides) * 3.0,
-                    abs(_signed_volume(mesh.vertices, mesh.faces)),
+                    _signed_volume(mesh.vertices, mesh.faces),
                     places=9,
                 )
 
@@ -301,6 +370,6 @@ class PrismTopologyTableTests(unittest.TestCase):
         self.assertEqual(12, len(rhombus.faces))
         self.assert_closed_prism(triangle, 3, 3.0, get_triangle_mesh_edges())
         self.assertAlmostEqual(
-            36.0, abs(_signed_volume(triangle.vertices, triangle.faces)), places=9
+            36.0, _signed_volume(triangle.vertices, triangle.faces), places=9
         )
         self.assert_closed_prism(rhombus, 4, 3.0, get_rhombus_mesh_edges())

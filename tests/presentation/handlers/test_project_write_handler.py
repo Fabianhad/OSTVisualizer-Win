@@ -19,6 +19,10 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationRejectionReason,
     QueuedMutationResult,
 )
+from ost_visualizer.application.dtos.unread_tables import unread_records_message
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
+)
 from ost_visualizer.application.services.project_write_service import (
     WriteReloadResult,
 )
@@ -3330,6 +3334,30 @@ class ProjectWriteHandlerSecondPassDuplicateAndPasteTests(unittest.TestCase):
             f"Failed to paste bid. {DB_LOCKED_HINT}",
         )
         harness.warning.assert_not_called()
+
+    def test_a_paste_that_could_not_read_the_bid_names_what_was_not_read(self):
+        unread = DatabaseWriteError(unread_records_message("BidTakeoffs"))
+        for copies, box, title, text in (
+            ([unread], "critical", PROJECT_WRITE_HANDLER_TITLE_PASTE_ERROR, ""),
+            (
+                ["copy-1", unread],
+                "warning",
+                "Paste Partially Completed",
+                (
+                    "Bids pasted: 1 of 2. The paste did not finish. Paste only the "
+                    "missing bids again.\n\n"
+                ),
+            ),
+        ):
+            with self.subTest(copies=copies):
+                harness = _SecondPassHierarchy(sql=False)
+                harness.project_of = {"1": "project-9", "2": "project-9"}
+                harness.script["duplicate_bid"] = list(copies)
+                refs = [BidRef(harness.DB, uid) for uid in ("1", "2")]
+                self._paste(harness, refs)
+                getattr(harness, box).assert_called_once_with(
+                    "window", title, f"{text}{unread}"
+                )
 
     def test_access_copy_paste_partial_failure_reloads_and_warns_once(self):
         error = OSError("could not lock file")

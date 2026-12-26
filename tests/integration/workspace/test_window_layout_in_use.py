@@ -185,12 +185,19 @@ class WindowLayoutInUseTests(unittest.TestCase):
             {"project_workspace": {"selected_node": None, "expanded_node_keys": None}},
             {"header_layouts": {"areas": {"widths": {"name": 5}, "order": []}}},
             {"takeoff_workspace": {"annotation_styles": {"5": {"text_align": 5}}}},
+            {"main_window": None},
+            {
+                "project_workspace": {
+                    "selected_node": {"kind": "page", "file_path": "a.mdb"}
+                }
+            },
         ):
             with self.subTest(changes=changes):
                 self.store(**changes)
                 self.start()
                 self.assertEqual(self.copies(), [])
                 self.assertEqual(self.records, [])
+                self.assertEqual(self.model.state.dialog_sizes, {"areas": [640, 480]})
 
     def test_a_damaged_layout_without_a_copy_is_left_alone_until_a_copy_works(self):
         content = self.store(main_window=5)

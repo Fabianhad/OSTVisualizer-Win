@@ -99,7 +99,7 @@ class PageNavigationQuantityProjectionTests(unittest.TestCase):
         )
         coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = None
-        coordinator._unread_panels_told_bid_ref = None
+        coordinator._unread_panels_told = (None, frozenset())
         coordinator._pending_takeoff_page_uids = ["page-1"]
         coordinator._pending_takeoff_active_page_uid = "page-1"
         coordinator._pending_takeoff_selected_area_uid = ""
@@ -179,7 +179,7 @@ class PageNavigationQuantityProjectionTests(unittest.TestCase):
         )
         coordinator._settings_bar = None
         coordinator._takeoff_workspace_bid_ref = None
-        coordinator._unread_panels_told_bid_ref = None
+        coordinator._unread_panels_told = (None, frozenset())
         coordinator._pending_takeoff_page_uids = None
         coordinator._pending_takeoff_active_page_uid = None
         coordinator._pending_takeoff_selected_area_uid = ""

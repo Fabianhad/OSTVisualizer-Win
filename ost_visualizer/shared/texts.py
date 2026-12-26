@@ -168,6 +168,41 @@ FILE_IMPORT_ARGS_MESSAGE_UNSUPPORTED_FILE_TYPE_ONLY_OST_AND = (
 FILE_IMPORT_ARGS_MESSAGE_FILE_DOES_NOT_EXIST = "File does not exist."
 # Application, module application.dtos.license_view_model_dto
 LICENSE_VIEW_MODEL_DTO_LABEL_NO_ACTIVE_LICENSE = "No active license"
+# Application, module application.dtos.unread_tables
+UNREAD_TABLES_MESSAGE_THE_FILE_WAS_NOT_WRITTEN = (
+    "The {format_name} file was not written because the {kinds} could not be read. An "
+    "older file with this name was not changed. Close other programs that use the "
+    "database and try again."
+)
+UNREAD_TABLES_MESSAGE_THE_FILE_WAS_NOT_WRITTEN_OPEN_THE_BID_AGAIN = (
+    "The {format_name} file was not written because the {kinds} could not be read when "
+    "the bid was opened. An older file with this name was not changed. Open the bid "
+    "again and repeat the export."
+)
+UNREAD_TABLES_MESSAGE_COULD_NOT_BE_READ_CLOSE_OTHER_PROGRAMS = (
+    "The {kinds} could not be read. Close other programs that use the database and "
+    "try again."
+)
+UNREAD_TABLES_LABEL_LIST_OF_TABLES = "list of tables"
+UNREAD_TABLES_LABEL_BID_DETAILS = "bid details"
+UNREAD_TABLES_LABEL_ANNOTATIONS = "annotations"
+UNREAD_TABLES_LABEL_AREAS = "areas"
+UNREAD_TABLES_LABEL_CONDITION_FOLDERS = "condition folders"
+UNREAD_TABLES_LABEL_CONDITIONS = "conditions"
+UNREAD_TABLES_LABEL_HOTLINKS = "hotlinks"
+UNREAD_TABLES_LABEL_LAYERS = "layers"
+UNREAD_TABLES_LABEL_NAMED_VIEWS = "Named Views"
+UNREAD_TABLES_LABEL_PAGE_FOLDERS = "page folders"
+UNREAD_TABLES_LABEL_PAGES = "pages"
+UNREAD_TABLES_LABEL_TAKEOFFS = "takeoffs"
+UNREAD_TABLES_LABEL_TYPICAL_AREAS = "typical areas"
+UNREAD_TABLES_LABEL_ZONES = "zones"
+UNREAD_TABLES_LABEL_PAGE_SETTINGS = "page settings"
+UNREAD_TABLES_LABEL_EMPLOYEES = "employees"
+UNREAD_TABLES_LABEL_PAY_CLASSES = "pay classes"
+UNREAD_TABLES_LABEL_ACCESS_LEVELS = "access levels"
+UNREAD_TABLES_LABEL_CONDITION_TYPES = "condition types"
+UNREAD_TABLES_LABEL_JOB_STATUSES = "job statuses"
 # Application, module application.interfaces.i_html_renderer
 I_HTML_RENDERER_TITLE_3D_VISUALIZATION = "3D Visualization"
 # Application, module application.orchestrators.license_orchestrator
@@ -179,6 +214,10 @@ LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS = (
     "Another license operation is in progress."
 )
 LICENSE_ORCHESTRATOR_MESSAGE_NO_ACTIVE_LICENSE = "No active license."
+LICENSE_ORCHESTRATOR_MESSAGE_THE_LICENSE_COULD_NOT_BE_STORED = (
+    "The license could not be stored on this computer. It works until the app is "
+    "closed; after a restart it needs another online check."
+)
 LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_ACTIVATION = (
     "An unexpected error stopped the license activation. Please try again; if the "
     "problem continues, contact support."
@@ -1839,6 +1878,17 @@ REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSIO
     "This item changed in another session while it was being edited. Reload it "
     "before saving again."
 )
+REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_BID_IS_NO_LONGER_UPDATED = (
+    "This bid is no longer updated because {row} is damaged in the database. Its last "
+    "good version stays on the screen. Changes that are waiting are still saved. Have "
+    "the row repaired, then click the SQL status to reload."
+)
+REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_ROW_OF_THE_TABLE = (
+    "row {uid} of the table {table}"
+)
+REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_A_ROW_WITHOUT_A_NUMBER = (
+    "a row without a number in the table {table}"
+)
 # Infrastructure, module infrastructure.windows.file_associations
 FILE_ASSOCIATIONS_MESSAGE_WINDOWS_FILE_ASSOCIATIONS_CAN_ONLY_BE = (
     "Windows file associations can only be registered on Windows."
@@ -1866,7 +1916,15 @@ AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ON_PAGE = "{base} on page {page_uid}"
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN = "up to {length_in:.2f} in"
 AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS = (
     "The fill may have closed openings up to {length_in:.2f} in that could not "
-    "be located; check the outline."
+    "be located, and pits and columns inside it are not left out of the area; check "
+    "the outline."
+)
+AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT = (
+    "pits and columns not left out"
+)
+AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_WAS_FILLED_FROM_THE = (
+    "The region was filled from the picture of the lines, so pits and columns inside "
+    "it are not left out of the area; check the outline."
 )
 AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THESE_OUTLINES_WERE_NOT_CHECKED = (
     "These outlines were not checked for gaps. Only the user can confirm them, in "
@@ -2104,18 +2162,6 @@ OST_EXPORTER_MESSAGE_SOME_TEXTS_CONTAINED_CHARACTERS_THAT = (
     "Some texts contained characters that the exported file cannot store. These "
     "characters were removed from the file."
 )
-OST_EXPORTER_LABEL_TAKEOFFS = "takeoffs"
-OST_EXPORTER_LABEL_ANNOTATIONS = "annotations"
-OST_EXPORTER_LABEL_CONDITIONS = "conditions"
-OST_EXPORTER_LABEL_CONDITION_FOLDERS = "condition folders"
-OST_EXPORTER_LABEL_PAGES = "pages"
-OST_EXPORTER_LABEL_PAGE_FOLDERS = "page folders"
-OST_EXPORTER_LABEL_LAYERS = "layers"
-OST_EXPORTER_LABEL_AREAS = "areas"
-OST_EXPORTER_LABEL_TYPICAL_AREAS = "typical areas"
-OST_EXPORTER_LABEL_ZONES = "zones"
-OST_EXPORTER_LABEL_NAMED_VIEWS = "Named Views"
-OST_EXPORTER_LABEL_HOTLINKS = "hotlinks"
 OST_EXPORTER_LABEL_OTHER_RECORDS = "other records"
 # Domain, module domain.entities.employee
 EMPLOYEE_LABEL_EMPLOYEE = "Employee {uid}"

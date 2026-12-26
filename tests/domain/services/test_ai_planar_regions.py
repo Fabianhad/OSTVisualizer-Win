@@ -438,6 +438,52 @@ class PlanarGapClosingTests(unittest.TestCase):
             find_planar_regions(GAPPED_FRAME, snap_tol=0.5, gap_close=4.4999), []
         )
 
+    def test_an_opening_as_wide_as_the_closing_distance_is_closed_at_any_angle(self):
+        def rooms(opening):
+            walls = [(200, 0, 200, 100), (200, 100, 0, 100), (0, 100, 0, 0)]
+            return {
+                "two loose ends": [(0, 0, 40, 0), (40 + opening, 0, 200, 0), *walls],
+                "a loose end and a corner": [
+                    (opening, 0, 200, 0),
+                    (0, 0, -20, 0),
+                    *walls,
+                ],
+            }
+
+        def turned(segments, degrees):
+            cosine = math.cos(math.radians(degrees))
+            sine = math.sin(math.radians(degrees))
+            return [
+                (
+                    x1 * cosine - y1 * sine,
+                    x1 * sine + y1 * cosine,
+                    x2 * cosine - y2 * sine,
+                    x2 * sine + y2 * cosine,
+                )
+                for x1, y1, x2, y2 in segments
+            ]
+
+        for degrees in range(91):
+            for name, segments in rooms(36.0).items():
+                with self.subTest(degrees=degrees, room=name):
+                    regions = find_planar_regions(
+                        turned(segments, degrees), snap_tol=0.5, gap_close=36.0
+                    )
+                    self.assertEqual(
+                        [round(region.area, 6) for region in regions], [20000.0]
+                    )
+                    self.assertEqual(
+                        [round(gap.length, 6) for gap in regions[0].gaps], [36.0]
+                    )
+            for name, segments in rooms(36.001).items():
+                with self.subTest(degrees=degrees, room=name, opening="wider"):
+                    self.assertEqual(
+                        find_planar_regions(
+                            turned(segments, degrees), snap_tol=0.5, gap_close=36.0
+                        ),
+                        [],
+                    )
+
     def test_closing_distances_below_one_point_still_close_gaps(self):
         segments = [(0, 0, 40, 0), (40, 0, 40, 30), (40, 30, 0, 30), (0, 30, 0, 0.8)]
         (region,) = find_planar_regions(segments, snap_tol=0.1, gap_close=0.8)

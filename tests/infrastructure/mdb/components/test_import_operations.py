@@ -1931,18 +1931,15 @@ class ImportOperationsRowInsertContractTests(unittest.TestCase):
         self.assertIs(cursor.closed, True)
         self.assertEqual(cursor.requested, ["T", "T"])
 
-    def test_table_metadata_lookup_errors_yield_empty_results_and_close_cursors(self):
-        for method, expected in (
-            ("_get_table_columns", set()),
-            ("_get_column_types", {}),
-        ):
+    def test_table_metadata_lookup_errors_stop_the_import_and_close_cursors(self):
+        for method in ("_get_table_columns", "_get_column_types"):
             with self.subTest(method=method):
                 cursor = _ColumnsCursor(error=pyodbc.Error("catalog unavailable"))
                 writer = _import_export_support__SqliteMdbWriter(
                     sqlite3.connect(":memory:")
                 )
-                result = getattr(writer, method)(_ColumnsConnection(cursor), "T")
-                self.assertEqual(result, expected)
+                with self.assertRaisesRegex(pyodbc.Error, "^catalog unavailable$"):
+                    getattr(writer, method)(_ColumnsConnection(cursor), "T")
                 self.assertIs(cursor.closed, True)
 
 
@@ -2411,16 +2408,17 @@ class ImportOperationsLoaderErrorTests(unittest.TestCase):
             ),
         )
 
-    def test_a_failing_odbc_query_leaves_an_empty_index_and_closes_the_cursor(self):
+    def test_a_failing_odbc_query_stops_the_import_and_closes_the_cursor(self):
         connection, writer = self._writer()
         for label, load in self._loaders():
             with self.subTest(loader=label):
                 wrapped = _FailingQueryConnection(connection, pyodbc.Error("locked"))
-                self.assertEqual(load(writer, wrapped), {})
+                with self.assertRaisesRegex(pyodbc.Error, "^locked$"):
+                    load(writer, wrapped)
                 self.assertEqual(len(wrapped.statements), 1)
                 wrapped.assert_every_cursor_closed(self)
 
-    def test_only_odbc_errors_are_swallowed_by_the_loaders_and_catalog_lookups(self):
+    def test_no_error_is_swallowed_by_the_loaders_and_catalog_lookups(self):
         connection, writer = self._writer()
         for label, load in self._loaders():
             with self.subTest(loader=label):

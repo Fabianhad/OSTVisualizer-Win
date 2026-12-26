@@ -41,9 +41,12 @@ class OstAggregate:
         self.condition_folders_unread: bool = False
         self.page_area_selections: dict[str, str | None] = {}
         self.bid_layers: list[BidLayer] = []
+        self.bid_layers_unread: bool = False
         self.bid_layer_visibility: dict[str, bool] = {}
         self.bid_layer_names_by_uid: dict[str, str] = {}
+        self.stored_layer_names: dict[str, str] = {}
         self.bid_layer_visibility_by_name: dict[str, bool] = {}
+        self.unread_tables: frozenset[str] = frozenset()
         self.current_bid_ref: BidRef | None = None
         self.current_bid: Bid | None = None
         self.current_bid_locked: bool = False
@@ -138,9 +141,12 @@ class OstAggregate:
         self.condition_folders_unread = False
         self.page_area_selections = {}
         self.bid_layers = []
+        self.bid_layers_unread = False
         self.bid_layer_visibility = {}
         self.bid_layer_names_by_uid = {}
+        self.stored_layer_names = {}
         self.bid_layer_visibility_by_name = {}
+        self.unread_tables = frozenset()
         self.current_bid_ref = None
         self.current_bid = None
         self.current_bid_locked = False

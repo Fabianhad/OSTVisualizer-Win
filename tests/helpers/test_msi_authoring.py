@@ -11,6 +11,7 @@ SOURCE = """<?xml version='1.0' encoding='utf-8'?>
       <Publish Dialog="A" Control="Next" Order="3" Event="NewDialog" Value="B" Condition="X" />
       <Publish Dialog="A" Control="Next" Order="4" Event="NewDialog" Value="C" Condition="NOT X" />
       <Publish Dialog="A" Control="Back" Property="X" Value="{}" />
+      <Publish Dialog="A" Control="Unset" Property="X" Value="[Missing]" />
       <Publish Dialog="A" Control="Twice" Event="NewDialog" Value="B" />
       <Publish Dialog="A" Control="Twice" Event="NewDialog" Value="C" />
     </UI>
@@ -43,10 +44,9 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(evaluate('LicenseAccepted = "1"', {}))
 
     def test_unsupported_text_is_refused(self):
-        with self.assertRaises(ValueError):
-            evaluate("A >< B", {})
-        with self.assertRaises(ValueError):
-            evaluate("(A", {})
+        for condition in ("A >< B", "(A", "A B", "A ="):
+            with self.subTest(condition=condition), self.assertRaises(ValueError):
+                evaluate(condition, {})
 
     def test_property_references_are_formatted(self):
         self.assertEqual(
@@ -69,9 +69,11 @@ class PressTests(unittest.TestCase):
         self.assertNotIn("X", state)
 
     def test_an_empty_value_removes_the_property(self):
-        state = {"X": "set"}
-        self.assertIsNone(press(self.root, "A", "Back", state))
-        self.assertNotIn("X", state)
+        for control in ("Back", "Unset"):
+            with self.subTest(control=control):
+                state = {"X": "set"}
+                self.assertIsNone(press(self.root, "A", control, state))
+                self.assertEqual(state, {})
 
     def test_two_dialogs_opened_by_one_press_is_an_error(self):
         with self.assertRaises(AssertionError):

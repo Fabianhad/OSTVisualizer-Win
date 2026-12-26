@@ -1,13 +1,14 @@
 import contextlib
 import gc
 import importlib
+import logging
 import os
 import unittest
 import weakref
 from dataclasses import fields, replace
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import shiboken6 as _sp4_shiboken
 from PySide6 import QtCore, QtWidgets
@@ -49,13 +50,15 @@ from ost_visualizer.application.services.project_write_service import (
     DeleteValidationResult as _SecondPassDeleteValidationResult,
     WriteReloadResult,
 )
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.condition_folder import BidConditionFolder
 from ost_visualizer.domain.entities.identity_refs import BidRef
-from ost_visualizer.domain.entities.layer import BidLayer
+from ost_visualizer.domain.entities.layer import BidLayer, merge_layers_for_bid
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.pattern import TRANSPARENT
 from ost_visualizer.domain.services.dimension_format_service import mm_to_inches
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation import texts
 from ost_visualizer.presentation.components.conditions_sidebar import ConditionsSidebar
@@ -68,12 +71,14 @@ from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
 )
 from ost_visualizer.presentation.dialogs.edit_condition_dialog import (
     EditConditionDialog,
+    EditConditionDialogDependencies,
     EditConditionDialogFlags,
 )
 from ost_visualizer.presentation.dialogs.layers_dialog import LayersDialogCallbacks
 from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
 )
+from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.ui_access_manager import Feature
 from ost_visualizer.presentation.modes.cursor import (
     CURSOR_MODE_PLACE,
@@ -100,6 +105,9 @@ from ost_visualizer.presentation.texts import (
 from ost_visualizer.presentation.utils.messagebox import (
     DB_LOCKED_HINT as _SECOND_PASS_DB_LOCKED_HINT,
 )
+from ost_visualizer.presentation.utils.plan_edit_preparation import (
+    PlanEditPreparation,
+)
 from ost_visualizer.presentation.visualization.services.color_service import (
     ColorService,
 )
@@ -111,7 +119,7 @@ from tests.application.services import (
     test_sql_collaboration_coordinator as _coordinator_tests,
 )
 from tests.helpers.call_recorder import bound_call_options
-from tests.helpers.raised import Raised
+from tests.helpers.raised import Raised, fail_with
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
 )
@@ -1613,6 +1621,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             refresh_conditions_ui=refresh,
             highlight_sidebar=sidebar.highlight_conditions,
             present_queued_mutation_error=lambda *args: rename.errors.append(args),
+            event_bus=EventBus(),
         )
         return ConditionActionHandler(
             coordinator=coordinator,
@@ -1797,6 +1806,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
         class ProjectData:
             bid = SimpleNamespace(measure_base=0)
 
+            @staticmethod
+            def get_stored_layer_name(_layer_uid):
+                return ""
+
             def is_current_bid_locked(self):
                 return False
 
@@ -1816,7 +1829,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             def read_cdn_types(self, _file_path):
                 return {}
 
-            def read_bid_layers(self, _file_path, _bid_uid):
+            def read_bid_layers_to_edit(self, _file_path, _bid_uid):
                 return []
 
         class Dialog:
@@ -1946,6 +1959,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             bid = SimpleNamespace(measure_base=0)
 
             @staticmethod
+            def get_stored_layer_name(_layer_uid):
+                return ""
+
+            @staticmethod
             def is_current_bid_locked():
                 return False
 
@@ -1971,7 +1988,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
                 return {}
 
             @staticmethod
-            def read_bid_layers(_file_path, _bid_uid):
+            def read_bid_layers_to_edit(_file_path, _bid_uid):
                 return []
 
         class Dialog:
@@ -2123,6 +2140,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             bid = SimpleNamespace(measure_base=0)
 
             @staticmethod
+            def get_stored_layer_name(_layer_uid):
+                return ""
+
+            @staticmethod
             def is_current_bid_locked():
                 return False
 
@@ -2145,6 +2166,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             @staticmethod
             def get_cdn_types():
                 return {}
+
+            @staticmethod
+            def are_bid_layers_unread():
+                return False
 
             @staticmethod
             def get_bid_layer_snapshot():
@@ -2310,6 +2335,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
 
         class ProjectData:
             @staticmethod
+            def get_stored_layer_name(_layer_uid):
+                return ""
+
+            @staticmethod
             def is_current_bid_locked():
                 return False
 
@@ -2328,6 +2357,10 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             @staticmethod
             def get_cdn_types():
                 return {}
+
+            @staticmethod
+            def are_bid_layers_unread():
+                return False
 
             @staticmethod
             def get_bid_layer_snapshot():
@@ -2463,6 +2496,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
 
         bid_owner = SimpleNamespace(measure_base=0)
         project_data = SimpleNamespace(
+            get_stored_layer_name=lambda _uid: "",
             is_current_bid_locked=lambda: False,
             get_bid_conditions=lambda: conditions[0],
             get_all_takeoffs=list,
@@ -2507,7 +2541,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ),
             project_read_service=SimpleNamespace(
                 read_cdn_types=lambda _file_path: {},
-                read_bid_layers=lambda _file_path, _bid_uid: [],
+                read_bid_layers_to_edit=lambda _file_path, _bid_uid: [],
             ),
             project_data=project_data,
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
@@ -2603,6 +2637,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             )
 
         project_data = SimpleNamespace(
+            get_stored_layer_name=lambda _uid: "",
             get_bid=lambda _bid_ref: current_bid[0],
             get_current_bid=lambda: current_bid[0],
             get_bid_conditions=lambda: conditions,
@@ -2623,7 +2658,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ),
             project_read_service=SimpleNamespace(
                 read_cdn_types=lambda _file_path: {},
-                read_bid_layers=lambda _file_path, _bid_uid: [],
+                read_bid_layers_to_edit=lambda _file_path, _bid_uid: [],
             ),
             project_data=project_data,
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
@@ -2718,6 +2753,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             )
 
         project_data = SimpleNamespace(
+            get_stored_layer_name=lambda _uid: "",
             get_bid=lambda _bid_ref: bid_owner,
             get_current_bid=lambda: bid_owner,
             get_bid_condition_folders=lambda: folders[0],
@@ -2739,7 +2775,7 @@ class ConditionActionHandlerConditionBehaviorTests(unittest.TestCase):
             ),
             project_read_service=SimpleNamespace(
                 read_cdn_types=lambda _file_path: {},
-                read_bid_layers=lambda _file_path, _bid_uid: [],
+                read_bid_layers_to_edit=lambda _file_path, _bid_uid: [],
             ),
             project_data=project_data,
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: bid_ref),
@@ -3066,6 +3102,12 @@ class BidLockPermissionTests(unittest.TestCase):
             with self.subTest(label):
                 highlighted = []
                 warnings = []
+                notices = []
+                event_bus = EventBus()
+                event_bus.subscribe(
+                    AppEvents.STATUS_NOTICE,
+                    lambda *, notices=notices, **notice: notices.append(notice),
+                )
 
                 class WriteService(_permissions__ConditionStructureWriteService):
                     def update_condition(
@@ -3098,12 +3140,13 @@ class BidLockPermissionTests(unittest.TestCase):
                         highlighted.append(set(uids))
                     ),
                     flush_deferred_for_file=lambda _file_path: True,
+                    event_bus=event_bus,
                 )
                 handler = ConditionActionHandler(
                     coordinator=coordinator,
                     project_write_service=write_service,
                     project_read_service=None,
-                    project_data=SimpleNamespace(),
+                    project_data=SimpleNamespace(is_current_bid_locked=lambda: False),
                     ui_state_manager=SimpleNamespace(
                         get_selected_bid_ref=lambda: BidRef("db.mdb", "bid-1")
                     ),
@@ -3138,6 +3181,10 @@ class BidLockPermissionTests(unittest.TestCase):
                         if expected_reload is None
                         else [("db.mdb", "bid-1", expected_reload, ["cdn_type_uid"])]
                     ),
+                )
+                self.assertEqual(
+                    [notice["message"] for notice in notices],
+                    [_CHANGE_NOT_SAVED] if failing else [],
                 )
                 self.assertEqual(len(warnings), expected_warnings)
                 if expected_warnings:
@@ -3268,7 +3315,9 @@ class BidLockPermissionTests(unittest.TestCase):
             coordinator=coordinator,
             project_write_service=write_service,
             project_read_service=None,
-            project_data=SimpleNamespace(),
+            project_data=SimpleNamespace(
+                get_stored_layer_name=lambda _uid: "",
+            ),
             ui_state_manager=SimpleNamespace(),
             workspace_state_model=make_workspace_state_model(),
         )
@@ -3460,6 +3509,7 @@ class ConditionFolderLockedBidHandlerParityTests(unittest.TestCase):
             project_write_service=WriteService(),
             project_read_service=None,
             project_data=SimpleNamespace(
+                get_stored_layer_name=lambda _uid: "",
                 get_bid=lambda _ref: owner,
                 get_bid_condition_folders=lambda: {"f1": folder},
                 get_bid_conditions=lambda: conditions,
@@ -3778,7 +3828,9 @@ class ConditionActionHandlerCommittedCallbackFailureTests(
             ),
             project_write_service=SimpleNamespace(),
             project_read_service=None,
-            project_data=SimpleNamespace(),
+            project_data=SimpleNamespace(
+                get_stored_layer_name=lambda _uid: "",
+            ),
             ui_state_manager=SimpleNamespace(get_selected_bid_ref=lambda: None),
             workspace_state_model=make_workspace_state_model(),
         )
@@ -3955,6 +4007,8 @@ class LayerLockedBidHandlerParityTests(unittest.TestCase):
             project_write_service=WriteService(),
             project_read_service=None,
             project_data=SimpleNamespace(
+                get_stored_layer_name=lambda _uid: "",
+                are_bid_layers_unread=lambda: False,
                 get_bid_layer_snapshot=lambda: layers,
                 get_layer_uids_in_use=set,
             ),
@@ -4173,6 +4227,7 @@ class ConditionHandlerBidLockedRejectionTests(unittest.TestCase):
             project_write_service=WriteService(),
             project_read_service=None,
             project_data=SimpleNamespace(
+                get_stored_layer_name=lambda _uid: "",
                 get_bid=lambda _ref: owner,
                 get_bid_condition_folders=lambda: {"f1": folder},
                 get_bid_conditions=lambda: conditions,
@@ -4328,6 +4383,9 @@ class _SecondPassConditionSidebar(QtCore.QObject):
         self.harness.events.append(("complete_cut_paste", list(uids), revision))
 
 
+_CHANGE_NOT_SAVED = "Your change was not saved. The operation could not be completed."
+
+
 class _SecondPassConditions:
     """A real ConditionActionHandler over strict recording fakes (no live SQL Server, no
     real queue, no real dialogs): every write-service call is recorded with its exact
@@ -4462,6 +4520,10 @@ class _SecondPassConditions:
         self.coordinator = coordinator
 
         class Data:
+            @staticmethod
+            def get_stored_layer_name(_layer_uid):
+                return ""
+
             def get_bid(self, ref):
                 harness.events.append(("get_bid", ref))
                 return harness.owner
@@ -4482,6 +4544,9 @@ class _SecondPassConditions:
                 harness.events.append(("data_cdn_types",))
                 return harness.cdn_types
 
+            def are_bid_layers_unread(self):
+                return False
+
             def get_bid_layer_snapshot(self):
                 harness.events.append(("data_layers",))
                 return harness.layers
@@ -4498,7 +4563,7 @@ class _SecondPassConditions:
                 harness.events.append(("read_cdn_types", file_path))
                 return harness.cdn_types
 
-            def read_bid_layers(self, file_path, bid_uid):
+            def read_bid_layers_to_edit(self, file_path, bid_uid):
                 harness.events.append(("read_layers", file_path, bid_uid))
                 return harness.layers
 
@@ -4892,6 +4957,7 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
                 "layer_update_all_show_fn",
                 "layer_update_name_fn",
                 "layer_move_fn",
+                "stored_layer_name_fn",
             },
         )
         self.assertIs(callbacks["layer_reload_fn"](), harness.layers)
@@ -4923,12 +4989,49 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
             [("layer_visibility", "40", False), ("all_layers_visibility", True)],
         )
 
+    def test_the_dialog_names_the_layer_that_only_its_twin_represents_in_the_list(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                harness = _SecondPassConditions(sql=sql)
+                project_data = ProjectDataService(
+                    OstAggregate(SimpleNamespace(current_file_path=None))
+                )
+                harness.handler._project_data = project_data
+                layers = [
+                    BidLayer("1", "7", "Walls", True, 1),
+                    BidLayer("2", "7", "Walls ", True, 2),
+                ]
+                merged = merge_layers_for_bid(layers)
+                self.assertEqual([layer.uid for layer in merged], ["2"])
+                project_data.set_bid_layer_visibility(layers)
+                project_data.set_bid_layer_visibility(merged)
+                condition = Condition(uid="c1", name="Footing", layer_uid="1")
+                dialog = EditConditionDialog(
+                    None,
+                    None,
+                    condition,
+                    ["c1"],
+                    {"c1": condition},
+                    make_workspace_state_model(),
+                    dependencies=EditConditionDialogDependencies(
+                        cdn_types={},
+                        layers={layer.uid: layer for layer in merged},
+                        has_takeoffs_fn=lambda _uid: False,
+                        save_fn=self.fail,
+                        **self._callbacks(harness),
+                        read_service=ProjectReadService,
+                    ),
+                )
+                self.addCleanup(_second_pass_delete_qobject, dialog)
+                self.assertEqual(dialog._layer_edit.text(), "Walls")
+
     def test_sql_callbacks_answer_from_the_hydrated_snapshots(self):
         harness = _SecondPassConditions(sql=True)
         callbacks = self._callbacks(harness)
         self.assertEqual(
             set(callbacks)
-            - {"layer_reload_fn", "layer_used_uids_fn"}
+            - {"layer_reload_fn", "layer_used_uids_fn", "stored_layer_name_fn"}
             - {
                 "layer_insert_fn",
                 "layer_delete_many_fn",
@@ -5986,6 +6089,15 @@ class ConditionActionHandlerNewConditionFormTests(unittest.TestCase):
                     ),
                 ],
                 None,
+            ),
+            (
+                "the listed one of two names that differ in outer spaces",
+                [
+                    BidLayer(
+                        uid="42", bid_uid="7", name="Default ", sequence=2, show=True
+                    ),
+                ],
+                "42",
             ),
         )
         for label, layers, expected in cases:
@@ -7134,6 +7246,65 @@ class ConditionActionHandlerSecondPassStructureCommandTests(unittest.TestCase):
             ],
             ["refresh_conditions_ui", "highlight"],
         )
+
+    def test_a_refused_access_change_is_told_once_unless_the_bid_is_locked(self):
+        failed = SimpleNamespace(success=False, error="x")
+        saved = SimpleNamespace(success=True, error="")
+        folder = {"kind": "folder", "folder_uid": "f1"}
+        cut = {**folder, "cut": True, "clipboard_revision": 1}
+        copied = WriteReloadResult(["n1", "n2"], True, True)
+        kept = WriteReloadResult([], False, False)
+        too_many = WriteReloadResult([], user_message="Too many conditions.")
+
+        def rename(handler):
+            handler.on_condition_renamed("c1", "Plan A")
+
+        def move(handler):
+            handler.on_move_condition_to_folder("c1", "f1")
+
+        def paste(target):
+            return lambda handler: handler.on_paste_requested(["c1", "c2"], target)
+
+        for label, action, updates, duplicated, told in (
+            ("rename", rename, failed, copied, 1),
+            ("rename saved", rename, saved, copied, 0),
+            ("move", move, failed, copied, 1),
+            ("move saved", move, saved, copied, 0),
+            ("cut", paste(cut), failed, copied, 1),
+            ("cut half", paste(cut), [saved, failed], copied, 1),
+            ("cut saved", paste(cut), saved, copied, 0),
+            ("copy", paste(folder), saved, kept, 1),
+            ("copy with a reason", paste(folder), saved, too_many, 0),
+            ("copy, folder refused", paste(folder), [failed, saved], copied, 1),
+            ("copy saved", paste(folder), saved, copied, 0),
+        ):
+            for locked in (False, True):
+                with self.subTest(label, locked=locked):
+                    harness = _SecondPassConditions(sql=False)
+                    harness.locked = locked
+                    harness.script["update_condition"] = updates
+                    harness.script["duplicate_conditions_result"] = duplicated
+                    harness.coordinator.event_bus = EventBus()
+                    notices = []
+                    harness.coordinator.event_bus.subscribe(
+                        AppEvents.STATUS_NOTICE,
+                        lambda *, notices=notices, **notice: notices.append(
+                            (notice["message"], notice["unsaved_change"])
+                        ),
+                    )
+                    self._run(harness, action)
+                    self.assertEqual(
+                        notices,
+                        [] if locked else [(_CHANGE_NOT_SAVED, True)] * told,
+                    )
+
+    def test_a_paste_after_a_failed_flush_adds_no_second_notice(self):
+        harness = _SecondPassConditions(sql=False)
+        harness.flush_ok = False
+        harness.coordinator.event_bus = Mock()
+        self._run(harness, lambda h: h.on_paste_requested(["c1"], {"kind": "root"}))
+        self.assertEqual(harness.call("duplicate_conditions_result"), [])
+        harness.coordinator.event_bus.publish.assert_not_called()
 
     def test_condition_rename_without_a_sidebar_still_writes_and_does_not_highlight(
         self,
@@ -9145,6 +9316,15 @@ class _Sp4PlanViewHandler:
         self.aborted = 0
         self.recorded = []
         self.on_complete = None
+        self.told_not_saved = 0
+
+    def sql_edit_preparation(self, _database_id):
+        return PlanEditPreparation(
+            logging.getLogger("test.plan_view_handler"), self._tell_not_saved
+        )
+
+    def _tell_not_saved(self):
+        self.told_not_saved += 1
 
     def prepare_sql_property_completion(self, *args, **kwargs):
         self.prepared.append((args, kwargs))
@@ -10033,15 +10213,33 @@ class ConditionActionHandlerReassignmentSubmitFailureTests(unittest.TestCase):
         for failure in _DEC10_SWALLOWED + _DEC10_RERAISED:
             with self.subTest(type(failure).__name__):
                 harness = _dec10_harness(prepare_failure=failure)
-                with self.assertRaises(type(failure)) as raised:
+                with self.assertLogs("test.plan_view_handler", "ERROR") as logged:
                     _sp4_duplicate_with_reassignment(harness)
-                self.assertIs(raised.exception, failure)
+                self.assertNotIn(str(failure), "\n".join(logged.output))
+                self.assertEqual(harness.plan_handler.told_not_saved, 1)
                 self.assertEqual(harness.call("queue_conditions_duplicate"), [])
                 self.assertEqual(harness.callbacks, [])
                 self.assertEqual(harness.plan_handler.prepared, [])
                 self.assertEqual(harness.plan_handler.aborted, 0)
                 self.assertEqual(harness.handler._pending_sql_operations, set())
                 harness.warning.assert_not_called()
+
+    def test_a_failure_after_the_completion_was_prepared_aborts_it_once(self):
+        class _UnreadablePlan(_Sp4Plan):
+            selection_revision = property(
+                lambda _plan: fail_with(_DEC10_SWALLOWED[1]),
+                lambda _plan, _value: None,
+            )
+
+        harness = _dec10_harness()
+        harness.plan = harness.coordinator.plan_view = _UnreadablePlan()
+        with self.assertLogs("test.plan_view_handler", "ERROR") as logged:
+            _sp4_duplicate_with_reassignment(harness)
+        self.assertNotIn("bad value", "\n".join(logged.output))
+        self.assertEqual(harness.plan_handler.aborted, 1)
+        self.assertEqual(harness.plan_handler.told_not_saved, 1)
+        self.assertEqual(harness.call("queue_conditions_duplicate"), [])
+        self.assertEqual(harness.handler._pending_sql_operations, set())
 
     def test_a_locked_bid_refuses_with_one_message_and_aborts_once(self):
         harness = self._fail_queue(ActiveBidLockedError())
@@ -10082,3 +10280,24 @@ class ConditionActionHandlerReassignmentSubmitFailureTests(unittest.TestCase):
         self.assertEqual(harness.plan_handler.aborted, 1)
         logger.exception.assert_called_once()
         self.assertEqual(harness.handler._pending_sql_operations, set())
+
+
+class AiTakeoffDefaultLayerTests(unittest.TestCase):
+    def test_ai_takeoffs_find_the_default_layer_as_new_condition_does(self):
+        for name, expected in (
+            ("Default ", "42"),
+            ("DEFAULT", "42"),
+            ("Default 2", None),
+        ):
+            with self.subTest(name=name):
+                window = MainWindow.__new__(MainWindow)
+                window._bid_layers_sidebar = SimpleNamespace(
+                    selected_layer_uid=lambda: ""
+                )
+                window._project_data_service = SimpleNamespace(
+                    get_bid_layer_snapshot=lambda name=name: [
+                        BidLayer("41", "7", "Roads", True, 1),
+                        BidLayer("42", "7", name, True, 2),
+                    ]
+                )
+                self.assertEqual(window._ai_takeoff_layer_uid(), expected)

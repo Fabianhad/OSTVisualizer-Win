@@ -93,7 +93,7 @@ class ServiceBuilderContractsTests(unittest.TestCase):
         container = ServiceContainer()
         read_calls = []
         reader = SimpleNamespace(
-            get_bid_areas=lambda path, bid: read_calls.append((path, bid)) or [],
+            get_area_family=lambda path, bid: read_calls.append((path, bid)) or [],
         )
         container.register_instance("project_read_service", reader)
         container.register_instance("project_write_service", SimpleNamespace())

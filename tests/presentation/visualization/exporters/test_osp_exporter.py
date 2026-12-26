@@ -195,6 +195,31 @@ class OspExporterProgressTests(unittest.TestCase):
             )
         )
 
+    def test_a_drawing_whose_name_must_change_is_found_under_its_new_name(self):
+        for name, member in (
+            ("NUL.pdf", "TempImages!.tmp\\NUL_.pdf"),
+            ("con.v2.tif", "TempImages!.tmp\\con_.v2.tif"),
+            (" plan.pdf", "TempImages!.tmp\\plan.pdf"),
+        ):
+            with self.subTest(name=name):
+                source = str(Path("drawings") / name)
+                raw_data = RawBidData(
+                    bid_row={"UID": "1"},
+                    bid_tables={"BidPages": [{"UID": "10", "ImagePath": source}]},
+                )
+                with (
+                    patch.object(Path, "exists", return_value=True),
+                    patch.object(Path, "resolve", lambda path: path),
+                ):
+                    package_data, image_sources, missing = (
+                        self._make_osp_exporter()._prepare_package_data(raw_data)
+                    )
+                self.assertEqual(missing, [])
+                self.assertEqual(image_sources, {member: source})
+                self.assertEqual(
+                    package_data.bid_tables["BidPages"][0]["ImagePath"], member
+                )
+
     def test_prepare_package_data_maps_case_insensitive_filename_collisions(self):
         with tempfile.TemporaryDirectory() as tmp:
             first_dir = Path(tmp) / "first"
@@ -481,6 +506,55 @@ class OspExporterProgressTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             reference.filename = "other"
 
+    def test_the_embedded_ost_gets_every_row_of_the_bid(self):
+        raw_data = RawBidData(
+            bid_row={"UID": "1", "JobName": "Bid"},
+            bid_tables={
+                "BidPages": [{"UID": "10", "BidUID": "1"}],
+                "Conditions": [{"UID": "20"}, {"UID": "21"}],
+            },
+            page_tables={
+                "Takeoffs": [{"UID": "30"}, {"UID": "31"}],
+                "Annotations": [{"UID": "40"}],
+            },
+            global_tables={"Employees": [{"UID": "50"}], "UOM": [{"UID": "60"}]},
+        )
+        received = []
+
+        class RecordingOstExporter:
+            def __init__(self, _uom_service):
+                pass
+
+            def export(self, package_data, output_path, on_progress=None):
+                received.append(package_data)
+                Path(output_path).write_text("ost", encoding="utf-8")
+                return ExportResultDto(success=True, format_name="OST")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._make_osp_exporter(RecordingOstExporter).export(
+                raw_data, str(Path(tmp) / "out.osp")
+            )
+        self.assertTrue(result.success, result.error_message)
+        self.assertEqual(received, [raw_data])
+
+    def test_a_page_without_both_its_drawings_lists_both(self):
+        paths = [str(Path("missing") / name) for name in ("base.pdf", "overlay.tif")]
+        raw_data = RawBidData(
+            bid_tables={
+                "BidPages": [
+                    {
+                        "UID": "10",
+                        "ImagePath": paths[0],
+                        "OverlayImagePath": paths[1],
+                    }
+                ]
+            }
+        )
+        _package_data, _sources, missing = (
+            self._make_osp_exporter()._prepare_package_data(raw_data)
+        )
+        self.assertEqual(missing, paths)
+
     def test_osp_export_with_missing_drawing_files_fails_before_building_ost(self):
         raw_data = RawBidData(
             bid_tables={
@@ -732,6 +806,10 @@ class OspExporterProgressTests(unittest.TestCase):
             ("xyz", "xyz.ost"),
             ('a/b\\c:d*e?f"g<h>i|j', "a_b_c_d_e_f_g_h_i_j.ost"),
             ("  Plan A  ", "Plan A.ost"),
+            ("NUL", "NUL_.ost"),
+            (" con ", "con_.ost"),
+            ("COM1.v2", "COM1_.v2.ost"),
+            ("Console", "Console.ost"),
         ):
             with self.subTest(bid_name=bid_name):
                 with tempfile.TemporaryDirectory() as tmp:

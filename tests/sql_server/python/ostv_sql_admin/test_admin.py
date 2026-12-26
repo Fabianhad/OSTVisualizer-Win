@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
+import traceback
 import unittest
 import uuid
 from datetime import date, datetime, time
@@ -16,6 +19,8 @@ from unittest.mock import patch
 
 from sql_server.python.ostv_sql_admin import admin, common
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    HOSTILE_PASSWORDS,
+    built_statements,
     windows_safe_replace,
 )
 
@@ -23,6 +28,7 @@ _NEW_CREDENTIAL = "new"
 _FIXTURE_FOREIGN_CREDENTIAL = "foreign-password"
 
 ADMIN_CREDENTIAL = "unique-admin-secret"
+_GENERATE_PASSWORD = admin._password
 
 
 def _connection_failed(admin_credential) -> RuntimeError:
@@ -31,6 +37,14 @@ def _connection_failed(admin_credential) -> RuntimeError:
 
 def _login_exists() -> Exception:
     return admin.pyodbc.ProgrammingError("42000", "The login already exists.")
+
+
+def _login_refused() -> Exception:
+    return admin.pyodbc.InterfaceError("28000", "Login failed for user. (18456)")
+
+
+def _no_such_database() -> Exception:
+    return admin.pyodbc.ProgrammingError("42000", "Cannot open database. (4060)")
 
 
 def _file_in_use() -> PermissionError:
@@ -172,7 +186,7 @@ class SqlAdminHelperTests(unittest.TestCase):
                 return self.remaining >= 0
 
         cursor = Cursor()
-        admin._drain_results(cursor)
+        admin.drain_results(cursor)
         self.assertEqual(cursor.calls, 4)
 
     def test_permission_inventory_accepts_only_the_canonical_application_login(self):
@@ -328,6 +342,24 @@ class SqlAdminHelperTests(unittest.TestCase):
                 ValueError("boot-pw-1 admin-pw-2 client-pw-3")
             )
         self.assertEqual(message, "ValueError: <redacted> <redacted> <redacted>")
+
+    def test_error_text_hides_the_passwords_stored_after_an_unreadable_file(self):
+        secrets_directory = self.root / "secrets" / "container"
+        secrets_directory.mkdir(parents=True)
+        for role in ("bootstrap", "admin", "client"):
+            (secrets_directory / f"{role}.json").write_text("{}", encoding="utf-8")
+
+        def fake_read(path):
+            if path.name == "bootstrap.json":
+                raise admin.bootstrap_credential_is_invalid()
+            return _secret(password=f"{path.stem}-pw")
+
+        with (
+            patch.object(admin, "PRIVATE_STATE_ROOT", self.root),
+            patch.object(admin, "read_secret", fake_read),
+        ):
+            message = admin._redacted_error(ValueError("admin-pw client-pw"))
+        self.assertEqual(message, "ValueError: <redacted> <redacted>")
 
     def test_error_text_survives_missing_secret_files(self):
         with patch.object(admin, "PRIVATE_STATE_ROOT", self.root):
@@ -602,7 +634,9 @@ class SqlAdminSecretCreationTests(unittest.TestCase):
                 admin.bootstrap_admin(self.config)
             connect.assert_not_called()
 
-    def bootstrap(self, *, server_marker="", kind=None, sysadmin=1, verify_marker=""):
+    def bootstrap(
+        self, *, server_marker="", kind=None, sysadmin=1, verify_marker="", late=None
+    ):
         """Run bootstrap_admin against scripted connections; return what it did."""
         admin.create_secrets(self.config)
         admin_secret = self.read("admin")
@@ -630,6 +664,7 @@ class SqlAdminSecretCreationTests(unittest.TestCase):
         ):
             label = "bootstrap" if secret.username == "sa" else "admin"
             connection = _ScriptedConnection(answer(label))
+            connection.late = late
             connections.append((secret, database, app, connection))
             yield connection
 
@@ -708,6 +743,43 @@ class SqlAdminSecretCreationTests(unittest.TestCase):
             all(c[3].closed_cursors == c[3].opened_cursors for c in connections)
         )
 
+    def test_a_late_error_of_the_login_batch_stops_the_bootstrap(self):
+        _result, error, connections, _secret, bootstrap_path = self.bootstrap(
+            late=RuntimeError("cannot add the member")
+        )
+        self.assertEqual(str(error), "cannot add the member")
+        self.assertEqual(len(connections), 1)
+        self.assertTrue(bootstrap_path.exists())
+
+    def test_the_administrator_statements_quote_name_and_password(self):
+        for password in HOSTILE_PASSWORDS:
+            with (
+                self.subTest(password=password),
+                patch.object(admin, "_password", return_value=password),
+            ):
+                for stored in self.config.secrets_directory.glob("*.json"):
+                    stored.unlink()
+                _result, _error, connections, _secret, _path = self.bootstrap()
+                [batch] = [
+                    batch
+                    for batch in connections[0][3].executed
+                    if "CREATE LOGIN" in batch[0]
+                ]
+                quoted = password.replace("'", "''")
+                self.assertEqual(
+                    built_statements(*batch),
+                    [
+                        (
+                            f"CREATE LOGIN [OSTV_PROVISIONER] WITH PASSWORD='{quoted}', "
+                            "CHECK_POLICY=ON, CHECK_EXPIRATION=OFF, "
+                            "DEFAULT_DATABASE=[master]"
+                        ),
+                        f"ALTER LOGIN [OSTV_PROVISIONER] WITH PASSWORD='{quoted}'",
+                        "ALTER SERVER ROLE [sysadmin] ADD MEMBER [OSTV_PROVISIONER]",
+                        "ALTER LOGIN [OSTV_PROVISIONER] ENABLE",
+                    ],
+                )
+
     def test_a_foreign_server_marker_stops_the_bootstrap_before_any_login_change(self):
         _result, error, connections, _admin_secret, bootstrap_path = self.bootstrap(
             server_marker=str(uuid.uuid4())
@@ -752,18 +824,31 @@ class SqlAdminSecretCreationTests(unittest.TestCase):
                 self.assertTrue(bootstrap_path.exists())
 
 
+def _next_result(cursor):
+    """Like pyodbc: a later statement of a batch reports its error only here."""
+    late, cursor._late = cursor._late, None
+    if late is not None:
+        raise late
+    return False
+
+
 class _ScriptedCursor:
     def __init__(self, connection):
         self._connection = connection
+        self._late = None
         self._rows = []
         connection.opened_cursors += 1
 
     def execute(self, sql, *parameters):
         self._connection.executed.append((sql, parameters))
         self._rows = list(self._connection.reply(sql, parameters))
+        self._late = self._connection.late if "CREATE LOGIN" in sql else None
 
     def fetchone(self):
         return self._rows.pop(0) if self._rows else None
+
+    def nextset(self):
+        return _next_result(self)
 
     def close(self):
         self._connection.closed_cursors += 1
@@ -772,6 +857,7 @@ class _ScriptedCursor:
 class _ScriptedConnection:
     def __init__(self, reply):
         self.reply = reply
+        self.late = None
         self.executed = []
         self.opened_cursors = 0
         self.closed_cursors = 0
@@ -917,6 +1003,68 @@ class SqlAdminMainTests(unittest.TestCase):
             (code, out, err),
             (1, "", "RuntimeError: private state root is missing\n"),
         )
+
+    def test_every_reason_of_a_failed_migration_is_printed_without_a_password(self):
+        generated = common.GENERATED_CREDENTIAL_PREFIX + "a" * 96
+        refusal = admin.existing_client_login_is_not_ours(
+            "OSTV_CLIENT", "change-client-login-OSTV_CLIENT"
+        )
+        cleanup = admin.cleanup_failed(
+            "Restore", (OSError(f"disk {generated}"), RuntimeError("in use"))
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            code, out, err = self.run_main(
+                ["restore-migration", "a.bak", "marker.txt", "fingerprint.json"],
+                PRIVATE_STATE_ROOT={"new": Path(folder)},
+                load_config={"return_value": object()},
+                restore_migration={
+                    "side_effect": admin.and_deterministic_cleanup_both_failed(
+                        "Migration", (refusal, cleanup)
+                    )
+                },
+            )
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(
+            err.splitlines(),
+            [
+                (
+                    "ExceptionGroup: Migration and deterministic cleanup both failed. "
+                    "(2 sub-exceptions)"
+                ),
+                f"  RuntimeError: {refusal}",
+                "  ExceptionGroup: Restore cleanup failed. (2 sub-exceptions)",
+                "    OSError: disk <redacted>",
+                "    RuntimeError: in use",
+            ],
+        )
+        self.assertIn(
+            "OSTV_CONFIRM_CLIENT_LOGIN_CHANGE=change-client-login-OSTV_CLIENT", err
+        )
+
+    def test_a_stored_password_is_hidden_in_every_reason_of_a_group(self):
+        for password in HOSTILE_PASSWORDS[1:-1]:
+            with (
+                self.subTest(password=password),
+                tempfile.TemporaryDirectory() as folder,
+            ):
+                secrets = Path(folder) / "secrets" / "container"
+                secrets.mkdir(parents=True)
+                (secrets / "client.json").write_text("{}", encoding="utf-8")
+                inner = ExceptionGroup("cleanup", [OSError(f"b {password}")])
+                error = ExceptionGroup(
+                    "migration", [RuntimeError(f"a {password}"), inner]
+                )
+                with (
+                    patch.object(admin, "PRIVATE_STATE_ROOT", Path(folder)),
+                    patch.object(
+                        admin, "read_secret", return_value=_secret(password=password)
+                    ),
+                ):
+                    text = admin._redacted_error(error)
+                self.assertEqual(
+                    text.splitlines()[1::2],
+                    ["  RuntimeError: a <redacted>", "    OSError: b <redacted>"],
+                )
 
     def test_unknown_or_missing_commands_are_rejected_by_the_parser(self):
         for argv in ([], ["drop-everything"], ["restore-verify"]):
@@ -1133,7 +1281,11 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                 )
             )
             stack.enter_context(
-                patch.object(admin.secrets, "token_hex", return_value="0badf00d")
+                patch.object(
+                    admin.secrets,
+                    "token_hex",
+                    lambda size: ("0badf00d" * size)[: size * 2],
+                )
             )
             stack.enter_context(patch.object(admin, "datetime", _FixedClock))
             return operation(*args)
@@ -1170,6 +1322,16 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     marker_path,
                     fingerprint_path,
                 )
+
+    def test_a_refused_migration_start_cleans_up_nothing_and_keeps_its_reason(self):
+        for name in ("_require_owned_server", "_require_database_absent"):
+            with self.subTest(name=name):
+                journal = _Journal(failures={name: RuntimeError("refused")})
+                with self.assertRaisesRegex(RuntimeError, "^refused$"):
+                    self.migrate(journal)
+                names = [event[0] for event in journal.events]
+                self.assertNotIn("_drop_created_database", names)
+                self.assertNotIn("_restore_database_files", names)
 
     P_NEW_EVENTS: ClassVar[list] = [
         ("read_secret", "admin.json"),
@@ -1390,7 +1552,8 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
             "secret:OSTV_PROVISIONER@master",
             "secret:OSTV_PROVISIONER@OSTVisualizer",
             "secret:OSTV_CLIENT@OSTVisualizer",
-            "rotate=True",
+            "migrating=True",
+            "rotate=False",
         ),
         ("validate_environment", "config", "run_backup=False"),
         (
@@ -2133,7 +2296,8 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "secret:OSTV_PROVISIONER@master",
                     "secret:OSTV_PROVISIONER@OSTVisualizer",
                     "secret:OSTV_CLIENT@OSTVisualizer",
-                    "rotate=True",
+                    "migrating=True",
+                    "rotate=False",
                 ),
                 ("validate_environment", "config", "run_backup=False"),
                 (
@@ -2346,7 +2510,8 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "secret:OSTV_PROVISIONER@master",
                     "secret:OSTV_PROVISIONER@OSTVisualizer",
                     "secret:OSTV_CLIENT@OSTVisualizer",
-                    "rotate=True",
+                    "migrating=True",
+                    "rotate=False",
                 ),
                 (
                     "_drop_created_database",
@@ -2437,7 +2602,8 @@ class SqlAdminOperationJournalTests(unittest.TestCase):
                     "secret:OSTV_PROVISIONER@master",
                     "secret:OSTV_PROVISIONER@OSTVisualizer",
                     "secret:OSTV_CLIENT@OSTVisualizer",
-                    "rotate=True",
+                    "migrating=True",
+                    "rotate=False",
                 ),
                 ("validate_environment", "config", "run_backup=False"),
                 (
@@ -2696,6 +2862,9 @@ class _LoginServer:
         if "LOGIN" in sql and "USER" not in sql.replace("SUSER", ""):
             self.exists, self.password = True, parameters[0]
 
+    def nextset(self):
+        return False
+
 
 class SqlAdminConfigureClientLoginTests(unittest.TestCase):
     def configure(self, server, *, rotate=False):
@@ -2753,10 +2922,18 @@ class _StepConnection:
     def execute(self, sql, *parameters):
         action = next(
             name
-            for name in ("CREATE LOGIN", "ALTER LOGIN", "CREATE USER")
+            for name in (
+                "CREATE LOGIN",
+                "ALTER LOGIN",
+                "CREATE USER",
+                "sp_addextendedproperty",
+            )
             if name in sql
         )
         self.steps.append((action, *parameters))
+
+    def nextset(self):
+        return False
 
     def close(self):
         self.steps.append(("close",))
@@ -2765,7 +2942,7 @@ class _StepConnection:
 class SqlAdminConfigureClientStepTests(unittest.TestCase):
     """Which server, database and login every step of the client setup uses."""
 
-    VERIFY = ("connect", "OSTV_CLIENT", "OSTVisualizer", "OSTV Client Credential Ver")
+    VERIFY = ("connect", "OSTV_CLIENT", "master", "OSTV Client Credential Ver")
     START: ClassVar[list] = [
         ("connect", "OSTV_PROVISIONER", "master", None),
         ("owned", "OSTV_PROVISIONER"),
@@ -2795,7 +2972,7 @@ class SqlAdminConfigureClientStepTests(unittest.TestCase):
     def configure(self, *, exists, rotate):
         def lookup(_connection, sql, login):
             self.steps.append(("lookup", sql[:28], login))
-            return int(exists)
+            return "0x0A" if "SUSER_SID" in sql else int(exists)
 
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -2837,6 +3014,14 @@ class SqlAdminConfigureClientStepTests(unittest.TestCase):
                     [
                         *self.START,
                         ("CREATE LOGIN", "new", "OSTV_CLIENT", "OSTVisualizer"),
+                        ("lookup", "SELECT CONVERT(varchar(172),", "OSTV_CLIENT"),
+                        (
+                            "sp_addextendedproperty",
+                            *["OSTVisualizerClientLogin"] * 2,
+                            "marker:0x0A",
+                            "OSTVisualizerClientLogin",
+                            "marker:0x0A",
+                        ),
                         ("close",),
                         *self.USER_AND_PERMISSIONS,
                     ],
@@ -2872,15 +3057,360 @@ class SqlAdminConfigureClientStepTests(unittest.TestCase):
         self.assertEqual(self.steps, [*self.START, self.VERIFY])
 
 
+class _ClientLoginServer:
+    """One server with its logins and the properties of its master database."""
+
+    ADMIN = "OSTV_PROVISIONER"
+    CLIENT = "OSTV_CLIENT"
+
+    def __init__(self):
+        self.logins = {}
+        self.properties = {
+            common.DEPLOYMENT_PROPERTY: "marker",
+            common.DEPLOYMENT_KIND_PROPERTY: "container:ostv-sql-test",
+        }
+        self.sids = 0
+        self.changes = []
+        self.tried = []
+        self.statements = []
+        self.connection_error = None
+        self.user_exists = True
+        self.late = None
+
+    def add_login(self, password):
+        self.sids += 1
+        self.logins[self.CLIENT] = {"password": password, "sid": f"0x{self.sids:032X}"}
+
+    @contextlib.contextmanager
+    def connect(self, secret, *, database, app=None):
+        del app
+        if database not in {"master", "OSTVisualizer"}:
+            raise _no_such_database()
+        if secret.username == self.CLIENT:
+            self.tried.append((database, len(self.changes)))
+            if self.connection_error is not None:
+                raise self.connection_error
+            if self.logins[self.CLIENT]["password"] != secret.password:
+                raise _login_refused()
+            if database != "master" and not self.user_exists:
+                raise _no_such_database()
+        yield _ClientLoginConnection(self, database)
+
+
+class _ClientLoginConnection:
+    def __init__(self, server, database):
+        self.server = server
+        self.database = database
+        self.row = None
+        self._late = None
+
+    def cursor(self):
+        return self
+
+    def close(self):
+        pass
+
+    def fetchone(self):
+        return (self.row,)
+
+    def nextset(self):
+        return _next_result(self)
+
+    def execute(self, sql, *parameters):
+        server = self.server
+        server.statements.append((sql, parameters))
+        self._late = server.late if "ALTER LOGIN" in sql else None
+        if "extendedproperty" in sql and self.database == "master":
+            server.properties[parameters[0]] = parameters[2]
+        elif "CREATE LOGIN" in sql:
+            server.add_login(parameters[0])
+            server.changes.append("CREATE LOGIN")
+        elif "ALTER LOGIN" in sql:
+            server.logins[server.CLIENT]["password"] = parameters[0]
+            server.changes.append("ALTER LOGIN")
+        elif "CREATE USER" in sql:
+            server.user_exists = True
+        elif "extended_properties" in sql:
+            self.row = server.properties.get(parameters[0])
+        elif "SUSER_SID" in sql:
+            self.row = server.logins[parameters[0]]["sid"]
+        elif "SUSER_ID" in sql:
+            self.row = int(parameters[0] in server.logins)
+
+
+class SqlAdminMigrationClientLoginTests(unittest.TestCase):
+    """A migration tries the stored password first and changes an existing login
+    only when this deployment created it or the owner confirms."""
+
+    CONFIRMATION = "OSTV_CONFIRM_CLIENT_LOGIN_CHANGE"
+    STORED = "stored-credential"
+    OTHER = "somebody-elses-credential"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.config = _config(Path(folder.name))
+        self.server = _ClientLoginServer()
+
+    def configure(
+        self,
+        *,
+        migrating=True,
+        rotate=False,
+        confirmation=None,
+        password=STORED,
+        login_created=None,
+    ):
+        environment = {} if confirmation is None else {self.CONFIRMATION: confirmation}
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(admin, "connect", self.server.connect),
+            patch.object(admin, "apply_sql_client_permissions"),
+            patch.object(admin, "require_sql_client_editability"),
+        ):
+            if confirmation is None:
+                os.environ.pop(self.CONFIRMATION, None)
+            admin._configure_client(
+                self.config,
+                _secret(database="master"),
+                _secret(),
+                _secret(username="OSTV_CLIENT", password=password),
+                rotate=rotate,
+                migrating=migrating,
+                login_created=login_created,
+            )
+
+    def batch(self, text):
+        [batch] = [batch for batch in self.server.statements if text in batch[0]]
+        return built_statements(*batch)
+
+    def login_password(self):
+        return self.server.logins["OSTV_CLIENT"]["password"]
+
+    def assert_refused(self, **options):
+        changes = list(self.server.changes)
+        with self.assertRaises(RuntimeError) as raised:
+            self.configure(**options)
+        self.assertEqual(
+            str(raised.exception),
+            str(
+                admin.existing_client_login_is_not_ours(
+                    "OSTV_CLIENT", "change-client-login-OSTV_CLIENT"
+                )
+            ),
+        )
+        self.assertEqual(self.server.changes, changes)
+        self.assertEqual(self.login_password(), self.OTHER)
+        return raised.exception
+
+    def test_a_login_that_accepts_the_stored_password_is_not_changed(self):
+        self.server.add_login(self.STORED)
+        properties = dict(self.server.properties)
+        self.configure()
+        self.assertEqual(self.server.changes, [])
+        self.assertEqual(self.server.properties, properties)
+
+    def test_the_password_is_tried_where_every_login_may_connect(self):
+        self.server.add_login(self.STORED)
+        self.configure()
+        self.assertEqual(self.server.tried[0], ("master", 0))
+
+    def test_an_unmarked_login_is_not_changed_without_a_confirmation(self):
+        self.server.add_login(self.OTHER)
+        for confirmation in (
+            None,
+            "",
+            "yes",
+            "change-client-login-",
+            "change-client-login-OSTV_OTHER",
+            "change-client-login-OSTV_CLIENT2",
+            "change-client-login-ostv_client",
+            " change-client-login-OSTV_CLIENT",
+        ):
+            with self.subTest(confirmation=confirmation):
+                self.assert_refused(confirmation=confirmation)
+
+    def test_an_unmarked_login_gets_the_stored_password_after_a_confirmation(self):
+        self.server.add_login(self.OTHER)
+        properties = dict(self.server.properties)
+        self.configure(confirmation="change-client-login-OSTV_CLIENT")
+        self.assertEqual(self.login_password(), self.STORED)
+        self.assertEqual(self.server.tried[0], ("master", 0))
+        self.assertEqual(self.server.properties, properties)
+
+    def test_a_login_this_deployment_created_gets_the_stored_password(self):
+        for migrating in (False, True):
+            with self.subTest(created_by_a_migration=migrating):
+                self.server = _ClientLoginServer()
+                self.configure(migrating=migrating)
+                self.server.logins["OSTV_CLIENT"]["password"] = self.OTHER
+                self.configure()
+                self.assertEqual(self.login_password(), self.STORED)
+                self.assertEqual(self.server.changes, ["CREATE LOGIN", "ALTER LOGIN"])
+
+    def test_a_login_recreated_by_somebody_else_does_not_inherit_the_marker(self):
+        self.configure()
+        self.server.add_login(self.OTHER)
+        self.assert_refused()
+
+    def test_a_marker_of_another_deployment_does_not_allow_a_change(self):
+        self.configure()
+        self.server.logins["OSTV_CLIENT"]["password"] = self.OTHER
+        name = common.CLIENT_LOGIN_PROPERTY
+        self.server.properties[name] = "x" + self.server.properties[name]
+        self.assert_refused()
+
+    def test_no_other_error_is_taken_for_a_wrong_password(self):
+        self.configure()
+        for error in (
+            admin.pyodbc.OperationalError("08001", "server not found"),
+            admin.pyodbc.OperationalError("HYT00", "Login timeout expired"),
+            admin.pyodbc.InterfaceError("IM002", "Data source name not found"),
+            admin.pyodbc.ProgrammingError(
+                "42000", "Cannot open database. (4060); [28000] Login failed. (18456)"
+            ),
+        ):
+            for migrating in (True, False):
+                with self.subTest(state=error.args[0], migrating=migrating):
+                    self.server.connection_error = error
+                    with self.assertRaises(admin.pyodbc.Error) as raised:
+                        self.configure(
+                            migrating=migrating,
+                            confirmation="change-client-login-OSTV_CLIENT",
+                        )
+                    self.assertIs(raised.exception, error)
+                    self.assertEqual(self.server.changes, ["CREATE LOGIN"])
+
+    def test_a_late_error_of_a_password_change_is_not_taken_for_a_success(self):
+        self.configure()
+        self.server.late = RuntimeError("cannot enable the login")
+        with self.assertRaisesRegex(RuntimeError, "^cannot enable the login$"):
+            self.configure(rotate=True, migrating=False)
+
+    def repair(self):
+        self.server.properties[common.DATABASE_PROPERTY] = "marker"
+        secrets = {
+            "admin.json": _secret(),
+            "client.json": _secret(username="OSTV_CLIENT", password=self.STORED),
+        }
+        with (
+            patch.object(admin, "connect", self.server.connect),
+            patch.object(admin, "read_secret", lambda path: secrets[path.name]),
+            patch.object(admin, "apply_sql_client_permissions"),
+            patch.object(admin, "require_sql_client_editability"),
+            patch.object(admin, "validate_environment"),
+        ):
+            return admin.repair_permissions(self.config)
+
+    def test_a_repair_brings_back_a_missing_database_user(self):
+        self.server.add_login(self.STORED)
+        self.server.user_exists = False
+        self.assertEqual(self.repair()["status"], "permissions-repaired")
+        self.assertTrue(self.server.user_exists)
+        self.assertEqual(self.server.changes, [])
+
+    def test_only_a_wrong_password_advises_a_repair_to_rotate(self):
+        self.server.add_login(self.OTHER)
+        self.server.user_exists = False
+        with self.assertRaises(RuntimeError) as raised:
+            self.repair()
+        self.assertEqual(
+            str(raised.exception),
+            str(admin.stored_client_credential_no_longer_authenticates()),
+        )
+        self.assertEqual(raised.exception.__cause__.args[0], "28000")
+        self.assertEqual(self.server.changes, [])
+        self.assertFalse(self.server.user_exists)
+
+    def test_a_created_login_is_noted_before_its_marker_is_written(self):
+        noted = []
+        with (
+            patch.object(
+                admin, "set_extended_property", side_effect=RuntimeError("marker")
+            ),
+            self.assertRaisesRegex(RuntimeError, "^marker$"),
+        ):
+            self.configure(login_created=lambda: noted.append(True))
+        self.assertEqual(noted, [True])
+
+    def test_the_client_login_statements_quote_name_and_password(self):
+        for password in HOSTILE_PASSWORDS:
+            with self.subTest(password=password):
+                quoted = password.replace("'", "''")
+                self.server = _ClientLoginServer()
+                self.configure(password=password)
+                self.assertEqual(
+                    self.batch("CREATE LOGIN"),
+                    [
+                        (
+                            f"CREATE LOGIN [OSTV_CLIENT] WITH PASSWORD='{quoted}', "
+                            "CHECK_POLICY=ON, CHECK_EXPIRATION=OFF, "
+                            "DEFAULT_DATABASE=[OSTVisualizer]"
+                        ),
+                    ],
+                )
+                self.configure(password=password, rotate=True, migrating=False)
+                self.assertEqual(
+                    self.batch("ALTER LOGIN"),
+                    [
+                        f"ALTER LOGIN [OSTV_CLIENT] WITH PASSWORD='{quoted}'",
+                        "ALTER LOGIN [OSTV_CLIENT] ENABLE",
+                    ],
+                )
+
+    def test_the_database_user_is_created_or_mapped_again(self):
+        self.configure()
+        self.assertEqual(
+            self.batch("CREATE USER"),
+            [
+                (
+                    "CREATE USER [OSTV_CLIENT] FOR LOGIN [OSTV_CLIENT] "
+                    "WITH DEFAULT_SCHEMA=[dbo]"
+                ),
+                "ALTER USER [OSTV_CLIENT] WITH LOGIN = [OSTV_CLIENT]",
+            ],
+        )
+
+    def test_the_marker_of_the_login_is_read_in_full(self):
+        self.server.add_login(self.OTHER)
+        self.assert_refused()
+        [size] = [
+            int(re.search(r"nvarchar\((\d+)\), value", sql)[1])
+            for sql, parameters in self.server.statements
+            if parameters == (common.CLIENT_LOGIN_PROPERTY,)
+        ]
+        longest = f"{uuid.uuid4()}:0x" + "0" * 170
+        self.assertGreaterEqual(size, len(longest))
+
+    def test_no_password_reaches_the_refusal_its_traceback_or_the_output(self):
+        self.server.add_login(self.OTHER)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            refusal = self.assert_refused()
+        text = output.getvalue() + "".join(
+            traceback.TracebackException.from_exception(
+                refusal, capture_locals=True
+            ).format()
+        )
+        self.assertIn("ConnectionSecret(<redacted>)", text)
+        self.assertNotIn(self.STORED, text)
+        self.assertNotIn(ADMIN_CREDENTIAL, text)
+
+
 class SqlAdminPasswordRotationTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name).resolve()
+        self.root = root
         self.config = _config(root)
         self.client_path = self.config.secrets_directory / "client.json"
         self.on_server = "old-password"
         self.server_failures = []
+        self.logins = _ClientLoginServer()
+        self.logins.add_login(self.on_server)
+        self.mark_login()
+        self.configure_client = admin._configure_client
         self.config.secrets_directory.mkdir(parents=True)
         for patcher in (
             patch.object(common, "PRIVATE_STATE_ROOT", root),
@@ -2888,14 +3418,29 @@ class SqlAdminPasswordRotationTests(unittest.TestCase):
             windows_safe_replace(),
             patch.object(admin, "_configure_client", self.configure),
             patch.object(admin, "_password", lambda: "new-password"),
+            patch.object(admin, "connect", self.logins.connect),
+            patch.object(admin, "apply_sql_client_permissions"),
+            patch.object(admin, "require_sql_client_editability"),
+            patch.dict(os.environ),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+        os.environ.pop("OSTV_CONFIRM_CLIENT_LOGIN_CHANGE", None)
         common.write_secret(self.config.secrets_directory / "admin.json", _secret())
         common.write_secret(
             self.client_path,
             _secret(username="OSTV_CLIENT", password=self.on_server),
         )
+
+    def mark_login(self):
+        sid = self.logins.logins["OSTV_CLIENT"]["sid"]
+        self.logins.properties[common.CLIENT_LOGIN_PROPERTY] = f"marker:{sid}"
+
+    def rotate_on_the_server(self):
+        with patch.object(admin, "_configure_client", self.configure_client):
+            result = admin.rotate_client_password(self.config)
+        self.on_server = self.logins.logins["OSTV_CLIENT"]["password"]
+        return result
 
     def configure(self, _config, admin_master, _admin, client, *, rotate):
         self.assertTrue(rotate)
@@ -2920,11 +3465,103 @@ class SqlAdminPasswordRotationTests(unittest.TestCase):
         self.assertNotIn("new-password", json.dumps(result))
         self.assert_both_sides_have("new-password")
 
+    def test_a_login_this_deployment_created_gets_the_new_password(self):
+        self.rotate_on_the_server()
+        self.assertEqual(self.logins.changes, ["ALTER LOGIN"])
+        self.assert_both_sides_have("new-password")
+
+    def test_a_login_that_is_not_ours_keeps_its_password_without_a_confirmation(self):
+        marker = self.logins.properties.pop(common.CLIENT_LOGIN_PROPERTY)
+        for recorded in (None, f"x{marker}", f"{marker}0"):
+            for confirmation in (
+                "",
+                "yes",
+                "change-client-login-OSTV_OTHER",
+                "change-client-login-ostv_client",
+            ):
+                with (
+                    self.subTest(recorded=recorded, confirmation=confirmation),
+                    patch.dict(
+                        self.logins.properties,
+                        {common.CLIENT_LOGIN_PROPERTY: recorded},
+                    ),
+                    patch.dict(
+                        os.environ,
+                        {"OSTV_CONFIRM_CLIENT_LOGIN_CHANGE": confirmation},
+                    ),
+                    patch.object(admin, "_password") as generate,
+                ):
+                    with self.assertRaises(RuntimeError) as raised:
+                        self.rotate_on_the_server()
+                    self.assertEqual(
+                        str(raised.exception),
+                        str(
+                            admin.client_login_password_was_not_changed(
+                                "OSTV_CLIENT", "change-client-login-OSTV_CLIENT"
+                            )
+                        ),
+                    )
+                    generate.assert_not_called()
+                    self.assertEqual(self.logins.changes, [])
+                    self.assert_both_sides_have("old-password")
+
+    def test_a_confirmed_rotation_changes_a_login_that_is_not_ours(self):
+        del self.logins.properties[common.CLIENT_LOGIN_PROPERTY]
+        os.environ["OSTV_CONFIRM_CLIENT_LOGIN_CHANGE"] = (
+            "change-client-login-OSTV_CLIENT"
+        )
+        self.rotate_on_the_server()
+        self.assertEqual(self.logins.changes, ["ALTER LOGIN"])
+        self.assert_both_sides_have("new-password")
+
+    def test_a_rotation_creates_a_login_that_is_gone(self):
+        self.logins.logins.clear()
+        self.rotate_on_the_server()
+        self.assertEqual(self.logins.changes, ["CREATE LOGIN"])
+        self.assert_both_sides_have("new-password")
+
+    def test_a_rotation_on_a_server_that_is_not_ours_changes_nothing(self):
+        self.logins.properties[common.DEPLOYMENT_PROPERTY] = "foreign"
+        with (
+            patch.object(admin, "_password") as generate,
+            self.assertRaisesRegex(RuntimeError, "ownership marker"),
+        ):
+            self.rotate_on_the_server()
+        generate.assert_not_called()
+        self.assertEqual(self.logins.changes, [])
+        self.assert_both_sides_have("old-password")
+
     def test_a_refused_rotation_leaves_the_old_password_on_both_sides(self):
         self.server_failures = [RuntimeError("server")]
         with self.assertRaisesRegex(RuntimeError, "^server$"):
             admin.rotate_client_password(self.config)
         self.assert_both_sides_have("old-password")
+
+    def test_an_abandoned_new_password_is_hidden_in_the_error_text(self):
+        def refuse(_config, _admin_master, _admin, client, *, rotate):
+            del rotate
+            if client.password != self.on_server:
+                raise _connection_failed(client.password)
+
+        generated = []
+
+        def generate():
+            generated.append(_GENERATE_PASSWORD())
+            return generated[-1]
+
+        with (
+            patch.object(admin, "PRIVATE_STATE_ROOT", self.root),
+            patch.object(admin, "_password", generate),
+            patch.object(admin, "_configure_client", refuse),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            admin.rotate_client_password(self.config)
+        [password] = generated
+        self.assertIn(password, str(raised.exception))
+        for shown in (password, password[:40]):
+            with patch.object(admin, "PRIVATE_STATE_ROOT", self.root):
+                text = admin._redacted_error(_connection_failed(shown))
+            self.assertEqual(text, "RuntimeError: connection failed with <redacted>")
 
     def test_a_file_that_cannot_be_replaced_puts_the_old_password_back(self):
         replace = os.replace
@@ -2961,6 +3598,1193 @@ class SqlAdminPasswordRotationTests(unittest.TestCase):
             [str(error) for error in raised.exception.exceptions],
             ["rotate", "rollback"],
         )
+
+
+class _CleanupServer:
+    """Databases with their disposable marker, and the client login."""
+
+    def __init__(self, databases, *, login=True, sessions=0):
+        self.databases = dict(databases)
+        self.login = login
+        self.sessions = sessions
+        self.late = None
+        self.connected = []
+        self.statements = []
+
+    @contextlib.contextmanager
+    def connect(self, _secret_used, *, database, app=None):
+        del app
+        self.connected.append(database)
+        yield _CleanupConnection(self, database)
+
+
+class _CleanupConnection:
+    def __init__(self, server, database):
+        self.server = server
+        self.database = database
+        self.row = None
+        self._late = None
+
+    def cursor(self):
+        return self
+
+    def close(self):
+        pass
+
+    def fetchone(self):
+        return (self.row,)
+
+    def nextset(self):
+        return _next_result(self)
+
+    def execute(self, sql, *parameters):
+        server = self.server
+        self._late = server.late if "DROP DATABASE" in sql else None
+        if sql.startswith("SELECT DB_ID"):
+            self.row = 7 if parameters[0] in server.databases else None
+        elif sql.startswith("SELECT SUSER_ID"):
+            self.row = 9 if server.login else None
+        elif "dm_exec_sessions" in sql:
+            self.row = server.sessions
+        elif "extended_properties" in sql:
+            self.row = server.databases[self.database]
+        else:
+            server.statements.append((self.database, sql, *parameters))
+
+
+class SqlAdminCleanupTargetTests(unittest.TestCase):
+    """A cleanup drops exactly what the operation created and nothing else."""
+
+    STAGING = "OSTV_MIGRATE_20260102_030405_0badf00d"
+
+    def run_cleanup(self, server, operation, *args, **kwargs):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(admin, "connect", server.connect),
+            patch.object(admin, "_require_owned_server") as owned,
+        ):
+            self.owned = owned
+            operation(_config(Path(folder)), _secret(), *args, **kwargs)
+
+    def drop(self, server, target, **kwargs):
+        self.run_cleanup(server, admin._drop_created_database, target, **kwargs)
+
+    def dropped(self, name):
+        return [
+            (
+                "master",
+                (
+                    f"ALTER DATABASE [{name}] SET SINGLE_USER "
+                    f"WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]"
+                ),
+            )
+        ]
+
+    def test_an_unmarked_database_needs_a_temporary_name(self):
+        for target in (
+            "OSTVisualizer",
+            "Customers",
+            "OSTV_MIGRATE_20260102_030405_0badf00d_x",
+            "OSTV_MIGRATE_2026_030405_0badf00d",
+            "XOSTV_RESTORE_20260102_030405_0badf00d",
+        ):
+            with self.subTest(target=target):
+                server = _CleanupServer({target: None})
+                with self.assertRaisesRegex(RuntimeError, "unmarked cleanup"):
+                    self.drop(server, target, disposable_marker=None)
+                self.assertEqual(server.connected, [])
+
+    def test_an_unmarked_temporary_database_is_dropped(self):
+        for target in (self.STAGING, self.STAGING.replace("MIGRATE", "RESTORE")):
+            with self.subTest(target=target):
+                server = _CleanupServer({target: None})
+                self.drop(server, target, disposable_marker=None)
+                self.assertEqual(server.statements, self.dropped(target))
+                self.owned.assert_called_once()
+
+    def test_a_drop_that_fails_late_is_reported(self):
+        server = _CleanupServer({self.STAGING: None})
+        server.late = RuntimeError("still in use")
+        with self.assertRaisesRegex(RuntimeError, "^still in use$"):
+            self.drop(server, self.STAGING, disposable_marker=None)
+
+    def test_only_the_configured_name_may_be_allowed_without_a_marker(self):
+        server = _CleanupServer({"OSTVisualizer": None, "Customers": None})
+        options = {"disposable_marker": None, "allow_configured_name": True}
+        with self.assertRaisesRegex(RuntimeError, "unmarked cleanup"):
+            self.drop(server, "Customers", **options)
+        self.assertEqual(server.connected, [])
+        self.drop(server, "OSTVisualizer", **options)
+        self.assertEqual(server.statements, self.dropped("OSTVisualizer"))
+
+    def test_a_marked_database_is_dropped_only_with_its_own_marker(self):
+        for found in (None, "", "migration-other"):
+            with self.subTest(found=found):
+                server = _CleanupServer({"OSTVisualizer": found})
+                with self.assertRaisesRegex(RuntimeError, "ownership marker"):
+                    self.drop(server, "OSTVisualizer", disposable_marker="migration-1")
+                self.assertEqual(server.statements, [])
+        server = _CleanupServer({"OSTVisualizer": "migration-1"})
+        self.drop(server, "OSTVisualizer", disposable_marker="migration-1")
+        self.assertEqual(server.statements, self.dropped("OSTVisualizer"))
+
+    def test_a_missing_or_used_database_is_left_alone(self):
+        server = _CleanupServer({})
+        self.drop(server, self.STAGING, disposable_marker="migration-1")
+        self.assertEqual(server.statements, [])
+        server = _CleanupServer({self.STAGING: None}, sessions=1)
+        with self.assertRaisesRegex(RuntimeError, "sessions are active"):
+            self.drop(server, self.STAGING, disposable_marker=None)
+        self.assertEqual(server.statements, [])
+
+    def test_only_the_configured_client_login_is_dropped(self):
+        server = _CleanupServer({})
+        self.run_cleanup(server, admin._drop_created_client_login)
+        self.owned.assert_called_once()
+        self.assertEqual(
+            server.statements,
+            [
+                (
+                    "master",
+                    (
+                        "DECLARE @sql nvarchar(max)=N'DROP LOGIN ' + QUOTENAME(?); "
+                        "EXEC(@sql);"
+                    ),
+                    "OSTV_CLIENT",
+                )
+            ],
+        )
+        server = _CleanupServer({}, login=False)
+        self.run_cleanup(server, admin._drop_created_client_login)
+        self.assertEqual(server.statements, [])
+
+    def test_the_staging_database_is_renamed_and_given_to_the_administrator(self):
+        server = _CleanupServer({self.STAGING: None})
+        progress = admin._MigrationProgress(current_name=self.STAGING)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(admin, "connect", server.connect),
+            patch.object(admin, "_require_owned_server"),
+        ):
+            admin._adopt_migration_staging(
+                _config(Path(folder)), _secret(), _secret(), progress
+            )
+        self.assertEqual(
+            server.statements,
+            [
+                (
+                    "master",
+                    f"ALTER DATABASE [{self.STAGING}] MODIFY NAME = [OSTVisualizer]",
+                ),
+                (
+                    "master",
+                    (
+                        "ALTER AUTHORIZATION ON DATABASE::[OSTVisualizer] "
+                        "TO [OSTV_PROVISIONER]"
+                    ),
+                ),
+            ],
+        )
+        self.assertEqual(progress.current_name, "OSTVisualizer")
+
+
+class _ContainerServer:
+    """A server that carries out the drops, backups and restores it is sent.
+
+    Databases are the extended properties by name; everything else is a journal."""
+
+    NAMES = re.compile(r"DROP DATABASE \[(\w+)\]")
+
+    def __init__(self, config):
+        self.config = config
+        deployment = {
+            common.DEPLOYMENT_PROPERTY: "marker",
+            common.DEPLOYMENT_KIND_PROPERTY: "container:ostv-sql-test",
+            common.CLIENT_LOGIN_PROPERTY: "marker:0x0A",
+        }
+        owned = {common.DATABASE_PROPERTY: "marker"}
+        self.databases = {
+            "master": deployment,
+            "OSTVisualizer": owned,
+            "Customers": {},
+        }
+        self.logins = {"OSTV_CLIENT", "SOMEBODY"}
+        self.sessions = {}
+        self.backup_text = "backup"
+        self.restored = dict(owned)
+        self.failures = {}
+        self.journal = []
+        self.statements = []
+        self.timeouts = []
+        self.unread = 0
+        self.rows = {}
+
+    @contextlib.contextmanager
+    def connect(self, secret, *, database, app=None):
+        del app
+        if database not in self.databases:
+            raise _no_such_database()
+        yield _ContainerConnection(self, database, secret.username)
+
+    def did(self, action, name):
+        failure = self.failures.get(action)
+        if failure is not None:
+            raise failure
+        self.journal.append((action, name))
+
+
+class _ContainerConnection:
+    def __init__(self, server, database, username):
+        self.server = server
+        self.database = database
+        self.username = username
+        self.found = []
+        self._late = None
+
+    @property
+    def timeout(self):
+        return self.server.timeouts[-1]
+
+    @timeout.setter
+    def timeout(self, value):
+        self.server.timeouts.append(value)
+
+    def cursor(self):
+        return self
+
+    def close(self):
+        pass
+
+    def fetchone(self):
+        return self.found[0]
+
+    def fetchall(self):
+        return self.found
+
+    def nextset(self):
+        self.server.unread -= 1
+        return _next_result(self) or self.server.unread > 0
+
+    def execute(self, sql, *parameters):
+        server = self.server
+        server.statements.append((sql, *parameters))
+        self.found = []
+        dropped = server.NAMES.findall(sql)
+        for start, rows in server.rows.items():
+            if sql.startswith(start):
+                self.found = rows
+                server.journal.append(("read", self.database, *parameters))
+                return
+        if sql.startswith("SELECT DB_ID"):
+            self.found = [(7 if parameters[0] in server.databases else None,)]
+        elif "SUSER_SID" in sql:
+            self.found = [("0x0A" if parameters[0] in server.logins else None,)]
+        elif sql.startswith("SELECT CASE WHEN SUSER_ID"):
+            self.found = [(int(parameters[0] in server.logins),)]
+        elif "dm_exec_sessions" in sql:
+            self.found = [(server.sessions.get(parameters[0], 0),)]
+        elif sql.startswith("SELECT CONVERT(nvarchar("):
+            self.found = [(server.databases[self.database].get(parameters[0]),)]
+        elif sql.startswith("SELECT name FROM sys.databases"):
+            self.found = [
+                (name,) for name in server.databases if name.startswith("OSTV_RESTORE_")
+            ]
+        elif "extendedproperty" in sql:
+            server.did("mark", self.database)
+            server.databases[self.database][parameters[0]] = parameters[2]
+        elif dropped:
+            [name] = dropped
+            self._late = server.failures.get("drop database")
+            if self._late is None:
+                server.did("drop database", name)
+                del server.databases[name]
+        elif "DROP LOGIN" in sql:
+            server.did("drop login", parameters[0])
+            server.logins.discard(parameters[0])
+        elif "BACKUP DATABASE" in sql:
+            self.back_up(sql, *parameters)
+        elif "FILELISTONLY" in sql:
+            self.found = [("data", "", "D"), ("log", "", "L")]
+        elif "RESTORE DATABASE" in sql:
+            name = re.search(r"RESTORE DATABASE \[(\w+)\]", sql)[1]
+            server.databases[name] = dict(server.restored)
+            server.did("restore", name)
+
+    def back_up(self, sql, path):
+        server = self.server
+        server.did("backup", re.search(r"BACKUP DATABASE \[(\w+)\]", sql)[1])
+        server.unread = 3
+        if server.backup_text is not None:
+            name = Path(path).name
+            (server.config.backup_host_directory / name).write_text(
+                server.backup_text, encoding="utf-8"
+            )
+
+
+class _ContainerServerTests(unittest.TestCase):
+    STAMP = "20260102_030405_0badf00d"
+    TARGET = f"OSTV_RESTORE_{STAMP}"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.config = _config(Path(folder.name).resolve())
+        self.server = _ContainerServer(self.config)
+        self.report = SimpleNamespace(is_valid=True, user_message="no table")
+
+        def secret(path):
+            users = {"admin": "OSTV_PROVISIONER", "client": "OSTV_CLIENT"}
+            return _secret(username=users[path.stem])
+
+        for name, value in (
+            ("connect", self.server.connect),
+            ("read_secret", secret),
+            ("datetime", _FixedClock),
+            ("SqlSchemaInspector", lambda: SimpleNamespace(inspect=self.inspect)),
+            (
+                "SqlSchemaValidator",
+                lambda _schema: SimpleNamespace(validate=lambda _found: self.report),
+            ),
+            ("_adopt_restored_database_identity", self.adopt),
+        ):
+            self.patch(admin, name, value)
+        self.patch(
+            admin.secrets, "token_hex", lambda size: ("0badf00d" * size)[: size * 2]
+        )
+
+    def patch(self, target, name, value):
+        patcher = patch.object(target, name, value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def inspect(self, location, _password):
+        self.server.did("inspect", location.database)
+
+    def adopt(self, connection):
+        self.server.did("adopt", connection.database)
+
+    def opt_in(self, value):
+        patcher = patch.dict(os.environ, {"OSTV_CONFIRM_DESTRUCTIVE": value})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def drop_statement(name):
+        return (
+            (
+                f"ALTER DATABASE [{name}] SET SINGLE_USER "
+                f"WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]"
+            ),
+        )
+
+    def backups(self):
+        folder = self.config.backup_host_directory
+        return [path.name for path in folder.iterdir()] if folder.exists() else []
+
+    def refuse(self, operation, message, *args, error=RuntimeError):
+        with self.assertRaisesRegex(error, message):
+            operation(self.config, *args)
+
+
+class SqlAdminUninstallTests(_ContainerServerTests):
+    BACKUP = "OSTVisualizer_pre-uninstall_20260102T030405Z.bak"
+
+    def setUp(self):
+        super().setUp()
+        self.confirm_login("")
+
+    def confirm_login(self, value):
+        patcher = patch.dict(os.environ, {"OSTV_CONFIRM_CLIENT_LOGIN_CHANGE": value})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def assert_nothing_is_removed(self, message):
+        self.refuse(admin.uninstall_database, message)
+        self.assertIn("OSTVisualizer", self.server.databases)
+        self.assertIn("OSTV_CLIENT", self.server.logins)
+
+    def test_only_the_owned_database_and_the_client_login_go_after_a_backup(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        self.assertEqual(
+            admin.uninstall_database(self.config),
+            {
+                "status": "owned-database-removed",
+                "recovery_backup": str(self.config.backup_host_directory / self.BACKUP),
+                "client_login": "The SQL login OSTV_CLIENT was removed.",
+                "sql_package_removed": False,
+            },
+        )
+        self.assertEqual(
+            self.server.journal,
+            [
+                ("backup", "OSTVisualizer"),
+                ("drop database", "OSTVisualizer"),
+                ("drop login", "OSTV_CLIENT"),
+            ],
+        )
+        self.assertEqual(set(self.server.databases), {"master", "Customers"})
+        self.assertEqual(self.server.logins, {"SOMEBODY"})
+        self.assertIn(self.drop_statement("OSTVisualizer"), self.server.statements)
+        self.assertEqual(self.backups(), [self.BACKUP])
+
+    def test_a_client_login_that_is_not_ours_stays_and_is_named(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        databases = dict(self.server.databases)
+        for recorded in (None, "marker:0x0B", "foreign:0x0A"):
+            for confirmation in ("", "yes", "change-client-login-SOMEBODY"):
+                with self.subTest(recorded=recorded, confirmation=confirmation):
+                    self.server.databases = dict(databases)
+                    self.server.journal.clear()
+                    self.confirm_login(confirmation)
+                    with patch.dict(
+                        databases["master"], {common.CLIENT_LOGIN_PROPERTY: recorded}
+                    ):
+                        result = admin.uninstall_database(self.config)
+                    self.assertEqual(
+                        result["client_login"],
+                        (
+                            "The SQL login OSTV_CLIENT was kept because it is not "
+                            "marked as created by this deployment."
+                        ),
+                    )
+                    self.assertEqual(result["status"], "owned-database-removed")
+                    self.assertEqual(self.server.logins, {"OSTV_CLIENT", "SOMEBODY"})
+                    self.assertNotIn("OSTVisualizer", self.server.databases)
+
+    def test_a_confirmed_uninstall_removes_a_client_login_that_is_not_ours(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        self.confirm_login("change-client-login-OSTV_CLIENT")
+        del self.server.databases["master"][common.CLIENT_LOGIN_PROPERTY]
+        result = admin.uninstall_database(self.config)
+        self.assertEqual(
+            result["client_login"], "The SQL login OSTV_CLIENT was removed."
+        )
+        self.assertEqual(self.server.logins, {"SOMEBODY"})
+
+    def test_an_uninstall_without_a_client_login_says_so(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        self.server.logins.discard("OSTV_CLIENT")
+        databases = dict(self.server.databases)
+        for confirmation in ("", "change-client-login-OSTV_CLIENT"):
+            with self.subTest(confirmation=confirmation):
+                self.server.databases = dict(databases)
+                self.confirm_login(confirmation)
+                result = admin.uninstall_database(self.config)
+                self.assertEqual(
+                    result["client_login"], "The SQL login OSTV_CLIENT did not exist."
+                )
+                self.assertEqual(
+                    self.server.journal[-1], ("drop database", "OSTVisualizer")
+                )
+
+    def test_the_exact_confirmation_is_required_before_anything_is_read(self):
+        for value in ("", "uninstall-", "uninstall-Customers"):
+            with (
+                self.subTest(value=value),
+                patch.object(admin, "read_secret") as read,
+            ):
+                self.opt_in(value)
+                self.assert_nothing_is_removed("=uninstall-OSTVisualizer for owned")
+                read.assert_not_called()
+
+    def test_a_server_or_database_that_is_not_ours_is_left_alone(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        for database, name, message in (
+            ("master", common.DEPLOYMENT_PROPERTY, "ownership marker"),
+            ("master", common.DEPLOYMENT_KIND_PROPERTY, "container ownership"),
+            ("OSTVisualizer", common.DATABASE_PROPERTY, "ownership marker"),
+        ):
+            properties = self.server.databases[database]
+            for value in (None, "foreign"):
+                with (
+                    self.subTest(name=name, value=value),
+                    patch.dict(properties, {name: value}),
+                ):
+                    self.assert_nothing_is_removed(message)
+        self.assertEqual(self.server.journal, [])
+
+    def test_a_database_in_use_is_left_alone(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        self.server.sessions["OSTVisualizer"] = 1
+        self.assert_nothing_is_removed("sessions")
+        self.assertEqual(self.server.journal, [])
+
+    def test_nothing_is_removed_without_a_recovery_backup(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        for text in (None, ""):
+            with self.subTest(text=text):
+                self.server.backup_text = text
+                self.assert_nothing_is_removed("did not create the expected backup")
+        self.server.failures["backup"] = RuntimeError("disk full")
+        self.assert_nothing_is_removed("^disk full$")
+
+    def test_a_failure_half_way_keeps_the_backup_and_what_was_not_reached(self):
+        self.opt_in("uninstall-OSTVisualizer")
+        self.server.failures["drop database"] = RuntimeError("in use")
+        self.assert_nothing_is_removed("^in use$")
+        self.server.failures = {"drop login": RuntimeError("logged in")}
+        self.refuse(admin.uninstall_database, "^logged in$")
+        self.assertEqual(set(self.server.databases), {"master", "Customers"})
+        self.assertIn("OSTV_CLIENT", self.server.logins)
+        self.assertEqual(self.backups(), [self.BACKUP])
+
+
+_RESTORE_MARKER = f"restore-{uuid.UUID(int=5)}"
+
+
+class SqlAdminRestoreCleanupTests(_ContainerServerTests):
+    FIRST = "OSTV_RESTORE_20260101_000000_00000001"
+    SECOND = "OSTV_RESTORE_20260101_000000_00000002"
+
+    def add(self, name, *, owner="marker", disposable=_RESTORE_MARKER):
+        self.server.databases[name] = {
+            common.DATABASE_PROPERTY: owner,
+            common.DISPOSABLE_PROPERTY: disposable,
+        }
+
+    def test_only_marked_restore_databases_are_removed(self):
+        self.opt_in("cleanup-restore-validation")
+        others = set(self.server.databases) | {"OSTV_MIGRATE_20260101_000000_00000003"}
+        for name in (*others - set(self.server.databases), self.FIRST, self.SECOND):
+            self.add(name)
+        self.assertEqual(
+            admin.cleanup_restore_databases(self.config),
+            {
+                "status": "restore-cleanup-complete",
+                "removed": [self.FIRST, self.SECOND],
+            },
+        )
+        self.assertEqual(set(self.server.databases), others)
+        self.assertIn(
+            (("SELECT name FROM sys.databases WHERE name LIKE N'OSTV[_]RESTORE[_]%'"),),
+            self.server.statements,
+        )
+        for name in (self.FIRST, self.SECOND):
+            self.assertIn(self.drop_statement(name), self.server.statements)
+
+    def test_the_exact_confirmation_is_required(self):
+        self.add(self.FIRST)
+        for value in ("", "cleanup", "uninstall-OSTVisualizer"):
+            with self.subTest(value=value):
+                self.opt_in(value)
+                self.refuse(admin.cleanup_restore_databases, "=cleanup-restore")
+        self.assertIn(self.FIRST, self.server.databases)
+
+    def test_a_server_that_is_not_ours_is_left_alone(self):
+        self.opt_in("cleanup-restore-validation")
+        self.add(self.FIRST)
+        self.server.databases["master"][common.DEPLOYMENT_PROPERTY] = "foreign"
+        self.refuse(admin.cleanup_restore_databases, "ownership marker")
+        self.assertIn(self.FIRST, self.server.databases)
+
+    def test_a_doubtful_database_stops_the_cleanup_and_stays(self):
+        self.opt_in("cleanup-restore-validation")
+        for name, options, error, message in (
+            ("OSTV_RESTORE_mine", {}, RuntimeError, "unsafe"),
+            (self.SECOND, {"owner": None}, RuntimeError, "ownership marker"),
+            (self.SECOND, {"owner": "foreign"}, RuntimeError, "ownership marker"),
+            (self.SECOND, {"disposable": None}, RuntimeError, "disposable marker"),
+            (
+                self.SECOND,
+                {"disposable": f"migration-{uuid.UUID(int=5)}"},
+                RuntimeError,
+                "disposable marker",
+            ),
+            (self.SECOND, {"disposable": "restore-x"}, ValueError, "UUID"),
+        ):
+            with self.subTest(name=name, options=options):
+                self.server.databases.pop(self.SECOND, None)
+                self.server.databases.pop("OSTV_RESTORE_mine", None)
+                self.add(self.FIRST)
+                self.add(name, **options)
+                self.refuse(admin.cleanup_restore_databases, message, error=error)
+                self.assertIn(name, self.server.databases)
+                self.assertNotIn(self.FIRST, self.server.databases)
+
+    def test_a_restore_database_that_could_not_be_dropped_is_not_reported_removed(self):
+        self.opt_in("cleanup-restore-validation")
+        self.add(self.FIRST)
+        self.server.failures["drop database"] = RuntimeError("in use")
+        self.refuse(admin.cleanup_restore_databases, "^in use$")
+        self.assertIn(self.FIRST, self.server.databases)
+
+    def test_a_restore_database_in_use_stays(self):
+        self.opt_in("cleanup-restore-validation")
+        self.add(self.FIRST)
+        self.server.sessions[self.FIRST] = 2
+        self.refuse(admin.cleanup_restore_databases, self.FIRST)
+        self.assertIn(self.FIRST, self.server.databases)
+
+
+class SqlAdminRestoreVerifyTests(_ContainerServerTests):
+    def setUp(self):
+        super().setUp()
+        self.config.backup_host_directory.mkdir()
+        self.backup = self.config.backup_host_directory / "full.bak"
+        self.backup.write_text("backup", encoding="utf-8")
+        self.others = {
+            name: dict(properties) for name, properties in self.server.databases.items()
+        }
+
+    def assert_refused(self, message, error=RuntimeError):
+        self.refuse(admin.restore_verify, message, self.backup, error=error)
+
+    def test_a_backup_is_restored_to_a_copy_checked_and_the_copy_removed(self):
+        self.assertEqual(
+            admin.restore_verify(self.config, self.backup),
+            {
+                "restore_verified": True,
+                "restore_schema_valid": True,
+                "restore_target_removed": True,
+            },
+        )
+        self.assertEqual(
+            self.server.journal,
+            [
+                (action, self.TARGET)
+                for action in ("restore", "mark", "adopt", "inspect", "drop database")
+            ],
+        )
+        self.assertEqual(self.server.databases, self.others)
+
+    def test_the_copy_has_its_own_files_and_a_marker_the_cleanup_accepts(self):
+        self.server.failures = {"drop database": RuntimeError("drop failed")}
+        with self.assertRaises(ExceptionGroup):
+            admin.restore_verify(self.config, self.backup)
+        [restore] = [
+            statement
+            for statement in self.server.statements
+            if "RESTORE DATABASE" in statement[0]
+        ]
+        folder = self.config.data_sql_directory
+        self.assertEqual(
+            restore[-2:],
+            (
+                str(folder / f"{self.TARGET}.mdf"),
+                str(folder / f"{self.TARGET}_log.ldf"),
+            ),
+        )
+        self.server.failures = {}
+        self.opt_in("cleanup-restore-validation")
+        self.assertEqual(
+            admin.cleanup_restore_databases(self.config)["removed"], [self.TARGET]
+        )
+
+    def test_a_copy_that_somebody_replaced_meanwhile_is_not_dropped(self):
+        def replace_copy(connection):
+            self.server.databases[connection.database] = {}
+            raise _file_in_use()
+
+        self.patch(admin, "_adopt_restored_database_identity", replace_copy)
+        with self.assertRaises(ExceptionGroup) as raised:
+            admin.restore_verify(self.config, self.backup)
+        self.assertIn("ownership marker", str(raised.exception.exceptions[1]))
+        self.assertIn(self.TARGET, self.server.databases)
+
+    def test_a_database_that_already_has_the_name_is_neither_used_nor_dropped(self):
+        self.server.databases[self.TARGET] = {}
+        self.assert_refused("already exists")
+        self.assertEqual(self.server.journal, [])
+        self.assertIn(self.TARGET, self.server.databases)
+
+    def test_a_server_that_is_not_ours_gets_no_restore(self):
+        self.server.databases["master"][common.DEPLOYMENT_PROPERTY] = "foreign"
+        self.assert_refused("ownership marker")
+        self.assertEqual(self.server.journal, [])
+
+    def test_a_failure_at_any_step_removes_the_copy_and_keeps_its_reason(self):
+        for step in ("restore", "mark", "adopt", "inspect"):
+            with self.subTest(step=step):
+                self.server.failures = {step: RuntimeError(f"{step} failed")}
+                self.assert_refused(f"^{step} failed$")
+                self.assertEqual(self.server.databases, self.others)
+
+    def test_a_foreign_backup_or_an_invalid_schema_is_refused_and_removed(self):
+        self.report.is_valid = False
+        self.assert_refused("not canonical: no table")
+        self.assertEqual(self.server.databases, self.others)
+        self.server.restored = {common.DATABASE_PROPERTY: "foreign"}
+        self.assert_refused("restored database")
+        self.assertEqual(self.server.databases, self.others)
+
+    def test_a_copy_that_cannot_be_removed_is_reported(self):
+        self.server.failures = {"drop database": RuntimeError("drop failed")}
+        for step, reasons in (
+            (None, ["drop failed"]),
+            ("adopt", ["no", "drop failed"]),
+        ):
+            with self.subTest(step=step):
+                self.server.databases.pop(self.TARGET, None)
+                if step is not None:
+                    self.server.failures[step] = RuntimeError("no")
+                with self.assertRaises(ExceptionGroup) as raised:
+                    admin.restore_verify(self.config, self.backup)
+                self.assertIn("Restore verification", str(raised.exception))
+                self.assertEqual(
+                    [str(error) for error in raised.exception.exceptions], reasons
+                )
+                self.assertIn(self.TARGET, self.server.databases)
+
+
+class SqlAdminBackupTests(_ContainerServerTests):
+    def test_a_full_backup_is_private_complete_and_named_after_its_time(self):
+        modes = []
+        with patch.object(admin.os, "chmod", lambda *args: modes.append(args)):
+            path = admin.backup_database(self.config)
+        self.assertEqual(
+            path,
+            self.config.backup_host_directory
+            / "OSTVisualizer_full_20260102T030405Z.bak",
+        )
+        self.assertEqual(path.read_text(encoding="utf-8"), "backup")
+        self.assertEqual(modes, [(path, 0o600)])
+        self.assertEqual(self.server.timeouts, [600])
+        self.assertEqual(self.server.unread, 0)
+        self.assertEqual(self.server.journal, [("backup", "OSTVisualizer")])
+        self.assertEqual(
+            self.server.statements[-1],
+            (
+                (
+                    "DECLARE @path nvarchar(4000)=?; BACKUP DATABASE [OSTVisualizer] "
+                    "TO DISK=@path WITH COPY_ONLY, CHECKSUM, INIT, STATS=10; "
+                    "RESTORE VERIFYONLY FROM DISK=@path WITH CHECKSUM;"
+                ),
+                str(self.config.backup_sql_directory / path.name),
+            ),
+        )
+
+    def test_only_an_owned_database_on_an_owned_server_is_backed_up(self):
+        for database, name in (
+            ("master", common.DEPLOYMENT_PROPERTY),
+            ("OSTVisualizer", common.DATABASE_PROPERTY),
+        ):
+            with (
+                self.subTest(name=name),
+                patch.dict(self.server.databases[database], {name: "foreign"}),
+            ):
+                self.refuse(admin.backup_database, "ownership marker")
+        self.assertEqual(self.backups(), [])
+
+    def test_the_fingerprint_is_read_only_from_an_owned_database(self):
+        read = []
+
+        def fingerprint(name, connection):
+            read.append((name, connection.database, connection.username))
+            return {"database_sha256": "abc"}
+
+        self.patch(admin, "_fingerprint_connection", fingerprint)
+        self.assertEqual(
+            admin.database_fingerprint(self.config), {"database_sha256": "abc"}
+        )
+        self.assertEqual(read, [("OSTVisualizer", "OSTVisualizer", "OSTV_PROVISIONER")])
+        self.server.databases["OSTVisualizer"].clear()
+        self.refuse(admin.database_fingerprint, "ownership marker")
+        self.assertEqual(len(read), 1)
+
+    def test_a_fingerprint_that_differs_is_refused(self):
+        admin._require_matching_fingerprint({"a": 1}, {"a": 1})
+        with self.assertRaisesRegex(RuntimeError, "does not match the native source"):
+            admin._require_matching_fingerprint({"a": 1}, {"a": 2})
+
+
+class SqlAdminServerChecksTests(_ContainerServerTests):
+    def tls(self, major=17, encrypted="TRUE"):
+        self.server.rows["SELECT CONVERT(nvarchar(128), SERVERPROPERTY("] = [
+            ("17.0.4035", major, encrypted)
+        ]
+        return admin.validate_tls_connectivity(self.config)
+
+    def test_a_renewed_certificate_is_checked_on_the_owned_server(self):
+        self.assertEqual(
+            self.tls(),
+            {
+                "status": "tls-connectivity-valid",
+                "server_version": "17.0.4035",
+                "connection_encrypted": True,
+                "certificate_validated": True,
+                "container_ownership_validated": True,
+            },
+        )
+        self.assertEqual(self.server.journal, [("read", "master")])
+
+    def test_a_certificate_check_refuses_a_wrong_server(self):
+        for options, message in (
+            ({"major": 16}, "major version 17"),
+            ({"major": 18}, "major version 17"),
+            ({"encrypted": "FALSE"}, "not encrypted"),
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                self.tls(**options)
+        self.server.databases["master"].clear()
+        with self.assertRaisesRegex(RuntimeError, "ownership marker"):
+            self.tls()
+        self.patch(admin, "read_secret", lambda _path: _secret(username="other"))
+        with self.assertRaisesRegex(RuntimeError, "admin credential"):
+            self.tls()
+
+    def test_permissions_are_repaired_only_on_an_owned_database(self):
+        steps = []
+        self.patch(
+            admin,
+            "_configure_client",
+            lambda _config, master, owner, client, **options: steps.append(
+                (master.database, owner.username, client.username, options)
+            ),
+        )
+        self.patch(
+            admin,
+            "validate_environment",
+            lambda _config, **options: steps.append(options),
+        )
+        self.assertEqual(
+            admin.repair_permissions(self.config),
+            {"status": "permissions-repaired", "client_verified": True},
+        )
+        self.assertEqual(
+            steps,
+            [
+                ("master", "OSTV_PROVISIONER", "OSTV_CLIENT", {"rotate": False}),
+                {"run_backup": False},
+            ],
+        )
+        for database, name in (
+            ("OSTVisualizer", common.DATABASE_PROPERTY),
+            ("master", common.DEPLOYMENT_PROPERTY),
+        ):
+            with patch.dict(self.server.databases[database], {name: "foreign"}):
+                self.refuse(admin.repair_permissions, "ownership marker")
+        self.assertEqual(len(steps), 2)
+
+    def test_the_rights_of_the_connected_login_are_read(self):
+        self.server.rows = {
+            "SELECT r.name FROM sys.server_role_members": [("a",), ("b",)],
+            "SELECT r.name FROM sys.database_role_members": [("c",)],
+            "SELECT COALESCE(HAS_PERMS_BY_NAME(": [(1, 0, 0, 1)],
+        }
+        connection = _ContainerConnection(self.server, "OSTVisualizer", "OSTV_CLIENT")
+        self.assertEqual(
+            admin._permission_inventory(connection),
+            {
+                "server_roles": ["a", "b"],
+                "database_roles": ["c"],
+                "elevated": (1, 0, 0, 1),
+            },
+        )
+
+
+class SqlAdminRestoredIdentityTests(unittest.TestCase):
+    OLD = "AAAAAAAA-0000-0000-0000-000000000001"
+    NEW = "BBBBBBBB-0000-0000-0000-000000000002"
+
+    def adopt(self, row, late=None):
+        self.statements = []
+        cursor = SimpleNamespace(
+            execute=lambda *statement: self.statements.append(statement),
+            fetchone=lambda: row,
+            nextset=lambda: _next_result(cursor),
+            _late=late,
+            close=lambda: None,
+        )
+        return admin._adopt_restored_database_identity(
+            SimpleNamespace(cursor=lambda: cursor)
+        )
+
+    def test_a_database_with_its_own_identity_is_not_changed(self):
+        self.assertIs(self.adopt((self.OLD, self.OLD.lower(), 1)), False)
+        self.assertEqual(
+            self.statements,
+            [
+                (
+                    (
+                        "SELECT CONVERT(nvarchar(36), m.[DatabaseGuid]), "
+                        "CONVERT(nvarchar(36), r.database_guid), "
+                        "(SELECT COUNT_BIG(*) FROM [ostv].[DatabaseMetadata] counted "
+                        "WHERE counted.[Product]=N'OST Visualizer') "
+                        "FROM [ostv].[DatabaseMetadata] m "
+                        "CROSS JOIN sys.database_recovery_status r "
+                        "WHERE m.[Product]=N'OST Visualizer' AND r.database_id=DB_ID()"
+                    ),
+                )
+            ],
+        )
+
+    def test_anything_but_one_identity_row_is_refused(self):
+        for row in (None, (self.OLD, self.NEW, 0), (self.OLD, self.NEW, 2)):
+            with (
+                self.subTest(row=row),
+                self.assertRaisesRegex(RuntimeError, "one OST Visualizer metadata row"),
+            ):
+                self.adopt(row)
+            self.assertEqual(len(self.statements), 1)
+
+    def test_a_move_that_was_rolled_back_is_reported(self):
+        with self.assertRaisesRegex(RuntimeError, "^identity disappeared$"):
+            self.adopt(
+                (self.OLD, self.NEW, 1), late=RuntimeError("identity disappeared")
+            )
+
+    def test_every_table_with_the_identity_moves_to_the_new_one_in_a_transaction(self):
+        self.assertIs(self.adopt((self.OLD, self.NEW, 1)), True)
+        sql, *parameters = self.statements[1]
+        self.assertEqual(parameters, [self.OLD, self.NEW])
+        keyed = {
+            f"[{table.schema}].[{table.name}]"
+            for table in admin.SQL_SCHEMA_V1.tables
+            if any(column.name == "DatabaseGuid" for column in table.columns)
+        }
+        moved = re.findall(
+            r"UPDATE (\S+) SET \[DatabaseGuid\]=@current WHERE \[DatabaseGuid\]=@old;",
+            sql,
+        )
+        self.assertEqual({*moved, "[ostv].[DatabaseMetadata]"}, keyed)
+        order = [
+            sql.index(part)
+            for part in (
+                "SET XACT_ABORT ON",
+                "BEGIN TRANSACTION",
+                "INSERT INTO [ostv].[DatabaseMetadata]",
+                "UPDATE ",
+                "DELETE FROM [ostv].[DatabaseMetadata] WHERE [DatabaseGuid]=@old",
+                "COMMIT TRANSACTION",
+                "ROLLBACK TRANSACTION; THROW;",
+            )
+        ]
+        self.assertEqual(order, sorted(order))
+
+
+_LOCK = "lock-1"
+
+
+class SqlAdminLifecycleTests(_ContainerServerTests):
+    """The collaboration round trip always ends its own session and lock."""
+
+    def setUp(self):
+        super().setUp()
+        self.steps = []
+        self.step_failures = {}
+        self.feed = SimpleNamespace(
+            feed_epoch="epoch",
+            minimum_valid_version=2,
+            high_water_version=5,
+            delivered_through_version=5,
+        )
+        self.left = (0, 0, 0)
+        self.guid = str(uuid.UUID(int=9))
+        self.patch(
+            admin,
+            "SqlSchemaInspector",
+            lambda: SimpleNamespace(
+                inspect=lambda *_args: SimpleNamespace(database_guid=self.guid)
+            ),
+        )
+        self.patch(admin, "SqlRemoteChangeReader", lambda *_args: "reader")
+        self.patch(admin, "SqlCollaborationStore", self.store)
+
+    def store(self, registry, credentials, _reader):
+        self.registry = registry
+        self.credentials = credentials
+
+        def step(name, result=None):
+            def run(database_id, *args):
+                self.steps.append((name, *args[:2]))
+                location = registry.resolve(database_id).location
+                self.assertEqual(
+                    (location.database_guid, location.username),
+                    (self.guid, "OSTV_CLIENT"),
+                )
+                if name in self.step_failures:
+                    raise self.step_failures[name]
+                return result
+
+            return run
+
+        session = SimpleNamespace(session_id="session", last_acknowledged_version=4)
+        return SimpleNamespace(
+            start_session=step("start", session),
+            heartbeat=step("heartbeat"),
+            acquire_lock=step("lock", SimpleNamespace(lock_token=_LOCK)),
+            poll_changes=step("poll", SimpleNamespace(observed_batch=self.feed)),
+            release_lock=step("release"),
+            close_session=step("close"),
+        )
+
+    def run_lifecycle(self):
+        self.steps.clear()
+        self.server.rows = {"SELECT (SELECT COUNT(*)": [self.left]}
+        return admin.lifecycle_test(self.config)
+
+    def names(self):
+        return [step[0] for step in self.steps]
+
+    def test_a_clean_round_trip_is_reported(self):
+        self.assertEqual(
+            self.run_lifecycle(),
+            {
+                "status": "lifecycle-valid",
+                "session_started": True,
+                "heartbeat_and_presence": True,
+                "lease_acquire_release": True,
+                "initial_feed_reconciliation": True,
+                "active_sessions_after_close": 0,
+                "presence_rows_after_close": 0,
+                "locks_after_close": 0,
+            },
+        )
+        self.assertEqual(
+            self.names(), ["start", "heartbeat", "lock", "poll", "release", "close"]
+        )
+        self.assertEqual(self.steps[1], ("heartbeat", "session", 4))
+        self.assertEqual(self.steps[3], ("poll", 4, 1))
+        self.assertEqual(self.steps[4], ("release", "session", _LOCK))
+        self.assertEqual(
+            self.steps[5], ("close", "session", "sql-deployment-validation-complete")
+        )
+        self.assertEqual(
+            self.server.journal, [("read", "OSTVisualizer", *["session"] * 3)]
+        )
+
+    def test_a_failure_half_way_still_ends_what_was_started(self):
+        for failed, ended in (
+            ("heartbeat", ["close"]),
+            ("lock", ["close"]),
+            ("poll", ["release", "close"]),
+        ):
+            with self.subTest(failed=failed):
+                self.step_failures = {failed: RuntimeError("lost")}
+                with self.assertRaisesRegex(RuntimeError, "^lost$"):
+                    self.run_lifecycle()
+                names = self.names()
+                self.assertEqual(names[names.index(failed) + 1 :], ended)
+
+    def test_a_feed_without_any_change_yet_is_usable(self):
+        with patch.multiple(
+            self.feed,
+            minimum_valid_version=0,
+            high_water_version=0,
+            delivered_through_version=0,
+        ):
+            self.assertIs(self.run_lifecycle()["initial_feed_reconciliation"], True)
+
+    def test_an_unusable_change_feed_is_refused_after_the_cleanup(self):
+        for change in (
+            {"feed_epoch": ""},
+            {"minimum_valid_version": 6},
+            {"delivered_through_version": 6},
+        ):
+            with self.subTest(change=change), patch.multiple(self.feed, **change):
+                self.refuse(lambda _config: self.run_lifecycle(), "feed reconciliation")
+                self.assertEqual(self.names()[-2:], ["release", "close"])
+
+    def test_anything_left_behind_is_refused(self):
+        for left in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            with self.subTest(left=left):
+                self.left = left
+                self.refuse(lambda _config: self.run_lifecycle(), "left an active")
+
+    def test_the_round_trip_uses_the_client_login_and_never_stores_a_password(self):
+        self.run_lifecycle()
+        self.assertEqual(self.credentials.read_password("x"), ADMIN_CREDENTIAL)
+        for change in (
+            lambda: self.credentials.write_password("x", "y", "z"),
+            lambda: self.credentials.delete_password("x"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "read"):
+                change()
+        self.patch(admin, "read_secret", lambda _path: _secret(username="other"))
+        self.refuse(lambda _config: self.run_lifecycle(), "client credential")
+        self.assertEqual(self.steps, [])
+
+
+class _FingerprintConnection:
+    def __init__(self, rows):
+        self.rows = rows
+        self.statements = []
+        self.unread = []
+
+    def cursor(self):
+        return self
+
+    def close(self):
+        pass
+
+    def execute(self, sql):
+        self.statements.append(sql)
+        table = sql.split(" FROM ")[1].split(" ORDER BY ")[0]
+        self.unread = list(self.rows.get(table, ()))
+
+    def fetchmany(self, size):
+        rows, self.unread = self.unread[:size], self.unread[size:]
+        return rows
+
+
+class SqlAdminFingerprintTests(unittest.TestCase):
+    def test_every_canonical_table_is_read_completely_in_key_order(self):
+        keys = {
+            ("dbo", table.name): (
+                [column.name for column in table.columns],
+                [column.name for column in table.columns if column.primary_key],
+            )
+            for table in admin.SQL_SCHEMA_V1.core_schema.tables
+        } | {
+            (table.schema, table.name): (
+                [column.name for column in table.columns],
+                list(table.primary_key),
+            )
+            for table in admin.SQL_SCHEMA_V1.tables
+        }
+        expected = []
+        for (schema, name), (columns, key) in sorted(keys.items()):
+            self.assertTrue(key, name)
+            selected, order = (
+                ",".join(f"[{column}]" for column in names) for names in (columns, key)
+            )
+            words = ["SELECT", selected, "FROM", f"[{schema}].[{name}]"]
+            expected.append(" ".join([*words, "ORDER BY", order]))
+        connection = _FingerprintConnection({"[ostv].[Sessions]": [(1,)] * 600})
+        report = admin._fingerprint_connection("OSTVisualizer", connection)
+        self.assertEqual(connection.statements, expected)
+        self.assertEqual(
+            {name: table["rows"] for name, table in report["tables"].items()},
+            {
+                f"{schema}.{name}": 600 * (name == "Sessions" and schema == "ostv")
+                for schema, name in keys
+            },
+        )
+
+    def test_the_report_has_the_format_a_stored_fingerprint_is_compared_with(self):
+        connection = _FingerprintConnection({"[ostv].[Sessions]": [("a", 1)]})
+        report = admin._fingerprint_connection("OSTVisualizer", connection)
+        row = b"".join(
+            len(value).to_bytes(8, "big") + value for value in (b"Sa", b"S1")
+        )
+        self.assertEqual(
+            report["tables"]["ostv.Sessions"],
+            {"rows": 1, "sha256": hashlib.sha256(row).hexdigest()},
+        )
+        tables = json.dumps(report["tables"], sort_keys=True, separators=(",", ":"))
+        self.assertEqual(
+            report,
+            {
+                "database": "OSTVisualizer",
+                "schema_checksum": admin.SQL_SCHEMA_V1.checksum,
+                "database_sha256": hashlib.sha256(tables.encode()).hexdigest(),
+                "tables": report["tables"],
+            },
+        )
+
+    def test_a_changed_value_or_a_lost_row_changes_the_fingerprint(self):
+        table = admin.SQL_SCHEMA_V1.tables[0]
+        name = f"[{table.schema}].[{table.name}]"
+        found = {
+            admin._fingerprint_connection("x", _FingerprintConnection({name: rows}))[
+                "database_sha256"
+            ]
+            for rows in ([], [("ab", "c")], [("a", "bc")], [("a", "bc")] * 2)
+        }
+        self.assertEqual(len(found), 4)
 
 
 _CLIENT_ROLES = sorted(admin.SQL_CLIENT_DATABASE_ROLES)

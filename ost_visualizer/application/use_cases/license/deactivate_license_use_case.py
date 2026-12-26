@@ -13,6 +13,7 @@ from ...dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatu
 from .utils.license_use_case import (
     clean_hwid,
     clean_license_key,
+    hide_private_values,
     parse_deactivate_success_response,
     parse_failure_response,
 )
@@ -62,11 +63,12 @@ class DeactivateLicenseUseCase:
                     if file_removed
                     else DEACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_RELEASED_BUT_THE_LICENSE_FILE,
                     license_file_kept=not file_removed,
+                    license_version=self.model.license_version,
                 )
-        return self._failure_result(response, license_key)
+        return self._failure_result(response, license_key, hwid)
 
     def _failure_result(
-        self, response: dict | None, license_key: str
+        self, response: dict | None, license_key: str, hwid: str
     ) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
@@ -82,7 +84,9 @@ class DeactivateLicenseUseCase:
         else:
             self.logger.warning(
                 "License deactivation failed: %s (code: %s)",
-                failure.server_message,
+                hide_private_values(
+                    failure.server_message, (license_key, hwid, self.model.signature)
+                ),
                 failure.error_code,
             )
         return failure.result

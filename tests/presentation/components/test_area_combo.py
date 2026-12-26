@@ -20,6 +20,7 @@ def _app():
 class AreaComboConditionBehaviorTests(unittest.TestCase):
     def test_area_combo_clears_deleted_selected_area_uid_on_reload(self):
         combo = AreaComboBox(None)
+        self.addCleanup(delete, combo)
         combo.load_areas(
             [BidArea(uid="a1", bid_uid="b1", parent_uid="", name="Area 1", sequence=1)],
             selected_uid="a1",
@@ -35,6 +36,7 @@ class AreaComboConditionBehaviorTests(unittest.TestCase):
 
     def test_area_combo_reload_keeps_surviving_selection_and_rejects_unknown_uid(self):
         combo = AreaComboBox(None)
+        self.addCleanup(delete, combo)
         areas = [
             BidArea(uid="a1", bid_uid="b1", parent_uid="", name="Area 1", sequence=1)
         ]
@@ -48,6 +50,7 @@ class AreaComboConditionBehaviorTests(unittest.TestCase):
 
     def test_area_combo_popup_bold_state_does_not_style_display_text(self):
         combo = AreaComboBox(None)
+        self.addCleanup(delete, combo)
         combo.load_areas(
             [BidArea(uid="a1", bid_uid="b1", parent_uid="", name="Area 1", sequence=1)],
             areas_with_takeoff={"0"},

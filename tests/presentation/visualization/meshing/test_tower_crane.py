@@ -151,6 +151,40 @@ class TowerCranePlacementTests(unittest.TestCase):
         )
         self.assertEqual(not_finite.rotation, 0.0)
 
+    def test_the_jib_turns_with_a_rotated_or_flipped_page(self):
+        angle = math.radians(40.0)
+        c, s = math.cos(angle), math.sin(angle)
+        # The view turns a page counter-clockwise, and the 3D x axis runs against
+        # the plan.
+        for page, direction in (
+            ({}, (c, -s)),
+            ({"rotation": 90}, (s, c)),
+            ({"rotation": 180}, (-c, s)),
+            ({"rotation": 270}, (-s, -c)),
+            ({"flip_x": True}, (-c, -s)),
+            ({"flip_y": True}, (c, s)),
+        ):
+            with self.subTest(page=page):
+                crane = tower_crane_placement(
+                    _takeoff(position=(300.0, 200.0), rotation=angle),
+                    _crane_condition(),
+                    self.coord_system,
+                    OSTCoordinateSystem(dict(_page_info(), **page)),
+                )
+                self.assertAlmostEqual(math.cos(crane.rotation), direction[0])
+                self.assertAlmostEqual(math.sin(crane.rotation), direction[1])
+
+    def test_a_position_that_is_not_a_number_gets_no_crane(self):
+        for position in ((math.nan, 600.0), (1200.0, math.inf)):
+            with self.subTest(position=position):
+                self.assertIsNone(
+                    tower_crane_placement(
+                        _takeoff(position=position),
+                        _crane_condition(),
+                        self.coord_system,
+                    )
+                )
+
     def test_only_positive_count_takeoffs_with_the_tag_and_a_position_get_one(self):
         condition = _crane_condition()
         self.assertIsNone(

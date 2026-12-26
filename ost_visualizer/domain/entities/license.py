@@ -62,10 +62,12 @@ class License:
         if not isinstance(data, dict):
             raise license_cache_not_an_object()
         cls._require_current_cache_fields(data)
-        expiry_date = cls._parse_iso_datetime(data.get("expiry_date"))
+        expiry_date = cls._parse_iso_datetime(data.get("signed_expiry_date"))
         last_validated = cls._parse_iso_datetime(data.get("last_validated"))
         if expiry_date is None:
             raise invalid_license_cache_invalid_expiry_date()
+        if expiry_date.tzinfo is None:
+            expiry_date = expiry_date.replace(tzinfo=UTC)
         if last_validated is None:
             raise invalid_license_cache_invalid_last_validated()
         return cls(
@@ -83,7 +85,6 @@ class License:
     def _require_current_cache_fields(data: dict) -> None:
         required_fields = (
             "license_key",
-            "expiry_date",
             "signature",
             "hwid",
             "hwid_version",

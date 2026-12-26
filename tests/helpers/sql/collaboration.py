@@ -471,6 +471,9 @@ class _Reconciliation:
     def navigation_owner_is_current(self, _database_id, owner):
         return owner is None
 
+    def damaged_bid(self, _database_id):
+        return None
+
     def __init__(self):
         self.batches = []
         self.projection_barriers = []

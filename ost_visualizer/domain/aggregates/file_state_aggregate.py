@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ...shared.texts import FILE_STATE_AGGREGATE_LOG_CHANGES_ARE_KEPT_IN_MEMORY_ONLY
@@ -10,6 +11,40 @@ from ..repositories.i_file_state_repository import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+@dataclass(frozen=True)
+class _EntryChange:
+    entry: FileEntry
+    added: bool = True
+    descriptor_changed: bool = True
+    check_mark_changed: bool = True
+
+    @classmethod
+    def between(cls, before: FileEntry | None, entry: FileEntry) -> "_EntryChange":
+        if before is None:
+            return cls(entry)
+        return cls(
+            entry,
+            added=False,
+            descriptor_changed=entry.descriptor != before.descriptor,
+            check_mark_changed=entry.is_checked != before.is_checked,
+        )
+
+    def after(self, earlier: "_EntryChange") -> "_EntryChange":
+        return _EntryChange(
+            self.entry,
+            added=self.added or earlier.added,
+            descriptor_changed=self.descriptor_changed or earlier.descriptor_changed,
+            check_mark_changed=self.check_mark_changed or earlier.check_mark_changed,
+        )
+
+    def applied_to(self, stored: FileEntry) -> FileEntry:
+        descriptor_source = self.entry if self.descriptor_changed else stored
+        check_mark_source = self.entry if self.check_mark_changed else stored
+        return FileEntry.for_descriptor(
+            descriptor_source.descriptor, is_checked=check_mark_source.is_checked
+        )
 
 
 class FileStateAggregate:
@@ -24,7 +59,7 @@ class FileStateAggregate:
         self._file_is_protected = False
         self._damaged_file_has_no_copy = False
         self._stored_keys: frozenset[str] = frozenset()
-        self._changes: dict[str, FileEntry | None] = {}
+        self._changes: dict[str, _EntryChange | None] = {}
         self._keys_not_shown_yet: frozenset[str] = frozenset()
         self._database_ids_read_late: frozenset[str] = frozenset()
         self.on_changes_kept: Callable[[], None] | None = None
@@ -50,6 +85,16 @@ class FileStateAggregate:
         self._database_ids_read_late -= database_ids
 
     def _load_state(self) -> None:
+        if not self._changes:
+            self._read_state()
+            return
+        try:
+            with self.repository.saving_alone():
+                self._read_state()
+        except OSError as exc:
+            self._log_state_save_failure(exc)
+
+    def _read_state(self) -> None:
         try:
             state = self.repository.load()
         except FileNotFoundError:
@@ -93,15 +138,19 @@ class FileStateAggregate:
         self._write_kept_changes()
 
     def _with_changes(self, stored: FileState) -> FileState:
-        entries = [
-            self._changes.get(entry.identity_key, entry)
-            for entry in stored.file_entries
-        ]
+        entries = []
+        for entry in stored.file_entries:
+            if entry.identity_key not in self._changes:
+                entries.append(entry)
+            elif change := self._changes[entry.identity_key]:
+                entries.append(change.applied_to(entry))
         stored_keys = _keys(stored.file_entries)
         added = [
-            entry for key, entry in self._changes.items() if key not in stored_keys
+            change.entry
+            for key, change in self._changes.items()
+            if change is not None and change.added and key not in stored_keys
         ]
-        return FileState([entry for entry in [*entries, *added] if entry is not None])
+        return FileState([*entries, *added])
 
     def _write_kept_changes(self) -> None:
         if self._changes:
@@ -156,15 +205,45 @@ class FileStateAggregate:
             if self._changes and self.on_changes_kept is not None:
                 self.on_changes_kept()
             return
-        self._save_state(state)
+        self._save_into_stored_list(state)
         self._state = state
 
+    def _save_into_stored_list(self, state: FileState) -> None:
+        try:
+            with self.repository.saving_alone():
+                self.repository.save(self._merged_with_stored_list(state))
+        except OSError as exc:
+            self._log_state_save_failure(exc)
+            raise
+
+    def _merged_with_stored_list(self, state: FileState) -> FileState:
+        try:
+            stored = _by_key(self.repository.load().file_entries)
+        except FileNotFoundError:
+            return state
+        except ValueError as exc:
+            self._log_invalid_state(exc)
+            return state
+        before = _by_key(self._state.file_entries)
+        merged = [
+            _EntryChange.between(before.get(key), entry).applied_to(stored[key])
+            if key in stored
+            else entry
+            for key, entry in _by_key(state.file_entries).items()
+            if key in stored or key not in before
+        ]
+        known = before.keys() | _keys(state.file_entries)
+        added_elsewhere = [entry for key, entry in stored.items() if key not in known]
+        return FileState([*merged, *added_elsewhere])
+
     def _remember_changes(self, state: FileState) -> None:
-        before = {entry.identity_key: entry for entry in self._state.file_entries}
-        after = {entry.identity_key: entry for entry in state.file_entries}
+        before = _by_key(self._state.file_entries)
+        after = _by_key(state.file_entries)
         for key, entry in after.items():
             if before.get(key) != entry:
-                self._changes[key] = entry
+                change = _EntryChange.between(before.get(key), entry)
+                earlier = self._changes.get(key)
+                self._changes[key] = change.after(earlier) if earlier else change
         for key in before.keys() - after.keys():
             if key in self._stored_keys:
                 self._changes[key] = None
@@ -191,3 +270,7 @@ class FileStateAggregate:
 
 def _keys(entries: list[FileEntry]) -> frozenset[str]:
     return frozenset(entry.identity_key for entry in entries)
+
+
+def _by_key(entries: list[FileEntry]) -> dict[str, FileEntry]:
+    return {entry.identity_key: entry for entry in entries}

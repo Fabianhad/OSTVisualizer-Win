@@ -15,7 +15,12 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     SynchronizationConflictKind,
     canonical_mutation_request_hash,
 )
+from ost_visualizer.application.dtos.unread_tables import unread_records_message
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+    DatabaseWriteError,
+)
 from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
@@ -101,6 +106,104 @@ class DatabaseMutationConnectionFailureTests(_BoundaryFixture):
         )
         self.assertEqual(self.events.published, [])
         self.assertEqual(self.reloads, [])
+
+
+class RefusedEditTests(_BoundaryFixture):
+    """Access can refuse an edit by raising; the edit then answers "not saved"."""
+
+    PAGES = (ResourceRef("page", "42", 7), ResourceRef("page", "43", 7))
+
+    def refuse(self, text, *cause):
+        def operation(_recorder):
+            raise DatabaseWriteError(text) from (OSError(*cause) if cause else None)
+
+        return operation
+
+    def test_a_refused_edit_is_a_failed_result_without_the_driver_text(self):
+        held = "held by user RowHolder on machine RowMachine"
+        for options in ({"operation_id": OPERATION_ID}, {}):
+            with (
+                self.subTest(options=options),
+                self.assertLogs("test.mutation_boundary", level="WARNING") as logs,
+            ):
+                result = self.service()._execute_edit_mutation(
+                    "C:/Users/Somebody/a.mdb",
+                    self.PAGES,
+                    self.refuse(held, "HY000", held),
+                    **options,
+                )
+            self.assertEqual(
+                (result.outcome_status, result.value, result.failure_reason),
+                (
+                    MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                    None,
+                    "The database rejected the change.",
+                ),
+            )
+            self.assertEqual(
+                result.operation_id, options.get("operation_id") or result.operation_id
+            )
+            self.assertTrue(uuid.UUID(result.operation_id))
+            (record,) = logs.records
+            self.assertEqual(
+                record.getMessage(),
+                "The driver refused a change of page 42, page 43: HY000",
+            )
+            self.assertIsNone(record.exc_info)
+        self.assertEqual(self.tokens.applied, [])
+        self.assertEqual((self.events.published, self.reloads), ([], []))
+
+    def test_a_refusal_with_a_text_for_the_person_keeps_it(self):
+        unread = unread_records_message("BidTakeoffs")
+        with self.assertLogs("test.mutation_boundary", level="WARNING") as logs:
+            result = self.service()._execute_edit_mutation(
+                "a.mdb", self.PAGES, self.refuse(unread, "HY000", "driver")
+            )
+        self.assertEqual(result.failure_reason, unread)
+        self.assertIn(unread, logs.output[0])
+
+    def test_a_refusal_without_a_driver_error_is_logged_too(self):
+        with self.assertLogs("test.mutation_boundary", level="WARNING"):
+            result = self.service()._execute_edit_mutation(
+                "a.mdb", self.PAGES, self.refuse("x")
+            )
+        self.assertEqual(
+            result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
+        )
+
+    def test_a_failed_commit_and_other_errors_are_not_called_not_saved(self):
+        for error in (DatabaseCommitError("x"), _write_failed(), _read_failed()):
+
+            def fail(_recorder, error=error):
+                raise error
+
+            with self.subTest(error=error), self.assertRaises(type(error)) as raised:
+                self.service()._execute_edit_mutation("a.mdb", self.PAGES, fail)
+            self.assertIs(raised.exception, error)
+
+    def test_every_answer_of_the_writer_is_passed_on_unchanged(self):
+        class Answering(_MutationExecutor):
+            def execute(self, request, operation):
+                self.answer = super().execute(request, operation)
+                return self.answer
+
+        for status in MutationOutcomeStatus:
+            with self.subTest(status=status):
+                self.executor = Answering(status=status)
+                result = self.service()._execute_edit_mutation(
+                    "sql-db",
+                    self.PAGES,
+                    lambda _recorder: "saved",
+                    operation_id=OPERATION_ID,
+                    mutation_type=CollaborationMutationType.PLAN_GEOMETRY.value,
+                )
+                self.assertIs(result, self.executor.answer)
+                (request,) = self.executor.requests
+                self.assertEqual(request.operation_id, OPERATION_ID)
+                self.assertEqual(
+                    request.mutation_type,
+                    CollaborationMutationType.PLAN_GEOMETRY.value,
+                )
 
 
 class BaseWriteServiceCollaborationTests(_BoundaryFixture):

@@ -1,7 +1,7 @@
 import itertools
 import math
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
 from ...shared.texts import (
@@ -222,9 +222,7 @@ def _ring_points(ring: tuple[float, ...]) -> list[tuple[float, float]]:
 
 def _on_segment(point, start, end) -> bool:
     (px, py), (ax, ay), (bx, by) = point, start, end
-    cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
-    scale = max(1.0, math.hypot(bx - ax, by - ay))
-    if abs(cross) > 1e-9 * scale * scale:
+    if _side_beyond_rounding(start, end, point) != 0.0:
         return False
     return (
         min(ax, bx) - 1e-9 <= px <= max(ax, bx) + 1e-9
@@ -249,11 +247,17 @@ def _side(a, b, c) -> float:
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
+def _side_beyond_rounding(start, end, point) -> float:
+    side = _side(start, end, point)
+    scale = max(1.0, math.dist(start, end))
+    return side if abs(side) > 1e-9 * scale * scale else 0.0
+
+
 def _properly_cross(first_start, first_end, second_start, second_end) -> bool:
-    d1 = _side(second_start, second_end, first_start)
-    d2 = _side(second_start, second_end, first_end)
-    d3 = _side(first_start, first_end, second_start)
-    d4 = _side(first_start, first_end, second_end)
+    d1 = _side_beyond_rounding(second_start, second_end, first_start)
+    d2 = _side_beyond_rounding(second_start, second_end, first_end)
+    d3 = _side_beyond_rounding(first_start, first_end, second_start)
+    d4 = _side_beyond_rounding(first_start, first_end, second_end)
     return d1 * d2 < 0.0 and d3 * d4 < 0.0
 
 
@@ -264,15 +268,16 @@ def ring_within(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
         return False
     if not all(_inside_or_on(point, outer_points) for point in inner_points):
         return False
-    for index, start in enumerate(inner_points):
-        end = inner_points[(index + 1) % len(inner_points)]
-        midpoint = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0)
-        if not _inside_or_on(midpoint, outer_points):
+    edges_near = _edge_finder(outer_points)
+    for start, end in _edges(inner_points):
+        near = edges_near(start, end)
+        if any(_properly_cross(start, end, *edge) for edge in near):
             return False
-        for other_index, other_start in enumerate(outer_points):
-            other_end = outer_points[(other_index + 1) % len(outer_points)]
-            if _properly_cross(start, end, other_start, other_end):
-                return False
+        if not all(
+            _inside_or_on(middle, outer_points)
+            for middle in _middles_between_cuts(start, end, near)
+        ):
+            return False
     return True
 
 
@@ -290,40 +295,59 @@ def _edges(points) -> list[tuple]:
     return list(zip(points, points[1:] + points[:1], strict=True))
 
 
+def _edge_finder(points) -> Callable[[tuple, tuple], list[tuple]]:
+    edges = _edges(points)
+    grid = SegmentGrid([(*start, *end) for start, end in edges])
+
+    def edges_near(start, end) -> list[tuple]:
+        margin = _SAME_POINT_IN + 1e-9 * math.dist(start, end)
+        return [
+            edges[index]
+            for index in grid.query(
+                min(start[0], end[0]) - margin,
+                min(start[1], end[1]) - margin,
+                max(start[0], end[0]) + margin,
+                max(start[1], end[1]) + margin,
+            )
+        ]
+
+    return edges_near
+
+
 def _cuts_on_edge(start, end, others) -> list[float]:
     cuts = {0.0, 1.0}
+    length = math.dist(start, end)
     for other in others:
         if _properly_cross(start, end, *other):
             before, after = _side(*other, start), _side(*other, end)
             cuts.add(before / (before - after))
+        cuts.update(
+            math.dist(start, point) / length
+            for point in other
+            if length and _on_segment(point, start, end)
+        )
     return sorted(cuts)
+
+
+def _middles_between_cuts(start, end, others) -> Iterator[tuple[float, float]]:
+    length = math.dist(start, end)
+    for before, after in itertools.pairwise(_cuts_on_edge(start, end, others)):
+        if (after - before) * length > _SAME_POINT_IN:
+            middle = (before + after) / 2.0
+            yield (
+                start[0] + middle * (end[0] - start[0]),
+                start[1] + middle * (end[1] - start[1]),
+            )
 
 
 def _enters_or_covers(points, other_points) -> bool:
     outside = False
-    other_edges = _edges(other_points)
-    grid = SegmentGrid([(*start, *end) for start, end in other_edges])
+    edges_near = _edge_finder(other_points)
     for start, end in _edges(points):
-        near = [
-            other_edges[index]
-            for index in grid.query(
-                min(start[0], end[0]) - _SAME_POINT_IN,
-                min(start[1], end[1]) - _SAME_POINT_IN,
-                max(start[0], end[0]) + _SAME_POINT_IN,
-                max(start[1], end[1]) + _SAME_POINT_IN,
-            )
-        ]
+        near = edges_near(start, end)
         if outside and not near:
             continue
-        length = math.dist(start, end)
-        for before, after in itertools.pairwise(_cuts_on_edge(start, end, near)):
-            if (after - before) * length <= _SAME_POINT_IN:
-                continue
-            middle = (before + after) / 2.0
-            point = (
-                start[0] + middle * (end[0] - start[0]),
-                start[1] + middle * (end[1] - start[1]),
-            )
+        for point in _middles_between_cuts(start, end, near):
             if any(_distance_to_edge(point, *edge) <= _SAME_POINT_IN for edge in near):
                 continue
             if point_in_ring(point, other_points):

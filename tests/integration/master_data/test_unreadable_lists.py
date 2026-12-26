@@ -18,9 +18,6 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.application.services.project_write_service import WriteReloadResult
-from ost_visualizer.application.services.summary_csv_export_service import (
-    SummaryCsvExportService,
-)
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee
@@ -436,6 +433,7 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
             project_read_service=self.reads,
             project_data=SimpleNamespace(
                 get_bid=lambda _bid_ref: bid,
+                get_stored_layer_name=lambda _uid: "",
                 get_current_bid=lambda: bid,
                 get_bid_conditions=lambda: conditions,
                 get_bid_condition_folders=dict,
@@ -484,6 +482,42 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
                         self.edit(self.shown.append, opener)
                     self.assertEqual(self.shown, [])
                     self.assertEqual(warnings, [(opener, message)])
+        self.assert_nothing_written()
+
+    def test_the_sql_editor_does_not_open_without_the_layers_of_the_bid(self):
+        self.writes.uses_sql_collaboration_mutations.return_value = True
+        data = self.handler._project_data
+        data.get_cdn_types = dict
+        data.get_bid_layer_snapshot = list
+        data.get_layer_uids_in_use = set
+        lease = EditLeaseHandle(FILE, "draft", 1, "edit", "condition-sidebar", ())
+        coordinator = self.handler._coordinator
+        coordinator.request_collaboration_edit = lambda *args, **_options: args[2](
+            EditLeaseResult(True, handle=lease)
+        )
+        coordinator.end_collaboration_edit = Mock(name="end_edit")
+        for opener in self.openers:
+            for unread in (True, False):
+                data.are_bid_layers_unread = lambda state=unread: state
+                with (
+                    self.fresh(opener=opener, unread=unread),
+                    self.warnings() as warnings,
+                ):
+                    self.edit(self.shown.append, opener)
+                    self.assertEqual(len(self.shown), 0 if unread else 1)
+                    self.assertEqual(
+                        warnings, [(opener, LAYERS_UNREAD[1])] if unread else []
+                    )
+        self.assertEqual(coordinator.end_collaboration_edit.call_count, 2)
+
+        def use(editor):
+            data.are_bid_layers_unread = lambda: True
+            with self.fresh(window="Layers"), self.warnings() as warnings:
+                self.open_layers(editor)
+                self.assertEqual(self.shown, [])
+                self.assertEqual(warnings, [LAYERS_UNREAD])
+
+        self.edit(use)
         self.assert_nothing_written()
 
     def test_the_editor_opens_with_the_stored_lists(self):
@@ -753,6 +787,7 @@ class UnreadableAreasOfTheSettingsBarTests(UnreadableListTestCase):
             event_bus=self.bus,
             area_callbacks=settings_bar.SettingsBarAreaCallbacks(
                 load_areas_fn=self.reads.get_bid_areas,
+                load_areas_to_edit_fn=self.reads.get_bid_areas_to_edit,
                 save_areas_fn=lambda *_args, **_options: None,
             ),
             refresh_areas_fn=lambda *_args: None,
@@ -821,8 +856,15 @@ class ListsThatAreOnlyShownTests(UnreadableListTestCase):
         self.assertEqual(MainWindow._get_project_tree_job_statuses(window, FILE), [])
         self.assertEqual(self.messages, [STATUSES_UNREAD])
 
-    def test_the_summary_and_its_csv_file_are_made_without_area_names(self):
+    def test_the_summary_is_shown_without_area_names(self):
+        for known, told in ((False, [AREAS_UNREAD]), (True, [])):
+            with self.fresh(known=known):
+                self.assertEqual(self.summary_areas(known), [])
+                self.assertEqual(self.messages, told)
+
+    def summary_areas(self, known):
         project = SimpleNamespace(
+            are_bid_areas_unread=lambda: known,
             get_current_bid_ref=lambda: BID,
             get_bid=lambda _bid_ref: None,
             get_bid_conditions=dict,
@@ -842,7 +884,4 @@ class ListsThatAreOnlyShownTests(UnreadableListTestCase):
         coordinator.condition_summary_tab = Mock()
         coordinator._condition_summary_service = summary
         coordinator.load_condition_summary()
-        self.assertEqual(summary.build_summary.call_args.kwargs["areas"], [])
-        export = SummaryCsvExportService(project, self.reads, summary)
-        self.assertEqual(export._current_areas(), [])
-        self.assertEqual(self.messages, [AREAS_UNREAD] * 2)
+        return summary.build_summary.call_args.kwargs["areas"]

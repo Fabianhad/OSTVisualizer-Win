@@ -389,6 +389,7 @@ class LoadBidUseCaseTests(unittest.TestCase):
             bid_layer_visibility={"stale": True},
             bid_layer_names_by_uid={"stale": "stale"},
             bid_layer_visibility_by_name={"stale": True},
+            stored_layer_names={"stale": "Stale"},
         )
         layers = [
             BidLayer(uid="1", bid_uid="42", name=" Walls ", show=True, sequence=1),
@@ -415,12 +416,21 @@ class LoadBidUseCaseTests(unittest.TestCase):
         )
         self.assertEqual(model.bid_layer_visibility, {"1": True, "2": False, "4": True})
         self.assertEqual(model.bid_layer_names_by_uid, {"1": "walls", "2": "floors"})
+        self.assertEqual(model.stored_layer_names, {})
         self.assertEqual(
             model.bid_layer_visibility_by_name, {"walls": True, "floors": False}
         )
         self.assertEqual(model.bid_layers, layers)
         self.assertIsNot(model.bid_layers, layers)
         self.assertEqual(projected_layers, [model.bid_layers])
+        self.assertIs(model.bid_layers_unread, False)
+        self.assertTrue(
+            use_case.apply_prepared(
+                BidRef("database.mdb", "42"),
+                PreparedBidLoad(BidLoadResult(bid_layers_unread=True), None),
+            )
+        )
+        self.assertIs(model.bid_layers_unread, True)
 
     def test_pages_are_built_from_bid_page_info_when_no_pages_are_prepared(self):
         loaded = {}

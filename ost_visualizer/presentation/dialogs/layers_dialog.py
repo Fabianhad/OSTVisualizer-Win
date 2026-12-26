@@ -132,6 +132,7 @@ class LayersDialog(QtWidgets.QDialog):
         self._update_show_async_fn = callbacks.update_show_async_fn
         self._update_all_show_async_fn = callbacks.update_all_show_async_fn
         self._selected_name: str = ""
+        self._selected_uid: str = ""
         self._has_license = has_license
         self._interactive_requested = has_license
         self._is_interactive = has_license
@@ -384,6 +385,7 @@ class LayersDialog(QtWidgets.QDialog):
         if not selected:
             return
         self._selected_name = selected.name
+        self._selected_uid = selected.uid
         self.accept()
 
     def _on_new(self) -> None:
@@ -947,6 +949,9 @@ class LayersDialog(QtWidgets.QDialog):
 
     def selected_name(self) -> str:
         return self._selected_name
+
+    def selected_uid(self) -> str:
+        return self._selected_uid
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

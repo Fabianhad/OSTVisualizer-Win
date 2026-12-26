@@ -8,6 +8,7 @@ import pyodbc
 
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
+    DamagedRow,
     DatabaseChange,
     DatabaseChangeBatch,
     HydratedDatabaseChangeBatch,
@@ -29,6 +30,10 @@ from ...application.dtos.collaboration_resource_catalog import (
 from ...application.interfaces.i_remote_change_reader import IRemoteChangeReader
 from ...domain.entities.file_results import BidLoadResult
 from ...domain.entities.page import build_pages_from_bid_data
+from ...domain.entities.takeoff import (
+    find_takeoff_parent_cycle_uids,
+    find_takeoff_parent_page_mismatches,
+)
 from ...shared.texts import (
     REMOTE_CHANGE_READER_MESSAGE_A_SQL_HYDRATION_QUERY_EXCEEDS_THE,
     REMOTE_CHANGE_READER_MESSAGE_SQL_CHANGE_TRACKING_METADATA_IS_UNAVAILABLE,
@@ -38,6 +43,7 @@ from ...shared.texts import (
     REMOTE_CHANGE_READER_MESSAGE_THE_SQL_HYDRATION_REPLAY_QUERY_ORDER,
     REMOTE_CHANGE_READER_MESSAGE_THE_SQL_TAKEOFF_HYDRATION_BATCH_RETURNED,
 )
+from ..database.bid_owned_identity import DamagedBidRowError
 from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
 from .descriptor_connection import SqlDescriptorConnectionFactory
 from .reader import SqlProjectReader
@@ -151,6 +157,43 @@ def _hydration_needs(hydration_changes) -> _HydrationNeeds:
     )
 
 
+@contextlib.contextmanager
+def _damage_noted(damaged_rows_by_bid: dict[int, DamagedRow], bid_uid: int):
+    try:
+        yield
+    except DamagedBidRowError as exc:
+        damaged_rows_by_bid.setdefault(bid_uid, exc.row)
+
+
+def _damaged_takeoff_uid(takeoffs, pages, conditions) -> str | None:
+    parents = {takeoff.uid: takeoff.parent_uid for takeoff in takeoffs}
+    for takeoff in takeoffs:
+        if (
+            takeoff.page_uid not in pages
+            or takeoff.condition_uid == str(None)
+            or (conditions is not None and takeoff.condition_uid not in conditions)
+            or (takeoff.is_hole and takeoff.parent_uid not in parents)
+        ):
+            return takeoff.uid
+    misplaced = find_takeoff_parent_cycle_uids(
+        parents
+    ) or find_takeoff_parent_page_mismatches(
+        parents, {takeoff.uid: takeoff.page_uid for takeoff in takeoffs}
+    )
+    return min(misplaced, key=int, default=None)
+
+
+def _note_damaged_takeoffs(
+    damaged_rows_by_bid: dict[int, DamagedRow], bid_data_by_bid, conditions_by_bid
+) -> None:
+    for bid_uid, bid_data in bid_data_by_bid.items():
+        uid = _damaged_takeoff_uid(
+            bid_data.bid_takeoffs, bid_data.bid_pages, conditions_by_bid.get(bid_uid)
+        )
+        if uid is not None:
+            damaged_rows_by_bid.setdefault(bid_uid, DamagedRow("BidTakeoffs", uid))
+
+
 class SqlRemoteChangeReader(IRemoteChangeReader):
     def __init__(
         self,
@@ -241,7 +284,7 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             finally:
                 if not transaction_finished:
                     _rollback(connection)
-        return hydrated
+        return replace(hydrated, reread_bid_uid=bid_uid)
 
     def hydrate_connection(
         self, batch: DatabaseChangeBatch, connection
@@ -259,18 +302,20 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
         ):
             return HydratedDatabaseChangeBatch(batch=batch)
         if self._is_takeoff_only_hydration(needs, hydration_changes):
-            return self._hydrate_takeoff_only_batch(
-                batch,
-                connection,
-                tuple(sorted(needs.takeoff_bids)),
-            )
+            with contextlib.suppress(DamagedBidRowError):
+                return self._hydrate_takeoff_only_batch(
+                    batch,
+                    connection,
+                    tuple(sorted(needs.takeoff_bids)),
+                )
+        damaged: dict[int, DamagedRow] = {}
         hierarchy_file = None
         hierarchy_cdn_types = {}
         default_layers = None
         settings_defaults = None
         if needs.needs_hierarchy:
             hierarchy_file, hierarchy_cdn_types = self._reader.parse_file_connection(
-                batch.database_id, connection
+                batch.database_id, connection, damaged
             )
             settings_defaults = self._reader._parse_settings_defaults(connection)
         if needs.needs_default_layers:
@@ -278,22 +323,30 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
         master_data = self._hydrate_master_data(connection, needs.master_resource_types)
         cover_sheet_by_bid = {}
         for bid_uid in sorted(needs.cover_sheet_bids):
-            cover_sheet = self._reader._parse_cover_sheet_data(connection, str(bid_uid))
+            cover_sheet = None
+            with _damage_noted(damaged, bid_uid):
+                cover_sheet = self._reader._parse_cover_sheet_data(
+                    connection, str(bid_uid)
+                )
             if cover_sheet is not None:
                 cover_sheet_by_bid[bid_uid] = cover_sheet
         page_delete_content_uids_by_bid = {}
         for bid_uid in sorted(needs.delete_content_bids):
-            page_delete_content_uids_by_bid[bid_uid] = frozenset(
-                self._reader._parse_pages_with_delete_content(connection, str(bid_uid))
-            )
+            with _damage_noted(damaged, bid_uid):
+                page_delete_content_uids_by_bid[bid_uid] = frozenset(
+                    self._reader._parse_pages_with_delete_content(
+                        connection, str(bid_uid)
+                    )
+                )
         conditions_by_bid, folders_by_bid, areas_by_bid = (
             self._hydrate_conditions_and_areas(
-                connection, needs.condition_bids, needs.area_bids
+                connection, needs.condition_bids, needs.area_bids, damaged
             )
         )
         bid_data_by_bid = self._hydrate_bid_data(
-            connection, hydration_changes, needs.bid_data_bids
+            connection, hydration_changes, needs.bid_data_bids, damaged
         )
+        _note_damaged_takeoffs(damaged, bid_data_by_bid, conditions_by_bid)
         return HydratedDatabaseChangeBatch(
             batch=batch,
             conditions_by_bid=conditions_by_bid,
@@ -311,6 +364,7 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             cover_sheet_by_bid=cover_sheet_by_bid,
             page_delete_content_uids_by_bid=page_delete_content_uids_by_bid,
             settings_defaults=settings_defaults,
+            damaged_rows_by_bid=damaged,
         )
 
     @staticmethod
@@ -431,7 +485,11 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
         )
 
     def _hydrate_conditions_and_areas(
-        self, connection, condition_bids: set, area_bids: set
+        self,
+        connection,
+        condition_bids: set,
+        area_bids: set,
+        damaged: dict[int, DamagedRow],
     ):
         conditions_by_bid = {}
         folders_by_bid = {}
@@ -442,26 +500,36 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
         cdn_types = self._reader._parse_cdn_types(connection) if condition_bids else {}
         for bid_uid in sorted(condition_bids):
             key = str(bid_uid)
-            bid_layers = self._reader._parse_bid_layers_for_bid(connection, key)
-            conditions_by_bid[bid_uid] = self._reader._parse_bid_conditions_for_bid(
-                connection,
-                key,
-                bid_layers,
-                cdn_types,
-                schema,
-            )
-            folders_by_bid[bid_uid] = self._reader._parse_bid_condition_folders_for_bid(
-                connection, key, schema
-            )
+            with _damage_noted(damaged, bid_uid):
+                bid_layers = self._reader._parse_bid_layers_for_bid(connection, key)
+                conditions_by_bid[bid_uid] = self._reader._parse_bid_conditions_for_bid(
+                    connection,
+                    key,
+                    bid_layers,
+                    cdn_types,
+                    schema,
+                )
+                folders_by_bid[bid_uid] = (
+                    self._reader._parse_bid_condition_folders_for_bid(
+                        connection, key, schema
+                    )
+                )
         for bid_uid in sorted(area_bids):
-            areas_by_bid[bid_uid] = tuple(
-                self._reader._parse_bid_areas_for_bid(
-                    connection, str(bid_uid), schema
-                ).values()
-            )
+            with _damage_noted(damaged, bid_uid):
+                areas_by_bid[bid_uid] = tuple(
+                    self._reader._parse_bid_areas_for_bid(
+                        connection, str(bid_uid), schema
+                    ).values()
+                )
         return conditions_by_bid, folders_by_bid, areas_by_bid
 
-    def _hydrate_bid_data(self, connection, hydration_changes, bid_data_bids: set):
+    def _hydrate_bid_data(
+        self,
+        connection,
+        hydration_changes,
+        bid_data_bids: set,
+        damaged: dict[int, DamagedRow],
+    ):
         families_by_bid = {
             bid_uid: replaced_bid_content_families(
                 change
@@ -475,9 +543,10 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             return bid_data_by_bid
         schema = self._reader._schema(connection)
         for bid_uid in sorted(bid_data_bids):
-            bid_data_by_bid[bid_uid] = self._hydrate_bid_data_for_bid(
-                connection, str(bid_uid), families_by_bid[bid_uid], schema
-            )
+            with _damage_noted(damaged, bid_uid):
+                bid_data_by_bid[bid_uid] = self._hydrate_bid_data_for_bid(
+                    connection, str(bid_uid), families_by_bid[bid_uid], schema
+                )
         return bid_data_by_bid
 
     def _hydrate_bid_data_for_bid(
@@ -608,11 +677,14 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
                 takeoff_extras=takeoff_extras,
             )
         replay.assert_consumed()
+        damaged: dict[int, DamagedRow] = {}
+        _note_damaged_takeoffs(damaged, bid_data_by_bid, conditions_by_bid)
         return HydratedDatabaseChangeBatch(
             batch=batch,
             conditions_by_bid=conditions_by_bid,
             condition_folders_by_bid=folders_by_bid,
             bid_data_by_bid=bid_data_by_bid,
+            damaged_rows_by_bid=damaged,
         )
 
 

@@ -66,6 +66,9 @@ from ost_visualizer.domain.entities.database_descriptor import (
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.infrastructure.persistence.repositories import json_repository_base
+from ost_visualizer.infrastructure.persistence.repositories.json_pending_sql_operation_repository import (
+    JsonPendingSqlOperationRepository,
+)
 from ost_visualizer.infrastructure.persistence.repositories.json_waiting_sql_change_journal import (
     JsonWaitingSqlChangeJournal,
 )
@@ -73,6 +76,7 @@ from ost_visualizer.infrastructure.sql import writer as sql_writer
 from ost_visualizer.infrastructure.sql.schema_definition import SQL_SCHEMA_V1
 from ost_visualizer.presentation.utils.qt_callback_bridge import QtCallbackBridge
 from ost_visualizer.shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_ARE_WAITING_FOR_THE as WAITING_FOR_RECONNECT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_10_MINUTES_OLD as TOO_OLD,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_USER as CHANGED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_CHANGED_AGAIN as CHANGED_AGAIN,
@@ -89,7 +93,7 @@ from tests.application.services.test_project_write_service import (
     build_project_write_service,
 )
 from tests.helpers import skips
-from tests.helpers.file_in_use import OtherProgram
+from tests.helpers.file_in_use import SHARE_READING, OtherProgram
 from tests.helpers.sql.sqlite_lock_validation import LockDatabase
 from tests.helpers.sql.two_session_model import (
     BID,
@@ -141,13 +145,14 @@ class _JournalBase(unittest.TestCase):
     def _close(self):
         self.assertEqual(self.model.close(), [])
 
-    def start(self, name, journal=None):
+    def start(self, name, journal=None, operations=None):
         client = self.model.add_client(
             name,
             user="alice",
             computer="PC-1",
             cached_versions=True,
             waiting_journal=journal or JsonWaitingSqlChangeJournal(self.folder),
+            operation_journal=operations,
         )
         client.notices = []
         client.events.subscribe(
@@ -801,6 +806,15 @@ class _ModelWriter:
         database = self.editor.model.database
         typed = self.editor.requests[request.operation_id]
         with database.guard:
+            if request.operation_id in database.markers:
+                database.commit(request.session_id, typed, ())
+                payload = json.loads(database.markers[request.operation_id]["payload"])
+                return DatabaseMutationResult(
+                    operation_id=request.operation_id,
+                    outcome_status=MutationOutcomeStatus.COMMITTED,
+                    value=payload["value"],
+                    commit_attempted=True,
+                )
             try:
                 self._validate(database, request)
             except sql_writer._OptimisticConflict as conflict:
@@ -1103,6 +1117,306 @@ class _PlacingEditorsBase(_TwoEditorsBase):
             for uid in self.model.database.live("takeoff")
             if rows[("takeoff", uid)]["page"] == page_uid
         ]
+
+
+class WindowAnswersLateTests(_JournalBase):
+    """2026-12-26: the worker took the waiting changes as soon as the session had
+    caught up, but editing opens only when the window has handled the restored
+    connection. A change taken in between was cancelled and left the journal."""
+
+    def worker_alone(self, count=6):
+        for _ in range(count):
+            self.model.tick()
+            self.a.step()
+
+    def restored_but_not_shown(self):
+        self.a.store.go_offline(0)
+        self.worker_alone()
+        self.assertTrue(self.a.runtime().healthy)
+        self.assertFalse(self.a.capabilities.is_editable(self.a.database_id))
+
+    def assert_saved_once(self, *operations):
+        self.assertTrue(self.rounds(lambda: all(op.results for op in operations)))
+        self.settled()
+        for operation in operations:
+            self.assertEqual(
+                [result.outcome_status for result in operation.results],
+                [MutationOutcomeStatus.COMMITTED],
+            )
+            self.assertEqual(
+                self.model.database.commit_attempts[operation.operation_id], 1
+            )
+        self.assertEqual(self.a.notices, [])
+        self.assertEqual(self.journaled(), ())
+
+    def test_a_waiting_change_is_saved(self):
+        first, second, _third = self.takeoffs
+        operations = self.waiting((first, _FIRST_X), (second, _LATER_X))
+        self.restored_but_not_shown()
+        self.assertEqual(
+            [change.operation_id for change in self.journaled()],
+            [operation.operation_id for operation in operations],
+        )
+        self.assert_saved_once(*operations)
+        self.assertEqual((self.x(first), self.x(second)), (_FIRST_X, _LATER_X))
+
+    def test_the_worker_goes_on_as_soon_as_the_window_has_answered(self):
+        self.waiting((self.takeoffs[0], _FIRST_X))
+        self.restored_but_not_shown()
+        wake = self.a.runtime().command_event
+        self.assertFalse(wake.is_set())
+        self.a.pump()
+        self.assertTrue(self.a.capabilities.is_editable(self.a.database_id))
+        self.assertTrue(wake.is_set())
+
+    def test_a_change_made_during_the_connect_that_succeeds_is_saved(self):
+        first, _second, _third = self.takeoffs
+        self.waiting()
+        reader = self.a.coordinator._remote_reader
+        connect = reader.initial_reconciliation
+        made = []
+
+        def edit_while_connecting(*args):
+            hydrated = connect(*args)
+            made.append(self.edit(self.a, first, _FIRST_X))
+            return hydrated
+
+        with patch.object(reader, "initial_reconciliation", edit_while_connecting):
+            self.restored_but_not_shown()
+        self.assertEqual(len(made), 1)
+        self.assert_saved_once(*made)
+        self.assertEqual(self.x(first), _FIRST_X)
+
+    def test_a_change_made_before_the_window_has_answered_is_saved(self):
+        first, second, _third = self.takeoffs
+        (older,) = self.waiting((first, _FIRST_X))
+        self.restored_but_not_shown()
+        newer = self.edit(self.a, second, _LATER_X)
+        self.worker_alone(2)
+        self.assert_saved_once(older, newer)
+        self.assertEqual((self.x(first), self.x(second)), (_FIRST_X, _LATER_X))
+
+    def test_a_second_drop_before_the_answer_loses_nothing(self):
+        first, _second, _third = self.takeoffs
+        (change,) = self.waiting((first, _FIRST_X))
+        self.restored_but_not_shown()
+        self.a.store.arm("poll_changes", OSError(10054, "model network drop"))
+        self.a.store.go_offline(_DROP_SECONDS)
+        self.worker_alone(3)
+        self.assertFalse(self.a.runtime().healthy)
+        self.rounds(count=3, skip=(self.b,))
+        self.assertEqual(change.results, [])
+        self.restored_but_not_shown()
+        self.assert_saved_once(change)
+        self.assertEqual(self.x(first), _FIRST_X)
+
+    def test_a_change_is_answered_when_the_permission_ended_during_the_drop(self):
+        first, _second, _third = self.takeoffs
+        before = self.x(first)
+        (change,) = self.waiting((first, _FIRST_X))
+        self.a.store.go_offline(0)
+        with patch.object(self.a.capabilities, "mark_connected", return_value=False):
+            self.worker_alone()
+        self.assertFalse(self.a.worker_alive())
+        self.a.pump()
+        self.assertEqual(self.a.state(), SynchronizationState.READ_ONLY)
+        self.assertEqual(
+            [result.outcome_status for result in change.results],
+            [MutationOutcomeStatus.CANCELLED_BEFORE_START],
+        )
+        self.assertEqual(self.x(first), before)
+
+    def test_closing_before_the_answer_says_that_the_change_still_waits(self):
+        first, _second, _third = self.takeoffs
+        (change,) = self.waiting((first, _FIRST_X))
+        self.restored_but_not_shown()
+        drained = []
+        self.a.coordinator.drain_all_mutations_async(
+            lambda *result: drained.append(result)
+        )
+        self.assertEqual(drained, [(False, WAITING_FOR_RECONNECT)])
+        self.assertEqual(self.a.coordinator.writes_waiting_for_reconnect(), 1)
+        self.assert_saved_once(change)
+
+
+class RefusalNotShownBeforeADropTests(_JournalBase):
+    """2026-12-26: a waiting change was refused, but the connection dropped again
+    before the window had shown the refusal."""
+
+    def test_the_change_leaves_the_journal_and_is_not_sent_after_a_restart(self):
+        first, _second, _third = self.takeoffs
+        before = self.x(first)
+        (refused,) = self.waiting((first, _FIRST_X))
+        self.b.select(entity("takeoff", first))
+        self.rounds(count=2, skip=(self.a,))
+        self.assertTrue(self.model.database.lock_rows())
+        self.a.store.go_offline(0)
+        runtime = self.a.runtime()
+        for _ in range(_ROUNDS):
+            self.model.tick()
+            for step in (self.b.pump, self.b.step, self.b.pump, self.a.step):
+                step()
+            if self.a.capabilities.is_editable(self.a.database_id):
+                if runtime.mutation_requests.empty():
+                    break
+            else:
+                self.a.pump()
+        self.assertTrue(runtime.mutation_requests.empty())
+        self.assertEqual(refused.results, [])
+        self.a.store.arm("poll_changes", OSError(10054, "model network drop"))
+        self.a.store.go_offline(_STALE_SESSION_SECONDS)
+        for _ in range(3):
+            self.model.tick()
+            self.a.step()
+        self.assertFalse(runtime.healthy)
+        self.assertEqual(refused.results, [])
+        self.a.store.go_offline(0)
+        with patch.object(
+            self.a.store, "query_operation", wraps=self.a.store.query_operation
+        ) as asked:
+            self.a.step()
+        asked.assert_called_once_with(self.a.database_id, refused.operation_id)
+        self.rounds(count=20)
+        self.assertEqual(
+            [result.message for result in refused.results],
+            ["This item is being edited by bob on PC-2."],
+        )
+        self.assertEqual(self.journaled(), ())
+        self.assertEqual(self.a.journal.list_all(), ())
+        self.b.deselect_all()
+        self.rounds(count=3)
+        self.restart()
+        self.rounds(count=20)
+        self.settled()
+        self.assertEqual(self.x(first), before)
+        self.assertEqual(self.a.replayed, [])
+        self.assertEqual(self.a.notices, [])
+
+
+class CancelledPlacementTests(_PlacingEditorsBase):
+    """2026-12-26: a placement undone during a drop stayed in the journal, so
+    after a crash the user was told that it could not be sent again."""
+
+    def test_a_placement_cancelled_during_a_drop_is_not_mentioned_after_a_crash(self):
+        uid = self.takeoffs[0]
+        placed = self.takeoffs_on(self.page)
+        self.drop()
+        cancelled = self.place(self.mine, self.page)
+        moved = self.mine.move(uid, _FIRST_X)
+        self.rounds(count=3, skip=(self.b,))
+        self.assertTrue(
+            self.mine.service.cancel_queued_sql_mutation(
+                self.a.database_id, cancelled.operation_id
+            )
+        )
+
+        def drop_again(*_args):
+            self.a.store.go_offline(_DROP_SECONDS)
+            raise OSError(10054, "model network drop")
+
+        self.a.store.go_offline(0)
+        with patch.object(
+            self.a.coordinator._remote_reader,
+            "initial_reconciliation",
+            Mock(side_effect=drop_again),
+        ) as reconnect:
+            self.rounds(count=3, skip=(self.b,))
+        reconnect.assert_called_once()
+        self.assertEqual(cancelled.results, [])
+        self.assertEqual(
+            [change.operation_id for change in self.journaled()], [moved.operation_id]
+        )
+        self.model.crash(self.a, self.folder)
+        self.open_again()
+        self.rounds(count=15)
+        self.assertEqual(residue_violations(self.model), [])
+        self.assertEqual(self.a.notices, [])
+        self.assertEqual(self.takeoffs_on(self.page), placed)
+        self.assertIn(moved.operation_id, self.model.database.markers)
+        self.assertNotIn(cancelled.operation_id, self.model.database.commit_attempts)
+
+    def undone_placement(self):
+        self.drop()
+        placement = self.place(self.mine, self.page)
+        self.rounds(count=3, skip=(self.b,))
+        self.assertTrue(
+            self.mine.service.cancel_queued_sql_mutation(
+                self.a.database_id, placement.operation_id
+            )
+        )
+        return placement
+
+    def drained(self):
+        drained = []
+        self.a.coordinator.drain_all_mutations_async(
+            lambda *result: drained.append(result)
+        )
+        self.rounds(count=3, skip=(self.b,))
+        return drained
+
+    def test_an_undone_placement_does_not_hold_up_closing(self):
+        self.undone_placement()
+        self.assertEqual(self.a.coordinator.writes_waiting_for_reconnect(), 0)
+        self.assertEqual(self.drained(), [(True, "")])
+
+    def test_closing_while_connected_waits_for_the_answer_to_an_undone_placement(self):
+        placement = self.place(self.mine, self.page)
+        self.assertTrue(
+            self.mine.service.cancel_queued_sql_mutation(
+                self.a.database_id, placement.operation_id
+            )
+        )
+        drained = []
+        self.a.coordinator.drain_all_mutations_async(
+            lambda *result: drained.append((len(placement.results), *result))
+        )
+        self.assertEqual(drained, [])
+        self.rounds(count=2, skip=(self.b,))
+        self.assertEqual(drained, [(1, True, "")])
+        self.assertEqual(self.a.coordinator._withdrawn_write_ids, set())
+
+    def test_an_undone_placement_is_not_told_when_the_connection_drops_at_once(self):
+        placement = self.undone_placement()
+        self.a.store.go_offline(0)
+        runtime = self.a.runtime()
+        for _ in range(_ROUNDS):
+            self.model.tick()
+            self.a.step()
+            if runtime.mutation_requests.empty():
+                break
+            self.a.pump()
+        self.assertTrue(runtime.mutation_requests.empty())
+        self.a.store.arm("poll_changes", OSError(10054, "model network drop"))
+        self.a.store.go_offline(_DROP_SECONDS)
+        for _ in range(2):
+            self.model.tick()
+            self.a.step()
+        self.assertTrue(self.a.coordinator.databases_waiting_for_reconnect())
+        self.assertEqual(placement.results, [])
+        self.assertEqual(self.drained(), [(True, "")])
+
+    def test_only_the_changes_that_are_not_undone_hold_up_closing(self):
+        self.undone_placement()
+        self.mine.move(self.takeoffs[0], _FIRST_X)
+        self.assertEqual(self.a.coordinator.writes_waiting_for_reconnect(), 1)
+        self.assertEqual(self.drained(), [(False, WAITING_FOR_RECONNECT)])
+
+    def test_an_undone_placement_is_not_told_as_unsaved_after_the_reconnect(self):
+        undone = self.undone_placement()
+        self.reconnect()
+        self.assertEqual(
+            [result.outcome_status for result in undone.results],
+            [MutationOutcomeStatus.CANCELLED_BEFORE_START],
+        )
+        self.assertEqual(self.drained(), [(True, "")])
+        self.assertEqual(self.a.notices, [])
+
+    def test_an_undone_placement_is_not_told_as_unsaved_after_a_long_drop(self):
+        undone = self.undone_placement()
+        self.model.tick(WAITING_SQL_CHANGES_MAX_SECONDS + 1)
+        self.reconnect()
+        self.assertEqual(len(undone.results), 1)
+        self.assertEqual(self.drained(), [(True, "")])
 
 
 class PageDeleteBehindAPlacementTests(_PlacingEditorsBase):
@@ -1650,6 +1964,21 @@ class TakeoffDeleteThroughADropTests(_PlacingEditorsBase):
         again = self.delete(self.parent, attached)
         self.rounds(count=10)
         self.assertEqual(self.outcome(again), [("committed", "")])
+
+    def test_the_refusal_for_an_attached_takeoff_names_no_deleted_item(self):
+        told = []
+        self.a.events.subscribe(
+            AppEvents.SYNCHRONIZATION_CONFLICT, lambda **event: told.append(event)
+        )
+        self.drop()
+        deletion = self.delete(self.parent)
+        self.foreign_placement(self.page, self.parent)
+        self.reconnect()
+        self.assertEqual(self.outcome(deletion), [("conflict", ATTACHED_CHANGED)])
+        self.assertEqual(
+            [(event["resource_type"], event.get("dependency")) for event in told],
+            [("takeoffs_collection", None)],
+        )
 
     def test_the_same_holds_when_the_delete_is_sent_after_a_restart(self):
         for attached in (False, True):
@@ -2960,6 +3289,124 @@ class JournalInUseTests(_JournalBase):
         self.settled()
         self.assert_sent_once(*older, *newer)
 
+    def start_with_operations(self, name):
+        self.a = self.start(
+            name, operations=JsonPendingSqlOperationRepository(self.operations_path)
+        )
+
+    def test_an_older_change_survives_a_start_with_both_files_held(self):
+        first, second, _third = self.takeoffs
+        self.operations_path = self.folder / "pending_sql_operations.json"
+        self.model.crash(self.a, self.folder)
+        self.start_with_operations("A1")
+        older = self.crashed_with_waiting((first, _FIRST_X))
+        reader = OtherProgram(self.operations_path, SHARE_READING)
+        self.addCleanup(reader.let_go)
+        self.start_with_operations("A2")
+        self.rounds(count=3)
+        self.assertEqual(
+            [record.operation_id for record in self.a.journal.list_all()],
+            [older[0].operation_id],
+        )
+        self.program.let_go()
+        reader.let_go()
+        newer = self.waiting((second, _LATER_X))
+        self.a.store.go_offline(0)
+        self.assertTrue(self.rounds(lambda: self.x(second) == _LATER_X))
+        self.settled()
+        self.assertEqual(self.x(first), _FIRST_X)
+        self.assert_sent_once(*older, *newer)
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+
+    def test_an_own_save_without_its_reply_does_not_refuse_the_next_one(self):
+        first, second, _third = self.takeoffs
+        self.operations_path = self.folder / "pending_sql_operations.json"
+        self.model.crash(self.a, self.folder)
+        self.start_with_operations("A1")
+        self.a.next_fault = "lost_reply"
+        stored = self.edit(self.a, first, _FIRST_X)
+        self.a.store.go_offline(_DROP_SECONDS)
+        self.rounds(count=3, skip=(self.b,))
+        self.assertEqual(self.x(first), _FIRST_X)
+        self.assertEqual(self.a.coordinator.writes_waiting_for_reconnect(), 0)
+        later = self.edit(self.a, first, _THIRD_X)
+        self.rounds(count=2, skip=(self.b,))
+        self.model.crash(self.a, self.folder)
+        reader = OtherProgram(self.operations_path, SHARE_READING)
+        self.addCleanup(reader.let_go)
+        self.program = OtherProgram(self.journal_path())
+        self.addCleanup(self.program.let_go)
+        self.start_with_operations("A2")
+        self.rounds(count=3)
+        self.assertIn(
+            stored.operation_id,
+            [record.operation_id for record in self.a.journal.list_all()],
+        )
+        self.program.let_go()
+        reader.let_go()
+        newer = self.waiting((second, _LATER_X))
+        self.a.store.go_offline(0)
+        self.assertTrue(self.rounds(lambda: self.x(second) == _LATER_X))
+        self.settled()
+        self.assertEqual(self.x(first), _THIRD_X)
+        self.assert_sent_once(stored, later, *newer)
+        self.assertEqual(self.a.notices, [self.NOT_LOADED])
+
+    @contextmanager
+    def ui_busy_until_the_records_are_checked(self):
+        checked = []
+        pump = self.a.pump
+        query = self.a.store.query_operation
+
+        def query_operation(database_id, operation_id):
+            checked.append(operation_id)
+            return query(database_id, operation_id)
+
+        with (
+            patch.object(self.a, "pump", lambda: pump() if checked else 0),
+            patch.object(self.a.store, "query_operation", query_operation),
+        ):
+            yield checked
+
+    def test_a_cancelled_change_is_not_sent_when_the_connection_drops_at_once(self):
+        first, second, _third = self.takeoffs
+        before = self.x(first)
+        with patch.object(
+            coordinator_module.SqlCollaborationCoordinator,
+            "_process_mutation_requests",
+            lambda *_args: None,
+        ):
+            (cancelled,) = self.waiting((first, _FIRST_X))
+            self.a.store.go_offline(0)
+            self.assertTrue(
+                self.rounds(lambda: self.a.state() == SynchronizationState.HEALTHY)
+            )
+        self.assertTrue(
+            self.a.coordinator.cancel_queued_mutation(
+                self.a.database_id, cancelled.operation_id
+            )
+        )
+        self.a.store.arm("poll_changes", OSError(10054, "model network drop"))
+        with self.ui_busy_until_the_records_are_checked() as checked:
+            self.rounds(count=5)
+        self.assertEqual(checked, [cancelled.operation_id])
+        self.settled()
+        self.assertEqual(
+            [result.outcome_status for result in cancelled.results],
+            [MutationOutcomeStatus.CANCELLED_BEFORE_START],
+        )
+        later = self.waiting((second, _LATER_X))
+        self.a.store.go_offline(0)
+        self.assertTrue(self.rounds(lambda: self.x(second) == _LATER_X))
+        self.settled()
+        self.assertEqual(self.x(first), before)
+        self.assert_sent_once(*later)
+        self.assertNotIn(cancelled.operation_id, self.model.database.commit_attempts)
+        self.restart()
+        self.rounds(count=10)
+        self.settled()
+        self.assertEqual(self.x(first), before)
+
     def test_an_older_change_never_goes_over_one_saved_while_the_file_was_held(self):
         first, _second, third = self.takeoffs
         older = self.crashed_with_waiting((first, _FIRST_X))
@@ -3039,13 +3486,13 @@ class JournalInUseTests(_JournalBase):
         self.path = self.journal_path()
         self.program = OtherProgram(self.path)
         self.addCleanup(self.program.let_go)
-        self.assertTrue(
-            self.a.coordinator.cancel_queued_mutation(
-                self.a.database_id, cancelled.operation_id
-            )
-        )
-        self.a.store.go_offline(0)
         with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.assertTrue(
+                self.a.coordinator.cancel_queued_mutation(
+                    self.a.database_id, cancelled.operation_id
+                )
+            )
+            self.a.store.go_offline(0)
             self.assertTrue(self.rounds(lambda: bool(cancelled.results)))
         self.assertTrue(self.path.exists())
         if lets_go:

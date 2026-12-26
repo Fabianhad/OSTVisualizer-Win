@@ -54,7 +54,7 @@ class ProjectReadServiceTests(unittest.TestCase):
         ]
         before = deepcopy(source)
         self.reader.get_bid_layers_for_sidebar.return_value = source
-        layers = self.service.get_merged_bid_layers("a.mdb", "bid-1")
+        layers = self.service.read_bid_layers("a.mdb", "bid-1")
         self.assertEqual(layers, [default, override, custom])
         for actual, expected in zip(layers, [default, override, custom], strict=False):
             self.assertIs(actual, expected)
@@ -67,6 +67,12 @@ class ProjectReadServiceTests(unittest.TestCase):
             (
                 lambda service: service.get_bid_areas("a.mdb", "7"),
                 "get_bid_areas",
+                [],
+                "The bid areas could not be read.",
+            ),
+            (
+                lambda service: service.get_bid_areas_to_edit("a.mdb", "7"),
+                "get_area_family",
                 [],
                 "The bid areas could not be read.",
             ),
@@ -207,13 +213,6 @@ class ProjectReadServiceTests(unittest.TestCase):
     def _reads(self):
         return [
             (
-                self.service.get_cdn_types,
-                self.reader.get_cdn_types,
-                ("db",),
-                {"1": CdnType("1", "Type")},
-                {},
-            ),
-            (
                 self.service.read_cdn_types,
                 self.reader.get_cdn_types,
                 ("db",),
@@ -251,6 +250,13 @@ class ProjectReadServiceTests(unittest.TestCase):
             (
                 self.service.get_bid_areas,
                 self.reader.get_bid_areas,
+                ("db", "7"),
+                [BidArea("5", "7", "", "Area", 0)],
+                None,
+            ),
+            (
+                self.service.get_bid_areas_to_edit,
+                self.reader.get_area_family,
                 ("db", "7"),
                 [BidArea("5", "7", "", "Area", 0)],
                 None,
@@ -317,6 +323,13 @@ class ProjectReadServiceTests(unittest.TestCase):
                 None,
             ),
             (
+                self.service.read_bid_layers_to_edit,
+                self.reader.get_bid_layers_to_edit,
+                ("db", "7"),
+                [],
+                None,
+            ),
+            (
                 self.service.read_job_statuses,
                 self.reader.get_job_statuses,
                 ("db",),
@@ -329,13 +342,6 @@ class ProjectReadServiceTests(unittest.TestCase):
                 ("db",),
                 ([], []),
                 None,
-            ),
-            (
-                self.service.get_merged_bid_layers,
-                self.reader.get_bid_layers_for_sidebar,
-                ("db", "7"),
-                [],
-                [],
             ),
         ]
         for operation, reader, arguments, _expected, fallback in reads:

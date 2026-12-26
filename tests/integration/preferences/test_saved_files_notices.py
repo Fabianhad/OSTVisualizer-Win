@@ -217,6 +217,16 @@ class SavedFilesTests(unittest.TestCase):
         self.files.update_entries([self.entry("other")])
         self.assertEqual(self.notices, [LIST_DAMAGED])
 
+    def test_a_damaged_list_with_a_copy_that_still_cannot_be_saved_says_so(self):
+        obstacle = self.block_copies(self.list, b"{broken")
+        self.start()
+        self.service.report_files_not_read()
+        obstacle.rmdir()
+        self.lock(self.list, sharing=SHARE_READING)
+        self.seconds_later += 2.5
+        self.files.update_entries([self.entry("new")])
+        self.assertEqual(self.notices, [LIST_DAMAGED, LIST_NOT_SAVED])
+
     def test_each_change_that_cannot_be_saved_says_so(self):
         self.lock(self.list)
         self.start()

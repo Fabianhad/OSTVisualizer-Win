@@ -18,6 +18,8 @@ from PySide6.QtTest import QTest
 
 from ost_visualizer.domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ost_visualizer.presentation.texts import (
+    EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+    EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
     RENAME_PAGE_DIALOG_MESSAGE_FAILED_TO_RENAME_PAGE,
     RENAME_PAGE_DIALOG_MESSAGE_PAGE_NAME_CANNOT_BE_EMPTY,
     RENAME_PAGE_DIALOG_MESSAGE_PAGE_NAME_CANNOT_BE_LONGER_THAN,
@@ -264,6 +266,12 @@ class RenamePageSaveTests(unittest.TestCase):
         )
         self.warning = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch(
+            "ost_visualizer.presentation.dialogs.rename_page_dialog"
+            ".confirm_save_discard_cancel"
+        )
+        self.question = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _dialog(self, *, current="b", saves=True, pages=("a", "b", "c"), **options):
         self.saved = []
@@ -303,6 +311,102 @@ class RenamePageSaveTests(unittest.TestCase):
         self.assertEqual(self.saved, [("a", "Site plan")])
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
         self.warning.assert_not_called()
+
+    def test_a_typed_name_is_asked_about_before_another_page_is_shown(self):
+        for button, target in (("_next_btn", "Page C"), ("_previous_btn", "Page A")):
+            for reply, saved, shown in (
+                (True, [("b", "Renamed")], target),
+                (False, [], target),
+                (None, [], "Renamed"),
+            ):
+                with self.subTest(button=button, reply=reply):
+                    self.question.reset_mock()
+                    self.question.return_value = reply
+                    dialog = self._dialog()
+                    dialog._new_name_edit.setText(" Renamed ")
+                    self._click(getattr(dialog, button))
+                    self.question.assert_called_once_with(
+                        dialog,
+                        EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
+                        EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+                    )
+                    self.assertEqual(self.saved, saved)
+                    self.assertEqual(dialog._new_name_edit.text().strip(), shown)
+                    self.assertTrue(dialog.isVisible())
+
+    def test_a_page_saved_on_the_way_shows_its_new_name_afterwards(self):
+        self.question.return_value = True
+        dialog = self._dialog()
+        dialog._new_name_edit.setText("Renamed")
+        self._click(dialog._next_btn)
+        self._click(dialog._previous_btn)
+        self.assertEqual(self._state(dialog), ("Renamed", "Renamed", True, True))
+        self.question.assert_called_once()
+        self._click(dialog._ok_btn)
+        self.assertEqual(self.saved, [("b", "Renamed")])
+
+    def test_an_unchanged_name_goes_straight_to_the_other_page(self):
+        dialog = self._dialog(pages=("a", " b", "c"), current=" b")
+        self._click(dialog._next_btn)
+        dialog._new_name_edit.setText("Page C ")
+        self._click(dialog._previous_btn)
+        self.assertEqual(dialog._current_page().uid, " b")
+        self.question.assert_not_called()
+        self.assertEqual(self.saved, [])
+
+    def test_a_name_that_cannot_be_saved_stays_on_its_page(self):
+        self.question.return_value = True
+        for typed, saved in (("Renamed", [("b", "Renamed")]), ("  ", [])):
+            with self.subTest(typed=typed):
+                self.warning.reset_mock()
+                dialog = self._dialog(saves=False)
+                dialog._new_name_edit.setText(typed)
+                self._click(dialog._next_btn)
+                self.assertEqual(self.saved, saved)
+                self.warning.assert_called_once()
+                self.assertEqual(self._state(dialog), ("Page B", typed, True, True))
+
+    def test_a_queued_name_shows_the_other_page_only_when_it_is_stored(self):
+        self.question.return_value = True
+        sent = []
+        dialog = self._dialog(
+            save_async_fn=lambda uid, name, done: sent.append((uid, name, done)) or True
+        )
+        dialog._new_name_edit.setText("Renamed")
+        self._click(dialog._next_btn)
+        waiting = ("Page B", "Renamed", False, False)
+        self.assertEqual(self._state(dialog), waiting)
+        dialog.set_interactive(True)
+        dialog._go_next()
+        self.assertEqual(self._state(dialog), waiting)
+        self.assertEqual(len(sent), 1)
+        sent.pop()[2](False)
+        self.warning.assert_called_once()
+        self.assertEqual(self._state(dialog), ("Page B", "Renamed", True, True))
+        self._click(dialog._next_btn)
+        uid, name, done = sent.pop()
+        self.assertEqual((uid, name), ("b", "Renamed"))
+        done(True)
+        self.assertEqual(self._state(dialog), ("Page C", "Page C", True, False))
+        self.assertTrue(dialog._new_name_edit.isEnabled())
+        self.assertTrue(dialog.isVisible())
+
+    def test_a_locked_dialog_saves_no_name_on_the_way(self):
+        self.question.return_value = True
+        dialog = self._dialog()
+        dialog._new_name_edit.setText("Renamed")
+        dialog.set_interactive(False)
+        self._click(dialog._next_btn)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(dialog._new_name_edit.text(), "Renamed")
+
+    def test_a_window_closed_during_the_question_saves_nothing(self):
+        dialog = self._dialog()
+        dialog._new_name_edit.setText("Renamed")
+        self.question.side_effect = lambda *_args: dialog.reject() or True
+        self._click(dialog._next_btn)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(dialog._current_page().uid, "b")
 
     def test_an_unknown_current_page_opens_the_first_page(self):
         dialog = self._dialog(current="gone")

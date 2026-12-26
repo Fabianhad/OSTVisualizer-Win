@@ -23,6 +23,8 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.dialogs.employees_dialog import EmployeesDialogSources
 from ost_visualizer.presentation.dtos.employee_edit_dtos import EmployeeRecord
 from ost_visualizer.presentation.texts import (
+    EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+    EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
     EMPLOYEES_DIALOG_BUTTON_CANCEL,
     EMPLOYEES_DIALOG_BUTTON_CHANGE,
     EMPLOYEES_DIALOG_BUTTON_DELETE,
@@ -32,6 +34,7 @@ from ost_visualizer.presentation.texts import (
     EMPLOYEES_DIALOG_TITLE_EMPLOYEES,
     MESSAGEBOX_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_SAVE,
 )
+from ost_visualizer.presentation.utils.qt_lifecycle import delete_later_if_valid
 from tests.presentation.dialogs.dialog_layout_support import (
     assert_every_control_has_its_own_place,
 )
@@ -1028,6 +1031,8 @@ class EmployeesDialogEditingTests(unittest.TestCase):
 
 
 _MODULE = "ost_visualizer.presentation.dialogs.employees_dialog"
+_DETAIL_MODULE = "ost_visualizer.presentation.dialogs.employee_detail_dialog"
+_DIALOG_MODULE = "ost_visualizer.presentation.utils.dialog"
 
 
 def _employee(number, name, **fields):
@@ -1062,7 +1067,7 @@ class _EmployeesDialogTests(unittest.TestCase):
             sources=EmployeesDialogSources(**(sources or {})),
             **options,
         )
-        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(delete_later_if_valid, dialog)
         self.addCleanup(dialog.cleanup)
         dialog.show()
         return dialog
@@ -1240,6 +1245,262 @@ class EmployeesListTests(_EmployeesDialogTests):
         self.assertFalse(dialog.isVisible())
 
 
+class EmployeesDetailWindowTests(_EmployeesDialogTests):
+    def _in_detail(self, dialog, button, steps):
+        with patch(f"{_MODULE}.EmployeeDetailDialog.exec", steps):
+            self._click(button)
+
+    def test_the_detail_window_is_locked_while_on_screen_takeoff_runs(self):
+        dialog = self._dialog()
+        states = []
+
+        def lock_and_unlock(detail):
+            for enabled in (False, True):
+                dialog.set_interactive(enabled)
+                states.append(detail.btn_ok.isEnabled())
+            return detail.result()
+
+        self._select(dialog, 0)
+        self._in_detail(dialog, dialog.btn_change, lock_and_unlock)
+        self.assertEqual(states, [False, True])
+
+    def test_an_earlier_edit_survives_a_change_elsewhere_in_the_next_detail(self):
+        dialog = self._dialog(menu_mode=True)
+
+        def rename(detail):
+            detail.edit_first_name.setText("Bea")
+            detail.btn_ok.click()
+            return detail.result()
+
+        def change_elsewhere(detail):
+            dialog.refresh_employees(
+                [
+                    self.employees[0],
+                    _employee(2, "Bo", home_phone="99", mobile_phone="22"),
+                    self.employees[2],
+                ]
+            )
+            detail.btn_ok.click()
+            return detail.result()
+
+        self._select(dialog, 1)
+        for steps in (rename, change_elsewhere):
+            self._in_detail(dialog, dialog.btn_change, steps)
+        employee = dialog.get_result().items[1]
+        self.assertEqual((employee.first_name, employee.home_phone), ("Bea", "99"))
+
+    def test_a_pay_class_made_in_the_detail_is_saved_and_offered_next_time(self):
+        def add_night(picker):
+            picker._on_new_with_name("Night")
+            picker.btn_select.click()
+            return picker.result()
+
+        def pick(detail):
+            with patch(f"{_DETAIL_MODULE}.PayrollClassListDialog.exec", add_night):
+                detail._btn_pay_class_picker.click()
+            return detail.result()
+
+        for source in ("pay_classes_save_fn", "pay_classes_save_async_fn"):
+            with self.subTest(source=source):
+                saves = []
+                offered = []
+
+                def save(changes, completed=None, *, saves=saves):
+                    saves.append([row["name"] for row in changes["new"]])
+                    mapping = {"new_0": "pay-9"}
+                    if completed is None:
+                        return mapping
+                    completed(True, mapping)
+                    return True
+
+                def look(detail, *, offered=offered):
+                    combo = detail.combo_pay_class
+                    offered.extend(
+                        (combo.itemData(index), combo.itemText(index))
+                        for index in range(combo.count())
+                    )
+                    return detail.result()
+
+                dialog = self._dialog(sources={source: save})
+                self._select(dialog, 0)
+                for steps in (pick, look):
+                    self._in_detail(dialog, dialog.btn_change, steps)
+                self.assertEqual(saves, [["Night"]])
+                self.assertEqual(offered, [("pay-9", "Night")])
+
+
+class EmployeesUnsavedChangesTests(_EmployeesDialogTests):
+    CLOSES = (
+        ("esc", lambda dialog: QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)),
+        ("x", lambda dialog: dialog.close()),
+    )
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch(f"{_DIALOG_MODULE}.confirm_save_discard_cancel")
+        self.question = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.saves = []
+
+    def _menu(self, *, saves=True, **options):
+        def save(changes):
+            self.saves.append([row.first_name for row in changes["updated"]])
+            return {} if saves else False
+
+        options.setdefault("sources", {"save_fn": save})
+        return self._dialog(menu_mode=True, **options)
+
+    def _in_detail(self, dialog, row, name=None):
+        def steps(detail):
+            if name is not None:
+                detail.edit_first_name.setText(name)
+            detail.btn_ok.click()
+            return detail.result()
+
+        self._select(dialog, row)
+        with patch(f"{_MODULE}.EmployeeDetailDialog.exec", steps):
+            self._click(dialog.btn_change)
+
+    def test_esc_and_x_ask_and_follow_the_answer(self):
+        for name, close in self.CLOSES:
+            for reply, saves, visible in (
+                (True, [["Ava", "Bea", "Cy"]], False),
+                (False, [], False),
+                (None, [], True),
+            ):
+                with self.subTest(close=name, reply=reply):
+                    self.saves.clear()
+                    self.question.reset_mock()
+                    self.question.return_value = reply
+                    dialog = self._menu()
+                    self._in_detail(dialog, 1, "Bea")
+                    close(dialog)
+                    self.question.assert_called_once_with(
+                        dialog,
+                        EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
+                        EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+                    )
+                    self.assertEqual(self.saves, saves)
+                    self.assertEqual(dialog.isVisible(), visible)
+                    self.assertIn("Bea", self._rows(dialog)[1][1])
+
+    def test_nothing_is_asked_without_a_change(self):
+        self.employees[1] = _employee(2, " Bo", pay_class_uid="gone")
+        for name, close in self.CLOSES:
+            with self.subTest(close=name):
+                dialog = self._menu()
+                self._in_detail(dialog, 1)
+                dialog.refresh_employees([_employee(1, "Ann"), *self.employees[1:]])
+                close(dialog)
+                self.assertFalse(dialog.isVisible())
+        self.question.assert_not_called()
+        self.assertEqual(self.saves, [])
+
+    def test_a_new_pay_class_alone_is_a_change(self):
+        def choose(detail):
+            detail.combo_pay_class.setCurrentIndex(
+                detail.combo_pay_class.findText("Day")
+            )
+            detail.btn_ok.click()
+            return detail.result()
+
+        self.question.return_value = None
+        dialog = self._menu(pay_classes=[PayClass("p-1", "Day")])
+        self._select(dialog, 1)
+        with patch(f"{_MODULE}.EmployeeDetailDialog.exec", choose):
+            self._click(dialog.btn_change)
+        dialog.close()
+        self.question.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+
+    def test_the_picker_of_the_cover_sheet_closes_without_a_question(self):
+        for name, close in self.CLOSES:
+            with self.subTest(close=name):
+                dialog = self._dialog()
+                self._in_detail(dialog, 1, "Bea")
+                close(dialog)
+                self.assertFalse(dialog.isVisible())
+        self.question.assert_not_called()
+
+    def test_a_refused_save_keeps_the_window_and_the_typed_name(self):
+        self.question.return_value = True
+        dialog = self._menu(saves=False)
+        self._in_detail(dialog, 1, "Bea")
+        dialog.close()
+        self.assertEqual(self.saves, [["Ava", "Bea", "Cy"]])
+        self.assertTrue(dialog.isVisible())
+        self.assertIn("Bea", self._rows(dialog)[1][1])
+
+    def test_a_queued_save_closes_the_window_only_when_it_is_stored(self):
+        self.question.return_value = True
+        sent = []
+        dialog = self._menu(
+            sources={
+                "save_async_fn": lambda _changes, completed: (
+                    sent.append(completed) or True
+                )
+            }
+        )
+        self._in_detail(dialog, 1, "Bea")
+        dialog.close()
+        dialog.close()
+        self.question.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+        sent.pop()(False, None)
+        self.assertTrue(dialog.isVisible())
+        self.assertIn("Bea", self._rows(dialog)[1][1])
+        dialog.close()
+        sent.pop()(True, {})
+        self.assertFalse(dialog.isVisible())
+
+    def test_a_deleted_or_new_employee_waiting_for_ok_is_a_change(self):
+        self.question.return_value = None
+        queue = Mock(return_value=True)
+        for name in ("deleted", "new"):
+            with self.subTest(change=name):
+                self.question.reset_mock()
+                dialog = self._menu(sources={"save_async_fn": queue})
+                if name == "deleted":
+                    self._select(dialog, 0)
+                    with patch(
+                        f"{_MODULE}.confirm_multi_delete",
+                        return_value=[("Ava Lee", "emp-1")],
+                    ):
+                        self._click(dialog.btn_delete)
+                else:
+                    dialog._employees.append(EmployeeRecord("new_0", is_new=True))
+                dialog.close()
+                self.question.assert_called_once()
+        queue.assert_not_called()
+
+    def test_a_locked_window_saves_nothing(self):
+        self.question.return_value = True
+        dialog = self._menu()
+        self._in_detail(dialog, 1, "Bea")
+        dialog.set_interactive(False)
+        dialog.close()
+        self.assertEqual(self.saves, [])
+        self.assertTrue(dialog.isVisible())
+
+    def test_a_lost_edit_lock_closes_without_a_question(self):
+        dialog = self._menu()
+        self._in_detail(dialog, 1, "Bea")
+        dialog.reject()
+        self.question.assert_not_called()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(self.saves, [])
+
+    def test_a_window_closed_during_the_question_saves_nothing(self):
+        for closed in (lambda dialog: dialog.reject(), delete):
+            dialog = self._menu()
+            self._in_detail(dialog, 1, "Bea")
+            self.question.side_effect = lambda *_args, closed=closed, dialog=dialog: (
+                closed(dialog) or True
+            )
+            dialog.close()
+            self.assertEqual(self.saves, [])
+
+
 class EmployeesRefreshTests(_EmployeesDialogTests):
     def test_a_refresh_adds_renames_and_removes_rows_and_keeps_the_choice(self):
         dialog = self._dialog(selected_uid="emp-2")
@@ -1339,10 +1600,10 @@ class EmployeesRefreshTests(_EmployeesDialogTests):
 
 
 class EmployeesQueuedSaveTests(_EmployeesDialogTests):
-    def _queued(self):
+    def _queued(self, *, menu_mode=True):
         self.sent = []
         return self._dialog(
-            menu_mode=True,
+            menu_mode=menu_mode,
             sources={
                 "save_async_fn": lambda changes, completed: (
                     self.sent.append((changes, completed)) or True
@@ -1456,6 +1717,73 @@ class EmployeesQueuedSaveTests(_EmployeesDialogTests):
         self.sent[0][1](True, {})
         self.warning.assert_not_called()
         self.assertFalse(dialog.isVisible())
+
+    def _add(self, dialog, number, name):
+        def fill(detail):
+            detail.edit_employee_no.setText(str(number))
+            detail.edit_first_name.setText(name)
+            detail.edit_last_name.setText("Lee")
+            detail.btn_ok.click()
+            return detail.result()
+
+        with patch(f"{_MODULE}.EmployeeDetailDialog.exec", fill):
+            self._click(dialog.btn_new)
+
+    def test_cancel_sends_nothing_after_a_new_employee(self):
+        dialog = self._queued(menu_mode=False)
+        self._add(dialog, 9, "Zoe")
+        self._click(dialog.btn_cancel)
+        self.assertEqual(self.sent, [])
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+    def test_an_own_new_employee_stays_when_another_user_changes_the_list(self):
+        dialog = self._queued()
+        self._add(dialog, 9, "Zoe")
+        for name in ("Di", "Dora"):
+            dialog.refresh_employees([*self.employees, _employee(4, name)])
+        self.assertEqual(self._numbers(dialog), ["1", "2", "3", "4", "9"])
+        self.assertIn("Dora", self._rows(dialog)[3][1])
+        self._click(dialog.btn_select)
+        changes = self.sent[0][0]
+        self.assertEqual([row.first_name for row in changes["new"]], ["Zoe"])
+        self.assertEqual(
+            [row.uid for row in changes["updated"]],
+            ["emp-1", "emp-2", "emp-3", "emp-4"],
+        )
+
+    def test_a_new_chosen_employee_is_returned_with_its_stored_uid(self):
+        dialog = self._queued(menu_mode=False)
+        self._add(dialog, 9, "Zoe")
+        self._click(dialog.btn_select)
+        self.sent[0][1](True, {"new_0": "emp-9"})
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.get_result().selected_uid, "emp-9")
+
+    def test_a_save_that_does_not_start_leaves_the_dialog_usable(self):
+        for save, error in (
+            (Mock(return_value=False), None),
+            (Mock(side_effect=OSError), OSError),
+        ):
+            with self.subTest(error=error):
+                dialog = self._dialog(menu_mode=True, sources={"save_async_fn": save})
+                if error is None:
+                    dialog.accept()
+                else:
+                    with self.assertRaises(error):
+                        dialog.accept()
+                save.assert_called_once()
+                self.assertTrue(dialog.isVisible())
+                self.assertTrue(dialog.btn_new.isEnabled())
+                self.assertTrue(dialog.btn_select.isEnabled())
+                dialog.reject()
+                self.assertFalse(dialog.isVisible())
+
+    def test_the_window_x_closes_an_idle_dialog(self):
+        dialog = self._queued()
+        self.assertTrue(dialog.close())
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(self.sent, [])
 
 
 class EmployeesDialogLayoutTests(unittest.TestCase):

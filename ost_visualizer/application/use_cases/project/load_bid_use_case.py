@@ -90,6 +90,7 @@ class LoadBidUseCase:
         self.model.bid_layers = list(bid_data.bid_layers or [])
         self.model.bid_layer_visibility = {}
         self.model.bid_layer_names_by_uid = {}
+        self.model.stored_layer_names = {}
         self.model.bid_layer_visibility_by_name = {}
         for layer in self.model.bid_layers:
             if not layer.uid:
@@ -128,6 +129,8 @@ class LoadBidUseCase:
         self.model.set_pages(pages)
         self.model.set_annotations(bid_data.bid_annotations)
         self._project_data.set_bid_layer_visibility(self.model.bid_layers)
+        self.model.bid_layers_unread = bid_data.bid_layers_unread
+        self.model.unread_tables = bid_data.unread_tables
         if bid_data.cover_sheet_data is not None:
             self._project_data.replace_cover_sheet_data(
                 bid_ref.file_path,

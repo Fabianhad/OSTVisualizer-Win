@@ -62,6 +62,7 @@ class ConditionUomConsistencyTests(unittest.TestCase):
 
     def _sidebar_texts(self, condition):
         sidebar = ConditionsSidebar(None, uom_label_fn=get_uom_label)
+        self.addCleanup(delete, sidebar)
         self.addCleanup(sidebar.close)
         sidebar.load_conditions({condition.uid: condition}, {}, "Project")
         sidebar.update_quantities({condition.uid: (1.25, 2.5, 3.75)})
@@ -94,6 +95,7 @@ class ConditionUomConsistencyTests(unittest.TestCase):
 
     def _summary_uom_texts(self, condition):
         tab = ConditionSummaryTab(None, uom_label_fn=get_uom_label)
+        self.addCleanup(delete, tab)
         self.addCleanup(tab.close)
         root = ConditionSummaryNode(
             kind="root",

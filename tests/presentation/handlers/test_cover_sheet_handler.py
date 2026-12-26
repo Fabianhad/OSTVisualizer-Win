@@ -1067,12 +1067,14 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 "sql-database", "project-1", _path_support__cover_sheet_data()
             )
 
-    def _open_mdb_cover_sheet(self, *, save_result, locked=False, accept=True):
+    def _open_mdb_cover_sheet(
+        self, *, save_result, locked=False, accept=True, status_only=False
+    ):
         saved = []
         status_updates = []
         locks = list(locked) if isinstance(locked, list) else [locked]
         updates = {"job_status_uid": "status-2"}
-        if locked is not True:
+        if locked is not True and not status_only:
             updates["notes"] = "Updated"
         data = _path_support__cover_sheet_data()
         data.job_status_uid = "status-1"
@@ -1244,14 +1246,21 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 )
 
     def test_a_bid_locked_while_the_access_sheet_was_open_is_told_and_not_saved(self):
-        run = self._open_mdb_cover_sheet(
-            save_result=WriteReloadResult(write_success=True, reload_success=True),
-            locked=[False, True],
-        )
-        self.assertEqual((run.saved, run.status_updates), ([], []))
-        self.assertEqual(run.may_close, [False])
-        run.warning.assert_called_once_with(run.dialog, *_BID_LOCKED_WARNING[1:])
-        run.critical.assert_not_called()
+        for status_only in (False, True):
+            with self.subTest(status_only=status_only):
+                run = self._open_mdb_cover_sheet(
+                    save_result=WriteReloadResult(
+                        write_success=True, reload_success=True
+                    ),
+                    locked=[False, True],
+                    status_only=status_only,
+                )
+                self.assertEqual((run.saved, run.status_updates), ([], []))
+                self.assertEqual(run.may_close, [False])
+                run.warning.assert_called_once_with(
+                    run.dialog, *_BID_LOCKED_WARNING[1:]
+                )
+                run.critical.assert_not_called()
 
     def test_mdb_locked_cover_sheet_saves_only_the_job_status(self):
         run = self._open_mdb_cover_sheet(

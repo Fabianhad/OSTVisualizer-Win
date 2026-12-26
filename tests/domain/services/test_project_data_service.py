@@ -101,6 +101,7 @@ class FakeProjectModel:
         ]
         self.bid_layer_visibility = {}
         self.bid_layer_names_by_uid = {}
+        self.stored_layer_names = {}
         self.bid_layer_visibility_by_name = {}
         self.bid_layers = []
         self.annotations = []
@@ -2783,6 +2784,21 @@ class ProjectDataServiceFamilyReplacementTests(unittest.TestCase):
             self.service.replace_remote_bid_families(self.ref, bid_data, set()), True
         )
 
+    def test_unread_layers_stay_unread_until_layers_arrive(self):
+        bid_data = BidLoadResult(bid_layers=[BidLayer("l1", "b1", "Layer", True, 1)])
+        self.assertIs(self.service.are_bid_layers_unread(), False)
+        self.aggregate.bid_layers_unread = True
+        self.service.replace_remote_bid_families(self.ref, bid_data, {"annotations"})
+        self.assertIs(self.service.are_bid_layers_unread(), True)
+        self.service.replace_remote_bid_families(self.ref, bid_data, {"layers"})
+        self.assertIs(self.service.are_bid_layers_unread(), False)
+        self.aggregate.bid_layers_unread = True
+        self.service.set_bid_layer_visibility([])
+        self.assertIs(self.service.are_bid_layers_unread(), False)
+        self.aggregate.bid_layers_unread = True
+        self.aggregate.clear_bid()
+        self.assertIs(self.service.are_bid_layers_unread(), False)
+
 
 class ProjectDataServiceLayerStateTests(unittest.TestCase):
     def setUp(self):
@@ -3502,6 +3518,36 @@ class ProjectDataServiceResidualContractTests(unittest.TestCase):
         self.assertEqual(aggregate.bid_layer_visibility, {"new": True})
         self.assertEqual(aggregate.bid_layer_names_by_uid, {"new": "new name"})
         self.assertEqual(aggregate.bid_layer_visibility_by_name, {"new name": True})
+
+    def test_the_name_of_a_layer_hidden_behind_its_twin_survives_the_merged_list(self):
+        service, _ = _real_service()
+        walls = BidLayer("1", "b", "Walls", True, 1)
+        twin = BidLayer(2, "b", "Walls ", True, 2)
+        service.set_bid_layer_visibility([walls, twin])
+        service.set_bid_layer_visibility([walls])
+        self.assertEqual(service.get_stored_layer_name("2"), "Walls ")
+        self.assertEqual(service.get_stored_layer_name(2), "Walls ")
+        self.assertEqual(service.get_stored_layer_name("9"), "")
+        service.set_bid_layer_visibility([BidLayer("1", "b", "Roof", True, 1)])
+        self.assertEqual(service.get_stored_layer_name("1"), "Roof")
+
+    def test_a_remote_layer_change_replaces_the_stored_layer_names(self):
+        ref = BidRef("db.mdb", "b")
+        service, aggregate = _real_service(current_bid_ref=ref)
+        service.set_bid_layer_visibility(
+            [BidLayer("1", "b", "Walls", True, 1), BidLayer("2", "b", "Gone", True, 2)]
+        )
+        self.assertTrue(
+            service.replace_remote_bid_families(
+                ref,
+                BidLoadResult(bid_layers=[BidLayer("1", "b", "Roof", True, 1)]),
+                {"layers"},
+            )
+        )
+        self.assertEqual(service.get_stored_layer_name("1"), "Roof")
+        self.assertEqual(service.get_stored_layer_name("2"), "")
+        aggregate.clear_bid()
+        self.assertEqual(service.get_stored_layer_name("1"), "")
 
     def test_a_named_layer_without_stored_visibility_counts_as_visible(self):
         service, aggregate = _real_service()

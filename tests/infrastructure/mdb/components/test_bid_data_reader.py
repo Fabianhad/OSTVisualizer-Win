@@ -16,6 +16,7 @@ from unittest.mock import Mock
 import pyodbc
 
 import tests.helpers.mdb.schema_support as access
+from ost_visualizer.application.dtos.unread_tables import UnreadTableError
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.file_results import BidLoadResult
@@ -49,6 +50,7 @@ from ost_visualizer.infrastructure.database.bid_owned_identity import (
     CyclicBidOwnedReferenceError,
     DanglingBidOwnedReferenceError,
     IncoherentBidOwnedScopeError,
+    MalformedBidOwnedUidError,
     MissingBidOwnedUidError,
 )
 from ost_visualizer.infrastructure.database.sql_text import bracketed
@@ -65,6 +67,9 @@ from ost_visualizer.infrastructure.mdb.components.constants import (
 from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     EMPTY_OVERLAY_RECT,
     parse_overlay_rect_storage,
+)
+from ost_visualizer.infrastructure.mdb.components.raw_bid_reader import (
+    RawBidReaderMixin,
 )
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
@@ -153,7 +158,7 @@ def _accepted_bid_999(family_name) -> AssertionError:
     return AssertionError(f"{family_name} accepted bid 999")
 
 
-class _SqliteBidReader(BidDataReaderMixin):
+class _SqliteBidReader(RawBidReaderMixin, BidDataReaderMixin):
     logger = logging.getLogger("test.bid_reader")
 
     def __init__(self, connection):
@@ -1746,7 +1751,6 @@ class RawBidDataReaderTests(unittest.TestCase):
         conn = _db(
             "CREATE TABLE Bids (UID INTEGER, Name TEXT, Notes BLOB)",
             "CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER, Name TEXT)",
-            "CREATE TABLE BidTakeoffTotals (UID INTEGER, BidUID INTEGER, Total REAL)",
             "CREATE TABLE BidTakeoffs (UID INTEGER, BidUID INTEGER, BidPageUID INTEGER)",
             "CREATE TABLE BidLegends (UID INTEGER, BidPageUID INTEGER)",
             "CREATE TABLE CdnTypes (UID INTEGER, Name TEXT)",
@@ -1762,12 +1766,6 @@ class RawBidDataReaderTests(unittest.TestCase):
             "BidPages",
             ("UID", "BidUID", "Name"),
             [(10, 1, "Page"), (20, 2, "Foreign page")],
-        )
-        _insert(
-            conn,
-            "BidTakeoffTotals",
-            ("UID", "BidUID", "Total"),
-            [(1, 1, 12.5), (2, 2, 3.0)],
         )
         _insert(
             conn,
@@ -1787,10 +1785,6 @@ class RawBidDataReaderTests(unittest.TestCase):
             [{"BidUID": "1", "Name": "Page", "UID": "10"}],
         )
         self.assertEqual(
-            raw.bid_tables["BidTakeoffTotals"],
-            [{"BidUID": "1", "Total": "12.5", "UID": "1"}],
-        )
-        self.assertEqual(
             raw.page_tables["BidTakeoffs"],
             [{"BidPageUID": "10", "BidUID": "1", "UID": "30"}],
         )
@@ -1807,12 +1801,10 @@ class RawBidDataReaderTests(unittest.TestCase):
 
     def test_raw_bid_data_has_an_entry_for_every_contract_table(self):
         raw = _SqliteBidReader(self._raw_db()).get_raw_bid_data("x.mdb", "1")
-        self.assertEqual(
-            set(raw.bid_tables), set(RAW_BID_TABLES) | {"BidTakeoffTotals"}
-        )
+        self.assertEqual(set(raw.bid_tables), set(RAW_BID_TABLES))
         self.assertEqual(set(raw.page_tables), set(PAGE_SECTIONS))
         self.assertEqual(set(raw.global_tables), set(RAW_GLOBAL_TABLES))
-        built = {"Bids", "BidPages", "BidTakeoffTotals", "BidTakeoffs", "CdnTypes"}
+        built = {"Bids", "BidPages", "BidTakeoffs", "CdnTypes"}
         for table, rows in raw.bid_tables.items():
             if table not in built:
                 self.assertEqual(rows, [], table)
@@ -3443,6 +3435,15 @@ class BidLoadAssemblyTests(unittest.TestCase):
         conn.execute("UPDATE BidTakeoffs SET BidPageUID = 20 WHERE UID = 60")
         with self.assertRaisesRegex(
             RuntimeError, "BidTakeoffs.UID=60 references missing BidPages.UID=20"
+        ):
+            _SqliteFullReader(conn).get_bid_data("x.mdb", "1")
+
+    def test_a_takeoff_without_a_page_is_refused_with_its_table_and_column(self):
+        conn = self._bid_db()
+        conn.execute("UPDATE BidTakeoffs SET BidPageUID = NULL WHERE UID = 60")
+        with self.assertRaisesRegex(
+            MalformedBidOwnedUidError,
+            r"^BidTakeoffs\.BidPageUID contains malformed UID",
         ):
             _SqliteFullReader(conn).get_bid_data("x.mdb", "1")
 
@@ -5198,11 +5199,6 @@ class RealAccessReaderScenarios:
             "non numeric text uid",
         )
         expect(
-            reader.get_raw_bid_data(source, "abc").bid_row,
-            {},
-            "non numeric text uid raw bid row",
-        )
-        expect(
             reader.get_pages_with_takeoffs(source, "999"),
             set(),
             "pages with takeoffs unknown bid",
@@ -5813,7 +5809,7 @@ class RealAccessReaderScenarios:
         )
         expect(
             sorted(raw.bid_tables),
-            sorted([*RAW_BID_TABLES, "BidTakeoffTotals"]),
+            sorted(RAW_BID_TABLES),
             "raw bid tables",
         )
         counts = {table: len(rows) for table, rows in raw.bid_tables.items() if rows}
@@ -5828,14 +5824,8 @@ class RealAccessReaderScenarios:
                 "BidPageFolders": 1,
                 "BidPages": 8,
                 "BidSettings": 1,
-                "BidTakeoffTotals": 1,
             },
             "raw bid table row counts",
-        )
-        expect(
-            raw.bid_tables["BidTakeoffTotals"][0]["Quantity1"],
-            "12.5",
-            "totals row of bid 101",
         )
         expect(
             sorted(row["UID"] for row in raw.bid_tables["BidPages"]),
@@ -6215,7 +6205,6 @@ class RealAccessReaderScenarios:
                     "area family without Sequence",
                 )
                 raw = reader.get_raw_bid_data(source, "101")
-                expect(raw.bid_tables["BidTakeoffTotals"], [], "dropped totals table")
                 expect(raw.page_tables["BidTexts"], [], "dropped texts table")
                 expect(raw.page_tables["BidPageSettings"], [], "dropped settings table")
                 expect(
@@ -6321,7 +6310,10 @@ class RealAccessReaderScenarios:
                     lambda: strict.get_pages_with_takeoffs(source, "101"), "strict"
                 )
                 expect(error.args[0], "07002", f"SQLSTATE of {error}")
-                expect("Too few parameters" in str(error), True, f"message {error}")
+                expect(
+                    "Too few parameters" in error.args[1], True, f"args {error.args}"
+                )
+                expect(error.table, "BidTakeoffs", "table that could not be read")
                 # ... which the tolerant policy turns into an empty answer.
                 expect(
                     tolerant.get_pages_with_takeoffs(source, "101"),
@@ -6418,19 +6410,13 @@ class RealAccessReaderScenarios:
                     lambda: strict.get_pages_with_delete_content(source, "101"),
                     "strict delete content",
                 )
-                # Raw copy: a rejected table is skipped by the tolerant policy and
-                # fails the whole read under the strict one.
-                raw = tolerant.get_raw_bid_data(source, "101")
-                expect(raw.page_tables["BidTakeoffs"], [], "rejected raw takeoffs.")
-                expect(raw.page_tables["BidTexts"], [], "rejected raw texts")
-                expect(
-                    sorted(row["UID"] for row in raw.bid_tables["BidPages"]),
-                    ["41", "42", "43", "44", "45", "46", "47", "48"],
-                    "other raw tables still load",
-                )
-                expect_access_error(
-                    lambda: strict.get_raw_bid_data(source, "101"), "strict raw"
-                )
+                # Raw copy: a rejected table fails the whole read and is named.
+                for reader in (tolerant, strict):
+                    error = raised(
+                        lambda *, reader=reader: reader.get_raw_bid_data(source, "101")
+                    )
+                    expect(type(error), UnreadTableError, "raw copy")
+                    expect(error.table, "BidAreas", "first rejected raw table")
             finally:
                 logger.removeHandler(records)
                 manager.close()

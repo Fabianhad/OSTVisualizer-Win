@@ -62,7 +62,9 @@ class CoverSheetContext:
         )
 
     def reload_bid_areas(self):
-        return self._read.get_bid_areas(self._bid_ref.file_path, self._bid_ref.bid_uid)
+        return self._read.get_bid_areas_to_edit(
+            self._bid_ref.file_path, self._bid_ref.bid_uid
+        )
 
     def refresh(self) -> bool:
         if not self._flush_pending_visual_state():

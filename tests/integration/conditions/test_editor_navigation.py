@@ -121,7 +121,7 @@ class _ReadService:
         return {}
 
     @staticmethod
-    def read_bid_layers(_database_id, _bid_uid):
+    def read_bid_layers_to_edit(_database_id, _bid_uid):
         return []
 
     @staticmethod
@@ -173,12 +173,20 @@ class _ProjectData:
         return {}
 
     @staticmethod
+    def are_bid_layers_unread():
+        return False
+
+    @staticmethod
     def get_bid_layer_snapshot():
         return []
 
     @staticmethod
     def get_layer_uids_in_use():
         return set()
+
+    @staticmethod
+    def get_stored_layer_name(_layer_uid):
+        return ""
 
 
 class _WriteService:
@@ -1906,12 +1914,14 @@ class ConditionRepeatedSaveOwnershipTests(unittest.TestCase):
                     get_current_bid=lambda *, bid_owner=bid_owner: bid_owner,
                     get_bid=lambda _bid_ref, *, bid_owner=bid_owner: bid_owner,
                     get_cdn_types=dict,
+                    are_bid_layers_unread=lambda: False,
                     get_bid_layer_snapshot=list,
                     get_layer_uids_in_use=set,
+                    get_stored_layer_name=lambda _uid: "",
                 )
                 read = FakeReadService()
                 read.read_cdn_types = lambda _db: {}
-                read.read_bid_layers = lambda _db, _bid: []
+                read.read_bid_layers_to_edit = lambda _db, _bid: []
 
                 def update(
                     _database, _bid, uid, dto, *, conditions=conditions, saves=saves

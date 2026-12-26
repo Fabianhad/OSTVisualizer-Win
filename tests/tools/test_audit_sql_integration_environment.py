@@ -47,8 +47,14 @@ HEALTHY_COUNTS = (
 SELECT_ORDER = (
     ("version", "SERVERPROPERTY('ProductVersion')"),
     ("edition", "SERVERPROPERTY('Edition')"),
-    ("test_databases", "FROM sys.databases WHERE name COLLATE Latin1_General_100_BIN2"),
-    ("temporary_logins", "LIKE N'OSTV_IT_TMP[_]%'"),
+    (
+        "test_databases",
+        (
+            "FROM sys.databases WHERE name COLLATE Latin1_General_100_BIN2 "
+            "LIKE N'OSTV[_]IT[_]%'"
+        ),
+    ),
+    ("temporary_logins", "LIKE N'OSTV[_]IT[_]TMP[_]%'"),
     ("active_application_sessions", "FROM sys.dm_exec_sessions WHERE"),
     ("active_application_cursors", "sys.dm_exec_cursors(0)"),
     ("server_markers", "AND name=N'OSTVisualizerDisposableTestServer'"),

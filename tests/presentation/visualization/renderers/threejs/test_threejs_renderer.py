@@ -11,9 +11,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.elevation_callout import ElevationCalloutSettings
+from ost_visualizer.domain.entities.layer import BidLayer
 from ost_visualizer.domain.entities.takeoff import Takeoff
+from ost_visualizer.domain.services.coordinate_transformation_service import (
+    OSTCoordinateSystem,
+)
+from ost_visualizer.domain.services.page_image_plane_transform import (
+    PAGE_PLANE_FLOOR_OFFSET,
+)
 from ost_visualizer.presentation.visualization.core.mesh_generator import MeshData
 from ost_visualizer.presentation.visualization.renderers.threejs.adapters.threejs_mesh_adapter import (
     ThreejsMeshAdapter,
@@ -41,8 +50,11 @@ from tests.presentation.visualization.exporters.boolean_rule_support import (
     same_type_negative_takeoffs,
 )
 from tests.presentation.visualization.renderers.threejs.export_support import (
+    _build_pages_without_takeoffs,
+    _page_template,
     _takeoff_2d_entry as _export_support__takeoff_2d_entry,
     _TakeoffService as _export_support__TakeoffService,
+    _write_minimal_pdf,
 )
 
 
@@ -1001,6 +1013,203 @@ class ThreejsExportLayerTests(unittest.TestCase):
             {"page-1": 0.0},
         )
         self.assertNotIn("elevation_callouts", captured_scene)
+
+
+class ExportedPageDataTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pdf = self.folder / "plans.pdf"
+        _write_minimal_pdf(self.pdf, [(72, 144)])
+
+    def _page(self, **values):
+        return {
+            **_page_template(self.pdf, "page-1", 0),
+            "label": "2 - A1.01",
+            "name": "First floor",
+            "sheet_no": "A1.01",
+            "sequence": 2,
+            "width": 72.0,
+            "height": 144.0,
+            "page_width": 400.0,
+            "page_height": 300.0,
+            "scale_ratio": 96.0,
+            "rotation": 90,
+            "flip_x": True,
+            **values,
+        }
+
+    def _export(self, conditions, takeoffs, **options):
+        path = self.folder / "scene.html"
+        result = visualize_with_threejs(
+            {condition.uid: condition for condition in conditions},
+            takeoffs,
+            OSTCoordinateSystem(),
+            ColorService(),
+            _export_support__TakeoffService(),
+            ThreejsSceneOptions(
+                output_path=str(path),
+                auto_open=False,
+                inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
+                include_elevation_callouts=True,
+                **options,
+            ),
+        )
+        self.assertEqual(result, str(path))
+        return _embedded_scene(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _slab():
+        return (
+            Condition(
+                uid="slab",
+                name="F9 @T 10' 0\"",
+                condition_type=Condition.TYPE_AREA,
+                thickness=24.0,
+                z_value=120.0,
+                is_top=True,
+                layer_uid="layer",
+            ),
+            Takeoff(
+                uid="t",
+                condition_uid="slab",
+                page_uid="page-1",
+                area_uid="area",
+                position=[0.0, 0.0, 96.0, 0.0, 96.0, 96.0, 0.0, 96.0],
+            ),
+        )
+
+    def test_the_page_holds_everything_the_viewer_reads(self):
+        slab, takeoff = self._slab()
+        scene = self._export(
+            [slab],
+            [takeoff],
+            pages=[self._page()],
+            subtitle="Level 2",
+            layers=[BidLayer("layer", "bid", "Slabs", show=False, sequence=4)],
+            areas=[BidArea("area", "bid", "", "North", 3)],
+            page_image_layer={"uid": "image", "name": "Image", "visible": False},
+            elevation_callout_settings=ElevationCalloutSettings(
+                include_condition=False,
+                include_top=True,
+                include_bottom=False,
+                include_cubic_yards=False,
+            ),
+            elevation_callout_color="#abcdef",
+            show_edges=True,
+            show_tower_crane=False,
+        )
+        self.assertEqual(
+            scene["pages"],
+            [
+                {
+                    "uid": "page-1",
+                    "label": "2 - A1.01",
+                    "name": "First floor",
+                    "sheet_no": "A1.01",
+                    "sequence": 2,
+                    "width": 72.0,
+                    "height": 144.0,
+                    "page_width": 400.0,
+                    "page_height": 300.0,
+                    "image_layer_uid": "image",
+                    "visible": True,
+                    "pdf_document_uid": "pdf-1",
+                    "pdf_page_index": 0,
+                    "plane_x": -200.0,
+                    "plane_y": 96.0 - PAGE_PLANE_FLOOR_OFFSET,
+                    "plane_z": -150.0,
+                    "plane_width": 400.0,
+                    "plane_height": 300.0,
+                    "plane_flip_u": True,
+                    "plane_flip_v": True,
+                }
+            ],
+        )
+        self.assertEqual([doc["uid"] for doc in scene["pdf_documents"]], ["pdf-1"])
+        self.assertEqual(scene["subtitle"], "Level 2")
+        self.assertEqual(scene["view_options"], {"edges": True, "tower_crane": False})
+        self.assertNotIn("tower_cranes", scene)
+        image = {"uid": "image", "name": "Image", "visible": False}
+        self.assertEqual(scene["page_image_layer"], image)
+        self.assertEqual(
+            scene["layers"],
+            [
+                {"uid": "layer", "name": "Slabs", "visible": False, "sequence": 4},
+                {**image, "sequence": 1},
+            ],
+        )
+        self.assertEqual(
+            scene["areas"],
+            [{"uid": "area", "name": "North", "visible": True, "sequence": 3}],
+        )
+        (callout,) = scene["elevation_callouts"]
+        # 96 units at a ratio of 96 are one inch, 72 pt, on the page.
+        self.assertEqual((callout["x"], callout["y"]), (36.0, 36.0))
+        self.assertEqual(callout["lines"], ["10' - 0\""])
+        self.assertEqual(callout["color"], "#abcdef")
+
+    def test_a_crane_footing_adds_its_crane(self):
+        footing = Condition(
+            uid="footing",
+            condition_type=Condition.TYPE_COUNT,
+            width=240.0,
+            height=48.0,
+            notes="[crane]",
+        )
+        takeoff = Takeoff(uid="t", condition_uid="footing", position=[10.0, 20.0])
+        scene = self._export([footing], [takeoff])
+        self.assertEqual(
+            [entry["takeoff_uid"] for entry in scene["tower_cranes"]["placements"]],
+            ["t"],
+        )
+
+    def test_the_2d_takeoffs_get_the_scale_and_orientation_of_their_page(self):
+        info = {
+            "scale_factor1": 1.0,
+            "scale_factor2": 96.0,
+            "rotation": 90,
+            "flip_x": True,
+            "flip_y": False,
+            "width": 72.0,
+            "height": 144.0,
+            "view_scale": 1.0,
+        }
+        for name, values, expected in (
+            ("scaled", {}, [info]),
+            (
+                "no scale",
+                {"scale_ratio": 0.0, "flip_x": False, "flip_y": True},
+                [{**info, "scale_factor2": 1.0, "flip_x": False, "flip_y": True}],
+            ),
+            ("no width", {"width": 0.0}, []),
+            ("no height", {"height": 0.0}, []),
+        ):
+            with (
+                self.subTest(page=name),
+                patch(
+                    f"{_RENDERER_MODULE}.process_takeoffs_2d_for_threejs",
+                    return_value=([], []),
+                ) as process,
+            ):
+                _build_pages_without_takeoffs([self._page(**values)])
+                self.assertEqual(
+                    [call.args[4] for call in process.call_args_list], expected
+                )
+
+    def test_a_page_without_a_label_shows_its_id(self):
+        ((entry,), _, _) = _build_pages_without_takeoffs([self._page(label="")])
+        self.assertEqual(entry["label"], "page-1")
+
+    def test_the_temporary_copy_of_a_page_is_removed(self):
+        for name, index, documents in (("copied", 0, 1), ("no such page", 5, 0)):
+            temp = self.folder / name
+            temp.mkdir()
+            with self.subTest(page=name), patch.object(tempfile, "tempdir", str(temp)):
+                _, exported, _ = _build_pages_without_takeoffs(
+                    [self._page(pdf_page_index=index)]
+                )
+                self.assertEqual(len(exported), documents)
+                self.assertEqual(list(temp.iterdir()), [])
 
 
 _RENDERER_MODULE = (

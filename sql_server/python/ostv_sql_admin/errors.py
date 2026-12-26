@@ -186,6 +186,23 @@ def stored_client_credential_no_longer_authenticates() -> RuntimeError:
     )
 
 
+def existing_client_login_is_not_ours(login, expected) -> RuntimeError:
+    return RuntimeError(
+        f"The SQL login {login} already exists, does not accept the stored password "
+        "and is not marked as created by this deployment. It was not changed. "
+        f"Set OSTV_CONFIRM_CLIENT_LOGIN_CHANGE={expected} to give it the stored "
+        "password.",
+    )
+
+
+def client_login_password_was_not_changed(login, expected) -> RuntimeError:
+    return RuntimeError(
+        f"The SQL login {login} is not marked as created by this deployment. "
+        "Its password was not changed. "
+        f"Set OSTV_CONFIRM_CLIENT_LOGIN_CHANGE={expected} to change it.",
+    )
+
+
 def client_password_rotation_and_rollback_both(value) -> ExceptionGroup:
     return ExceptionGroup(
         "Client password rotation and rollback both failed; "
@@ -343,6 +360,13 @@ def credential_file_is_unreadable(path_name) -> RuntimeError:
 
 def required_is_missing(label, path_name) -> RuntimeError:
     return RuntimeError(f"Required {label} is missing: {path_name}")
+
+
+def configured_client_login_is_an_administrator(login) -> RuntimeError:
+    return RuntimeError(
+        f"The configured client login {login} is the administrator login or sa. "
+        "Set OSTV_SQL_CLIENT_LOGIN to a separate login.",
+    )
 
 
 def configured_sql_identifier_is_invalid(key) -> RuntimeError:

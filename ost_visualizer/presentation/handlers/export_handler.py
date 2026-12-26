@@ -15,6 +15,12 @@ from ...application.dtos.export_dto import (
     ExportResultDto,
 )
 from ...application.dtos.page_export_data_dto import PageExportData
+from ...application.dtos.unread_tables import (
+    PDF_TABLES,
+    UnreadTableError,
+    unread_tables_message,
+    unread_when_opened_message,
+)
 from ...application.interfaces.i_pdf_exporter import PdfElevationCallouts
 from ...domain.entities.annotation_caption import AnnotationCaptionId
 from ...domain.entities.file_extensions import (
@@ -226,6 +232,14 @@ class ExportHandler:
             return
         filename = self._select_pdf_export_filename(bid_ref, bid, page_uids)
         if not filename:
+            return
+        unread_tables = self.project_data.get_unread_tables() & PDF_TABLES
+        if unread_tables:
+            show_error(
+                self.window,
+                EXPORT_HANDLER_TITLE_EXPORT_ERROR,
+                unread_when_opened_message("PDF", unread_tables),
+            )
             return
         pages_data = self._build_pdf_export_snapshot(page_uids)
         if not pages_data:
@@ -569,6 +583,14 @@ class ExportHandler:
                 show_info(self.window, EXPORT_HANDLER_TITLE_EXPORT_COMPLETE, msg)
                 return
             self._report_export_failure(format_name, result, worker_error)
+        except UnreadTableError as exc:
+            show_error(
+                self.window,
+                EXPORT_HANDLER_TITLE_EXPORT_ERROR,
+                unread_tables_message(format_name, {exc.table}),
+                exc,
+                context=f"Error exporting {format_name}",
+            )
         except Exception as exc:
             show_error(
                 self.window,

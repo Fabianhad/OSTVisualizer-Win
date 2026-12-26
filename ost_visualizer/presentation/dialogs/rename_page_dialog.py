@@ -7,6 +7,8 @@ from shiboken6 import isValid
 from ...domain.entities.page import PAGE_NAME_MAX_LENGTH
 from ..config import COMPACT_MARGINS, COMPACT_SPACING, RENAME_PAGE_WINDOW_WIDTH
 from ..texts import (
+    EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+    EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
     RENAME_PAGE_DIALOG_BUTTON_CANCEL,
     RENAME_PAGE_DIALOG_BUTTON_NEXT_PAGE,
     RENAME_PAGE_DIALOG_BUTTON_OK,
@@ -20,7 +22,7 @@ from ..texts import (
     RENAME_PAGE_DIALOG_TITLE_SAVE_FAILED,
     RENAME_PAGE_DIALOG_TITLE_VALIDATION_ERROR,
 )
-from ..utils.messagebox import show_warning
+from ..utils.messagebox import confirm_save_discard_cancel, show_warning
 from ..utils.windows import remove_minimize_maximize, set_fixed_width_auto_height
 
 _NAV_BUTTON_WIDTH = 100
@@ -138,14 +140,41 @@ class RenamePageDialog(QtWidgets.QDialog):
 
     def _update_nav_buttons(self) -> None:
         count = len(self._pages)
-        self._previous_btn.setEnabled(count > 1 and self._current_index > 0)
-        self._next_btn.setEnabled(count > 1 and self._current_index < count - 1)
+        self._previous_btn.setEnabled(
+            not self._save_pending and self._current_index > 0
+        )
+        self._next_btn.setEnabled(
+            not self._save_pending and self._current_index < count - 1
+        )
+
+    def _name_is_changed(self) -> bool:
+        typed = self._new_name_edit.text()
+        return (
+            typed != self._old_name_edit.text()
+            and typed.strip() != self._pages[self._current_index].name
+        )
 
     def _go(self, direction: int) -> None:
         target_index = self._current_index + direction
-        if 0 <= target_index < len(self._pages):
-            self._current_index = target_index
-            self._load_current_page()
+        if self._save_pending or not 0 <= target_index < len(self._pages):
+            return
+        if self._name_is_changed():
+            reply = confirm_save_discard_cancel(
+                self,
+                EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
+                EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+            )
+            if reply is None or not isValid(self) or not self.isVisible():
+                return
+            if reply:
+                if self._ok_btn.isEnabled():
+                    self._save_name(lambda: self._show_page(target_index))
+                return
+        self._show_page(target_index)
+
+    def _show_page(self, index: int) -> None:
+        self._current_index = index
+        self._load_current_page()
 
     def _select_new_name(self) -> None:
         self._new_name_edit.selectAll()
@@ -153,10 +182,13 @@ class RenamePageDialog(QtWidgets.QDialog):
             self._new_name_edit.setFocus(QtCore.Qt.FocusReason.OtherFocusReason)
 
     def _on_ok(self) -> None:
-        page = self._current_page()
-        if not page:
+        if self._current_page():
+            self._save_name(self.accept)
+        else:
             self.reject()
-            return
+
+    def _save_name(self, after_save: Callable[[], None]) -> None:
+        page = self._current_page()
         new_name = self._new_name_edit.text().strip()
         if not new_name:
             show_warning(
@@ -179,8 +211,13 @@ class RenamePageDialog(QtWidgets.QDialog):
             self._select_new_name()
             return
         if new_name == page.name:
-            self.accept()
+            after_save()
             return
+
+        def saved() -> None:
+            self._pages[self._current_index] = PageRenameTarget(page.uid, new_name)
+            after_save()
+
         if self._save_async_fn is not None:
             self._save_pending = True
             self._apply_interactivity()
@@ -191,7 +228,7 @@ class RenamePageDialog(QtWidgets.QDialog):
                 self._save_pending = False
                 self._apply_interactivity()
                 if success:
-                    self.accept()
+                    saved()
                 else:
                     show_warning(
                         self,
@@ -216,7 +253,7 @@ class RenamePageDialog(QtWidgets.QDialog):
                 RENAME_PAGE_DIALOG_MESSAGE_FAILED_TO_RENAME_PAGE,
             )
             return
-        self.accept()
+        saved()
 
     def set_interactive(self, enabled: bool) -> None:
         self._interactive_requested = bool(enabled)
@@ -226,6 +263,7 @@ class RenamePageDialog(QtWidgets.QDialog):
         interactive = self._interactive_requested and not self._save_pending
         self._new_name_edit.setEnabled(interactive)
         self._ok_btn.setEnabled(interactive)
+        self._update_nav_buttons()
 
     def done(self, result: int) -> None:
         if self._save_pending:

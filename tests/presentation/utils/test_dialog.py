@@ -6,14 +6,17 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import delete, isValid
 
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
+from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.employee import PayClass
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
+    MasterBidAreasDialog as _master_data_support_MasterBidAreasDialog,
     MasterPayrollClassListDialog as _master_data_support_MasterPayrollClassListDialog,
     _app as _master_data_support__app,
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasSaveCallbacks
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassDialogSources,
 )
@@ -398,6 +401,38 @@ class BaseListDialogCleanupTests(unittest.TestCase):
         finally:
             dialog.close()
             dialog.deleteLater()
+
+
+class BaseListDialogCloseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def test_the_window_x_saves_a_bid_area_name_still_being_typed(self):
+        saves = []
+        dialog = _master_data_support_MasterBidAreasDialog(
+            _master_data_support_FakeIconProvider(),
+            bid_areas=[
+                BidArea(uid="1", bid_uid="9", parent_uid="", name="One", sequence=1)
+            ],
+            save_callbacks=BidAreasSaveCallbacks(
+                save_fn=lambda changes: (
+                    saves.append([area.name for area in changes.updated]) or {}
+                )
+            ),
+        )
+        self.addCleanup(delete, dialog)
+        self.addCleanup(dialog.cleanup)
+        dialog.show()
+        dialog.activateWindow()
+        self.app.processEvents()
+        item = dialog.tree.topLevelItem(0)
+        dialog.tree.setCurrentItem(item)
+        dialog.tree.editItem(item, 0)
+        dialog.tree.findChild(QtWidgets.QLineEdit).setText("Two")
+        dialog.close()
+        self.assertEqual(saves, [["Two"]])
+        self.assertFalse(dialog.isVisible())
 
 
 class _Picker(BasePickerDialog):

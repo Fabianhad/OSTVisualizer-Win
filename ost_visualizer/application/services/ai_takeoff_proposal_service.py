@@ -94,6 +94,7 @@ from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_HOLE_LEFT_OUT,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_ONE_MORE_OPENING_NOT_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PAGE_SCALE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_SLAB_THICKNESS,
     AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN,
@@ -107,6 +108,7 @@ from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_MORE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_ONE_MORE,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_WAS_FILLED_FROM_THE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SEED_IS_INSIDE_A_CLOSED,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_SLAB_THICKNESS_WAS_NOT_GIVEN,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_TOP_ELEVATION_WAS_NOT_GIVEN,
@@ -256,6 +258,7 @@ class _RegionRecord:
     leak_check_skipped: bool = False
     gaps_checked: bool = True
     drawing_looks: tuple[Callable[[], str], ...] = ()
+    picture_fill: bool = False
 
 
 @dataclass(frozen=True)
@@ -1456,6 +1459,7 @@ class AiTakeoffProposalService:
             leak_check_skipped,
             open_gaps is not None or leak_check_skipped,
             snapshot.drawing_looks,
+            picture_fill=True,
         )
         return {
             "id": self._store_region(record),
@@ -1480,8 +1484,12 @@ def _known_drawing_token(looks: Sequence[Callable[[], str]]) -> str | None:
     return next((token for token in tokens if token != DIGEST_MISSING), None)
 
 
+def _is_located(gap: _GapRecord) -> bool:
+    return gap.p1_pts is not None and gap.p2_pts is not None
+
+
 def _gap_assumption_text(gap: _GapRecord) -> tuple[str, str]:
-    if gap.p1_pts is None or gap.p2_pts is None:
+    if not _is_located(gap):
         return (
             AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_UP_TO_IN.format(length_in=gap.length_in),
             AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS.format(
@@ -2040,9 +2048,17 @@ def _outline_item(outline_sf: float | None) -> dict | None:
 
 
 def _region_notes(record: _RegionRecord) -> tuple[tuple[str, str], ...]:
-    if record.width_note is None:
-        return ()
-    return ((WIDTH_NOTE_VALUE, WIDTH_NOTE_REASONS[record.width_note]),)
+    notes = []
+    if record.picture_fill and all(_is_located(gap) for gap in record.gaps):
+        notes.append(
+            (
+                AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_PITS_AND_COLUMNS_NOT_LEFT_OUT,
+                AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_WAS_FILLED_FROM_THE,
+            )
+        )
+    if record.width_note is not None:
+        notes.append((WIDTH_NOTE_VALUE, WIDTH_NOTE_REASONS[record.width_note]))
+    return tuple(notes)
 
 
 def _region_warnings(record: _RegionRecord) -> tuple[tuple[str, str], ...]:

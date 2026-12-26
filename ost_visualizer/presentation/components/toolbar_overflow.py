@@ -201,6 +201,7 @@ class SettingsOverflowWidget(QtWidgets.QWidget):
             self.area_combo.setCurrentIndex(
                 self.area_combo.findData(current_uid, self._AREA_UID_ROLE)
             )
+            self.area_combo.setPlaceholderText(self._source.area_combo.currentText())
             self.area_combo.setEnabled(self._source.area_combo.isEnabled())
         finally:
             self.area_combo.blockSignals(blocked)

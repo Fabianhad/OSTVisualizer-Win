@@ -2,7 +2,7 @@ import logging
 import os
 
 from ....domain.entities.database_descriptor import DatabaseBackend
-from ....domain.entities.file_state import FileEntry
+from ....domain.entities.file_state import FileEntry, FileState
 from ....domain.repositories.i_file_state_repository import IFileStateRepository
 
 
@@ -27,21 +27,30 @@ class CleanupDeletedFilesUseCase:
         except (FileNotFoundError, OSError, ValueError) as exc:
             self.logger.warning("Could not load file state for cleanup: %s", exc)
             return 0
-        if not file_state.file_entries:
+        kept = _keys(_without_deleted_files(file_state.file_entries))
+        deleted = _keys(file_state.file_entries) - kept
+        if not deleted:
             return 0
-        original_count = len(file_state.file_entries)
-        file_state.file_entries = _without_deleted_files(file_state.file_entries)
-        removed_count = original_count - len(file_state.file_entries)
-        if removed_count > 0:
-            try:
-                self.file_state_repository.save(file_state)
-            except OSError as exc:
-                self._log_save_failure(exc)
-                return 0
-        return removed_count
+        try:
+            return self._remove_from_stored_list(deleted)
+        except (OSError, ValueError) as exc:
+            self._log_save_failure(exc)
+            return 0
 
-    def _log_save_failure(self, error: OSError) -> None:
+    def _remove_from_stored_list(self, deleted: set[str]) -> int:
+        with self.file_state_repository.saving_alone():
+            stored = self.file_state_repository.load().file_entries
+            left = [entry for entry in stored if entry.identity_key not in deleted]
+            if len(left) < len(stored):
+                self.file_state_repository.save(FileState(left))
+        return len(stored) - len(left)
+
+    def _log_save_failure(self, error: OSError | ValueError) -> None:
         self.logger.error("Failed to save file state after cleanup: %s", error)
+
+
+def _keys(entries: list[FileEntry]) -> set[str]:
+    return {entry.identity_key for entry in entries}
 
 
 def _without_deleted_files(file_entries: list[FileEntry]) -> list[FileEntry]:

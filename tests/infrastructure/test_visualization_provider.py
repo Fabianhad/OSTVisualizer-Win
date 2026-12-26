@@ -168,6 +168,16 @@ class ExportFilenameCompatibilityTests(unittest.TestCase):
             "P" * 248 + "....obj",
         )
 
+    def test_a_reserved_page_name_that_starts_the_file_name_gets_an_underscore(self):
+        for page, expected in (
+            ("CON." + "x" * 251, "CON_." + "x" * 243 + "....obj"),
+            ("nul ." + "x" * 300, "nul_ ." + "x" * 242 + "....obj"),
+        ):
+            with self.subTest(page=page[:5]):
+                filename = _prepare_export_filename("obj", "Project", [page])
+                self.assertEqual(filename, expected)
+                self.assertEqual(len(filename), 255)
+
     def test_only_the_project_name_is_shortened_when_the_page_name_repeats_it(self):
         self.assertEqual(
             _prepare_export_filename("obj", "B" * 200, ["B" * 200]),

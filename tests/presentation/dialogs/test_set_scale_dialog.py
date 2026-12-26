@@ -419,6 +419,29 @@ class SetScaleDialogChoiceTests(unittest.TestCase):
         self.assertFalse(dialog.isVisible())
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
 
+    def test_switching_only_the_scale_mode_is_saved_with_ok(self):
+        first = SCALES_BY_STYLE[1][0][:2]
+        for stored, radio, expected in (
+            (first, "_custom_radio", first),
+            ((1.0, 1234567.0), "_predefined_radio", first),
+        ):
+            with self.subTest(radio=radio):
+                saved = []
+                dialog = self._dialog(*stored, saved)
+                getattr(dialog, radio).click()
+                self.assertTrue(dialog._apply_btn.isEnabled())
+                dialog._ok_btn.click()
+                self.assertEqual(saved, [ScaleSettings(*expected, False)])
+
+    def test_the_first_access_scale_can_be_saved_again_after_apply(self):
+        saved = []
+        dialog = self._dialog(1.0, 1234567.0, saved)
+        dialog._custom_factor2_edit.setText("96")
+        dialog._apply_btn.click()
+        dialog._custom_factor2_edit.setText("1234567")
+        dialog._ok_btn.click()
+        self.assertEqual([item.scale_factor2 for item in saved], [96.0, 1234567.0])
+
 
 class SetScaleDialogQueuedSaveTests(unittest.TestCase):
     @classmethod

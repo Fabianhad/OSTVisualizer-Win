@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, call
 
+from ost_visualizer.application.dtos.unread_tables import unread_records_message
 from ost_visualizer.application.services.navigation_load_service import (
     NavigationLoadResult,
     NavigationLoadService,
@@ -63,6 +64,13 @@ class ProjectOperationsNavigationContractTests(unittest.TestCase):
                 (
                     "The bid could not be opened. The file is open in another program. "
                     "Close it there and try again."
+                ),
+            ),
+            (
+                RuntimeError(unread_records_message("")),
+                (
+                    "The bid could not be opened. The list of tables could not be "
+                    "read. Close other programs that use the database and try again."
                 ),
             ),
         ):

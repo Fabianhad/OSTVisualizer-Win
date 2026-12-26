@@ -1,0 +1,836 @@
+"""A row damaged outside the app affects only its own bid (owner answer 217 (b)).
+
+Client A runs the real coordinator, worker, change reader and reconciliation on
+the v1 tables; client B commits to the shared model feed. No server is used.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import time
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import create_autospec
+
+from ost_visualizer.application.dtos.collaboration_dtos import (
+    ChangeOperation,
+    CollaborationMutationType,
+    DatabaseChange,
+    DatabaseChangeBatch,
+    DatabaseChangePollResult,
+    ResourceRef,
+    SynchronizationState,
+)
+from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.services.conflict_resolution_service import (
+    ConflictResolutionService,
+)
+from ost_visualizer.application.services.remote_change_reconciliation_service import (
+    RemoteChangeReconciliationService,
+)
+from ost_visualizer.application.use_cases.project.load_bid_use_case import (
+    LoadBidUseCase,
+)
+from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.hierarchy_data import (
+    HierarchyBidInfo,
+    HierarchyData,
+    HierarchyFileEntry,
+    HierarchyPageInfo,
+)
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.domain.repositories.i_project_repository import IProjectRepository
+from ost_visualizer.domain.services.file_manager_service import FileManager
+from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.infrastructure.mdb.components.serialization import encode_position
+from ost_visualizer.infrastructure.persistence.repositories import (
+    file_project_repository,
+    json_waiting_sql_change_journal,
+)
+from ost_visualizer.infrastructure.sql.remote_change_reader import (
+    SqlRemoteChangeReader,
+)
+from tests.helpers.sql import sqlite_v1_database as v1
+from tests.helpers.sql.two_session_model import TwoSessionModel, entity
+
+_POSITION = encode_position([0.0, 0.0, 10.0, 0.0])
+_BIDS = (8, 9)
+
+
+class _Cursor(v1._Cursor):
+    """The joined statements, change version and transaction verbs of a refresh."""
+
+    def __init__(self, lease) -> None:
+        super().__init__(lease.database)
+        self._version = lease.version
+        self._left = []
+
+    def execute(self, sql, *params):
+        if sql.startswith("SET TRANSACTION") or sql == "BEGIN TRANSACTION":
+            return self
+        if sql == "SELECT CHANGE_TRACKING_CURRENT_VERSION()":
+            return super().execute(f"SELECT {self._version()}")
+        values = list(params)
+        self._left = []
+        for part in sql.split("; "):
+            count = part.count("?")
+            self._left.append((part, values[:count]))
+            del values[:count]
+        self.nextset()
+        return self
+
+    def nextset(self):
+        if not self._left:
+            return False
+        sql, params = self._left.pop(0)
+        super().execute(sql, *params)
+        return True
+
+
+class _Lease(v1._Lease):
+    def __init__(self, database, version) -> None:
+        super().__init__(database)
+        self.database = database
+        self.version = version
+
+    def cursor(self):
+        return _Cursor(self)
+
+
+class _Refresh:
+    def __init__(self, journal=None) -> None:
+        self.db = v1.V1SqliteDatabase()
+        self.model = TwoSessionModel()
+        shared = self.model.database
+        for bid in _BIDS:
+            self._seed(shared, bid)
+        self.notices = []
+        self.reader = v1.sql_reader_on(self.db)
+        self.reader._inspector = SimpleNamespace(inspect_connection=lambda _lease: None)
+        self.reader._validator = SimpleNamespace(
+            validate=lambda _found: SimpleNamespace(is_valid=True)
+        )
+        self.reader._descriptor_registry = SimpleNamespace(
+            resolve=lambda database_id: SimpleNamespace(
+                database_id=database_id, display_name="Shared"
+            )
+        )
+        self.connect("A", journal)
+        self.b = self.model.add_client("B")
+
+    def _seed(self, shared, bid) -> None:
+        uid = bid * 10
+        insert = self.db.insert
+        insert("Bids", UID=bid, JobName=f"Bid {bid}")
+        insert("BidLayers", UID=uid, BidUID=bid, Name="Walls", Show=1)
+        insert("BidPages", UID=uid, BidUID=bid, Name=f"Sheet {uid}", Sequence=1)
+        insert("BidAreas", UID=uid, BidUID=bid, Name="Area")
+        insert("BidConditionFolders", UID=uid, BidUID=bid, Name="Folder")
+        insert(
+            "BidConditions", UID=uid, BidUID=bid, Name="Wall", Type=1, BidLayerUID=uid
+        )
+        insert(
+            "BidTexts",
+            UID=uid,
+            BidUID=bid,
+            BidPageUID=uid,
+            Name="Note",
+            Position=_POSITION,
+        )
+        text = str(uid)
+        shared.seed("bid", {"name": "b"}, uid=str(bid), bid=bid)
+        for kind in ("page", "condition", "layer", "area"):
+            shared.seed(kind, {"name": kind}, uid=text, bid=bid)
+        shared.seed("annotation", {"text": "n"}, uid=f"text/{text}", bid=bid)
+        for index in range(2):
+            insert(
+                "BidTakeoffs",
+                UID=uid + index,
+                BidUID=bid,
+                BidConditionUID=uid,
+                BidPageUID=uid,
+                Position=_POSITION,
+            )
+            shared.seed(
+                "takeoff",
+                {"x": 0, "page": text, "condition": text},
+                uid=str(uid + index),
+                bid=bid,
+            )
+
+    def connect(self, name, journal) -> None:
+        a = self.a = self.model.add_client(
+            name, waiting_journal=journal, cached_versions=True
+        )
+        a.events.subscribe(
+            AppEvents.STATUS_NOTICE,
+            lambda message="", **_event: self.notices.append(message),
+        )
+        lease = _Lease(self.db, lambda: self.model.database.version)
+        remote = SqlRemoteChangeReader.__new__(SqlRemoteChangeReader)
+        remote._reader = self.reader
+        remote._connections = SimpleNamespace(
+            connection=lambda _request, autocommit=False: nullcontext(lease)
+        )
+        remote._requests = SimpleNamespace(request=lambda *_a, **_k: None)
+        bids = [
+            HierarchyBidInfo(
+                str(bid),
+                f"Bid {bid}",
+                pages_without_folder=[
+                    HierarchyPageInfo(str(bid * 10), f"Sheet {bid * 10}")
+                ],
+            )
+            for bid in _BIDS
+        ]
+        repository = create_autospec(IProjectRepository, instance=True)
+        repository.register_loaded_hierarchy.side_effect = lambda file_entry, _types: (
+            HierarchyData([file_entry])
+        )
+        manager = FileManager(repository)
+        self.project = OstAggregate(manager)
+        self.project.set_hierarchy(
+            HierarchyData([HierarchyFileEntry(a.database_id, orphan_bids=bids)])
+        )
+        self.data = ProjectDataService(self.project)
+        self.loader = LoadBidUseCase(
+            self.project,
+            self.data,
+            SimpleNamespace(
+                prepare_bid_load=self._load, apply_bid_load=lambda _path: None
+            ),
+            SimpleNamespace(load_bid=lambda *_a: None),
+            SimpleNamespace(uses_sql_workspace=lambda _path: False),
+        )
+        real = RemoteChangeReconciliationService(
+            self.data, a.events, a.tokens, a.drafts, ConflictResolutionService()
+        )
+        real.local = {}
+        a.reconciliation = real
+        a.coordinator._reconciliation = real
+        a.coordinator._remote_reader = remote
+        poll, hydrate = a.store.poll_changes, a.store.hydrate_operation
+
+        def poll_changes(*args):
+            polled = poll(*args)
+            return DatabaseChangePollResult(
+                observed_batch=polled.observed_batch,
+                remote_batch=remote.hydrate_connection(
+                    polled.remote_batch.batch, lease
+                ),
+            )
+
+        a.store.poll_changes = poll_changes
+        a.store.hydrate_operation = lambda *args: remote.hydrate_connection(
+            hydrate(*args).batch, lease
+        )
+
+    def _load(self, bid, path):
+        parser = file_project_repository.MdbFileParser.__new__(
+            file_project_repository.MdbFileParser
+        )
+        parser.parser = self.reader
+        return parser.load_bid_data(path, bid)
+
+    def open(self, bid="8") -> None:
+        self.model.open(self.a)
+        self.model.open(self.b)
+        self.open_bid(bid)
+        self.rounds(4)
+
+    def open_bid(self, bid) -> None:
+        ref = BidRef(self.a.database_id, bid)
+        self.loader.apply_prepared(ref, self.loader.prepare(ref))
+        self.a.coordinator.update_presence(self.a.database_id, bid, None)
+
+    def execute(self, sql) -> None:
+        self.db.connection.execute(sql)
+        self.db.connection.commit()
+
+    def b_edits(self, kind, uid, sql=()) -> None:
+        self.b.submit(
+            "edit",
+            [_resource(kind, uid)],
+            [("update", (kind, uid), {"x": 1}, None)],
+            data_writer=lambda: [self.execute(line) for line in sql],
+        )
+
+    def a_edits(self, uid, value) -> None:
+        self.a.submit(
+            "mine",
+            [entity("takeoff", uid)],
+            [("update", ("takeoff", uid), {"x": value}, None)],
+            mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
+            cache_checked=True,
+        )
+
+    def rounds(self, count=12) -> None:
+        for _round in range(count):
+            self.model.round()
+            time.sleep(0.002)
+
+    def stored(self, uid):
+        return self.model.database.rows[("takeoff", uid)]["x"]
+
+    def shown_takeoffs(self) -> dict:
+        return {
+            t.uid: (t.page_uid, t.condition_uid, t.rotation)
+            for t in self.project.bid_takeoffs
+        }
+
+    def close(self) -> None:
+        self.model.close()
+        self.db.close()
+
+
+def _resource(kind, uid) -> ResourceRef:
+    found = entity(kind, uid)
+    return ResourceRef(
+        found.resource_type, found.resource_id, int(uid.split("/")[-1]) // 10
+    )
+
+
+_BAD_TAKEOFF_SQL = (
+    "INSERT INTO BidTakeoffs (UID, BidUID, BidConditionUID, BidPageUID, Position) "
+    "SELECT {uid}, BidUID, BidConditionUID, BidPageUID, Position FROM BidTakeoffs "
+    "WHERE UID={own}"
+)
+
+
+def _bad_takeoff(bid, uid=0) -> str:
+    return _BAD_TAKEOFF_SQL.format(uid=uid, own=bid * 10)
+
+
+_DAMAGE = {
+    "takeoff without a page": (
+        ("takeoff", "80"),
+        "UPDATE BidTakeoffs SET BidPageUID=NULL WHERE UID=81",
+        "UPDATE BidTakeoffs SET BidPageUID=80 WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff without a page, seen by a page save": (
+        ("page", "80"),
+        "UPDATE BidTakeoffs SET BidPageUID=NULL WHERE UID=81",
+        "UPDATE BidTakeoffs SET BidPageUID=80 WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff on a page of another bid": (
+        ("takeoff", "80"),
+        "UPDATE BidTakeoffs SET BidPageUID=90 WHERE UID=81",
+        "UPDATE BidTakeoffs SET BidPageUID=80 WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff without a condition": (
+        ("takeoff", "80"),
+        "UPDATE BidTakeoffs SET BidConditionUID=NULL WHERE UID=81",
+        "UPDATE BidTakeoffs SET BidConditionUID=80 WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff without a condition, seen by a page save": (
+        ("page", "80"),
+        "UPDATE BidTakeoffs SET BidConditionUID=NULL WHERE UID=81",
+        "UPDATE BidTakeoffs SET BidConditionUID=80 WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff with a missing parent": (
+        ("takeoff", "80"),
+        "UPDATE BidTakeoffs SET ParentUID=999 WHERE UID=81",
+        "UPDATE BidTakeoffs SET ParentUID=NULL WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff that is its own parent": (
+        ("takeoff", "80"),
+        "UPDATE BidTakeoffs SET ParentUID=81 WHERE UID=81",
+        "UPDATE BidTakeoffs SET ParentUID=NULL WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
+    "takeoff number": (
+        ("takeoff", "80"),
+        _bad_takeoff(8),
+        "DELETE FROM BidTakeoffs WHERE UID=0",
+        ("BidTakeoffs", "0"),
+    ),
+    "annotation number": (
+        ("annotation", "text/80"),
+        (
+            "INSERT INTO BidTexts (UID, BidUID, BidPageUID, Position) "
+            "SELECT 0, 8, 80, Position FROM BidTexts WHERE UID=80"
+        ),
+        "DELETE FROM BidTexts WHERE UID=0",
+        ("BidTexts", "0"),
+    ),
+    "page number": (
+        ("page", "80"),
+        "INSERT INTO BidPages (UID, BidUID, Name) VALUES (0, 8, 'z')",
+        "DELETE FROM BidPages WHERE UID=0",
+        ("BidPages", "0"),
+    ),
+    "condition number": (
+        ("condition", "80"),
+        "INSERT INTO BidConditions (UID, BidUID, Name, Type) VALUES (0, 8, 'z', 1)",
+        "DELETE FROM BidConditions WHERE UID=0",
+        ("BidConditions", "0"),
+    ),
+    "condition folder that is its own parent": (
+        ("condition", "80"),
+        "UPDATE BidConditionFolders SET ParentUID=80 WHERE UID=80",
+        "UPDATE BidConditionFolders SET ParentUID=NULL WHERE UID=80",
+        ("BidConditionFolders", "80"),
+    ),
+    "layer number": (
+        ("layer", "80"),
+        "INSERT INTO BidLayers (UID, BidUID, Name) VALUES (0, 8, 'z')",
+        "DELETE FROM BidLayers WHERE UID=0",
+        ("BidLayers", "0"),
+    ),
+    "area with a missing parent": (
+        ("area", "80"),
+        "UPDATE BidAreas SET ParentUID=999 WHERE UID=80",
+        "UPDATE BidAreas SET ParentUID=NULL WHERE UID=80",
+        ("BidAreas", "80"),
+    ),
+}
+_NO_PAGE = _DAMAGE["takeoff without a page"]
+_SHOWN = {"80": ("80", "80", 0.0), "81": ("80", "80", 0.0)}
+_TURN_80 = "UPDATE BidTakeoffs SET Rotation=5 WHERE UID=80"
+
+
+class DamagedRowRefreshTests(unittest.TestCase):
+    def start(self, journal=None, bid="8") -> _Refresh:
+        refresh = _Refresh(journal)
+        self.addCleanup(refresh.close)
+        refresh.open(bid)
+        self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+        return refresh
+
+    def journal(self) -> json_waiting_sql_change_journal.JsonWaitingSqlChangeJournal:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return json_waiting_sql_change_journal.JsonWaitingSqlChangeJournal(
+            Path(folder.name)
+        )
+
+    def assert_connected(self, refresh) -> None:
+        self.assertTrue(refresh.a.worker_alive())
+        self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+        self.assertEqual(refresh.a.runtime().session_generation, 1)
+
+    def reload(self, refresh) -> None:
+        self.assertTrue(refresh.a.coordinator.request_reload(refresh.a.database_id))
+        refresh.rounds(20)
+
+    def message(self, refresh) -> str:
+        return refresh.a.coordinator.status(refresh.a.database_id).message
+
+    def test_a_sound_change_is_shown(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_TURN_80,))
+        refresh.rounds()
+        self.assertEqual(refresh.shown_takeoffs()["80"], ("80", "80", 5.0))
+        self.assertEqual((refresh.notices, self.message(refresh)), ([], ""))
+
+    def test_a_damaged_row_keeps_the_connection_and_the_last_good_picture(self):
+        for name, (saved, damage, repair, row) in _DAMAGE.items():
+            with self.subTest(damage=name):
+                refresh = self.start()
+                refresh.b_edits(*saved, (damage, _TURN_80))
+                refresh.rounds()
+                self.assert_connected(refresh)
+                self.assertEqual(refresh.shown_takeoffs(), _SHOWN)
+                self.assertEqual(
+                    [page.name for page in refresh.data.get_all_pages()], ["Sheet 80"]
+                )
+                self.assertEqual(len(refresh.notices), 1)
+                self.assertIn(
+                    f"row {row[1]} of the table {row[0]} ", refresh.notices[0]
+                )
+                self.assertEqual(self.message(refresh), refresh.notices[0])
+                for _save in range(3):
+                    refresh.b_edits(*saved)
+                    refresh.rounds(4)
+                self.assertEqual(len(refresh.notices), 1)
+                self.assert_connected(refresh)
+                refresh.execute(repair)
+                self.reload(refresh)
+                self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+                self.assertEqual(refresh.shown_takeoffs()["80"], ("80", "80", 5.0))
+                self.assertEqual(self.message(refresh), "")
+                self.assertEqual(len(refresh.notices), 1)
+
+    def test_a_row_without_a_number_or_with_a_repeated_one_is_named(self):
+        for uid, words in (
+            ("NULL", "a row without a number in the table BidTakeoffs "),
+            ("80", "row 80 of the table BidTakeoffs "),
+        ):
+            with self.subTest(uid=uid):
+                refresh = self.start()
+                refresh.execute("CREATE TABLE Copy AS SELECT * FROM BidTakeoffs")
+                refresh.execute("DROP TABLE BidTakeoffs")
+                refresh.execute("ALTER TABLE Copy RENAME TO BidTakeoffs")
+                refresh.b_edits("takeoff", "80", (_bad_takeoff(8, uid),))
+                refresh.rounds()
+                self.assert_connected(refresh)
+                self.assertEqual(refresh.shown_takeoffs(), _SHOWN)
+                self.assertEqual(len(refresh.notices), 1)
+                self.assertIn(words, refresh.notices[0])
+
+    def test_damage_in_another_bid_is_not_noticed(self):
+        for name, (saved, damage, _repair, _row) in _DAMAGE.items():
+            with self.subTest(damage=name):
+                refresh = self.start(bid="9")
+                refresh.b_edits(*saved, (damage,))
+                refresh.rounds()
+                refresh.b_edits(
+                    "takeoff",
+                    "90",
+                    ("UPDATE BidTakeoffs SET Rotation=7 WHERE UID=90",),
+                )
+                refresh.rounds()
+                self.assert_connected(refresh)
+                self.assertEqual(refresh.shown_takeoffs()["90"], ("90", "90", 7.0))
+                self.assertEqual((refresh.notices, self.message(refresh)), ([], ""))
+                refresh.a_edits("91", 4)
+                refresh.rounds()
+                self.assertEqual(refresh.stored("91"), 4)
+                refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+                refresh.rounds(30)
+                self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+                self.assertEqual(refresh.notices, [])
+
+    def test_a_good_change_in_the_same_batch_as_the_damage_is_shown(self):
+        refresh = self.start(bid="9")
+        refresh.b_edits("takeoff", "80", (_bad_takeoff(8),))
+        refresh.b_edits(
+            "takeoff", "90", ("UPDATE BidTakeoffs SET Rotation=7 WHERE UID=90",)
+        )
+        refresh.rounds()
+        self.assert_connected(refresh)
+        self.assertEqual(refresh.shown_takeoffs()["90"], ("90", "90", 7.0))
+
+    def test_two_damaged_bids_each_name_their_own_row(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.b_edits("takeoff", "90", (_bad_takeoff(9),))
+        refresh.rounds()
+        self.assert_connected(refresh)
+        self.assertEqual(len(refresh.notices), 1)
+        self.assertIn("row 81 ", refresh.notices[0])
+        refresh.execute("DELETE FROM BidTakeoffs WHERE UID=0")
+        ref = BidRef(refresh.a.database_id, "9")
+        refresh.open_bid("9")
+        refresh.model.round()
+        self.assertEqual(self.message(refresh), "")
+        self.assertEqual(refresh.data.get_current_bid_ref(), ref)
+        refresh.b_edits("takeoff", "90", (_bad_takeoff(9),))
+        refresh.rounds()
+        self.assert_connected(refresh)
+        self.assertEqual(len(refresh.notices), 2)
+        self.assertIn("row 0 ", refresh.notices[1])
+
+    def test_a_good_change_after_the_damage_is_not_lost(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        refresh.execute(_NO_PAGE[2])
+        refresh.b_edits(
+            "condition",
+            "80",
+            ("UPDATE BidConditions SET Name='Beam' WHERE UID=80", _TURN_80),
+        )
+        refresh.rounds()
+        self.assertEqual(refresh.shown_takeoffs(), _SHOWN)
+        self.assertEqual(refresh.data.get_bid_conditions()["80"].name, "Wall")
+        self.assertNotEqual(self.message(refresh), "")
+        self.reload(refresh)
+        self.assertEqual(refresh.shown_takeoffs()["80"], ("80", "80", 5.0))
+        self.assertEqual(refresh.data.get_bid_conditions()["80"].name, "Beam")
+        self.assertEqual(self.message(refresh), "")
+
+    def test_a_reload_before_the_repair_keeps_the_picture_and_says_nothing_new(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        self.reload(refresh)
+        self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+        self.assertEqual(refresh.shown_takeoffs(), _SHOWN)
+        self.assertEqual(len(refresh.notices), 1)
+        self.assertEqual(self.message(refresh), refresh.notices[0])
+
+    def test_a_reload_that_finds_another_damaged_row_names_it(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        refresh.execute(_NO_PAGE[2])
+        refresh.execute(_bad_takeoff(8))
+        self.reload(refresh)
+        self.assertEqual(len(refresh.notices), 2)
+        self.assertIn("row 0 ", refresh.notices[1])
+
+    def test_a_reading_without_the_damaged_bid_does_not_call_it_repaired(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        remote = refresh.a.coordinator._remote_reader
+        for bid_uid in (None, 9):
+            hydrated = remote.initial_reconciliation(refresh.a.database_id, bid_uid, 0)
+            self.assertTrue(refresh.a.reconciliation.apply(hydrated).applied)
+            self.assertIsNotNone(
+                refresh.a.reconciliation.damaged_bid(refresh.a.database_id)
+            )
+
+    def test_a_reload_is_not_started_without_a_connection(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+        refresh.a.store.go_offline(5)
+        refresh.rounds(2)
+        self.assertEqual(refresh.a.state(), SynchronizationState.DISCONNECTED)
+        self.assertFalse(refresh.a.coordinator.request_reload(refresh.a.database_id))
+        refresh.a.coordinator.update_presence(refresh.a.database_id, "8", None)
+        self.assertEqual(refresh.a.state(), SynchronizationState.DISCONNECTED)
+        refresh.rounds(40)
+        self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+
+    def test_a_healthy_bid_has_nothing_to_reload(self):
+        refresh = self.start()
+        self.assertFalse(refresh.a.coordinator.request_reload(refresh.a.database_id))
+
+    def test_the_tree_keeps_the_pages_of_the_damaged_bid(self):
+        for shown in ("8", "9"):
+            with self.subTest(shown=shown):
+                refresh = self.start(bid=shown)
+                refresh.b_edits("page", "80", (_DAMAGE["page number"][1],))
+                refresh.rounds()
+                refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+                refresh.rounds(30)
+                info = refresh.data.get_hierarchy().find_bid_info(
+                    BidRef(refresh.a.database_id, "8")
+                )
+                self.assertEqual(
+                    [page.uid for page in info.pages_without_folder], ["80"]
+                )
+
+    def tree_after(self, refresh, *changes) -> dict:
+        for change in changes:
+            refresh.execute(change)
+        remote = refresh.a.coordinator._remote_reader
+        hydrated = remote.initial_reconciliation(refresh.a.database_id, None, 0)
+        self.assertTrue(refresh.a.reconciliation.apply(hydrated).applied)
+        file_entry = refresh.data.get_hierarchy().loaded_files[0]
+        return {
+            bid.name: [page.uid for page in bid.pages_without_folder]
+            for bid in file_entry.orphan_bids
+        }
+
+    def test_the_tree_goes_on_for_everything_but_the_pages_of_damaged_bids(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        tree = self.tree_after(
+            refresh,
+            "INSERT INTO BidPages (UID, BidUID, Name) VALUES (82, 8, 'new')",
+            "INSERT INTO BidPageFolders (UID, BidUID, Name) VALUES (85, 8, 'new')",
+            "UPDATE Bids SET JobName='Renamed' WHERE UID=8",
+            "INSERT INTO BidPages (UID, BidUID, Name) VALUES (0, 9, 'z')",
+            "INSERT INTO Bids (UID, JobName) VALUES (10, 'Bid 10')",
+            "INSERT INTO BidPages (UID, BidUID, Name) VALUES (-1, 10, 'z')",
+        )
+        self.assertEqual(tree, {"Renamed": ["80"], "Bid 9": ["90"], "Bid 10": []})
+        shown = BidRef(refresh.a.database_id, "8")
+        self.assertFalse(refresh.data.get_hierarchy().find_bid_info(shown).folders)
+
+    def test_new_pages_of_a_bid_with_a_damaged_takeoff_reach_the_tree(self):
+        refresh = self.start(bid="9")
+        refresh.execute(_NO_PAGE[1])
+        refresh.execute("INSERT INTO BidPages (UID, BidUID, Name) VALUES (82, 8, 'n')")
+        remote = refresh.a.coordinator._remote_reader
+        hydrated = remote.initial_reconciliation(refresh.a.database_id, 8, 0)
+        self.assertEqual(list(hydrated.damaged_rows_by_bid), [8])
+        self.assertTrue(refresh.a.reconciliation.apply(hydrated).applied)
+        info = refresh.data.get_hierarchy().find_bid_info(
+            BidRef(refresh.a.database_id, "8")
+        )
+        self.assertEqual({page.uid for page in info.pages_without_folder}, {"80", "82"})
+
+    def test_a_damaged_bid_that_was_deleted_leaves_the_tree(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        tree = self.tree_after(refresh, "DELETE FROM Bids WHERE UID=8")
+        self.assertEqual(tree, {"Bid 9": ["90"]})
+
+    def test_a_sound_area_waits_with_the_rest_of_the_picture(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        refresh.b_edits("area", "80", ("UPDATE BidAreas SET Name='New' WHERE UID=80",))
+        refresh.rounds()
+        self.assertEqual(
+            [area.name for area in refresh.project.bid_areas.values()], ["Area"]
+        )
+        refresh.execute(_NO_PAGE[2])
+        self.reload(refresh)
+        self.assertEqual(
+            [area.name for area in refresh.project.bid_areas.values()], ["New"]
+        )
+
+    def test_only_the_versions_of_what_is_shown_are_taken_over(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        refresh.a.tokens.apply_remote_changes = create_autospec(
+            refresh.a.tokens.apply_remote_changes
+        )
+        resources = (
+            _resource("takeoff", "80"),
+            _resource("takeoff", "90"),
+            ResourceRef("cover_sheet", "8", 8),
+        )
+        changes = tuple(
+            DatabaseChange(
+                sequence=9,
+                commit_version=9,
+                transaction_id="t",
+                source_session_id=None,
+                resource=resource,
+                operation=ChangeOperation.UPDATE,
+            )
+            for resource in resources
+        )
+        batch = DatabaseChangeBatch(
+            database_id=refresh.a.database_id,
+            feed_epoch="",
+            minimum_valid_version=0,
+            high_water_version=9,
+            delivered_through_version=9,
+            changes=changes,
+        )
+        remote = refresh.a.coordinator._remote_reader
+        hydrated = remote.hydrate_connection(
+            batch, _Lease(refresh.db, lambda: refresh.model.database.version)
+        )
+        self.assertTrue(refresh.a.reconciliation.apply(hydrated).applied)
+        taken = refresh.a.tokens.apply_remote_changes.call_args.args[1]
+        self.assertEqual([change.resource for change in taken], list(resources[1:]))
+
+    def test_a_damaged_page_folder_is_found_when_the_tree_is_read(self):
+        refresh = self.start()
+        refresh.execute(
+            "INSERT INTO BidPageFolders (UID, BidUID, Name, ParentUID) "
+            "VALUES (88, 8, 'z', 88)"
+        )
+        refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+        refresh.rounds(30)
+        self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+        self.assertEqual(len(refresh.notices), 1)
+        self.assertIn("row 88 of the table BidPageFolders ", refresh.notices[0])
+        refresh.execute("DELETE FROM BidPageFolders WHERE UID=88")
+        self.reload(refresh)
+        self.assertEqual(self.message(refresh), "")
+
+    def test_the_own_save_of_a_damaged_bid_is_answered(self):
+        refresh = self.start()
+        refresh.execute(_NO_PAGE[1])
+        refresh.a_edits("80", 3)
+        refresh.rounds()
+        self.assert_connected(refresh)
+        self.assertEqual(refresh.stored("80"), 3)
+        self.assertEqual(refresh.shown_takeoffs(), _SHOWN)
+        self.assertEqual(len(refresh.notices), 1)
+        self.assertFalse(
+            refresh.a.coordinator._pending_mutations.for_database(refresh.a.database_id)
+        )
+
+    def test_the_damaged_bid_cannot_be_taken_into_editing(self):
+        refresh = self.start()
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        answers = []
+        for uid in ("80", "90"):
+            refresh.a.coordinator.request_local_edit(
+                refresh.a.database_id, (_resource("takeoff", uid),), answers.append
+            )
+            refresh.rounds(6)
+        self.assertEqual([answer.granted for answer in answers], [False, True])
+        self.assertEqual(answers[0].message, refresh.notices[0])
+
+    def test_an_edit_on_the_old_picture_does_not_replace_an_unseen_change(self):
+        for reconnect in (False, True):
+            with self.subTest(reconnect=reconnect):
+                refresh = self.start()
+                refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+                refresh.rounds()
+                if reconnect:
+                    refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+                    refresh.rounds(30)
+                refresh.a_edits("80", 3)
+                refresh.rounds()
+                self.assertEqual(refresh.stored("80"), 1)
+                refresh.a_edits("81", 3)
+                refresh.rounds()
+                self.assertEqual(refresh.stored("81"), 3)
+
+    def waiting(self, refresh, damage) -> None:
+        refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+        refresh.a.store.go_offline(5)
+        refresh.rounds(2)
+        self.assertEqual(refresh.a.state(), SynchronizationState.DISCONNECTED)
+        refresh.a_edits("81", 7)
+        refresh.b_edits("takeoff", "80", (damage,))
+
+    def test_a_waiting_change_is_saved_although_the_bid_is_damaged(self):
+        for name in (
+            "takeoff without a page",
+            "takeoff without a condition",
+            "takeoff number",
+            "page number",
+        ):
+            with self.subTest(damage=name):
+                refresh = self.start(self.journal())
+                self.waiting(refresh, _DAMAGE[name][1])
+                refresh.rounds(40)
+                self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+                self.assertEqual(refresh.stored("81"), 7)
+                self.assertEqual(len(refresh.notices), 1)
+                refresh.execute(_DAMAGE[name][2])
+                self.reload(refresh)
+                self.assertEqual(refresh.stored("81"), 7)
+
+    def test_a_change_queued_during_the_reload_is_saved(self):
+        refresh = self.start(self.journal())
+        refresh.b_edits("takeoff", "80", (_NO_PAGE[1],))
+        refresh.rounds()
+        refresh.a_edits("81", 6)
+        self.assertTrue(refresh.a.coordinator.request_reload(refresh.a.database_id))
+        refresh.rounds(30)
+        self.assertEqual(refresh.stored("81"), 6)
+
+    def test_a_waiting_change_of_the_damaged_bid_survives_a_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            refresh = self.start(
+                json_waiting_sql_change_journal.JsonWaitingSqlChangeJournal(
+                    Path(folder)
+                )
+            )
+            self.waiting(refresh, _NO_PAGE[1])
+            refresh.model.round()
+            refresh.model.crash(refresh.a, Path(folder))
+            refresh.connect(
+                "A2",
+                json_waiting_sql_change_journal.JsonWaitingSqlChangeJournal(
+                    Path(folder)
+                ),
+            )
+            refresh.model.open(refresh.a)
+            refresh.open_bid("9")
+            refresh.rounds(20)
+            self.assertEqual(len(refresh.a.replayed), 1)
+            self.assertEqual(refresh.stored("81"), 7)
+            self.assertEqual(refresh.notices, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,6 +21,7 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.texts import (
     SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+    SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
     SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     SETTINGS_BAR_TITLE_BID_AREAS,
     SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
@@ -30,6 +31,12 @@ from tests.presentation.dialogs.master_data_support import (
     MasterSettingsBar as _master_data_support_MasterSettingsBar,
     _app as _master_data_support__app,
 )
+
+
+def _area_callbacks(load, **callbacks) -> SettingsBarAreaCallbacks:
+    return SettingsBarAreaCallbacks(
+        load_areas_fn=load, load_areas_to_edit_fn=load, **callbacks
+    )
 
 
 def _destroyed_area_picker() -> AssertionError:
@@ -72,8 +79,8 @@ class PageAreaContinuationTests(unittest.TestCase):
                         access,
                         make_workspace_state_model(),
                         get_page_fn=pages.get,
-                        area_callbacks=SettingsBarAreaCallbacks(
-                            load_areas_fn=load, save_areas_fn=lambda *args, **kwargs: {}
+                        area_callbacks=_area_callbacks(
+                            load=load, save_areas_fn=lambda *args, **kwargs: {}
                         ),
                     )
                     bar.load_bid_areas(BidRef("db", "bid"))
@@ -591,9 +598,7 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=event_bus,
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=load_areas, save_areas_fn=save_areas
-            ),
+            area_callbacks=_area_callbacks(load=load_areas, save_areas_fn=save_areas),
             refresh_areas_fn=refresh_areas,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
             get_page_fn=lambda uid, pages={}: pages.setdefault(uid, object()),
@@ -676,8 +681,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: save_calls.append((args, kwargs)),
             ),
             refresh_areas_fn=refresh_calls.append,
@@ -727,8 +732,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=load_areas, save_areas_fn=lambda *args, **kwargs: None
+            area_callbacks=_area_callbacks(
+                load=load_areas, save_areas_fn=lambda *args, **kwargs: None
             ),
             refresh_areas_fn=lambda *_args: None,
             ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
@@ -765,8 +770,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *_args, **_kwargs: {},
             ),
             refresh_areas_fn=lambda _file_path: self.fail(
@@ -866,8 +871,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [area],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [area],
                 save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
                 save_areas_async_fn=save_async,
             ),
@@ -944,8 +949,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=EventBus(),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: sync_calls.append((args, kwargs)),
                 save_areas_async_fn=lambda *args: async_calls.append(args),
                 uses_async_areas_fn=lambda file_path: file_path == "sql-database",
@@ -1024,8 +1029,8 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
         bar = _master_data_support_MasterSettingsBar(
             _master_data_support_FakeIconProvider(),
             event_bus=event_bus,
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [
                     BidArea("area-1", "bid-1", "", "Area 1", 0)
                 ],
                 save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
@@ -1085,7 +1090,10 @@ class _AreaPickerStub:
         save_async_fn=None,
     ):
         self.captured.update(
-            save_fn=save_fn, save_async_fn=save_async_fn, on_saved_fn=on_saved_fn
+            save_fn=save_fn,
+            save_async_fn=save_async_fn,
+            on_saved_fn=on_saved_fn,
+            used_uids_fn=used_uids_fn,
         )
 
     def get_selected_uid(self):
@@ -1160,8 +1168,8 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
                 saves = []
                 bar = self._bar(
                     BidRef("database", "bid-1"),
-                    area_callbacks=SettingsBarAreaCallbacks(
-                        load_areas_fn=lambda _file_path, _bid_uid: [
+                    area_callbacks=_area_callbacks(
+                        load=lambda _file_path, _bid_uid: [
                             BidArea("area-1", "bid-1", "", "Main", 1)
                         ],
                         save_areas_fn=lambda *args, _saves=saves, **_kwargs: (
@@ -1232,8 +1240,8 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         returned = []
         bar = self._bar(
             BidRef("sql-database", "bid-1"),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [],
                 save_areas_async_fn=lambda *args: async_calls.append(args) or True,
             ),
             refresh_areas_fn=lambda *_args: [],
@@ -1258,8 +1266,8 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         area = BidArea("area-2", "bid-1", "", "Area 2", 1)
         bar = self._bar(
             BidRef("sql-database", "bid-1"),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
                 save_areas_async_fn=lambda *args: True,
             ),
@@ -1278,8 +1286,8 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         area = BidArea("area-2", "bid-1", "", "Area 2", 1)
         bar = self._bar(
             BidRef("db.mdb", "bid-1"),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [],
                 save_areas_fn=lambda *args, **kwargs: {"new_0": "area-2"},
             ),
             refresh_areas_fn=lambda *_args: [area],
@@ -1301,8 +1309,8 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         area = BidArea("area-1", "bid-1", "", "Area 1", 1)
         bar = self._bar(
             BidRef("db.mdb", "bid-1"),
-            area_callbacks=SettingsBarAreaCallbacks(
-                load_areas_fn=lambda _file_path, _bid_uid: [area],
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: [area],
                 save_areas_fn=lambda *args, **kwargs: {},
             ),
             refresh_areas_fn=lambda *_args: [],
@@ -1321,3 +1329,142 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
 
         self._browse(bar, exec_picker)
         self.assertEqual(area_changes, [("db.mdb", "page-1", "")])
+
+    def _bar_with_stored_area(self, again):
+        def stored():
+            return [BidArea("area-1", "bid-1", "", "Area 1", 1)]
+
+        reads = [stored, stored, again]
+        bar = self._bar(
+            BidRef("db.mdb", "bid-1"),
+            page_area_uid="area-1",
+            area_callbacks=_area_callbacks(
+                load=lambda _file_path, _bid_uid: reads.pop(0)(),
+                save_areas_fn=lambda *args, **kwargs: {},
+            ),
+            refresh_areas_fn=lambda *_args: [],
+        )
+        changes = []
+        bar.area_change_requested.connect(lambda *args: changes.append(args))
+        return bar, changes
+
+    def test_areas_that_cannot_be_read_again_leave_the_page_area_alone(self):
+        failure = OSError("file in use")
+        for unread, error in (
+            (lambda: None, None),
+            (Mock(side_effect=failure), failure),
+        ):
+            for answer, selected in (
+                (QtWidgets.QDialog.DialogCode.Rejected, None),
+                (QtWidgets.QDialog.DialogCode.Accepted, "area-1"),
+            ):
+                with self.subTest(error=error, answer=answer):
+                    bar, changes = self._bar_with_stored_area(unread)
+                    with (
+                        patch(f"{SettingsBar.__module__}.show_warning") as warning,
+                        patch.object(
+                            _AreaPickerStub,
+                            "get_selected_uid",
+                            lambda _picker, uid=selected: uid,
+                        ),
+                    ):
+                        self._browse(bar, lambda *_args, code=answer: code)
+                    self.assertEqual(changes, [])
+                    self.assertEqual(bar.get_selected_area_uid(), "area-1")
+                    warning.assert_called_once_with(
+                        bar,
+                        SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+                        SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
+                        error,
+                        context="Failed to read the bid areas again",
+                    )
+
+    def test_a_cancelled_window_without_a_save_never_clears_the_page_area(self):
+        bar, changes = self._bar_with_stored_area(list)
+        self._browse(bar, lambda *_args: QtWidgets.QDialog.DialogCode.Rejected)
+        self.assertEqual(changes, [])
+
+    def test_saved_areas_that_cannot_be_read_again_leave_the_page_area_alone(self):
+        def save_and_cancel(*_args):
+            _AreaPickerStub.captured["on_saved_fn"]()
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        bar, changes = self._bar_with_stored_area(lambda: None)
+        with patch(f"{SettingsBar.__module__}.show_warning") as warning:
+            self._browse(bar, save_and_cancel)
+        self.assertEqual(changes, [])
+        self.assertEqual(bar.get_selected_area_uid(), "area-1")
+        warning.assert_called_once_with(
+            bar,
+            SETTINGS_BAR_TITLE_BID_AREAS,
+            SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
+            None,
+            context="Failed to read the bid areas again",
+        )
+
+    def test_a_save_that_keeps_the_page_area_never_clears_it(self):
+        def save_and_cancel(*_args):
+            _AreaPickerStub.captured["on_saved_fn"]()
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        area = BidArea("area-1", "bid-1", "", "Area 1", 1)
+        for page_area in ("area-1", ""):
+            with self.subTest(page_area=page_area):
+                bar, changes = self._bar_with_stored_area(lambda: [area])
+                bar.load_page("page-1", 1.0, 1.0, page_area)
+                self._browse(bar, save_and_cancel)
+                self.assertEqual(changes, [])
+                self.assertEqual(bar.get_selected_area_uid(), page_area)
+
+    def test_a_cancelled_window_shows_the_areas_as_they_are_stored_now(self):
+        now = [
+            BidArea("area-1", "bid-1", "", "Area 1", 1),
+            BidArea("area-2", "bid-1", "", "Area 2", 2),
+        ]
+        bar, changes = self._bar_with_stored_area(lambda: now)
+        bar.update_area_usage({"area-1", "area-2"}, {"area-2"})
+        self._browse(bar, lambda *_args: QtWidgets.QDialog.DialogCode.Rejected)
+        items = bar.area_combo._area_items
+        self.assertFalse(items["area-1"].font().bold())
+        self.assertTrue(items["area-2"].font().bold())
+        self.assertEqual(changes, [])
+        self.assertEqual(bar.get_selected_area_uid(), "area-1")
+
+    def test_the_area_window_does_not_open_without_the_right_to_edit_pages(self):
+        for allowed in (True, False):
+            with self.subTest(allowed=allowed):
+                opened = []
+                bar = self._bar(
+                    BidRef("database", "bid-1"),
+                    area_callbacks=_area_callbacks(
+                        load=lambda *_args: [], save_areas_fn=lambda *_args: None
+                    ),
+                    refresh_areas_fn=lambda *_args: [],
+                    ui_access_manager=SimpleNamespace(
+                        is_allowed=lambda _feature, allowed=allowed: allowed
+                    ),
+                )
+
+                def exec_picker(picker, _event_bus, opened=opened):
+                    opened.append(picker)
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                self._browse(bar, exec_picker)
+                self.assertEqual(len(opened), int(allowed))
+
+    def test_the_area_window_asks_which_areas_are_in_use_when_it_needs_them(self):
+        in_use = {"area-1"}
+        bar = self._bar(
+            BidRef("database", "bid-1"),
+            area_callbacks=_area_callbacks(
+                load=lambda *_args: [],
+                save_areas_fn=lambda *_args: None,
+                used_area_uids_fn=lambda: set(in_use),
+            ),
+            refresh_areas_fn=lambda *_args: [],
+        )
+        self._browse(bar, lambda *_args: QtWidgets.QDialog.DialogCode.Rejected)
+        in_use.add("area-2")
+        self.assertEqual(
+            _AreaPickerStub.captured["used_uids_fn"](), {"area-1", "area-2"}
+        )

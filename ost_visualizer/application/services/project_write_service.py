@@ -228,7 +228,10 @@ from ..errors import (
     unsupported_plan_property_mutation,
 )
 from ..events.app_events import AppEvents
-from ..interfaces.i_database_mutation_executor import IMutationRecorder
+from ..interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
+    IMutationRecorder,
+)
 from ..interfaces.i_mdb_connection_manager import IMdbConnectionManager
 from ..layer_change_impact import layer_rename_preserves_rendering
 from ..use_cases.project.create_bid_use_case import CreateBidUseCase
@@ -1103,6 +1106,15 @@ class ProjectWriteService(DatabaseMutationWriteService):
             result.outcome_status == MutationOutcomeStatus.COMMITTED and result.value
         )
 
+    def _execute_boolean_edit(
+        self, db_path: str, resources: tuple[ResourceRef, ...], *change
+    ) -> bool:
+        try:
+            return self._execute_boolean_resource_mutation(db_path, resources, *change)
+        except DatabaseWriteError as error:
+            self._log_refused_write(resources, error)
+            return False
+
     def locked_bid_refusal(
         self, db_path: str, bid_uid: str | None = None
     ) -> QueuedMutationResult | None:
@@ -1496,7 +1508,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return new_uid
 
         try:
-            mutation = self._execute_database_mutation(db_path, (collection,), create)
+            mutation = self._execute_edit_mutation(db_path, (collection,), create)
         except (ConditionNumberOverflowError, InvalidConditionSpecError) as exc:
             return CreateConditionResult(
                 None, write_success=False, reload_success=False, user_message=str(exc)
@@ -1575,9 +1587,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 recorder.record(collection, ChangeOperation.UPDATE)
             return new_uid
 
-        mutation = self._execute_database_mutation(
-            db_path, (collection,), create_folder
-        )
+        mutation = self._execute_edit_mutation(db_path, (collection,), create_folder)
         new_uid = (
             mutation.value
             if mutation.outcome_status == MutationOutcomeStatus.COMMITTED
@@ -1617,7 +1627,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 recorder.record(resource, ChangeOperation.UPDATE)
             return success
 
-        mutation = self._execute_database_mutation(db_path, (resource,), rename)
+        mutation = self._execute_edit_mutation(db_path, (resource,), rename)
         success = bool(
             mutation.outcome_status == MutationOutcomeStatus.COMMITTED
             and mutation.value
@@ -1693,9 +1703,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 recorder.record(collection, ChangeOperation.UPDATE)
             return success
 
-        mutation = self._execute_database_mutation(
-            db_path, (collection,), delete_folders
-        )
+        mutation = self._execute_edit_mutation(db_path, (collection,), delete_folders)
         success = bool(
             mutation.outcome_status == MutationOutcomeStatus.COMMITTED
             and mutation.value
@@ -2131,7 +2139,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 )
             return result
 
-        mutation = self._execute_database_mutation(db_path, (resource,), update)
+        mutation = self._execute_edit_mutation(db_path, (resource,), update)
         if (
             mutation.outcome_status != MutationOutcomeStatus.COMMITTED
             or mutation.value is None
@@ -2186,7 +2194,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return success
 
         try:
-            mutation = self._execute_database_mutation(db_path, (collection,), reorder)
+            mutation = self._execute_edit_mutation(db_path, (collection,), reorder)
         except ConditionNumberOverflowError as exc:
             return WriteReloadResult(
                 None, failure_reason=str(exc), user_message=str(exc)
@@ -2222,7 +2230,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         resource = ResourceRef(
             "takeoff", takeoff_uid, self._active_bid_uid_for(db_path)
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             (resource,),
             ChangeOperation.UPDATE,
@@ -2262,7 +2270,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 [(uid, scales.takeoff(uid, position)) for uid, position in positions],
             )
 
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -2285,7 +2293,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ResourceRef("takeoff", str(uid), self._active_bid_uid_for(db_path))
             for uid, _rotation in rotations
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -2308,7 +2316,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ResourceRef("takeoff", str(uid), self._active_bid_uid_for(db_path))
             for uid, _properties in updates
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -2351,7 +2359,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ResourceRef("takeoff", str(uid), self._active_bid_uid_for(db_path))
             for uid in takeoff_uids
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -2417,7 +2425,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ResourceRef("takeoff", str(uid), self._active_bid_uid_for(db_path))
             for uid in takeoff_uids
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -2441,7 +2449,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ResourceRef("takeoff", str(uid), self._active_bid_uid_for(db_path))
             for uid in takeoff_uids
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -2567,7 +2575,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         mutation_resources, existing = _dependency_checks(
             (collection,), consistency_resources, _PLACEMENT_VALUE_DEPENDENCIES
         )
-        return self._execute_database_mutation(
+        return self._execute_edit_mutation(
             db_path,
             mutation_resources,
             insert,
@@ -3055,7 +3063,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return True
 
         try:
-            mutation = self._execute_database_mutation(
+            mutation = self._execute_edit_mutation(
                 database_id,
                 checked_resources,
                 delete,
@@ -3280,7 +3288,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             checked_resources, existing = _dependency_checks(
                 resources, dependencies, _PLAN_ITEM_VALUE_DEPENDENCIES
             )
-            mutation = self._execute_database_mutation(
+            mutation = self._execute_edit_mutation(
                 database_id,
                 checked_resources,
                 save,
@@ -3746,7 +3754,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 dependencies,
                 _PLAN_ITEM_VALUE_DEPENDENCIES,
             )
-            mutation = self._execute_database_mutation(
+            mutation = self._execute_edit_mutation(
                 database_id,
                 checked_resources,
                 save,
@@ -4660,7 +4668,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             checked_resources, existing = _dependency_checks(
                 resources, dependencies, _PLACEMENT_VALUE_DEPENDENCIES
             )
-            mutation = self._execute_database_mutation(
+            mutation = self._execute_edit_mutation(
                 database_id,
                 checked_resources,
                 paste,
@@ -4878,7 +4886,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             checked_resources, existing = _dependency_checks(
                 resources, dependencies, _CONDITION_VALUE_DEPENDENCIES
             )
-            mutation = self._execute_database_mutation(
+            mutation = self._execute_edit_mutation(
                 database_id,
                 checked_resources,
                 work,
@@ -8036,7 +8044,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ResourceRef("takeoff", str(uid), self._active_bid_uid_for(db_path))
             for uid in takeoff_uids
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.DELETE,
@@ -8054,7 +8062,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         bid_uid = self._active_bid_uid_for(db_path)
         page = self._project_data.get_page(page_uid)
         resource = ResourceRef("page", page_uid, bid_uid)
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             (resource,),
             ChangeOperation.UPDATE,
@@ -8087,7 +8095,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         bid_uid = self._active_bid_uid_for(db_path)
         page = self._project_data.get_page(page_uid)
         resource = ResourceRef("page", page_uid, bid_uid)
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             (resource,),
             ChangeOperation.UPDATE,
@@ -8145,11 +8153,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 all_saved = saved and all_saved
             return any_saved, all_saved
 
-        mutation = self._execute_database_mutation(
-            db_path,
-            tuple(ResourceRef("page", uid, bid_uid) for uid in valid_page_uids),
-            save_all,
-        )
+        resources = tuple(ResourceRef("page", uid, bid_uid) for uid in valid_page_uids)
+        mutation = self._execute_edit_mutation(db_path, resources, save_all)
         any_success, all_success = (
             mutation.value
             if mutation.outcome_status == MutationOutcomeStatus.COMMITTED
@@ -8204,11 +8209,11 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
     def save_page_overlay_image(
         self, db_path: str, page_uid: str, overlay_image_path: str
-    ) -> bool:
+    ) -> WriteReloadResult:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
-            return False
+            return WriteReloadResult(None, write_success=False, reload_success=False)
         resource = ResourceRef("page", page_uid, self._active_bid_uid_for(db_path))
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             (resource,),
             ChangeOperation.UPDATE,
@@ -8217,7 +8222,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ),
             ("overlay_image",),
         )
-        return self._reload_after_success(db_path, success)
+        return self._reloaded_result(db_path, success)
 
     def save_page_overlay_rect_result(
         self,
@@ -8328,17 +8333,17 @@ class ProjectWriteService(DatabaseMutationWriteService):
         flip_y: bool,
         invert: bool,
         bitonal: bool,
-    ) -> bool:
+    ) -> WriteReloadResult:
         if self._bid_write_guard.blocks_active_locked_bid_write(db_path):
-            return False
+            return WriteReloadResult(None, write_success=False, reload_success=False)
         valid_page_uids = self._unique_nonempty_uids(page_uids)
         if not valid_page_uids:
-            return False
+            return WriteReloadResult(None, write_success=False, reload_success=False)
         resources = tuple(
             ResourceRef("page", uid, self._active_bid_uid_for(db_path))
             for uid in valid_page_uids
         )
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.UPDATE,
@@ -8353,7 +8358,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ),
             ("image_adjustments",),
         )
-        return self._reload_after_success(db_path, success)
+        return self._reloaded_result(db_path, success)
 
     def save_page_area(
         self,
@@ -8799,7 +8804,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 None, failure_reason=PAGE_DELETE_WOULD_LEAVE_NO_PAGE
             )
         resources = tuple(ResourceRef("page", uid, bid_uid) for uid in valid_page_uids)
-        success = self._execute_boolean_resource_mutation(
+        success = self._execute_boolean_edit(
             db_path,
             resources,
             ChangeOperation.DELETE,
@@ -8847,12 +8852,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             ("job_status",),
         )
 
-    def save_job_statuses(self, db_path: str, changes: dict) -> dict | None:
+    def save_job_statuses(self, db_path: str, changes: dict) -> WriteReloadResult:
         changes_to_write = changes or {}
         if not any(
             changes_to_write.get(key) for key in ("new", "updated", "deleted_uids")
         ):
-            return {}
+            return WriteReloadResult({}, write_success=True, reload_success=True)
         collection = ResourceRef("job_statuses_collection", "database")
 
         def save(recorder):
@@ -8862,12 +8867,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return uid_map
 
         mutation = self._execute_database_mutation(db_path, (collection,), save)
-        if mutation.outcome_status != MutationOutcomeStatus.COMMITTED:
-            return None
-        uid_map = mutation.value
-        if uid_map is None or not self.reload_and_notify(db_path):
-            return None
-        return dict(uid_map)
+        if (
+            mutation.outcome_status != MutationOutcomeStatus.COMMITTED
+            or mutation.value is None
+        ):
+            return WriteReloadResult()
+        return self._reloaded_result(db_path, True, value=dict(mutation.value))
 
     def save_employees(self, db_path: str, changes: dict) -> bool:
         return bool(self.save_employees_result(db_path, changes))
@@ -8900,23 +8905,19 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
         if result is None or result is False:
             return WriteReloadResult(None, write_success=False, reload_success=False)
-        reload_success = (
-            self.reload_and_notify(db_path)
-            if has_changes and publish_database_refreshed_after_write
-            else True
-        )
-        return WriteReloadResult(
-            result if isinstance(result, dict) else {},
-            write_success=True,
-            reload_success=reload_success,
+        return self._reloaded_result(
+            db_path,
+            True,
+            publish_database_refreshed_after_write,
+            value=result if isinstance(result, dict) else {},
         )
 
-    def save_pay_classes(self, db_path: str, changes: dict) -> dict | None:
+    def save_pay_classes(self, db_path: str, changes: dict) -> WriteReloadResult:
         changes_to_write = changes or {}
         if not any(
             changes_to_write.get(key) for key in ("new", "updated", "deleted_uids")
         ):
-            return {}
+            return WriteReloadResult({}, write_success=True, reload_success=True)
         collection = ResourceRef("pay_classes_collection", "database")
 
         def save(recorder):
@@ -8926,12 +8927,12 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return uid_map
 
         mutation = self._execute_database_mutation(db_path, (collection,), save)
-        if mutation.outcome_status != MutationOutcomeStatus.COMMITTED:
-            return None
-        uid_map = mutation.value
-        if uid_map is None or not self.reload_and_notify(db_path):
-            return None
-        return dict(uid_map)
+        if (
+            mutation.outcome_status != MutationOutcomeStatus.COMMITTED
+            or mutation.value is None
+        ):
+            return WriteReloadResult()
+        return self._reloaded_result(db_path, True, value=dict(mutation.value))
 
     def save_condition_types(self, db_path: str, changes: dict) -> dict | None:
         result = self.save_condition_types_result(db_path, changes)

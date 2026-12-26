@@ -3591,7 +3591,7 @@ class ConnectionWrapperContractTests(unittest.TestCase):
         raw_cursor = _RecordingRawCursor()
         wrapper = ConnectionWrapper(_RecordingRawConnection([raw_cursor]))
         with wrapper.cursor() as cursor:
-            self.assertIs(cursor.execute("SELECT ?", 5, timeout=2), cursor)
+            self.assertIs(cursor.execute("SELECT ?", 5), cursor)
             self.assertIs(cursor.columns(table="T"), cursor)
             self.assertIs(cursor.tables(tableType="TABLE"), cursor)
             self.assertEqual(cursor.fetchone(), ("one",))
@@ -3605,7 +3605,7 @@ class ConnectionWrapperContractTests(unittest.TestCase):
         self.assertEqual(
             raw_cursor.calls,
             [
-                ("execute", ("SELECT ?", 5), {"timeout": 2}),
+                ("execute", ("SELECT ?", 5), {}),
                 ("columns", (), {"table": "T"}),
                 ("tables", (), {"tableType": "TABLE"}),
                 ("close", (), {}),

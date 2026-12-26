@@ -22,6 +22,7 @@ from ...shared.texts import (
 from ..actions.action_ids import (
     ACTION_ADJUST_IMAGES,
     ACTION_ANNOTATION_WINDOW,
+    ACTION_ASSIGN_AREA,
     ACTION_BACKOUT_MODE,
     ACTION_CONDITIONS_SIDEBAR,
     ACTION_DEFAULT_LAYERS,
@@ -598,6 +599,8 @@ class MenuController:
     def is_context_command_enabled(self, command_key: str) -> bool:
         if command_key in ("import_ost", "import_osp"):
             return self._should_enable_import()
+        if command_key == ACTION_ASSIGN_AREA:
+            return self.ui_access_manager.is_allowed(Feature.ASSIGN_AREA)
         if command_key == ACTION_DELETE_PAGE:
             return self.handlers.ui_event.can_delete_current_page()
         export_enabled = self._export_command_enabled(command_key)
@@ -896,10 +899,10 @@ class MenuController:
     ) -> None:
         if not self.ui_access_manager.can_create_bid(file_path, target_project_uid):
             return
-        target_identity = self._resolve_project_tree_target_identity(
-            file_path, target_project_uid
-        )
-        if target_identity is None:
+        if (
+            self._resolve_project_tree_target_identity(file_path, target_project_uid)
+            is None
+        ):
             return
         uses_sql_queue = self._project_write_service.uses_sql_collaboration_mutations(
             file_path
@@ -994,9 +997,10 @@ class MenuController:
             )
             if (
                 selection_moved
-                or not self._project_tree_target_identity_is_current(
-                    file_path, target_project_uid, target_identity
+                or self._resolve_project_tree_target_identity(
+                    file_path, target_project_uid
                 )
+                is None
                 or not self.ui_access_manager.can_create_bid(
                     file_path, target_project_uid
                 )
@@ -1207,16 +1211,6 @@ class MenuController:
             return None
         return None
 
-    def _project_tree_target_identity_is_current(
-        self, file_path: str, project_uid: str | None, expected_identity
-    ) -> bool:
-        current = self._resolve_project_tree_target_identity(file_path, project_uid)
-        return bool(
-            current is not None
-            and current[0] is expected_identity[0]
-            and current[1] is expected_identity[1]
-        )
-
     def _new_folder(self) -> None:
         file_path = self._resolve_project_tree_file_path()
         if file_path is None:
@@ -1350,7 +1344,7 @@ class MenuController:
             delete_later_if_valid(dialog)
 
     def _reset_all_settings(self) -> Config:
-        self.config_service.update_app_options(Config().to_dict())
+        self.config_service.update_app_options(Config().to_dict(), replace_stored=True)
         self.window.reset_workspace_state_to_defaults()
         return self.config_service.get_config_snapshot()
 

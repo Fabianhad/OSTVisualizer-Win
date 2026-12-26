@@ -84,7 +84,7 @@ uses a sibling staging directory and commits the final directory only after its
 installed version validates; an existing directory must pass the same exact
 version check before reuse.
 
-Stray-folder check: take one snapshot as the very first step of a round, before any test run or mutation sweep (`python tools\check_stray_folders.py snapshot --state <file>`), and compare against that same baseline as the very last step, after every test run (focused, affected or full) and every mutation sweep of the round (`python tools\check_stray_folders.py compare --state <same file>`, same TEMP for both). `snapshot` refuses to overwrite an existing state file, so a later snapshot cannot silently shorten the window the compare covers; `--replace` starts a new baseline on purpose, and the report then says so. The state records when it was taken (`taken_at`), and `compare` names that time in its result line (`no stray folders since the snapshot taken at <time>`, or `<n> stray finding(s) since ...`); the report quotes that line. A state without `taken_at` still compares, with the plain result line. The state file must be outside the repository and outside every drive root (`--allow-repo` lifts only the repository rule; a state directly in a drive root is always refused). `compare` exits 1 and prints a finding for any new or changed top-level entry of the system drive (system-managed names such as `Windows`, `Users` and `$Recycle.Bin` are ignored, and `--ignore NAME` adds more but never hides a stray folder), for the stray folders `T`, `outside` and `OSTVTemp` when they are new or changed (an old untouched one is not a finding), and for any increase of `ostv_osp_*` folders in the real temp folder. Exit 2 means the tool could not run (unreadable or invalid state, a state written by another tool version, a refused path). Symbolic links and directory junctions inside a stray folder are recorded as links, never followed. Past 20,000 entries inside a stray folder the fingerprint is truncated and `compare` prints one warning line to stderr (the exit code is unchanged). The tool only reads the drive root and the temp folder; its unit test uses sandbox folders only.
+Stray-folder check: take one snapshot as the very first step of a round, before any test run or mutation sweep (`python tools\check_stray_folders.py snapshot --state <file>`), and compare against that same baseline as the very last step, after every test run (focused, affected or full) and every mutation sweep of the round (`python tools\check_stray_folders.py compare --state <same file>`, same TEMP for both). `snapshot` refuses to overwrite an existing state file, so a later snapshot cannot silently shorten the window the compare covers; `--replace` starts a new baseline on purpose, and the report then says so. The state records when it was taken (`taken_at`), and `compare` names that time in its result line (`no stray folders since the snapshot taken at <time>`, or `<n> stray finding(s) since ...`); the report quotes that line. A state without `taken_at` still compares, with the plain result line. The state file must be outside the repository and outside every drive root (`--allow-repo` lifts only the repository rule; a state directly in a drive root is always refused). `compare` exits 1 and prints a finding for any new or changed top-level entry of the system drive (system-managed names such as `Windows`, `Users` and `$Recycle.Bin` are ignored, and `--ignore NAME` adds more but never hides a stray folder; `Config.Msi` is a known Windows Installer folder and is never a finding on Windows, new or changed, but a file of that name is), for the stray folders `T`, `outside` and `OSTVTemp` when they are new or changed (an old untouched one is not a finding), and for any increase of `ostv_osp_*` folders in the real temp folder. Exit 2 means the tool could not run (unreadable or invalid state, a state written by another tool version, a refused path). Symbolic links and directory junctions inside a stray folder are recorded as links, never followed. Past 20,000 entries inside a stray folder the fingerprint is truncated and `compare` prints one warning line to stderr (the exit code is unchanged). The tool only reads the drive root and the temp folder; its unit test uses sandbox folders only.
 
 Packaging trim: the desktop build drops what the app never loads, listed once per script in `$DesktopTrimArgs` (`scripts/build.ps1`, `scripts/build-visualizer.ps1`): the Qt `tls` plugins (QtNetwork is used only for `QLocalServer`/`QLocalSocket`; license and update HTTPS goes through `urllib` and Python's `_ssl`), the `qdirect2d`, `qminimal` and `qoffscreen` platform plugins (the app runs on `windows`; nothing sets `QT_QPA_PLATFORM` or passes `-platform`, and every shortcut and file association starts `Visualizer.exe "%1"`), and `pywin`/`win32ui` with `mfc140u.dll` (reached only through pywin32's type-library browser tools; `win32com.client.Dispatch("DAO.DBEngine.120")` and `win32com.shell` do not import them). Keep `qwindows`, `qmodernwindowsstyle` (the Windows 11 style), `qsvgicon`, every `imageformats` plugin (the Cover Sheet's "All Files" choice reads the size of any raster file, and `qpdf` reads a PDF with another extension), `qt6pdf.dll`, `pdfium.dll`, `qpdf30.dll`, the C++ extensions, the MCP helpers and `unicodedata`, `_bz2` and `_lzma` (`shiboken6` imports `zipfile` at startup). `python tools\check_dependencies.py` (pinned by `tests/tools/test_check_dependencies.py`) fails when production code imports a package that `requirements.txt` does not declare, when a requirement is never imported and has no `BUILD_ONLY_REQUIREMENTS` reason, when the PySide6 modules imported differ from `QT_MODULES`, when the desktop build's `--nofollow-import-to` arguments exclude a module production imports, or when production code uses a Qt TLS class or selects a Qt platform while `$DesktopTrimArgs` drops those plugins.
 
@@ -2997,6 +2997,124 @@ says something else, these win.
   `McpReadError` texts reach the client.
 - Closing while a reload is needed offers Reload, Close Anyway and Cancel. The Undo
   and Redo tooltips name a waiting save.
+
+## Rules Added 2026-12-26
+
+These rules are newer than the sections above and below; where a sentence there
+says something else, these win. Most of this work still waits for an independent
+check (state in `tests/quality_review.json`).
+
+- Edits saved to Access go through `_execute_edit_mutation` or
+  `_execute_boolean_edit`: a driver refusal becomes a failed result and is logged
+  by resource and SQLSTATE, never with the driver text, which can name the Windows
+  user and computer. A write that raises instead must be listed in
+  `tests/integration/persistence/test_driver_refusals.py`, and its caller must
+  show the message.
+- The writer router raises `DatabaseWriteError` only for a write that ended before
+  its commit (rolled back). A failed commit is `DatabaseCommitError` and must not
+  be called "not saved". Page writes catch `DatabaseWriteError` in
+  `ProjectWriteService` and answer False.
+- Refused page changes and refused Access layer changes are told through
+  `UIEventCoordinator._tell_if_not_queued_by_bid_lock` and
+  `_tell_refused_access_save`, in a detached window through `tell_lost_change`; an
+  action lost because an earlier delayed save fails is told by
+  `_flush_or_tell_lost_change`. A change that was saved but not read again is
+  never called unsaved.
+- SQL plan edits are prepared inside `PlanEditPreparation`: an unexpected error
+  frees every mark, lease and Undo token, shows the usual message and logs only
+  the error type and stack. A queued change gets at most one failure answer. After
+  a refused save `_settle_refused_edit` runs every step through `run_every_step`
+  and always frees Undo.
+- Failed reads: `MdbReadError` (`infrastructure/mdb/schema_compatibility.py`)
+  names what could not be read; `MdbReader._connection` and
+  `MdbWriter._connection` convert driver errors with `naming_the_unread_table`.
+  The writer's schema inspector is strict: a failed column or table lookup never
+  counts as a missing table. A table an older file does not have still counts as
+  empty.
+- Exports read strictly: a table or column list that cannot be read raises
+  `UnreadTableError`, stops the export before the older file is touched, and is
+  named in the message. Tables noted unread while a bid opened stop the PDF and
+  the Summary CSV.
+- While `ProjectDataService.are_bid_areas_unread()` is true, `UIAccessManager`
+  blocks `PLACE_PLAN_ITEMS` and `ASSIGN_AREA`. The Areas window of the page
+  toolbar clears a page's area only after a save in that window removed it.
+- `BidLoadResult.bid_layers_unread` and `ProjectDataService.are_bid_layers_unread`
+  carry a failed layer read on SQL as well: the Layers panel is blocked, Create
+  and Edit Condition and Show/Hide All refuse, and the panel reads again through
+  the background bid load, never on the Qt thread. AI proposals that create
+  conditions, and an undo that removes the session folder, are refused while
+  layers or condition folders are unread; MCP `list_layers` answers with a read
+  error.
+- Layers are merged by name without regard to case and outer spaces; stored names
+  never change. Edit Condition keeps a stored layer that is not in the list when
+  the field is left blank.
+- A row damaged outside the app is confined to its bid: the reader notes it in
+  `damaged_rows_by_bid`, the reconciliation keeps the last good picture until a
+  full re-read of that bid is sound, and the connection stays healthy with the
+  damage text as its message.
+- Closing: a page or layer setting held for a reload counts in the close question
+  like one held for a reconnect. `prepare_shutdown()` returns False when a setting
+  was lost or is still held and blocked; page views never stop the close.
+  `DeferredPersistenceManager.lost_settings()` counts every lost setting, and a
+  loss while the question is open must be told.
+- The close question says "being reloaded" while
+  `SqlCollaborationCoordinator.reloading()` is true for the databases that still
+  keep writes, and "connection lost" otherwise; it promises a save only while one
+  of them still keeps its writes. After Close Anyway call `drop_waiting_saves()`:
+  a refused last save is only logged. A setting that still waits after a refused
+  last save offers Close Anyway (`confirm_close_without_settings`) and logs its
+  kind, never its value.
+- Settings file and database list: every save goes through
+  `repository.saving_alone()`, with the re-read, the merge by single setting or
+  list entry and the save inside, and no slow work such as disk checks. The lock
+  is `.<file>.lock`, held open without sharing and deleted on close; a lock not
+  obtained within the short wait counts as a file in use. The list is read only
+  from `database_entries`; any other shape counts as damaged.
+- Reset all calls `update_app_options` with `replace_stored=True`. An entry of a
+  waiting list change is added to the stored list only when it was added here; a
+  changed entry that is gone from the file stays removed. A change of the 2D
+  display mode wins over the synced setting of the other copy.
+- Edit dialogs: only `closeEvent` asks about unsaved changes, and `keyPressEvent`
+  sends Esc to `close()` (`utils/dialog.closed_by_cancel_key`). `reject()` must
+  not ask, because a lost edit lease and a changed owner call it.
+- `_BackoutHost` keeps the outlines of a host area for one paste validation only;
+  never keep it between mouse moves.
+- `ai_changeset`: `_on_segment` and `_properly_cross` share one rounding limit
+  (`_side_beyond_rounding`); a side value within it counts as on the line. The
+  raster outline of `find_regions` never leaves out pits and columns, and
+  `propose_element` says so (`_region_notes`).
+- `ring_within` and `_enters_or_covers` split every edge where the other outline
+  crosses it or has a corner on it (`_cuts_on_edge`) and judge the middle of every
+  piece (`_middles_between_cuts`), so holes that touch only at corners are judged
+  by what lies between the corners.
+- `OstAggregate.stored_layer_names` keeps the name of every layer that was read,
+  also of a layer the merged list leaves out; a bid load and a remote layer change
+  start it again. Edit Condition gets it through `get_stored_layer_name`.
+- A failed overlay alignment is told by its dialog alone: the caller passes
+  `overlay_told_by_caller`, and the shared refresh message stays silent.
+- A test that composes the real app calls
+  `compose_isolated_application(stack, home)` from
+  `tests/helpers/app_composition.py`, never `configure_application`: the hardware
+  identity file is in ProgramData, which no profile variable moves
+  (`tests/architecture/test_app_composition_isolation.py`).
+- License: a clear refusal of the stored key still counts for the license file
+  when another, unstored license was accepted meanwhile
+  (`end_stored_offline_grace`). A license file in use at the start is waited for a
+  fraction of a second and read again at the next check, unless a license was
+  accepted meanwhile. The expiry date is read only from the signed text.
+- SQL logins: a login that the container tool creates is marked in master
+  (`OSTVisualizerClientLogin` = ownership marker and login SID). Migration,
+  password change and uninstall touch an existing login only with that marker or
+  with `OSTV_CONFIRM_CLIENT_LOGIN_CHANGE=change-client-login-<CLIENT_LOGIN>`;
+  migration tries the stored client password first. Batches with several
+  statements are read to the end with `drain_results`.
+- `tools/check_architecture.py` reports a file Python cannot parse and checks a
+  file with a byte order mark like any other. `test_ruff_guard.py` also rejects `#
+  flake8: noqa` and an `extend` key in `ruff.toml`.
+- Tests and probes never write at a drive root or outside the working folder of
+  the review. `osp_importer` itself falls back to `<drive>:\OSTVTemp` when the
+  temp path is too long, so a probe of the real import must patch
+  `_extract_temp_parent_candidates`.
 
 ## MCP Guardrails
 

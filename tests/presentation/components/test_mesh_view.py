@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
+from shiboken6 import delete
 
 from ost_visualizer.application.dtos.mesh_geometry_dto import (
     MeshSceneIdentity,
@@ -484,9 +485,50 @@ class TestMeshViewLifecycle(unittest.TestCase):
                 self.assertEqual(emitted, [] if revoke_access else [["takeoff-1"]])
                 viewer.cleanup()
 
+    def test_only_the_area_action_is_off_when_no_area_may_be_assigned(self):
+        self._app()
+        viewer = OpenGLViewer(None, SimpleNamespace())
+        self.addCleanup(delete, viewer)
+        self.addCleanup(viewer.cleanup)
+        viewer._pick_enabled = True
+        viewer._selected_takeoff_uids = ["takeoff-1"]
+        viewer._selected_context_state_fn = lambda _uids: SimpleNamespace(
+            takeoff_uids=["takeoff-1"],
+            show_assign=True,
+            show_negative=True,
+            show_curved=False,
+            all_negative=False,
+            all_curved=False,
+            reassign_geometry_type=None,
+        )
+        shown = {}
+
+        class ReadMenu(QtWidgets.QMenu):
+            def exec(self, _pos):
+                shown.update(
+                    (action.text(), action.isEnabled()) for action in self.actions()
+                )
+
+        event = SimpleNamespace(globalPos=QtCore.QPoint, accept=lambda: None)
+        for off, area_enabled in (("assign_area", False), ("other", True)):
+            with (
+                self.subTest(off=off),
+                patch(
+                    "ost_visualizer.presentation.components.mesh_view.QtWidgets.QMenu",
+                    ReadMenu,
+                ),
+            ):
+                viewer._context_menu_action_state = lambda key, *, off=off: {
+                    "enabled": key != off
+                }
+                viewer.contextMenuEvent(event)
+                self.assertIs(shown["Assign to Current Area"], area_enabled)
+                self.assertIs(shown["Count as Negative Quantity"], True)
+
     def test_mesh_context_action_rejects_scene_replaced_while_menu_is_open(self):
         app = self._app()
         viewer = OpenGLViewer(None, SimpleNamespace())
+        self.addCleanup(delete, viewer)
         viewer._pick_enabled = True
         viewer._current_bid_ref = BidRef("a.mdb", "bid-1")
         viewer._latest_scene_generation = 1
@@ -534,6 +576,7 @@ class TestMeshViewLifecycle(unittest.TestCase):
     def test_cleanup_releases_viewer_ownership_when_renderer_shutdown_fails(self):
         self._app()
         viewer = OpenGLViewer(None, SimpleNamespace())
+        self.addCleanup(delete, viewer)
         renderer = SimpleNamespace(
             shutdown=lambda: (_ for _ in ()).throw(RuntimeError("shutdown failed"))
         )

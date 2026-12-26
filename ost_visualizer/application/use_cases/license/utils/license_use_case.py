@@ -1,3 +1,5 @@
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -25,6 +27,11 @@ from .....shared.texts import (
 from ....dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
 from ....errors import unknown_license_error_contract
 
+_HIDDEN = "[hidden]"
+_SHORT_VALUE_LENGTH = 6
+_LONG_ENCODED_VALUE = re.compile(
+    r"(?:[0-9a-f][-:_]?){31,}[0-9a-f]|[0-9a-z+/=_-]{40,}", re.IGNORECASE
+)
 LicenseOperation = Literal["activate", "deactivate", "validate"]
 ERROR_LICENSE_NOT_FOUND = "LICENSE_NOT_FOUND"
 ERROR_LICENSE_EXPIRED = "LICENSE_EXPIRED"
@@ -76,6 +83,25 @@ def clean_hwid(hwid: str | None) -> str | None:
     return cleaned
 
 
+def hide_private_values(text: str, private_values: Iterable[str | None]) -> str:
+    for value in private_values:
+        for part in (value, value.rpartition(":")[2]) if value else ():
+            if part:
+                text = _private_value_pattern(part).sub(_HIDDEN, text)
+    return _LONG_ENCODED_VALUE.sub(_HIDDEN, text)
+
+
+def _private_value_pattern(value: str) -> re.Pattern[str]:
+    characters = [character for character in value if character.isalnum()]
+    if not characters:
+        return re.compile(re.escape(value))
+    pattern = r"[\W_]*".join(re.escape(character) for character in characters)
+    if len(characters) < _SHORT_VALUE_LENGTH:
+        pattern = rf"(?<![^\W_]){pattern}(?![^\W_])"
+    ending = re.escape(value[value.rfind(characters[-1]) + 1 :])
+    return re.compile(rf"{pattern}(?:{ending})?", re.IGNORECASE)
+
+
 def parse_expiry_date(expiry_date_str: str | None) -> datetime | None:
     if not expiry_date_str:
         return None
@@ -91,6 +117,9 @@ def parse_expiry_date(expiry_date_str: str | None) -> datetime | None:
 def build_success_result(
     expiry_date: datetime,
     success_message: str,
+    *,
+    license_stored: bool,
+    license_version: int,
 ) -> LicenseOperationResultDto:
     message = success_message.format(expiry_date=expiry_date.strftime("%Y-%m-%d"))
     return LicenseOperationResultDto(
@@ -98,6 +127,8 @@ def build_success_result(
         operation_status=LicenseOperationStatus.SUCCESS,
         license_status=LicenseStatus.VALID,
         message=message,
+        license_stored=license_stored,
+        license_version=license_version,
     )
 
 

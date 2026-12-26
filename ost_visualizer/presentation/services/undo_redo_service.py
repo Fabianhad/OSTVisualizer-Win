@@ -561,7 +561,11 @@ class UndoRedoService:
         )
         self._next_forward_sequence += 1
         self._forward_mutations[token.token_id] = token
-        self._notify_change()
+        try:
+            self._notify_change()
+        except Exception:
+            self._forward_mutations.pop(token.token_id, None)
+            raise
         return token
 
     def bind_latest_history_to_forward_mutation(

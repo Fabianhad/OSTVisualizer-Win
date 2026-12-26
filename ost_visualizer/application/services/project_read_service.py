@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 from ...domain.entities.area import BidArea
 from ...domain.entities.cdn_type import CdnType
@@ -51,8 +52,22 @@ class ProjectReadService:
             self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
 
     def read_bid_layers(self, file_path: str, bid_uid: str) -> list[BidLayer] | None:
+        return self._read_layers(
+            self._reader.get_bid_layers_for_sidebar, file_path, bid_uid
+        )
+
+    def read_bid_layers_to_edit(
+        self, file_path: str, bid_uid: str
+    ) -> list[BidLayer] | None:
+        return self._read_layers(
+            self._reader.get_bid_layers_to_edit, file_path, bid_uid
+        )
+
+    def _read_layers(
+        self, read: Callable, file_path: str, bid_uid: str
+    ) -> list[BidLayer] | None:
         try:
-            all_layers = self._reader.get_bid_layers_for_sidebar(file_path, bid_uid)
+            all_layers = read(file_path, bid_uid)
         except Exception:
             self.logger.warning("Failed to load bid layers", exc_info=True)
             return None
@@ -61,9 +76,6 @@ class ProjectReadService:
             for layer in merge_layers_for_bid(all_layers)
             if not is_comments_layer_name(layer.name)
         ]
-
-    def get_merged_bid_layers(self, file_path: str, bid_uid: str) -> list[BidLayer]:
-        return self.read_bid_layers(file_path, bid_uid) or []
 
     def get_condition_family(
         self, file_path: str, bid_uid: str
@@ -76,9 +88,6 @@ class ProjectReadService:
         except Exception:
             self.logger.warning("Failed to load default layers", exc_info=True)
             return None
-
-    def get_cdn_types(self, file_path: str) -> dict[str, CdnType]:
-        return self.read_cdn_types(file_path) or {}
 
     def read_cdn_types(self, file_path: str) -> dict[str, CdnType] | None:
         try:
@@ -162,8 +171,25 @@ class ProjectReadService:
             return None
 
     def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea] | None:
+        return self._read_areas(self._reader.get_bid_areas, file_path, bid_uid)
+
+    def read_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea] | None:
         try:
             return self._reader.get_bid_areas(file_path, bid_uid)
+        except Exception:
+            self.logger.warning("Failed to load bid areas", exc_info=True)
+            return None
+
+    def get_bid_areas_to_edit(
+        self, file_path: str, bid_uid: str
+    ) -> list[BidArea] | None:
+        return self._read_areas(self._reader.get_area_family, file_path, bid_uid)
+
+    def _read_areas(
+        self, read: Callable, file_path: str, bid_uid: str
+    ) -> list[BidArea] | None:
+        try:
+            return read(file_path, bid_uid)
         except Exception:
             self.logger.warning("Failed to load bid areas", exc_info=True)
             self._report_unread_list(

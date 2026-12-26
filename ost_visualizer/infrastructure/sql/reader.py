@@ -69,7 +69,9 @@ class SqlProjectReader(MdbReader):
         with self._connection(database_id) as lease:
             return self.parse_file_connection(database_id, lease)
 
-    def parse_file_connection(self, database_id: str, connection):
+    def parse_file_connection(
+        self, database_id: str, connection, damaged_rows_by_bid=None
+    ):
         report = self._validator.validate(
             self._inspector.inspect_connection(connection)
         )
@@ -80,7 +82,7 @@ class SqlProjectReader(MdbReader):
                     report.user_message,
                 )
             )
-        hierarchy = self._parse_hierarchy(connection, database_id)
+        hierarchy = self._parse_hierarchy(connection, database_id, damaged_rows_by_bid)
         cdn_types = self._parse_cdn_types(connection)
         descriptor = self._descriptor_registry.resolve(database_id)
         if descriptor is None:

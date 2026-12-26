@@ -19,6 +19,7 @@ from .utils.license_use_case import (
     clean_hwid,
     clean_license_key,
     create_error_result,
+    hide_private_values,
     parse_failure_response,
     parse_signed_success_response,
 )
@@ -60,7 +61,7 @@ class ActivateLicenseUseCase:
             )
         if success and response is not None:
             return self._apply_success_response(cleaned_key, hwid, response)
-        return self._failure_result(response, cleaned_key)
+        return self._failure_result(response, cleaned_key, hwid)
 
     def _apply_success_response(
         self, cleaned_key: str, hwid: str, response: dict
@@ -72,7 +73,7 @@ class ActivateLicenseUseCase:
             self.logger.warning("License activation response contract failed")
             return contract_error
         if signed_response is None:
-            return self._failure_result(response, cleaned_key)
+            return self._failure_result(response, cleaned_key, hwid)
         if not self.model.verify_response_signature(
             cleaned_key,
             signed_response.expiry_date_text,
@@ -87,7 +88,7 @@ class ActivateLicenseUseCase:
                 message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_SERVER_RESPONSE_COULD_NOT,
             )
         try:
-            self.model.update(
+            license_version = self.model.update(
                 license_key=cleaned_key,
                 expiry_date=signed_response.expiry_date,
                 signature=signed_response.signature,
@@ -95,7 +96,7 @@ class ActivateLicenseUseCase:
                 hwid_version=HWID_VERSION,
                 signed_expiry_date=signed_response.expiry_date_text,
             )
-        except (OSError, ValueError) as exc:
+        except ValueError as exc:
             self._log_local_verification_failure(exc)
             return create_error_result(
                 operation_status=LicenseOperationStatus.FAILED,
@@ -106,6 +107,8 @@ class ActivateLicenseUseCase:
         return build_success_result(
             expiry_date=signed_response.expiry_date,
             success_message=ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
+            license_stored=self.model.license_is_stored,
+            license_version=license_version,
         )
 
     def _log_identity_unavailable(self, error: Exception) -> None:
@@ -115,7 +118,7 @@ class ActivateLicenseUseCase:
         self.logger.error("License activation local verification failed: %s", error)
 
     def _failure_result(
-        self, response: dict | None, license_key: str
+        self, response: dict | None, license_key: str, hwid: str
     ) -> LicenseOperationResultDto:
         failure = parse_failure_response(
             response,
@@ -128,7 +131,10 @@ class ActivateLicenseUseCase:
             self.model.end_offline_grace(license_key)
         self.logger.warning(
             "License activation failed: %s (code: %s)",
-            failure.server_message,
+            hide_private_values(
+                failure.server_message,
+                (license_key, hwid, self.model.license_key, self.model.signature),
+            ),
             failure.error_code,
         )
         return failure.result

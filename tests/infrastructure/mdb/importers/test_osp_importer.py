@@ -1625,6 +1625,47 @@ class OspImporterRealArchiveTests(unittest.TestCase):
                 self.assertEqual(list(outside.iterdir()), [])
                 self.assertEqual(list(extract_root.iterdir()), [])
 
+    def test_the_drawings_of_any_bid_name_go_into_a_folder_of_their_own(self):
+        for name, folder_name in (
+            ("..", "Bid"),
+            (".", "Bid"),
+            ("...", "Bid"),
+            (". .", "Bid"),
+            (".. ", "Bid"),
+            ("Plan.", "Plan"),
+            ("Plan ", "Plan"),
+            ("Plan. .", "Plan"),
+            ("..Plan", "..Plan"),
+            ("Plan.v2", "Plan.v2"),
+        ):
+            with self.subTest(name=name):
+                folder = self._folder()
+                work = folder / "home" / "work"
+                work.mkdir(parents=True)
+                archive = self._write_osp(
+                    folder,
+                    {
+                        f"{name}.ost": _page_xml(("ImagePath", "plan.pdf")),
+                        "TempImages!.tmp\\plan.pdf": b"%PDF packaged drawing",
+                    },
+                )
+                importer = _StagedOstRecorder()
+                with patch.object(
+                    osp_importer_module, "get_default_working_dir", return_value=work
+                ):
+                    result = OspImporter(importer).import_osp(
+                        str(archive), "target.mdb", "project-1"
+                    )
+                self.assertIs(result, True)
+                written = [p for p in (folder / "home").rglob("*") if p.is_file()]
+                self.assertEqual(written, [work / folder_name / "plan.pdf"])
+                self.assertEqual(
+                    parse_xml_text(importer.staged[0][2])
+                    .find(".//BidPage")
+                    .get("ImagePath"),
+                    str(written[0]),
+                )
+
     def test_real_archive_stages_images_rewrites_paths_and_removes_the_extraction(self):
         folder = self._folder()
         work = folder / "work"

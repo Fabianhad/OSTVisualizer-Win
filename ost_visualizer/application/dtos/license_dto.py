@@ -15,6 +15,7 @@ class LicenseOperationStatus(Enum):
     REVOKED = "revoked"
     NO_LICENSE = "no_license"
     HWID_UNAVAILABLE = "hwid_unavailable"
+    SUPERSEDED = "superseded"
 
 
 @dataclass
@@ -25,3 +26,5 @@ class LicenseOperationResultDto:
     license_status: LicenseStatus | None = None
     error_code: int | None = None
     license_file_kept: bool = False
+    license_stored: bool = True
+    license_version: int | None = None

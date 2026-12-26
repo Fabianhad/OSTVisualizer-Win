@@ -610,6 +610,14 @@ class ChangeSettledWhileTheFileIsHeldTests(WaitingSqlChangeKeeperFixture):
         self.keeper.save_again(_DATABASE)
         self.assertEqual(self.journal.marked, [{"op-1"}, {"op-1", "op-2"}])
 
+    def test_it_stays_settled_when_neither_the_file_nor_the_note_can_be_written(self):
+        self.journal.refused = {"mark_forgotten"}
+        with self.assertLogs(waiting_sql_change_keeper.logger, "WARNING"):
+            self.keeper.forget(_id("op-2"))
+            for _session in range(2):
+                self.assertEqual(self.keeper.restore(_DATABASE, _GUID), ((), ()))
+        self.assertEqual(self.names_in_file(), ["op-1", "op-2"])
+
     def test_a_change_read_from_the_file_is_noted_as_well(self):
         restarted = self.restarted()
         restarted.restore(_DATABASE, _GUID)

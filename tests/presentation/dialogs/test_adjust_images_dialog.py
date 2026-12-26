@@ -281,6 +281,17 @@ class AdjustImagesDialogSingleClickOkTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         self._assert_closed_accepted(dialog)
 
+    def test_an_async_save_refused_at_once_keeps_the_dialog_open(self):
+        dialog, _ = self._dialog(
+            save_async_fn=lambda _settings, completed: completed(False) or True
+        )
+        _click_indicator(dialog._bitonal_check)
+        with patch(_WARNING) as warning:
+            self._click_ok(dialog)
+        warning.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+        self.assertTrue(dialog._apply_btn.isEnabled())
+
     def test_an_async_save_closes_when_its_completion_arrives(self):
         callbacks = []
         dialog, _ = self._dialog(
@@ -365,6 +376,12 @@ class AdjustImagesDialogStateTests(unittest.TestCase):
         self.assertEqual(saved, [])
         self.assertFalse(dialog.isVisible())
         self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
+
+    def test_the_window_x_closes_an_idle_dialog(self):
+        dialog, saved = self._dialog()
+        self.assertTrue(dialog.close())
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(saved, [])
 
     def test_a_queued_apply_locks_the_dialog_and_leaves_it_open_when_saved(self):
         callbacks = []

@@ -81,12 +81,20 @@ class _ModelProjectData:
         return {}
 
     @staticmethod
+    def are_bid_layers_unread():
+        return False
+
+    @staticmethod
     def get_bid_layer_snapshot():
         return []
 
     @staticmethod
     def get_layer_uids_in_use():
         return set()
+
+    @staticmethod
+    def get_stored_layer_name(_layer_uid):
+        return ""
 
     @staticmethod
     def get_bid(_bid_ref):

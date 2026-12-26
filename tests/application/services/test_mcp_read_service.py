@@ -755,6 +755,14 @@ class McpReadServiceTests(unittest.TestCase):
         self.assertEqual(matches.meta.total_count, 2)
         self.assertTrue(matches.meta.truncated)
 
+    def test_layers_that_could_not_be_read_are_not_listed_as_empty(self):
+        bid = self.repo.bid_data_by_uid["bid-1"]
+        bid.bid_layers = []
+        self.assertEqual(self.service.list_layers("db-1", "bid-1"), [])
+        bid.bid_layers_unread = True
+        with self.assertRaisesRegex(McpReadError, "^The layers could not be read"):
+            self.service.list_layers("db-1", "bid-1")
+
     def test_search_pages_layers_named_views_and_hotlinks(self):
         pages = self.service.search_pages("db-1", "bid-1", "S-102")
         self.assertEqual([page.uid for page in pages], ["page-2"])

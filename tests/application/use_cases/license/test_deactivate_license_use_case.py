@@ -38,6 +38,8 @@ class FakeModel:
         self.valid = False
         self.hwid_error = None
         self.refused_keys = []
+        self.license_version = 3
+        self.signature = "signature"
 
     def end_offline_grace(self, license_key):
         self.refused_keys.append(license_key)
@@ -111,7 +113,42 @@ class LicenseActivationContractTests(unittest.TestCase):
         self.assertIsNone(model.license_key)
         self.assertIs(result.license_file_kept, False)
         self.assertEqual(result.license_status, LicenseStatus.NO_LICENSE)
+        self.assertEqual(result.license_version, 3)
         self.assertEqual(api_client.deactivate_calls, [("LIC-test-key", TEST_HWID)])
+
+    def test_a_refused_deactivation_is_logged_without_private_values(self):
+        use_case, _api_client = self._use_case(
+            FakeModel(),
+            (
+                False,
+                {
+                    "success": False,
+                    "error": f"LIC-TEST-KEY on {TEST_HWID} (signature) has expired",
+                    "error_name": ERROR_LICENSE_EXPIRED,
+                    "error_code": ERROR_CONTRACT[ERROR_LICENSE_EXPIRED],
+                },
+            ),
+        )
+        with self.assertLogs(QUIET_LOGGER, "WARNING") as logs:
+            use_case.execute()
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                (
+                    "License deactivation failed: [hidden] on [hidden] ([hidden]) "
+                    "has expired (code: 1002)"
+                )
+            ],
+        )
+
+    def test_a_deactivation_without_an_answer_is_logged_as_a_network_error(self):
+        use_case, _api_client = self._use_case(FakeModel(), (False, None))
+        with self.assertLogs(QUIET_LOGGER, "ERROR") as logs:
+            use_case.execute()
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            ["License deactivation failed due to network error"],
+        )
 
     def test_a_license_file_that_stays_is_part_of_the_successful_answer(self):
         model = FakeModel()

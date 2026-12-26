@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt
 from shiboken6 import delete, isValid
 
 from ost_visualizer.config.di_config import (
-    configure_application,
     read_startup_theme_choice,
 )
 from ost_visualizer.domain.entities.config import Config
@@ -35,6 +34,7 @@ from ost_visualizer.presentation.utils.palette_themes import (
 from ost_visualizer.presentation.utils.qt_window_icon_provider import (
     QtWindowIconProvider,
 )
+from tests.helpers.app_composition import compose_isolated_application
 from tests.helpers.qt_leaks import flush_deferred_deletes, guard_top_level_widgets
 
 _enter_startup_patches = importlib.import_module(
@@ -83,7 +83,7 @@ class _RealWindow:
                 side_effect=lambda definition: definition,
             )
         )
-        container = configure_application(log_dir=self.home / "logs")
+        container = compose_isolated_application(self._stack, self.home)
         self.controller = container.get("app_controller")
         self.window = MainWindow(self.controller)
         self.window.resize(1200, 800)

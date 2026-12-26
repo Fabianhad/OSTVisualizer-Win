@@ -71,6 +71,8 @@ class _Cursor(_SqliteCursorWrapper):
 
 
 class _Connection:
+    failed_read = None
+
     def __init__(self, database):
         self.database = database
         self.commits = 0

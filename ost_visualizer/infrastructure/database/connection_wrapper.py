@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+import re
 from typing import Protocol
 
 import pyodbc
 
 from ..errors import this_database_cursor_does_not_accept
 
+_READ_TABLE = re.compile(r"\s*SELECT\b.*?\bFROM\s+[(\s]*\[?(\w+)", re.DOTALL)
+
 
 class ICursorOwner(Protocol):
+    failed_read: tuple[pyodbc.Error, str] | None
+
     def _unregister_cursor(self, cursor: CursorLease) -> None: ...
 
 
@@ -16,6 +21,8 @@ class CursorLease:
         self._owner = owner
         self._cursor = cursor
         self._closed = False
+        self._statement = ""
+        self._columns_table = ""
 
     def __enter__(self) -> CursorLease:
         return self
@@ -23,12 +30,29 @@ class CursorLease:
     def __exit__(self, _exc_type, _exc_value, _traceback) -> None:
         self.close()
 
-    def execute(self, *args, **kwargs) -> CursorLease:
-        self._cursor.execute(*args, **kwargs)
+    def _note_failed_read(self, error: pyodbc.Error) -> None:
+        read = _READ_TABLE.match(self._statement)
+        table = self._columns_table or (read[1] if read else "")
+        if table:
+            self._owner.failed_read = error, table
+
+    def execute(self, sql: str, *args) -> CursorLease:
+        self._statement = sql
+        self._columns_table = ""
+        try:
+            self._cursor.execute(sql, *args)
+        except pyodbc.Error as exc:
+            self._note_failed_read(exc)
+            raise
         return self
 
-    def columns(self, *args, **kwargs) -> CursorLease:
-        self._cursor.columns(*args, **kwargs)
+    def columns(self, table: str) -> CursorLease:
+        self._columns_table = table
+        try:
+            self._cursor.columns(table=table)
+        except pyodbc.Error as exc:
+            self._note_failed_read(exc)
+            raise
         return self
 
     def tables(self, *args, **kwargs) -> CursorLease:
@@ -36,10 +60,18 @@ class CursorLease:
         return self
 
     def fetchone(self):
-        return self._cursor.fetchone()
+        try:
+            return self._cursor.fetchone()
+        except pyodbc.Error as exc:
+            self._note_failed_read(exc)
+            raise
 
     def fetchall(self):
-        return self._cursor.fetchall()
+        try:
+            return self._cursor.fetchall()
+        except pyodbc.Error as exc:
+            self._note_failed_read(exc)
+            raise
 
     def nextset(self) -> bool:
         return bool(self._cursor.nextset())
@@ -72,6 +104,7 @@ class ConnectionWrapper:
         self._accepts_cursor_options = accepts_cursor_options
         self._open_cursors: list[CursorLease] = []
         self.rollback_failed = False
+        self.failed_read: tuple[pyodbc.Error, str] | None = None
 
     def cursor(self, *args, **cursor_options) -> CursorLease:
         if not self._accepts_cursor_options and (args or cursor_options):

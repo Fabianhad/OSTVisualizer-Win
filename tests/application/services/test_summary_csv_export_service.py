@@ -104,13 +104,16 @@ class _ProjectData:
     def get_all_pages(self):
         return self.pages
 
+    def get_unread_tables(self):
+        return frozenset()
+
 
 class _ProjectRead:
     def __init__(self, areas):
         self.areas = areas
         self.calls = []
 
-    def get_bid_areas(self, file_path, bid_uid):
+    def get_area_family(self, file_path, bid_uid):
         self.calls.append((file_path, bid_uid))
         if (file_path, bid_uid) != ("db.mdb", "bid"):
             raise _summary_read_borrowed_another_database_bid()
@@ -1272,23 +1275,20 @@ class SummaryCsvExportServiceTests(unittest.TestCase):
                 rows = self._exported_rows(ConditionSummaryGrouping())
                 self.assertEqual([row[6] for row in rows], ["0", "12.00000"])
 
-    def test_unreadable_areas_still_give_a_summary_without_area_names(self):
+    def test_a_bid_without_areas_gives_a_summary_without_area_names(self):
         for by_area, names in (
             (False, ["Cond B", "Cond A"]),
             (True, ["Cond A", "Cond B"]),
         ):
             grouping = ConditionSummaryGrouping(by_area=by_area)
-            for areas in ([], None):
-                with (
-                    self.subTest(by_area=by_area, areas=areas),
-                    patch.object(
-                        self.project_read, "get_bid_areas", return_value=areas
-                    ),
-                ):
-                    self.assertEqual(
-                        [(row[5], row[2]) for row in self._exported_rows(grouping)],
-                        [(name, "(unassigned)") for name in names],
-                    )
+            with (
+                self.subTest(by_area=by_area),
+                patch.object(self.project_read, "get_area_family", return_value=[]),
+            ):
+                self.assertEqual(
+                    [(row[5], row[2]) for row in self._exported_rows(grouping)],
+                    [(name, "(unassigned)") for name in names],
+                )
 
     def test_no_summary_is_built_without_a_current_bid(self):
         self.project_data.bid_ref = None

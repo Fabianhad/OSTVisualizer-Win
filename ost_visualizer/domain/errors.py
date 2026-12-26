@@ -26,10 +26,6 @@ def saved_value_invalid(label: str, key: str) -> ValueError:
     return ValueError(f"Saved {label} {key} value is invalid")
 
 
-def saved_access_file_path_invalid() -> ValueError:
-    return ValueError("Saved Access database file_path value is invalid")
-
-
 def saved_checked_state_invalid() -> ValueError:
     return ValueError("Saved database checked state is invalid")
 
@@ -124,10 +120,6 @@ def saved_has_an_unsupported_format(label) -> ValueError:
 
 def database_schema_version_cannot_be_negative() -> ValueError:
     return ValueError("Database schema version cannot be negative")
-
-
-def saved_access_database_entry() -> ValueError:
-    return ValueError("Saved Access database entry has an unsupported format")
 
 
 def saved_database_entry_has_an_unsupported() -> ValueError:

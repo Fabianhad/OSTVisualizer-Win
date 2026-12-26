@@ -368,6 +368,8 @@ class NativePageImagePlaneTests(unittest.TestCase):
             ({"flip_y": True}, rgba(c, d, a, b)),
             ({"flip_x": True, "flip_y": True}, rgba(d, c, b, a)),
             ({"rotation": 90}, rgba(b, d, a, c)),
+            ({"rotation": 90, "flip_x": True}, rgba(a, c, b, d)),
+            ({"rotation": 90, "flip_y": True}, rgba(d, b, c, a)),
             (
                 {"invert": True},
                 rgba(
@@ -518,6 +520,7 @@ class NativePageImagePlaneTests(unittest.TestCase):
                 image_show_mode=mode,
                 rotation=90,
                 flip_x=True,
+                flip_y=True,
                 page_index=4,
             )
 
@@ -550,7 +553,14 @@ class NativePageImagePlaneTests(unittest.TestCase):
             (kind, scale, extra),
             ("composite", PLAN_BASE_MAX_RENDER_SCALE, (_BID_REF, 0)),
         )
-        self.assertEqual((rendered_page.rotation, rendered_page.flip_x), (0, False))
+        self.assertEqual(
+            (rendered_page.rotation, rendered_page.flip_x, rendered_page.flip_y),
+            (0, False, False),
+        )
+        # Only the overlay is shown: a missing original file does not matter.
+        cache_calls, composite_calls = routed(page_for(1, image_path="missing.pdf"))
+        self.assertEqual(cache_calls, [])
+        self.assertEqual([call[0] for call in composite_calls], ["overlay"])
         # Both selected but only an overlay exists: tinted overlay-only render.
         cache_calls, composite_calls = routed(page_for(2, image_path=""))
         self.assertEqual(cache_calls, [])
@@ -596,6 +606,9 @@ class NativePageImagePlaneTests(unittest.TestCase):
         self.assertEqual((spec.invert, spec.bitonal), (True, True))
         self.assertEqual(spec.base_scale, PLAN_BASE_MAX_RENDER_SCALE)
         self.assertEqual(spec.source_signature, ("signature", page.image_path))
+
+    def test_the_first_page_of_a_file_is_the_tile_source_of_its_plane(self):
+        self.assertEqual(self._tile_source(self._page(page_index=0)).page_index, 0)
 
     def test_overlay_and_composite_planes_have_no_tile_source(self):
         overlay = self.make_source_file()

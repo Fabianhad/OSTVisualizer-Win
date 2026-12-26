@@ -38,6 +38,7 @@ from ost_visualizer.domain.services.hardware_identity import (
 )
 from ost_visualizer.shared.texts import (
     LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
+    LICENSE_ORCHESTRATOR_MESSAGE_THE_LICENSE_COULD_NOT_BE_STORED,
 )
 
 TEST_HWID = "v1:" + "A" * 64
@@ -86,6 +87,9 @@ class FakeModel:
         return self.offline
 
     def clear_if_invalid(self):
+        return False
+
+    def load_unread_license(self):
         return False
 
     def ensure_hwid(self):
@@ -327,7 +331,7 @@ class LicenseActivationContractTests(unittest.TestCase):
                 callback(success, message)
                 self.assertEqual(outcomes, [(True, "done")])
 
-    def test_startup_validation_reactivates_once_for_inactive_device(self):
+    def test_a_released_license_is_not_activated_again_by_itself(self):
         validate = FakeUseCase(
             self._result(
                 False,
@@ -346,16 +350,32 @@ class LicenseActivationContractTests(unittest.TestCase):
             )
         )
         publisher = FakeEventPublisher()
-        orchestrator = self._build_orchestrator(validate, activate, publisher)
+        model = FakeModel()
+        model.valid = True
+        orchestrator = self._build_orchestrator(
+            validate, activate, publisher, model=model
+        )
+        orchestrator.initialize()
+        orchestrator._perform_periodic_validation()
+        self.assertEqual(validate.calls, [None, None])
+        self.assertEqual(activate.calls, [])
+        self.assertEqual(publisher.activated_calls, 0)
+        self.assertEqual(publisher.invalidated, [("inactive", LicenseStatus.INVALID)])
+        self.assertFalse(orchestrator.has_valid_license())
+        orchestrator.activate_license_async("LIC-test-key", lambda *_answer: None)
+        self.assertEqual(activate.calls, ["LIC-test-key"])
+        self.assertTrue(orchestrator.has_valid_license())
+
+    def test_initialize_runs_only_once(self):
+        validate = FakeUseCase(self._result(True, OK, LicenseStatus.VALID, "ok"))
+        orchestrator = self._build_orchestrator(
+            validate, FakeUseCase(None), FakeEventPublisher()
+        )
         orchestrator.initialize()
         orchestrator.initialize()
         self.assertEqual(validate.calls, [None])
-        self.assertEqual(activate.calls, ["LIC-test-key"])
-        self.assertEqual(publisher.activated_calls, 1)
-        self.assertEqual(publisher.invalidated, [])
         self.assertTrue(orchestrator._scheduler.is_running())
         self.assertEqual(orchestrator._scheduler.starts, 1)
-        self.assertEqual(orchestrator.get_license_info().status, "valid")
 
     def test_startup_validation_does_not_activate_for_max_device_error(self):
         validate = FakeUseCase(
@@ -385,35 +405,6 @@ class LicenseActivationContractTests(unittest.TestCase):
             publisher.invalidated, [("max devices", LicenseStatus.INVALID)]
         )
 
-    def test_startup_reactivation_surfaces_activation_limit_without_looping(self):
-        validate = FakeUseCase(
-            self._result(
-                False,
-                LicenseOperationStatus.DEVICE_ACTIVATION_INACTIVE,
-                LicenseStatus.INVALID,
-                "inactive",
-                ERROR_CONTRACT[ERROR_DEVICE_ACTIVATION_INACTIVE],
-            )
-        )
-        activate = FakeUseCase(
-            self._result(
-                False,
-                LicenseOperationStatus.ACTIVATION_LIMIT_REACHED,
-                LicenseStatus.INVALID,
-                "max devices",
-                ERROR_CONTRACT[ERROR_MAX_ACTIVATIONS_REACHED],
-            )
-        )
-        publisher = FakeEventPublisher()
-        orchestrator = self._build_orchestrator(validate, activate, publisher)
-        orchestrator.initialize()
-        self.assertEqual(validate.calls, [None])
-        self.assertEqual(activate.calls, ["LIC-test-key"])
-        self.assertEqual(publisher.activated_calls, 0)
-        self.assertEqual(
-            publisher.invalidated, [("max devices", LicenseStatus.INVALID)]
-        )
-
     def test_periodic_invalid_result_publishes_on_callback_bridge(self):
         invalid = self._result(
             False,
@@ -435,7 +426,7 @@ class LicenseActivationContractTests(unittest.TestCase):
         self.assertEqual(publisher.invalidated, [])
         self.assertEqual(len(bridge.callbacks), 1)
         callback, payload = bridge.callbacks.pop()
-        self.assertEqual(payload, (False, "invalid", LicenseStatus.INVALID))
+        self.assertEqual(payload, (False, "invalid", LicenseStatus.INVALID, True))
         callback(payload)
         self.assertEqual(
             publisher.invalidated,
@@ -463,7 +454,7 @@ class LicenseActivationContractTests(unittest.TestCase):
         self.assertEqual(publisher.activated_calls, 0)
         self.assertEqual(len(bridge.callbacks), 1)
         callback, payload = bridge.callbacks.pop()
-        self.assertEqual(payload, (True, "valid", LicenseStatus.VALID))
+        self.assertEqual(payload, (True, "valid", LicenseStatus.VALID, True))
         callback(payload)
         self.assertEqual(publisher.activated_calls, 1)
 
@@ -687,7 +678,7 @@ class LicenseActivationContractTests(unittest.TestCase):
         self.assertEqual(len(bridge.callbacks), 1)
         callback, payload = bridge.callbacks.pop()
         self.assertEqual(
-            payload, (False, result.message, LicenseStatus.HWID_UNAVAILABLE)
+            payload, (False, result.message, LicenseStatus.HWID_UNAVAILABLE, True)
         )
         callback(payload)
         self.assertEqual(
@@ -1141,6 +1132,111 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
                 self.assertEqual(seen, [[]])
                 self.assertEqual(publisher.notices, notices)
 
+    def outcome(self, *, stored):
+        result = self._result(True, OK, LicenseStatus.VALID, "ok")
+        result.license_stored = stored
+        return result
+
+    def test_an_unstored_license_is_told_once_until_it_is_stored_again(self):
+        unstored = [LICENSE_ORCHESTRATOR_MESSAGE_THE_LICENSE_COULD_NOT_BE_STORED]
+        bridge = QueuedCallbackBridge()
+        orchestrator, validate, _a, publisher = self.build(
+            self.outcome(stored=False), callback_bridge=bridge
+        )
+
+        def check(result):
+            validate.result = result
+            orchestrator._perform_periodic_validation()
+            callback, payload = bridge.callbacks.pop()
+            callback(payload)
+
+        orchestrator.initialize()
+        self.assertEqual(publisher.notices, unstored)
+        check(self.outcome(stored=False))
+        check(self._result(False, OK, LicenseStatus.NETWORK_ERROR, "offline"))
+        check(self.outcome(stored=False))
+        self.assertEqual(publisher.notices, unstored)
+        check(self.outcome(stored=True))
+        self.assertEqual(publisher.notices, unstored)
+        check(self.outcome(stored=False))
+        self.assertEqual(publisher.notices, unstored * 2)
+
+    def test_an_unstored_activation_is_told_after_the_answer(self):
+        def answer_fails(*_arguments):
+            raise _worker_failed()
+
+        def answer_closes(*_arguments):
+            orchestrator.cleanup()
+
+        unstored = [LICENSE_ORCHESTRATOR_MESSAGE_THE_LICENSE_COULD_NOT_BE_STORED]
+        for stored, answer, notices in (
+            (True, lambda *_arguments: None, []),
+            (False, lambda *_arguments: None, unstored),
+            (False, answer_fails, unstored),
+            (False, answer_closes, []),
+        ):
+            with self.subTest(stored=stored, answer=answer):
+                orchestrator, _v, _a, publisher = self.build(
+                    activate_result=self.outcome(stored=stored)
+                )
+                seen = []
+
+                def on_answer(
+                    *arguments, seen=seen, answer=answer, publisher=publisher
+                ):
+                    seen.append(list(publisher.notices))
+                    answer(*arguments)
+
+                if answer is answer_fails:
+                    with self.assertRaisesRegex(RuntimeError, "worker failed"):
+                        orchestrator.activate_license_async("LIC", on_answer)
+                else:
+                    orchestrator.activate_license_async("LIC", on_answer)
+                self.assertEqual(seen, [[]])
+                self.assertEqual(publisher.notices, notices)
+
+    def test_an_outage_within_the_grace_does_not_repeat_the_notice(self):
+        model = FakeModel()
+        model.offline = True
+        orchestrator, _v, _a, publisher = self.build(model=model)
+        orchestrator._publish_validation_outcome(True, "m", LicenseStatus.VALID, False)
+        orchestrator._current_license_status = LicenseStatus.GRACE
+        orchestrator._publish_validation_outcome(
+            False, "m", LicenseStatus.NETWORK_ERROR, True
+        )
+        self.assertEqual(publisher.activated_calls, 2)
+        orchestrator._publish_validation_outcome(True, "m", LicenseStatus.VALID, False)
+        self.assertEqual(len(publisher.notices), 1)
+
+    def test_a_crashed_worker_is_not_told_as_an_unstored_license(self):
+        class CrashedWorkerManager(_SpyingThreadManager):
+            def spawn_with_bridge(self, *, on_main_thread, failure_message, **_options):
+                on_main_thread(False, failure_message, None)
+
+        orchestrator, _v, _a, publisher = self.build(
+            thread_manager=CrashedWorkerManager()
+        )
+        answers = []
+
+        def record(success, _message):
+            answers.append(success)
+
+        orchestrator.activate_license_async("LIC", record)
+        orchestrator._startup_validate_license_async(record)
+        self.assertEqual(answers, [False, False])
+        self.assertEqual(publisher.notices, [])
+        self.assertEqual(publisher.activated_calls, 0)
+
+    def test_every_unstored_activation_is_told_and_the_next_check_is_quiet(self):
+        orchestrator, _v, _a, publisher = self.build(
+            self.outcome(stored=False), self.outcome(stored=False)
+        )
+        for _attempt in range(2):
+            orchestrator.activate_license_async("LIC", lambda *_answer: None)
+        self.assertEqual(len(publisher.notices), 2)
+        orchestrator.initialize()
+        self.assertEqual(len(publisher.notices), 2)
+
     def test_a_failed_deactivation_leaves_the_license_state_alone(self):
         manager = _SpyingThreadManager()
         result = self._result(
@@ -1339,7 +1435,7 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
                 model.valid = valid
                 orchestrator, _v, _a, publisher = self.build(model=model)
                 orchestrator._current_license_status = LicenseStatus.VALID
-                orchestrator._publish_validation_outcome(success, "msg", status)
+                orchestrator._publish_validation_outcome(success, "msg", status, True)
                 self.assertEqual(publisher.activated_calls, activated)
                 self.assertEqual(bool(publisher.invalidated), invalidated)
                 if invalidated:
@@ -1347,13 +1443,13 @@ class LicenseOrchestratorStateTests(unittest.TestCase):
 
     def test_nothing_is_published_after_cleanup(self):
         orchestrator, _v, _a, publisher = self.build()
-        orchestrator._publish_validation_outcome(True, "m", LicenseStatus.VALID)
+        orchestrator._publish_validation_outcome(True, "m", LicenseStatus.VALID, True)
         self.assertEqual(publisher.activated_calls, 1)
         publisher_ref = publisher
         orchestrator._closed = True
-        orchestrator._publish_validation_outcome(True, "m", LicenseStatus.VALID)
+        orchestrator._publish_validation_outcome(True, "m", LicenseStatus.VALID, True)
         orchestrator._publish_periodic_validation_outcome(
-            (False, "m", LicenseStatus.INVALID)
+            (False, "m", LicenseStatus.INVALID, True)
         )
         self.assertEqual(
             (publisher_ref.activated_calls, publisher_ref.invalidated), (1, [])
@@ -1625,43 +1721,6 @@ class LicenseOrchestratorOperationProtocolTests(unittest.TestCase):
                 delivered(ok, message)
                 self.assertEqual(outcomes, [(True, "done")])
                 self.assertEqual(len(appliers), 1)
-
-
-class LicenseOrchestratorReactivationGuardTests(unittest.TestCase):
-    _build_orchestrator = LicenseActivationContractTests._build_orchestrator
-    _result = staticmethod(LicenseActivationContractTests._result)
-
-    def test_an_inactive_device_without_a_cached_key_is_not_reactivated(self):
-        inactive = self._result(
-            False,
-            LicenseOperationStatus.DEVICE_ACTIVATION_INACTIVE,
-            LicenseStatus.INVALID,
-            "inactive",
-        )
-        model = FakeModel()
-        model.license_key = None
-        activate = FakeUseCase(self._result(True, OK, LicenseStatus.VALID, "activated"))
-        orchestrator = self._build_orchestrator(
-            FakeUseCase(inactive), activate, FakeEventPublisher(), model=model
-        )
-        self.assertIs(
-            orchestrator._reactivate_once_if_device_activation_inactive(inactive),
-            inactive,
-        )
-        self.assertEqual(activate.calls, [])
-        model.license_key = "LIC"
-        self.assertEqual(
-            orchestrator._reactivate_once_if_device_activation_inactive(
-                inactive
-            ).message,
-            "activated",
-        )
-        self.assertEqual(activate.calls, ["LIC"])
-        ok = self._result(True, OK, LicenseStatus.VALID, "fine")
-        self.assertIs(
-            orchestrator._reactivate_once_if_device_activation_inactive(ok), ok
-        )
-        self.assertEqual(activate.calls, ["LIC"])
 
 
 class _ArgumentRecordingThreadManager:
@@ -2413,6 +2472,128 @@ class LicenseRefusalEndsGraceTests(unittest.TestCase):
         orchestrator._perform_periodic_validation()
         self.assertEqual(orchestrator.get_license_info().status, "grace")
         self.assertIs(orchestrator.has_valid_license(), True)
+
+    def test_a_refusal_older_than_a_successful_activation_changes_nothing(self):
+        orchestrator = self.start()
+        self.refuse()
+        refusal = self.server.reply
+
+        def refused_while_the_user_activates(_license_key, _hwid):
+            self.confirm()
+            self.server.reply[1]["success"] = True
+            orchestrator.activate_license_async("LIC-1", lambda *_answer: None)
+            return refusal
+
+        self.server.validate = refused_while_the_user_activates
+        orchestrator._perform_periodic_validation()
+        self.assertIs(orchestrator.has_valid_license(), True)
+        self.assertEqual(orchestrator.get_license_info().status, "valid")
+        del self.server.validate
+        self.server.reply = self.OUTAGE
+        orchestrator._perform_periodic_validation()
+        self.assertEqual(orchestrator.get_license_info().status, "grace")
+        self.assertIs(self.start().has_valid_license(), True)
+
+    def answer_during_check(self, orchestrator, act):
+        reply = self.server.reply
+
+        def answer(_license_key, _hwid):
+            del self.server.validate
+            act()
+            return reply
+
+        self.server.validate = answer
+        orchestrator._perform_periodic_validation()
+
+    def test_an_old_confirmation_after_an_activation_and_a_refusal_counts_nothing(
+        self,
+    ):
+        orchestrator = self.start()
+        self.confirm()
+
+        def activate_then_refuse():
+            self.server.reply[1]["success"] = True
+            orchestrator.activate_license_async("LIC-1", lambda *_answer: None)
+            self.refuse()
+            orchestrator._perform_periodic_validation()
+            self.assertIs(orchestrator.has_valid_license(), False)
+
+        self.answer_during_check(orchestrator, activate_then_refuse)
+        self.assertIs(orchestrator.has_valid_license(), False)
+        self.assertIs(self.start().has_valid_license(), False)
+
+    def test_the_outcome_of_an_old_check_is_not_applied_after_an_activation(self):
+        orchestrator = self.start()
+        check = orchestrator._validate_use_case.execute
+
+        def activate_right_after():
+            outcome = check()
+            self.confirm()
+            self.server.reply[1]["success"] = True
+            orchestrator.activate_license_async("LIC-1", lambda *_answer: None)
+            return outcome
+
+        self.refuse()
+        with patch.object(
+            orchestrator._validate_use_case, "execute", activate_right_after
+        ):
+            orchestrator._perform_periodic_validation()
+        self.assertIs(orchestrator.has_valid_license(), True)
+        self.assertEqual(orchestrator.get_license_info().status, "valid")
+        self.assertEqual(orchestrator._callback_bridge.callbacks, [])
+
+    def test_the_outcome_of_an_activation_is_not_applied_after_a_newer_refusal(self):
+        orchestrator = self.start()
+        activate = orchestrator._activate_use_case.execute
+
+        def refuse_right_after(license_key):
+            outcome = activate(license_key)
+            self.refuse()
+            orchestrator._perform_periodic_validation()
+            return outcome
+
+        self.confirm()
+        self.server.reply[1]["success"] = True
+        with patch.object(
+            orchestrator._activate_use_case, "execute", refuse_right_after
+        ):
+            orchestrator.activate_license_async("LIC-1", lambda *_answer: None)
+        self.assertIs(orchestrator.has_valid_license(), False)
+
+    def test_an_ignored_startup_check_publishes_nothing_and_still_answers(self):
+        orchestrator = self.start()
+        orchestrator._validate_use_case = FakeUseCase(
+            LicenseOperationResultDto(
+                success=False,
+                operation_status=LicenseOperationStatus.SUPERSEDED,
+                message="",
+                license_status=LicenseStatus.INVALID,
+                license_version=-1,
+            )
+        )
+        answers = []
+        orchestrator._startup_validate_license_async(
+            lambda success, _message: answers.append(success)
+        )
+        self.assertEqual(answers, [False])
+        self.assertEqual(self.publisher.invalidated, [])
+        self.assertIs(orchestrator.has_valid_license(), True)
+
+    def test_a_confirmation_older_than_a_deactivation_brings_no_license_back(self):
+        orchestrator = self.start()
+        self.confirm()
+        confirmation = self.server.reply
+
+        def confirmed_while_the_user_deactivates(_license_key, _hwid):
+            self.server.reply = (True, {"success": True, "message": "ok"})
+            orchestrator.deactivate_license_async(lambda *_answer: None)
+            return confirmation
+
+        self.server.validate = confirmed_while_the_user_deactivates
+        orchestrator._perform_periodic_validation()
+        self.assertIs(orchestrator.has_valid_license(), False)
+        self.assertIsNone(orchestrator.get_license_info().license_key)
+        self.assertIsNone(self.cache.stored)
 
     def test_a_refused_attempt_with_another_key_keeps_the_grace(self):
         orchestrator = self.start()

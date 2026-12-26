@@ -7,6 +7,7 @@ from ..texts import (
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
+    STATUS_PANEL_STATUS_SQL_BID_DAMAGED,
     STATUS_PANEL_STATUS_SQL_CHANGES_WAITING,
     STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
     STATUS_PANEL_STATUS_SQL_COMMITTED_SYNCING,
@@ -317,7 +318,15 @@ class StatusPanel(QtWidgets.QWidget):
         self._render_collaboration_state()
 
     def reload_offered(self) -> bool:
-        return self._collaboration_state == _RELOADABLE_COLLABORATION_STATE
+        return (
+            self._collaboration_state == _RELOADABLE_COLLABORATION_STATE
+            or self._bid_is_damaged()
+        )
+
+    def _bid_is_damaged(self) -> bool:
+        return self._collaboration_state == "healthy" and bool(
+            self._collaboration_message
+        )
 
     def eventFilter(self, watched, event):
         if (
@@ -386,7 +395,7 @@ class StatusPanel(QtWidgets.QWidget):
         if (
             self._pending_mutation_count
             and self._mutation_state == "uncertain"
-            and not self.reload_offered()
+            and self._collaboration_state != _RELOADABLE_COLLABORATION_STATE
         ):
             return (
                 STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
@@ -418,6 +427,14 @@ class StatusPanel(QtWidgets.QWidget):
             return (
                 _COLLABORATION_STATE_LABELS[self._collaboration_state],
                 self._collaboration_message,
+                True,
+            )
+        if self._bid_is_damaged():
+            return (
+                STATUS_PANEL_STATUS_SQL_BID_DAMAGED,
+                STATUS_PANEL_TOOLTIP_CLICK_TO_RELOAD_THE_DATABASE.format(
+                    message=self._collaboration_message
+                ),
                 True,
             )
         if self._collaboration_users:

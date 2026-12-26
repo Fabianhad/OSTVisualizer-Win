@@ -24,6 +24,10 @@ from ost_visualizer.presentation.utils.compact_context_menu import (
     COMPACT_CONTEXT_MENU_NEXT_TEXT,
     COMPACT_CONTEXT_MENU_PREVIOUS_TEXT,
 )
+from ost_visualizer.presentation.utils.image_show_mode import (
+    SHOW_ORIGINAL,
+    SHOW_OVERLAY,
+)
 from ost_visualizer.presentation.utils.view_context_menu import (
     add_common_context_submenus,
     add_context_clipboard_actions,
@@ -1244,13 +1248,13 @@ class CommonContextSubmenuTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
-    def _menu(self, states=None, **kwargs):
+    def _menu(self, states=None, mode=SHOW_ORIGINAL, **kwargs):
         menu = QtWidgets.QMenu()
         self.addCleanup(menu.deleteLater)
         triggered = []
         overlay_actions = add_common_context_submenus(
             menu,
-            0,
+            mode,
             triggered.append,
             lambda key: (states or {}).get(key, {"enabled": True}),
             **kwargs,
@@ -1311,7 +1315,7 @@ class CommonContextSubmenuTests(unittest.TestCase):
         select.trigger()
         self.assertEqual(triggered, [ACTION_SELECT_OVERLAY_IMAGE])
 
-    def test_overlay_is_offered_when_its_command_is_enabled_or_checked(self):
+    def test_overlay_is_offered_when_its_command_is_enabled(self):
         for state, enabled in (
             ({"enabled": True}, True),
             ({"enabled": False}, False),
@@ -1321,9 +1325,18 @@ class CommonContextSubmenuTests(unittest.TestCase):
                     {ACTION_SHOW_OVERLAY_IMAGE: state}
                 )
                 self.assertEqual(overlay.isEnabled(), enabled)
-        _submenus, _triggered, (overlay, original) = self._menu(
-            {ACTION_SHOW_OVERLAY_IMAGE: {"enabled": False, "checked": True}}
+
+    def test_a_page_without_overlay_wins_over_an_enabled_command(self):
+        _submenus, _triggered, (overlay, _original) = self._menu(
+            {ACTION_SHOW_OVERLAY_IMAGE: {"enabled": True, "checked": True}},
+            mode=SHOW_OVERLAY,
+            has_overlay_image=False,
         )
-        shown = (original.isChecked(), overlay.isChecked())
-        _submenus, _triggered, (overlay, original) = self._menu(has_overlay_image=True)
-        self.assertEqual(shown, (original.isChecked(), overlay.isChecked()))
+        self.assertEqual((overlay.isEnabled(), overlay.isChecked()), (False, False))
+
+    def test_a_checked_overlay_command_stays_checked_while_it_is_disabled(self):
+        _submenus, _triggered, (overlay, _original) = self._menu(
+            {ACTION_SHOW_OVERLAY_IMAGE: {"enabled": False, "checked": True}},
+            mode=SHOW_OVERLAY,
+        )
+        self.assertEqual((overlay.isEnabled(), overlay.isChecked()), (False, True))

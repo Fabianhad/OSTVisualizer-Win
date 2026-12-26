@@ -4,8 +4,6 @@ import os
 from dataclasses import dataclass, field
 
 from ..errors import (
-    saved_access_database_entry,
-    saved_access_file_path_invalid,
     saved_checked_state_invalid,
     saved_database_entries_use_an_unsupported,
     saved_database_entries_use_an_unsupported_2,
@@ -100,20 +98,13 @@ class FileEntry:
     @classmethod
     def from_dict(cls, data: dict) -> FileEntry:
         descriptor_data = data.get("descriptor")
-        if isinstance(descriptor_data, dict):
-            if set(data) != {"descriptor", "is_checked"}:
-                raise saved_database_entry_has_an_unsupported()
-            return cls.for_descriptor(
-                DatabaseDescriptor.from_dict(descriptor_data),
-                is_checked=_saved_checked(data),
-            )
-        if set(data) != {"file_path", "is_checked"}:
-            raise saved_access_database_entry()
-        file_path = data.get("file_path")
-        if not isinstance(file_path, str):
-            raise saved_access_file_path_invalid()
-        return cls(
-            file_path=file_path,
+        if not isinstance(descriptor_data, dict) or set(data) != {
+            "descriptor",
+            "is_checked",
+        }:
+            raise saved_database_entry_has_an_unsupported()
+        return cls.for_descriptor(
+            DatabaseDescriptor.from_dict(descriptor_data),
             is_checked=_saved_checked(data),
         )
 
@@ -133,19 +124,17 @@ class FileState:
         if not data:
             return cls(), ()
         unreadable = []
-        key = "database_entries" if "database_entries" in data else "file_entries"
-        if key == "database_entries":
-            try:
-                _require_supported_version(data)
-            except ValueError as exc:
-                unreadable.append(str(exc))
-        saved_entries = data.get(key)
+        try:
+            _require_supported_version(data)
+        except ValueError as exc:
+            unreadable.append(str(exc))
+        saved_entries = data.get("database_entries")
         if not isinstance(saved_entries, list):
-            return cls(), (*unreadable, key)
+            return cls(), (*unreadable, "database_entries")
         entries = []
         for number, saved_entry in enumerate(saved_entries, start=1):
             try:
-                entries.append(_saved_entry(saved_entry, key))
+                entries.append(_saved_entry(saved_entry))
             except (TypeError, ValueError):
                 unreadable.append(f"entry {number}")
         return cls(deduplicate_entries(entries)), tuple(unreadable)
@@ -160,12 +149,10 @@ def _require_supported_version(data: dict) -> None:
         raise saved_database_entries_use_an_unsupported()
 
 
-def _saved_entry(saved_entry: object, key: str) -> FileEntry:
-    if isinstance(saved_entry, dict):
-        return FileEntry.from_dict(saved_entry)
-    if key == "file_entries" and isinstance(saved_entry, str):
-        return FileEntry(file_path=saved_entry)
-    raise saved_database_entries_use_an_unsupported_2()
+def _saved_entry(saved_entry: object) -> FileEntry:
+    if not isinstance(saved_entry, dict):
+        raise saved_database_entries_use_an_unsupported_2()
+    return FileEntry.from_dict(saved_entry)
 
 
 def _saved_checked(data: dict) -> bool:

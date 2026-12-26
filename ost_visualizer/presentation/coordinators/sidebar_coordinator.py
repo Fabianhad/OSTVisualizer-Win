@@ -57,11 +57,11 @@ class SidebarCoordinator:
         )
         if layers is not None:
             self._project_data.set_bid_layer_visibility(layers)
-        condition_types = self._project_read_service.get_cdn_types(
-            bid_ref.file_path
-        ).values()
+        condition_types = self._project_read_service.read_cdn_types(bid_ref.file_path)
         self.conditions_sidebar.set_available_layers(layers or [])
-        self.conditions_sidebar.set_available_condition_types(list(condition_types))
+        self.conditions_sidebar.set_available_condition_types(
+            list((condition_types or {}).values())
+        )
         self.conditions_sidebar.load_conditions(
             conditions, folders, project_name, grayscale
         )
@@ -164,7 +164,11 @@ class SidebarCoordinator:
         project_name = (bid.name or "") if bid else ""
         metric = bool(bid.measure_base) if bid else False
         areas = (
-            self._project_read_service.get_bid_areas(bid_ref.file_path, bid_ref.bid_uid)
+            []
+            if self._project_data.are_bid_areas_unread()
+            else self._project_read_service.get_bid_areas(
+                bid_ref.file_path, bid_ref.bid_uid
+            )
             or []
         )
         root = self._condition_summary_service.build_summary(
@@ -218,6 +222,9 @@ class SidebarCoordinator:
             return
         if not self._ui_state.get_selected_bid_ref():
             self.bid_layers_sidebar.clear()
+            return
+        if self._project_data.are_bid_layers_unread():
+            self.bid_layers_sidebar.show_unread()
             return
         layers = self._project_data.get_bid_layer_snapshot()
         self.bid_layers_sidebar.load_layers(

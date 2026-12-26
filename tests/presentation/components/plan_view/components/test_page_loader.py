@@ -113,6 +113,11 @@ class PageLoaderPreferenceTests(unittest.TestCase):
     def tearDown(self):
         self.app.processEvents()
 
+    def _visible_frame_lifecycle_view(self, *args, **options):
+        view = _preferences_support__visible_frame_lifecycle_view(*args, **options)
+        self.addCleanup(delete, view._scene)
+        return view
+
     def test_high_resolution_preference_uses_pdf_baseline(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
@@ -300,6 +305,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
         view._scene = QtWidgets.QGraphicsScene()
+        self.addCleanup(delete, view._scene)
         view._scene_scale = INTERACTIVE_PDF_RENDER_SCALE
         view._visible_frame_request_id = "frame-1"
         view._visible_frame_item = None
@@ -344,7 +350,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertIs(view._visible_frame_item.scene(), view._scene)
 
     def test_visible_frame_quality_threshold_keeps_canonical_page_geometry(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._base_raster_scale = 1.0
         view._update_optional_base_coverage = lambda _view_m11, _generation_id: None
         view._scene.setSceneRect(QtCore.QRectF(0.0, 0.0, 200.0, 200.0))
@@ -399,7 +405,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
                 )
 
     def test_mismatched_import_metadata_uses_native_geometry_across_zoom_cycles(self):
-        view = _preferences_support__visible_frame_lifecycle_view(
+        view = self._visible_frame_lifecycle_view(
             source_size=(240.0, 160.0),
             stored_size=(280.0, 200.0),
         )
@@ -492,7 +498,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertEqual(high_dpi_item.boundingRect(), standard_item.boundingRect())
 
     def test_stale_visible_frame_cannot_replace_current_geometry(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._base_raster_scale = 1.0
         view._update_tile_coverage(0.56)
         stale_request_id, stale_options = view._rendering_service.frame_calls[-1]
@@ -556,7 +562,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertEqual(rect.y(), 40.0)
 
     def test_visible_frame_keeps_low_res_background_visible_after_install(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
         frame_options["callback"](
@@ -576,7 +582,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertTrue(view._visible_frame_item.isVisible())
 
     def test_both_mode_visible_frame_keeps_low_res_composite_background_visible(self):
-        view = _preferences_support__visible_frame_lifecycle_view(kind="composite")
+        view = self._visible_frame_lifecycle_view(kind="composite")
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.composite_frame_calls[-1]
         frame_options["callback"](
@@ -596,7 +602,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertTrue(view._visible_frame_item.isVisible())
 
     def test_overlay_only_visible_frame_stays_below_paper_highlight_band(self):
-        view = _preferences_support__visible_frame_lifecycle_view(kind="overlay")
+        view = self._visible_frame_lifecycle_view(kind="overlay")
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
         frame_options["callback"](
@@ -613,7 +619,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertIsNone(frame_options["tint_rgb"])
 
     def test_both_mode_overlay_visible_frame_uses_foreground_z_and_blue_tint(self):
-        view = _preferences_support__visible_frame_lifecycle_view(kind="overlay")
+        view = self._visible_frame_lifecycle_view(kind="overlay")
         view._current_page.image_show_mode = SHOW_BOTH
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
@@ -632,19 +638,19 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertLess(view._visible_frame_item.zValue(), PAPER_HIGHLIGHT_Z)
 
     def test_both_mode_base_visible_frame_is_red_tinted_only_with_overlay(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._current_page.image_show_mode = SHOW_BOTH
         view._update_tile_coverage(4.0)
         _, frame_options = view._rendering_service.frame_calls[-1]
         self.assertEqual(frame_options["file_path"], "base.pdf")
         self.assertEqual(frame_options["tint_rgb"], (255, 80, 80))
-        plain_view = _preferences_support__visible_frame_lifecycle_view()
+        plain_view = self._visible_frame_lifecycle_view()
         plain_view._update_tile_coverage(4.0)
         _, plain_options = plain_view._rendering_service.frame_calls[-1]
         self.assertIsNone(plain_options["tint_rgb"])
 
     def test_visible_frame_reuses_current_buffered_coverage_on_small_scroll(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
         frame_options["callback"](
@@ -666,7 +672,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertEqual(view._rendering_service.cancelled_requests, [])
 
     def test_visible_frame_scroll_outside_coverage_replaces_only_after_success(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
         frame_options["callback"](
@@ -718,7 +724,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             ("overlay move", start_overlay_move, True),
         ):
             with self.subTest(name):
-                view = _preferences_support__visible_frame_lifecycle_view()
+                view = self._visible_frame_lifecycle_view()
                 view._update_tile_coverage(4.0)
                 request_id, frame_options = view._rendering_service.frame_calls[-1]
                 self.assertIsNotNone(view._visible_frame_loading_token)
@@ -742,7 +748,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
                     self.assertIsNone(view._visible_frame_key)
 
     def test_visible_frame_pending_coverage_suppresses_duplicate_request(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
         frame_options["callback"](
@@ -766,7 +772,7 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         self.assertEqual(view._rendering_service.cancelled_requests, [])
 
     def test_visible_frame_render_failure_keeps_old_frame_and_low_res_visible(self):
-        view = _preferences_support__visible_frame_lifecycle_view()
+        view = self._visible_frame_lifecycle_view()
         view._update_tile_coverage(4.0)
         request_id, frame_options = view._rendering_service.frame_calls[-1]
         frame_options["callback"](

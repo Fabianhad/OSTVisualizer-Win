@@ -350,6 +350,26 @@ class ClassicKitTests(_ShippedKitChecks, unittest.TestCase):
         # A quarter turn about +Z swings the jib from -x to -y.
         self.assertAlmostEqual(min(c[1] for c in turned), min(xs), delta=1e-6)
 
+    def test_every_corner_of_a_box_is_turned_scaled_and_moved(self):
+        # glTF (x, y up, z) becomes app (-x, z, y up); then 30 degrees about up.
+        low, high = (-1.0, 2.0, 5.0), (3.0, 4.0, 11.0)
+        cosine, sine = math.sqrt(3) / 2, 0.5
+        expected = sorted(
+            (
+                100.0 + 10.0 * (-x * cosine - z * sine),
+                200.0 + 10.0 * (-x * sine + z * cosine),
+                300.0 + 10.0 * y,
+            )
+            for x in (-1.0, 3.0)
+            for y in (2.0, 4.0)
+            for z in (5.0, 11.0)
+        )
+        corners = native_instance_corners(
+            (low, high), 10.0, 100.0, 200.0, 300.0, math.radians(30)
+        )
+        for corner, wanted in zip(sorted(corners), expected, strict=True):
+            self.assertLess(math.dist(corner, wanted), 1e-9)
+
     def test_each_tip_brace_slopes_against_the_bay_before_it(self):
         jib = self.kit["jib"]
         for bay, tip in zip(jib["cycle"], jib["tip_cycle"], strict=False):

@@ -111,6 +111,9 @@ class _StoreCursor:
     def fetchall(self):
         return self._fetchall(self.last_sql)
 
+    def nextset(self):
+        return False
+
     def __enter__(self):
         return self
 
@@ -1356,10 +1359,21 @@ class CollaborationStoreCollaborationTests(unittest.TestCase):
 _STRICT_GUID = "859945fa-fbf8-4b90-bafe-735976033238"
 
 
+def _reply_with_a_late_error(call):
+    def nextset():
+        state = "40001"
+        raise sql_server_error(state, "Chosen as the deadlock victim", 1205)
+
+    call.cursor.nextset = nextset
+    return Reply()
+
+
 class _StrictStoreFixture:
     """Real SqlCollaborationStore + real connection manager over the strict model."""
 
-    def __init__(self, *, high_water=12, minimum=1, markers=(), log_rows=()):
+    def __init__(
+        self, *, high_water=12, minimum=1, markers=(), log_rows=(), cleanup=None
+    ):
         self.high_water = high_water
         self.minimum = minimum
         self.markers = list(markers)
@@ -1372,7 +1386,7 @@ class _StrictStoreFixture:
         server.on("SELECT m.[DatabaseGuid]", Reply.rows((_STRICT_GUID,)))
         server.on(
             lambda sql: sql.startswith("UPDATE [ostv].[Sessions] SET [DisconnectedAt]"),
-            Reply(),
+            cleanup or Reply(),
         )
         server.on(
             "SELECT CHANGE_TRACKING_CURRENT_VERSION()",
@@ -1549,6 +1563,40 @@ class StoreStrictSessionTests(unittest.TestCase):
         raw = fixture.raw
         self.assertEqual((raw.commits, raw.rollbacks), (1, 0))
         fixture.server.assert_everything_closed()
+
+    def test_a_late_error_while_closing_a_session_is_not_committed(self):
+        fixture = _StrictStoreFixture()
+        fixture.server.on(
+            "DELETE FROM [ostv].[Locks] WHERE [OwnerSessionId]=?",
+            _reply_with_a_late_error,
+        )
+        with self.assertRaises(SqlInfrastructureError):
+            fixture.run(lambda store: store.close_session("db", "session-1", "bye"))
+        self.assertEqual((fixture.raw.commits, fixture.raw.rollbacks), (0, 1))
+        fixture.server.assert_everything_closed()
+
+    def test_a_late_error_of_the_cleanup_stops_a_session_start_and_a_heartbeat(self):
+        for name, call in (
+            ("start", self._start),
+            (
+                "heartbeat",
+                lambda fixture: fixture.run(
+                    lambda store: store.heartbeat(
+                        "db", "session-1", 15, None, None, PresenceMode.VIEWING
+                    )
+                ),
+            ),
+        ):
+            with self.subTest(name=name):
+                fixture = _StrictStoreFixture(cleanup=_reply_with_a_late_error)
+                fixture.server.on(
+                    "OUTPUT INSERTED.[LastAcknowledgedVersion]", Reply.rows((17,))
+                )
+                fixture.server.on("MERGE [ostv].[Presence]", Reply.dml(1))
+                with self.assertRaises(SqlInfrastructureError):
+                    call(fixture)
+                self.assertEqual((fixture.raw.commits, fixture.raw.rollbacks), (0, 1))
+                fixture.server.assert_everything_closed()
 
     def test_close_session_failure_rolls_back_and_releases_the_connection(self):
         fixture = _StrictStoreFixture()

@@ -1,5 +1,6 @@
 import codecs
 import contextlib
+import ctypes
 import hashlib
 import json
 import logging
@@ -8,6 +9,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from ctypes import wintypes
 from pathlib import Path
 from typing import TypeVar
 
@@ -20,6 +22,10 @@ T = TypeVar("T")
 _FILE_IN_USE_WAITS_SECONDS = (0.02, 0.04, 0.08, 0.1)
 _SHARED_WAITS_PERIOD_SECONDS = 2.0
 _MAX_UNREADABLE_COPIES = 5
+_GENERIC_WRITE = 0x40000000
+_SHARE_NOTHING = 0
+_OPEN_ALWAYS = 4
+_DELETE_ON_CLOSE = 0x04000000
 
 
 class JsonRepositoryBase:
@@ -194,10 +200,43 @@ class _SharedWaits:
 _SAVED_FILE_WAITS = _SharedWaits()
 
 
+class _SaveLock:
+    def __init__(self, path: Path) -> None:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        self._close_handle = kernel32.CloseHandle
+        self._close_handle.argtypes = [wintypes.HANDLE]
+        self._handle = kernel32.CreateFileW(
+            str(path),
+            _GENERIC_WRITE,
+            _SHARE_NOTHING,
+            None,
+            _OPEN_ALWAYS,
+            _DELETE_ON_CLOSE,
+            None,
+        )
+        if self._handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def release(self) -> None:
+        self._close_handle(self._handle)
+
+
 class JsonLimitedWaitsBase(JsonRepositoryBase):
     _DAMAGED_FILE_ERROR = DamagedFileNotCopiedError
     _DAMAGED_FILE_IS_LEFT_LOG = ""
     _DAMAGED_PARTS_LOG = ""
+    _copied: bytes | None = None
+
+    @contextlib.contextmanager
+    def saving_alone(self) -> Iterator[None]:
+        lock_path = self._file_path.with_name(f".{self._file_path.name}.lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self._when_free(lambda: _SaveLock(lock_path))
+        try:
+            yield
+        finally:
+            lock.release()
 
     def _read_content_when_free(self) -> bytes:
         try:
@@ -211,6 +250,8 @@ class JsonLimitedWaitsBase(JsonRepositoryBase):
         return self._parse_json_object(content.removeprefix(codecs.BOM_UTF8))
 
     def _keep_damaged_file(self, content: bytes, reason: str, readable: object) -> None:
+        if content == self._copied:
+            return
         try:
             name = self._keep_copy(content)
         except OSError as exc:
@@ -225,6 +266,7 @@ class JsonLimitedWaitsBase(JsonRepositoryBase):
             reason,
             WORKSPACE_STATE_LOG_KEPT.format(name=name),
         )
+        self._copied = content
 
     def _keep_copy(self, content: bytes) -> str:
         try:

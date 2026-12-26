@@ -15,6 +15,7 @@ from ost_visualizer.domain.entities.database_descriptor import (
     SqlAuthenticationMode,
     SqlServerDatabaseLocation,
 )
+from ost_visualizer.infrastructure.sql.client_permissions import drain_results
 from ost_visualizer.infrastructure.sql.connection_manager import (
     SqlConnectionManager,
     SqlConnectionRequest,
@@ -122,6 +123,7 @@ def _configure_server(
             "EXEC sys.sp_configure N'contained database authentication', 0; "
             "RECONFIGURE;"
         )
+        drain_results(cursor)
         _set_extended_property(cursor, _SERVER_MARKER_PROPERTY, marker)
         _set_extended_property(cursor, _BACKUP_ROOT_PROPERTY, backup_root)
         if update_executor_password:
@@ -139,6 +141,7 @@ def _configure_server(
                 f"ALTER LOGIN [{_LOGIN}] ENABLE;",
                 executor_password,
             )
+            drain_results(cursor)
         cursor.execute(
             "IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name=N'ostv_it') "
             "EXEC(N'CREATE SCHEMA [ostv_it] AUTHORIZATION [dbo]');"
@@ -180,6 +183,7 @@ def _configure_server(
             "GRANT CONNECT ANY DATABASE TO "
             "[OSTV_IT_ProvisioningCertificateLogin];"
         )
+        drain_results(cursor)
         for procedure in (
             "CreateDatabase",
             "DropDatabase",
@@ -200,6 +204,7 @@ def _configure_server(
             f"GRANT EXECUTE ON OBJECT::[ostv_it].[ValidateRestoredDatabase] "
             f"TO [{_LOGIN}];"
         )
+        drain_results(cursor)
     finally:
         cursor.close()
 
@@ -237,7 +242,7 @@ BEGIN
         THROW 51000, 'Disposable SQL server marker does not match.', 1;
     IF @RunMarker IS NULL OR LEN(@RunMarker)=0 OR LEN(@RunMarker)>128
         THROW 51003, 'Disposable database marker is invalid.', 1;
-    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV_IT[_]%'
+    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV[_]IT[_]%'
        OR LEN(@DatabaseName) <= LEN(N'OSTV_IT_')
        OR @DatabaseName COLLATE Latin1_General_100_BIN2 LIKE N'%[^A-Za-z0-9_]%'
         THROW 51001, 'Database name is outside the disposable test scope.', 1;
@@ -276,7 +281,7 @@ BEGIN
         THROW 51010, 'Disposable SQL server marker does not match.', 1;
     IF @RunMarker IS NULL OR LEN(@RunMarker)=0 OR LEN(@RunMarker)>128
         THROW 51013, 'Disposable database marker is invalid.', 1;
-    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV_IT[_]%'
+    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV[_]IT[_]%'
        OR LEN(@DatabaseName) <= LEN(N'OSTV_IT_')
        OR @DatabaseName COLLATE Latin1_General_100_BIN2 LIKE N'%[^A-Za-z0-9_]%'
         THROW 51011, 'Database name is outside the disposable test scope.', 1;
@@ -333,7 +338,7 @@ BEGIN
        OR LEFT(@BackupPath, LEN(@BackupRoot)) <> @BackupRoot
        OR @BackupPath LIKE N'%..%'
         THROW 51020, 'Backup path is outside the disposable test scope.', 1;
-    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV_IT[_]%'
+    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV[_]IT[_]%'
        OR LEN(@DatabaseName) <= LEN(N'OSTV_IT_')
        OR @DatabaseName COLLATE Latin1_General_100_BIN2 LIKE N'%[^A-Za-z0-9_]%'
         THROW 51021, 'Database name is outside the disposable test scope.', 1;
@@ -373,7 +378,7 @@ BEGIN
         THROW 51030, 'Disposable SQL server marker does not match.', 1;
     IF @RunMarker IS NULL OR LEN(@RunMarker)=0 OR LEN(@RunMarker)>128
         THROW 51033, 'Disposable database marker is invalid.', 1;
-    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV_IT[_]%'
+    IF @DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE N'OSTV[_]IT[_]%'
        OR LEN(@DatabaseName) <= LEN(N'OSTV_IT_')
        OR @DatabaseName COLLATE Latin1_General_100_BIN2 LIKE N'%[^A-Za-z0-9_]%'
         THROW 51031, 'Database name is outside the disposable test scope.', 1;

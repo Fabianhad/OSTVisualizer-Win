@@ -59,6 +59,9 @@ class FakeProjectData:
     def are_condition_folders_unread(self):
         return False
 
+    def are_bid_areas_unread(self):
+        return False
+
     def has_takeoffs_for_pages(self, page_uids):
         return page_uids == ["page-1"]
 
@@ -87,6 +90,8 @@ class FakeTakeoffSidebar:
 
 
 class FakeSettingsBar:
+    is_unread = False
+
     def __init__(self):
         self.calls = []
 

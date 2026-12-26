@@ -22,7 +22,11 @@ from ost_visualizer.infrastructure.sql.errors import (
     SqlErrorDetails,
     SqlInfrastructureError,
 )
+from sql_server.python.ostv_sql_admin.common import DEPLOYMENT_KIND_PROPERTY
+from tests.paths import REPO_ROOT
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    HOSTILE_PASSWORDS,
+    built_statements,
     windows_safe_replace,
 )
 from tools.manage_sql_development import (
@@ -105,6 +109,12 @@ class FakeCursor:
         rows, self.rows = self.rows, []
         return rows
 
+    def nextset(self):
+        for text, error in self.connection.late.items():
+            if text in self.connection.executed[-1][0]:
+                raise error
+        return False
+
     def close(self):
         self.closed = True
 
@@ -115,6 +125,7 @@ class FakeConnection:
     def __init__(self, handler=lambda sql, params: ()):
         self.handler = handler
         self.executed = []
+        self.late = {}
         self.cursors = []
         self.closed = False
         self.committed = False
@@ -441,6 +452,37 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
             ):
                 validate_teardown_inventory(inventory)
 
+    def test_names_stored_on_a_server_or_in_the_registry_do_not_change(self):
+        self.assertEqual(
+            (
+                sql_development.ENVIRONMENT_MARKER_PROPERTY,
+                sql_development.DATABASE_MARKER_PROPERTY,
+                sql_development.INTEGRATION_LOGIN,
+                DEPLOYMENT_KIND_PROPERTY,
+            ),
+            (
+                "OSTVisualizerSqlDevelopmentEnvironment",
+                "OSTVisualizerSqlDevelopmentDatabase",
+                "OSTV_IT_EXECUTOR",
+                "OSTVisualizerDeploymentKind",
+            ),
+        )
+        script = (REPO_ROOT / "scripts/setup-sql-development.ps1").read_text(
+            encoding="utf-8"
+        )
+        self.assertTrue(sql_development.REGISTRY_PATH)
+        self.assertIn(f'"HKLM:\\{sql_development.REGISTRY_PATH}"', script)
+
+    def test_a_missing_windows_name_is_refused(self):
+        for missing in ("USERDOMAIN", "USERNAME"):
+            with (
+                self.subTest(missing=missing),
+                patch.dict(os.environ, {"USERDOMAIN": "CORP", "USERNAME": "dev"}),
+            ):
+                del os.environ[missing]
+                with self.assertRaisesRegex(RuntimeError, "setup identity"):
+                    sql_development._installer_principal()
+
     def test_installer_principal_needs_domain_and_user(self):
         with patch.dict(os.environ, {"USERDOMAIN": " CORP ", "USERNAME": " dev "}):
             self.assertEqual(sql_development._installer_principal(), "CORP\\dev")
@@ -550,6 +592,14 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         self.assertEqual(sql_development._database_marker(unmarked, "db"), "")
         self.assertTrue(all(cursor.closed for cursor in connection.cursors))
 
+    def test_the_marker_is_written_into_the_new_database(self):
+        connection = FakeConnection(self.database_handler({}))
+        sql_development._ensure_database_container(connection, MARKER)
+        self.assertEqual(
+            connection.statements()[-1],
+            "EXEC [OSTV_CLIENT_TEST].sys.sp_addextendedproperty @name=?, @value=?",
+        )
+
     def test_existing_database_without_the_marker_is_never_touched(self):
         for marker in (None, "someone-elses-marker"):
             with self.subTest(marker=marker):
@@ -606,6 +656,34 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "ownership marker changed"):
             self.drop(disposable, "OSTV_IT_run1")
         self.assertFalse(any("DROP DATABASE" in s for s in disposable.statements()))
+
+    def test_a_drop_that_fails_late_is_reported(self):
+        connection = FakeConnection(self.database_handler({CLIENT_DATABASE: MARKER}))
+        connection.late = {"DROP DATABASE": RuntimeError("still in use")}
+        with self.assertRaisesRegex(RuntimeError, "^still in use$"):
+            self.drop(connection, CLIENT_DATABASE)
+
+    def test_a_master_object_that_could_not_be_dropped_is_reported(self):
+        connection = FakeConnection()
+        connection.late = {"DROP SCHEMA [ostv_it]": RuntimeError("not empty")}
+        with self.assertRaisesRegex(RuntimeError, "^not empty$"):
+            sql_development._remove_owned_master_objects(connection)
+        self.assertEqual(len(connection.executed), 2)
+
+    def test_a_client_login_that_could_not_be_set_up_is_reported(self):
+        connection = FakeConnection()
+        connection.late = {"DEFAULT_DATABASE": RuntimeError("no such database")}
+        with (
+            patch.object(
+                sql_development.pyodbc,
+                "connect",
+                side_effect=AssertionError("connected"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "^no such database$"),
+        ):
+            sql_development._configure_client_login_and_permissions(
+                connection, "", update_password=False
+            )
 
     def test_drop_removes_only_verified_owned_databases_with_quoted_names(self):
         client = FakeConnection(self.database_handler({CLIENT_DATABASE: MARKER}))
@@ -684,6 +762,27 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "unmarked or unrelated"):
             validate_teardown_inventory(inventory)
+
+    def test_service_and_setup_logins_do_not_block_a_teardown(self):
+        connection = self.inventory_connection(
+            databases={},
+            logins=[
+                "OSTV_IT_ProvisioningCertificateLogin",
+                "CORP\\installer",
+                "NT SERVICE\\SQLWriter",
+                "NT SERVICE\\Winmgmt",
+                "NT Service\\MSSQL$OSTVDEV",
+                "NT AUTHORITY\\SYSTEM",
+                "NT SERVICE\\SQLAgent$OSTVDEV",
+                "NT SERVICE\\SQLTELEMETRY$OSTVDEV",
+            ],
+        )
+        registry = {"InstallerPrincipal": "CORP\\installer"}
+        with patch.object(sql_development, "_registry_value", registry.get):
+            inventory = sql_development._collect_teardown_inventory(connection, MARKER)
+        self.assertEqual(inventory.unexpected_logins, ())
+        [sessions] = [s for s in connection.statements() if "dm_exec_sessions" in s]
+        self.assertIn("login_name LIKE N'OSTV[_]IT[_]TMP[_]%'", sessions)
 
     def test_client_database_with_another_marker_is_unowned_in_the_inventory(self):
         connection = self.inventory_connection(
@@ -764,6 +863,45 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
             ],
         )
 
+    def test_master_objects_are_dropped_only_where_they_exist(self):
+        connection = FakeConnection()
+        sql_development._remove_owned_master_objects(connection)
+        names, batch = connection.statements()[:2]
+        self.assertTrue(names.endswith("LIKE N'OSTV[_]IT[_]TMP[_]%'"))
+        for login in (
+            "OSTV_CLIENT_TEST_USER",
+            "OSTV_IT_ProvisioningCertificateLogin",
+            "OSTV_IT_EXECUTOR",
+        ):
+            self.assertIn(
+                f"IF SUSER_ID(N'{login}') IS NOT NULL DROP LOGIN [{login}];", batch
+            )
+        self.assertIn(
+            "IF USER_ID(N'OSTV_IT_EXECUTOR') IS NOT NULL "
+            "DROP USER [OSTV_IT_EXECUTOR]; "
+            "DROP PROCEDURE IF EXISTS [ostv_it].[CreateDatabase];",
+            batch,
+        )
+
+    def test_the_client_login_statements_quote_the_password(self):
+        for password in HOSTILE_PASSWORDS:
+            with self.subTest(password=password):
+                connection = FakeConnection()
+                sql_development._set_login_password(connection, password)
+                [batch] = connection.executed
+                quoted = password.replace("'", "''")
+                self.assertEqual(
+                    built_statements(*batch),
+                    [
+                        (
+                            "CREATE LOGIN [OSTV_CLIENT_TEST_USER] "
+                            f"WITH PASSWORD='{quoted}', CHECK_POLICY=ON, "
+                            "CHECK_EXPIRATION=OFF, DEFAULT_DATABASE=[OSTV_CLIENT_TEST]"
+                        ),
+                        f"ALTER LOGIN [OSTV_CLIENT_TEST_USER] WITH PASSWORD='{quoted}'",
+                    ],
+                )
+
     def test_login_password_is_sent_as_a_parameter_never_inside_the_sql_text(self):
         connection = FakeConnection()
         password = _FIXTURE_RUNTIME_ONLY_TEST_VALUE_DROP_LOGIN
@@ -781,6 +919,15 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         sql, params = good.executed[-1]
         self.assertEqual(sql.count("?"), len(params))
         self.assertEqual(params.count(CLIENT_LOGIN), 4)
+        self.assertTrue(
+            sql.startswith(
+                "SELECT ISNULL(IS_ROLEMEMBER(?, ?), 0), "
+                "ISNULL(IS_ROLEMEMBER(?, ?), 0), (SELECT"
+            )
+        )
+        tables = ", ".join("?" for _ in SQL_CLIENT_PROTECTED_OSTV_TABLES)
+        self.assertIn("s.name IN (?, ?)", sql)
+        self.assertIn(f"t.name IN ({tables})", sql)
         for wrong in (
             (1, 0, 2, denials),
             (1, 1, 1, denials),
@@ -906,6 +1053,21 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not canonical schema v1"):
                 sql_development._ensure_canonical_schema(location)
             creator.initialize_blank_database.assert_not_called()
+
+    def test_a_database_with_only_collaboration_tables_is_not_blank(self):
+        inventory = SimpleNamespace(
+            schema_version=0, tables=frozenset({("ostv", "Locks")})
+        )
+        with (
+            patch.object(sql_development, "SqlSchemaInspector") as inspector,
+            patch.object(sql_development, "SqlDatabaseCreator") as creator,
+            patch.object(sql_development, "SqlSchemaValidator") as validator,
+        ):
+            inspector.return_value.inspect.return_value = inventory
+            validator.return_value.validate.return_value.is_valid = False
+            with self.assertRaisesRegex(RuntimeError, "not canonical schema v1"):
+                sql_development._ensure_canonical_schema(object())
+        creator.assert_not_called()
 
     def test_client_permissions_are_committed_only_after_verification(self):
         connection = FakeConnection()
@@ -1224,6 +1386,16 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
             stored = sql_development._required_owned_secrets(self.secrets_path)
         self.assertEqual(stored.ownership_marker, MARKER)
         self.calls["_validate_registry_ownership"].assert_called_with(MARKER)
+
+    def test_the_registry_marker_is_the_one_compared(self):
+        write_secrets_atomic(self.secrets_path, _secrets(_FIXTURE_PREVIOUS))
+
+        def registry(name):
+            return {"OwnershipMarker": MARKER}.get(name, "")
+
+        with patch.object(sql_development, "_registry_value", registry):
+            stored = sql_development._required_owned_secrets(self.secrets_path)
+        self.assertEqual(stored.ownership_marker, MARKER)
 
     def test_teardown_commands_verify_marker_and_inventory_before_dropping(self):
         stored = _secrets("runtime-only-test-value")

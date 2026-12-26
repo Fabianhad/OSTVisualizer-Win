@@ -124,6 +124,9 @@ from ost_visualizer.presentation.texts import (
     DETACHED_PAGE_VIEW_MANAGER_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
 )
+from ost_visualizer.shared.texts import (
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+)
 from tests.helpers.raised import Raised
 
 _FOURTH_ATTEMPT = 4
@@ -2505,6 +2508,19 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         self.assertEqual(len(history._undo_stack), 1)
         self.assertEqual(history._undo_stack[0].annotation_targets[0].uid, "51")
 
+    def test_a_deleted_or_bulk_changed_condition_drops_the_whole_window_history(self):
+        for operation in ("delete", "bulk_refresh"):
+            with self.subTest(operation=operation):
+                manager, history = self._detached_history_manager()
+                manager._on_conditions_changed(
+                    database_id="sql-db",
+                    bid_uid="bid-1",
+                    condition_uids=["c50"],
+                    change_operations=[operation],
+                    invalidates_undo=True,
+                )
+                self.assertEqual(history._undo_stack, [])
+
     def test_remote_bid_content_refreshes_matching_detached_view(self):
         calls = []
         view = SimpleNamespace(
@@ -4104,11 +4120,13 @@ class DetachedPlanProjectionTests(unittest.TestCase):
             "other view": lambda: setattr(self.view, "uid", "view-2"),
             "other page": lambda: setattr(self.view, "target_page_uid", "p1"),
             "other bid": lambda: setattr(self.view, "bid_uid", "bid-2"),
+            "other database": lambda: setattr(self.view, "file_path", "other.mdb"),
+            "no bid": lambda: setattr(self.view, "file_path", None),
             "local refresh": lambda: self.manager._get_page_data(self.view),
         }
         for label, change in changes.items():
             with self.subTest(change=label):
-                saved = (self.view.uid, self.view.target_page_uid, self.view.bid_uid)
+                saved = dict(vars(self.view))
                 snapshot = self._remote_snapshot()
                 change()
                 self.assertIs(self.manager._remote_projection_settled(snapshot), True)
@@ -4116,7 +4134,7 @@ class DetachedPlanProjectionTests(unittest.TestCase):
                 self.manager.repository = SimpleNamespace(
                     get_active_view=lambda: self.view
                 )
-                self.view.uid, self.view.target_page_uid, self.view.bid_uid = saved
+                vars(self.view).update(saved)
         snapshot = self._remote_snapshot()
         self.runtime_current[0] = False
         self.assertIs(self.manager._remote_projection_settled(snapshot), False)
@@ -4156,6 +4174,8 @@ class DetachedPlanProjectionTests(unittest.TestCase):
         )
         self.assertEqual(self.manager._window_overlay_marker(), "marker")
         self.assertFalse(self.manager._window_is_quiet())
+        plan_view.has_pending_mutations = lambda: False
+        self.assertIs(self.manager._window_is_quiet(), True)
         applied = []
         self.manager._apply_remote_page_data = lambda data: applied.append(data) or True
         self.assertTrue(self.manager._apply_latest_remote_page_data(snapshot))
@@ -4352,7 +4372,14 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
         self.assertEqual(calls, ["refresh", "refresh"])
         self.assertEqual(told, [BID_LOCKED_MESSAGE] * 2)
 
-    def _scale_change(self, *, queued=True, locked=True, database="sql-database"):
+    def _scale_change(
+        self,
+        *,
+        queued=True,
+        locked=True,
+        database="sql-database",
+        scale=(1.0, 96.0),
+    ):
         bid_ref = BidRef(database, "bid-1")
         bar = QtWidgets.QStatusBar()
         self.addCleanup(bar.deleteLater)
@@ -4361,9 +4388,20 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
         window._unsaved_change_label = None
         window.statusBar = lambda: bar
         window.page_data = PageViewDto(
-            page=Page(uid="page-1", name="Page 1"), bid_ref=bid_ref
+            page=Page(
+                uid="page-1",
+                name="Page 1",
+                scale_factor1=scale[0],
+                scale_factor2=scale[1],
+            ),
+            bid_ref=bid_ref,
         )
         callbacks, refreshes, published = [], [], []
+
+        def refuse_the_positions():
+            raise RuntimeError(
+                PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT
+            )
 
         def queue_page_setting(*_args, callback, **_options):
             callbacks.append(callback)
@@ -4376,6 +4414,7 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
             locked_bid_refusal=lambda _database, _bid_uid=None: (
                 locked_bid_refusal_result(database) if locked else None
             ),
+            annotation_specs_at_stored_scale=lambda *_args: refuse_the_positions,
         )
         manager._ui_access_manager = _detached_support_FakePlanSurfaceAccessManager(
             PlanSurfaceAccessState(can_edit_page_settings=True)
@@ -4430,13 +4469,21 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
                 self.assertEqual(refreshes, ["refresh"])
                 self.assertEqual(published, [])
 
-    def test_a_scale_not_stored_on_access_is_reverted_without_the_lock_message(self):
-        _manager, window, _complete, refreshes, published = self._scale_change(
-            queued=None, database="file.mdb"
-        )
-        self.assertIsNone(self._told(window))
-        self.assertEqual(refreshes, ["refresh"])
-        self.assertEqual(published, [])
+    def test_a_scale_not_stored_on_access_is_reverted_and_told_with_its_reason(self):
+        for locked, scale, reason in (
+            (True, (1.0, 96.0), "The bid is locked."),
+            (False, (0.0, 0.0), "The page scale cannot be used."),
+            (False, (1.0, 96.0), "The operation could not be completed."),
+        ):
+            with self.subTest(reason=reason):
+                _manager, window, _complete, refreshes, published = self._scale_change(
+                    queued=None, database="file.mdb", locked=locked, scale=scale
+                )
+                self.assertEqual(
+                    self._told(window), f"Your change was not saved. {reason}"
+                )
+                self.assertEqual(refreshes, ["refresh"])
+                self.assertEqual(published, [])
 
     def test_a_scale_refused_for_another_reason_is_reverted_without_a_message(self):
         _manager, window, complete, refreshes, published = self._scale_change()
@@ -4527,6 +4574,9 @@ class _WorldProjectData:
     def is_current_bid_locked(self):
         return self._world.locked
 
+    def are_bid_areas_unread(self):
+        return False
+
     def is_annotation_layer_visible(self):
         return "annotation-layer" not in self._world.hidden_layers
 
@@ -4598,7 +4648,7 @@ class _DetachedWorld:
 
     BID = BidRef("sql-db", "7")
 
-    def __init__(self, test_case, *, window_cls=None):
+    def __init__(self, test_case, *, window_cls=None, **manager_options):
         self.test_case = test_case
         self.current_bid_ref = self.BID
         self.pages = [
@@ -4696,6 +4746,7 @@ class _DetachedWorld:
             annotation_write_service=self.annotation_write_service,
             parent_window=self.parent_window,
             logger=logging.getLogger("test.detached_world"),
+            **manager_options,
         )
         test_case.addCleanup(self._shutdown)
 
@@ -5942,6 +5993,10 @@ class DetachedHandlerBranchTests(unittest.TestCase):
         )
         self.assertEqual(calls, ["cancel"])
         manager._window.plan_view.has_active_remote_projection_blocker = lambda: False
+        self.assertIs(
+            manager._prepare_window_for_authoritative_change_if_blocked(), False
+        )
+        manager._window.plan_view = None
         self.assertIs(
             manager._prepare_window_for_authoritative_change_if_blocked(), False
         )
@@ -7282,13 +7337,17 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
         self.assertFalse(manager._opening)
         self.assertIsNone(manager._window)
 
-    def test_world_shutdown_drops_the_saved_window_state_provider(self):
+    def test_the_window_history_reports_on_the_bus_of_the_manager(self):
         world = _DetachedWorld(self)
+        world.open()
+        self.assertIs(world.manager._window_undo_service._event_bus, world.bus)
 
+    def test_world_shutdown_drops_the_saved_window_state_provider(self):
         def provider():
             return WorkspaceState().detached_windows.annotation_view
 
-        world.manager._saved_window_state_provider = provider
+        world = _DetachedWorld(self, saved_window_state_provider=provider)
+        self.assertIs(world.manager._saved_window_state_provider, provider)
         world.manager.shutdown()
         self.assertIsNone(world.manager._saved_window_state_provider)
 

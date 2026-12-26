@@ -478,6 +478,30 @@ COVER_SHEET_DIALOG_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED = (
     "The bid area changes were saved, but the area list could not be refreshed. "
     "Reopen the database to see the latest bid areas."
 )
+COVER_SHEET_DIALOG_MESSAGE_THE_JOB_STATUSES_COULD_NOT_BE = (
+    "The job statuses could not be read again. A new job status may be missing from "
+    "the list even though it was saved. Open the list again to check before you add "
+    "it another time."
+)
+COVER_SHEET_DIALOG_MESSAGE_THE_EMPLOYEES_COULD_NOT_BE = (
+    "The employees could not be read again. A new employee may be missing from the "
+    "list even though it was saved. Open the list again to check before you add it "
+    "another time."
+)
+COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_JOB_STATUS_NO_LONGER_EXISTS = (
+    "The chosen job status no longer exists. Check the job status before you click OK."
+)
+COVER_SHEET_DIALOG_MESSAGE_THE_CHOSEN_EMPLOYEE_NO_LONGER_EXISTS = (
+    "The chosen employee no longer exists. Check the estimator before you click OK."
+)
+COVER_SHEET_DIALOG_MESSAGE_THE_BID_NUMBER_MUST_BE = (
+    "The bid number must be a whole number, zero or greater. Correct it and click OK "
+    "again."
+)
+COVER_SHEET_DIALOG_MESSAGE_THE_TAKEOFF_INCREMENT_MUST_BE = (
+    "The takeoff increment must be a number, zero or greater. Correct it and click OK "
+    "again."
+)
 COVER_SHEET_DIALOG_TITLE_DELETE_VERIFICATION = "Delete Verification"
 COVER_SHEET_DIALOG_MESSAGE_CANNOT_DELETE_BECAUSE_IT_IS_NOT = (
     "Cannot delete {folder_name} because it is not empty.\n\nPlease remove all pages from "
@@ -1291,6 +1315,10 @@ UI_EVENT_COORDINATOR_TITLE_OPEN_BID = "Open Bid"
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ = (
     "The layers could not be read. Hidden layers may be shown on the plan."
 )
+UI_EVENT_COORDINATOR_MESSAGE_THE_AREAS_COULD_NOT_BE_READ = (
+    "The areas could not be read. Drawing, pasting takeoffs and assigning areas are "
+    "switched off. Open the bid again to read the areas again."
+)
 LAYERS_SIDEBAR_TITLE_DUPLICATE_LAYER = "Duplicate Layer"
 LAYERS_SIDEBAR_MESSAGE_LAYER_ALREADY_EXISTS = "Layer {name} already exists."
 # Components, module components.mesh_view
@@ -1580,6 +1608,14 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT = (
     "The employee changes were saved, but the employee list could not be "
     "refreshed. Reopen the database to see the latest employees."
 )
+UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED = (
+    "The job status changes were saved, but the job status list could not be "
+    "refreshed. Reopen the database to see the latest job statuses."
+)
+UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED = (
+    "The payroll class changes were saved, but the payroll class list could not be "
+    "refreshed. Reopen the database to see the latest payroll classes."
+)
 UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ = (
     "The condition types could not be read."
 )
@@ -1600,6 +1636,10 @@ UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_DELETE_PAGE = (
 )
 UI_EVENT_COORDINATOR_MESSAGE_CANNOT_DELETE_THE_LAST_PAGE_IN = (
     "Cannot delete the last page in the bid."
+)
+UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_CHANGE_WAS_SAVED_BUT_THE = (
+    "The page change was saved, but the page could not be refreshed. Reopen the "
+    "database to see the change."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE = (
     "The page was deleted, but the page list could not be refreshed. Reopen the "
@@ -1630,6 +1670,9 @@ UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_APPLIED_BECAUSE_DELETED = (
 UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER = (
     "Your change was not saved because an earlier change conflicted with a change "
     "made in another session."
+)
+UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_EARLIER_COULD_NOT_BE = (
+    "Your change was not saved because an earlier change could not be saved."
 )
 UI_EVENT_COORDINATOR_LABEL_THIS_ITEM = "this item"
 UI_EVENT_COORDINATOR_LABEL_A_TAKEOFF = "a takeoff"
@@ -1777,9 +1820,29 @@ WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BECAUSE_THE_DATABASE = (
     "and then saves the changes. Close Anyway closes now and the changes are not "
     "saved."
 )
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BEING_RELOADED = (
+    "1 change is waiting to be saved because the database is being reloaded."
+    "\n\nWait keeps OST Visualizer open and saves it when the reload has finished. "
+    "Close Anyway closes now and the change is not saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_CHANGES_ARE_WAITING_BEING_RELOADED = (
+    "{count} changes are waiting to be saved because the database is being reloaded."
+    "\n\nWait keeps OST Visualizer open and saves them when the reload has finished. "
+    "Close Anyway closes now and the changes are not saved."
+)
 WAITING_CHANGES_CLOSE_GUARD_MESSAGE_THE_CHANGES_THAT_WERE_WAITING_COULD = (
     "The changes that were waiting could not be saved.\n\nCancel keeps OST "
     "Visualizer open. Close Anyway closes now."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_COULD_NOT_BE_SAVED = (
+    "1 setting could not be saved. The file or database may not be available."
+    "\n\nCancel keeps OST Visualizer open. Close Anyway closes now and the setting "
+    "is not saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_COULD_NOT_BE_SAVED = (
+    "{count} settings could not be saved. The file or database may not be available."
+    "\n\nCancel keeps OST Visualizer open. Close Anyway closes now and the settings "
+    "are not saved."
 )
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD = "Reload"
@@ -2063,6 +2126,7 @@ STATUS_PANEL_STATUS_SQL_SIGN_IN_REQUIRED = "SQL: SIGN IN REQUIRED"
 STATUS_PANEL_STATUS_SQL_READ_ONLY = "SQL: READ ONLY"
 STATUS_PANEL_STATUS_SQL_CONFLICT = "SQL: CONFLICT"
 STATUS_PANEL_STATUS_SQL_RELOAD_REQUIRED = "SQL: RELOAD REQUIRED"
+STATUS_PANEL_STATUS_SQL_BID_DAMAGED = "SQL: BID DAMAGED"
 STATUS_PANEL_STATUS_SQL_RECOVERING = "SQL: RECOVERING"
 STATUS_PANEL_STATUS_SQL_COMMITTED_SYNCING = "SQL: COMMITTED, SYNCING"
 STATUS_PANEL_STATUS_SQL_SAVING = "SQL: SAVING"
@@ -2276,6 +2340,7 @@ COMPONENT_BUILDER_LABEL_ZOOM = "Zoom"
 # Components, module components.area_combo
 AREA_COMBO_LABEL_UNASSIGNED = "(Unassigned)"
 AREA_COMBO_LABEL_ALL_AREAS = "(All Areas)"
+AREA_COMBO_LABEL_AREAS_NOT_READ = "(Areas not read)"
 # Components, module components.condition_summary
 CONDITION_SUMMARY_LABEL_GROUP_BY_PAGE = "Group By Page"
 CONDITION_SUMMARY_LABEL_GROUP_BY_TYPE = "Group By Type"

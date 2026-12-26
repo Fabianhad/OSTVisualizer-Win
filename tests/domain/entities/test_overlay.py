@@ -62,6 +62,8 @@ class OverlayInputTests(unittest.TestCase):
             (10**400, 30.0, "finite"),
             (42.0, 0.0, "positive"),
             (0.0, 30.0, "positive"),
+            (None, 30.0, "^Page dimensions must be numeric$"),
+            (42.0, "wide", "^Page dimensions must be numeric$"),
         ):
             with (
                 self.subTest(width=width, height=height),

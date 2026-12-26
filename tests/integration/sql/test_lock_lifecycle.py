@@ -137,12 +137,12 @@ class _LockLifecycleBase(unittest.TestCase):
             f"{client.name}.drafts={_drafts(client)}" for client in self.clients
         )
 
-    def move(self, client, x):
+    def move(self, client, x, base=None):
         identity = self.resource.lease_identity
         operation = client.submit(
             "move takeoff",
             (self.resource,),
-            [("update", identity, {"x": x}, None)],
+            [("update", identity, {"x": x}, base)],
             mutation_type=CollaborationMutationType.PLAN_GEOMETRY,
             use_lease=client.leases[identity],
         )
@@ -202,18 +202,38 @@ class MovedTakeoffKeepsItsLockTests(_LockLifecycleBase):
         self.rounds(count=3)
         self.assertEqual(residue_violations(self.model), [])
 
-    def test_a_refused_move_keeps_the_selection_lock(self):
-        a, _b = self.clients
+    def test_a_move_that_fails_with_the_connection_gives_up_the_selection_lock(self):
+        a, b = self.clients
         identity = self.resource.lease_identity
         self.select(a)
+        losses = []
+        a.events.subscribe(
+            AppEvents.EDIT_LEASE_LOST, lambda loss, **_payload: losses.append(loss)
+        )
         a.next_fault = "fail_after_lock"
         result = self.move(a, 70)
         self.assertEqual(
             result.outcome_status, MutationOutcomeStatus.FAILED_BEFORE_COMMIT
         )
-        self.rounds(lambda: a.state().value == "healthy", count=60)
-        if identity in a.leases:
-            self.assertIn(identity, self.model.database.lock_rows(), self.state())
+        self.assertTrue(self.rounds(lambda: a.state().value == "healthy", count=60))
+        self.assertEqual([loss.reason for loss in losses], ["trust-lost"])
+        self.assertNotIn(identity, a.leases)
+        self.assertEqual(self.model.database.lock_rows(), {}, self.state())
+        self.assertEqual(_drafts(a), [])
+        self.select(b)
+        self.assertIn(identity, b.leases, self.state())
+
+    def test_a_refused_move_keeps_the_selection_lock(self):
+        a, _b = self.clients
+        identity = self.resource.lease_identity
+        self.select(a)
+        before = self.model.database.lock_rows()
+        self.assertIn(identity, before)
+        result = self.move(a, 70, base=self.model.database.version + 1)
+        self.assertEqual(result.outcome_status, MutationOutcomeStatus.CONFLICT)
+        self.rounds(count=3)
+        self.assertIn(identity, a.leases, self.state())
+        self.assertEqual(self.model.database.lock_rows(), before, self.state())
 
 
 class SameUserOnTwoComputersTests(_LockLifecycleBase):

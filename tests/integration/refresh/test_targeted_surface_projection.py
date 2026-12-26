@@ -206,7 +206,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
     ):
         case = self.case
         bar = case.bar
-        bar._load_areas_fn = lambda *_args: []
+        bar._load_areas_to_edit_fn = lambda *_args: []
         bar._save_areas_fn = lambda *_args, **_kwargs: {}
         bar._refresh_areas_fn = Mock(return_value=None)
         published = Mock()
@@ -249,7 +249,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         area_type = surface_fixture.BidArea
         saved = [area_type("a1", "1", "", "Saved name", 1)]
         newer = [area_type("a2", "1", "", "Later authoritative name", 1)]
-        bar._load_areas_fn = Mock(return_value=saved)
+        bar._load_areas_to_edit_fn = Mock(return_value=saved)
         bar._save_areas_fn = lambda *_args, **_kwargs: {}
         bar._refresh_areas_fn = Mock(return_value=saved)
 
@@ -288,7 +288,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         area_type = surface_fixture.BidArea
         stale = [area_type("a1", "1", "", "Stale name", 1)]
         newer = [area_type("a2", "1", "", "Later authoritative name", 1)]
-        bar._load_areas_fn = Mock(return_value=stale)
+        bar._load_areas_to_edit_fn = Mock(return_value=stale)
         bar._save_areas_fn = lambda *_args, **_kwargs: {}
         bar._refresh_areas_fn = Mock(return_value=stale)
 
@@ -350,7 +350,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
             surface_fixture.BidArea("a1", "1", "", "Area A", 1),
             surface_fixture.BidArea("a2", "1", "", "Area B", 2),
         ]
-        bar._load_areas_fn = Mock(return_value=original)
+        bar._load_areas_to_edit_fn = Mock(return_value=original)
         bar._save_areas_fn = lambda *_args, **_kwargs: {}
         bar._refresh_areas_fn = Mock(return_value=refreshed)
         bar.area_combo.set_current_area_uid(preselect)
@@ -431,7 +431,7 @@ class TargetedRefreshSurfaceTests(unittest.TestCase):
         case = self.case
         bar = case.bar
         saved = [surface_fixture.BidArea("a1", "1", "", "Original", 1)]
-        bar._load_areas_fn = Mock(return_value=saved)
+        bar._load_areas_to_edit_fn = Mock(return_value=saved)
         bar._save_areas_fn = lambda *_args, **_kwargs: {}
         bar._refresh_areas_fn = Mock(return_value=saved)
         bar.area_change_requested.disconnect(case.coordinator._on_page_area_changed)

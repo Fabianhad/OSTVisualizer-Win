@@ -4,37 +4,62 @@ The audit is **not finished**. This file says where it stands and where the next
 
 Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
 
-## Continuation of 2026-12-24 and 2026-12-25: resume here
+## Commit of 2026-12-26: resume here
+
+All work since `4af5c4bb` was committed on the owner's order. This section replaces the order in the sections below.
+
+- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24.queue_next_2026-12-26` (the next work, in order), `owner_answers_2026-12-24` (answers word for word, `state_table_2026-12-26`, `queue_245_to_253_2026-12-26`) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
+- **Official figure.** 375 of 776 modules with 11,116 of 26,295 tests are `Verified` with matching hashes; 92 modules await an independent check, 37 are In Progress. Nothing without a check of its own counts.
+- **Order.** Neutral check of the check tools; three defects the checks found (waiting change lost silently, refused license key, removed database comes back) and the AI hole equal to the outline; independent checks of the built answers; new builds 204, 207, 213, 216, 218, 228, 237, 241, then 245 to 253; the rest of the queue; 242 low priority; 134 last.
+- **Waiting for the owner.** 80 and 175 (tests in On-Screen Takeoff); the questions 245 to 253 are answered and queued.
+- **Last validation.** Full suite forward 26,268 tests (59 skipped) and reversed 26,268 (59 skipped), all OK; native window modules 104 OK; no live SQL Server. Details: `latest_validation.commit_2026-12-26`.
+- **Working folder.** `OSTV-quality-review` in the session scratch folder. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder, and logs other outside writes in `run/outside.log`; `run/full.py f|r 8` runs the whole suite in parts.
+- **Old folder q1.** Deleted. Paths that start with `q1/` are now under `q1_kept/` in the working folder; about 70 older report files named in the ledger were already gone before.
+- **Stray folders.** The baseline is `stray.json` in the working folder, taken again on 2026-12-26 after q1 was deleted; `Config.Msi` is a known Windows Installer folder and is not reported.
+
+### Answers 54 to 253 and C1 to C6
+
+A partly finished answer has the state of its least finished part.
+
+| State | Count | Answers |
+| --- | --- | --- |
+| built and checked | 49 | 56, 57, 59, 61, 62, 71, 89, 90, 92, 98, 103, 114, 115, 116, 118, 122, 123, 124, 125, 126, 127, 128, 132, 133, 135, 139, 146, 147, 148, 149, 151, 156, 157, 161, 166, 170, 180, 185, 188, 195, 196, 197, 198, 201, 203, 214, 215, 222, 229 |
+| built, not checked | 104 | 54, 55, 58, 60, 63, 64, 65, 67, 70, 72, 73, 74, 75, 76, 77, 78, 79, 81, 82, 85, 86, 87, 88, 96, 97, 101, 102, 104, 107, 110, 117, 119, 120, 129, 130, 131, 136, 137, 138, 140, 141, 142, 143, 144, 145, 150, 152, 153, 154, 155, 158, 159, 160, 162, 163, 164, 165, 167, 168, 169, 171, 172, 173, 176, 177, 178, 179, 181, 182, 183, 184, 186, 187, 189, 190, 191, 192, 193, 194, 199, 200, 202, 205, 206, 208, 209, 210, 217, 219, 220, 221, 223, 224, 225, 226, 227, 230, 231, 232, 233, 234, 235, 236, C5 |
+| queued | 39 | 66, 68, 69, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 174, 204, 207, 213, 216, 218, 228, 237, 241, 242, 245, 246, 247, 248, 249, 250, 251, 252, 253 |
+| blocked | 2 | 80, 175 |
+| decision only, nothing to build | 12 | 211, 212, 238, 239, 240, 243, 244, C1, C2, C3, C4, C6 |
+
+## Continuation of 2026-12-24 and 2026-12-25 (older)
 
 The round ended in the night of 2026-12-25 to 2026-12-26 with one commit that holds all the work since `bd4629c3`. Nothing runs. This section replaces the order in the next one.
 
 - **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24.queue_after_the_commit` (the next work), `resume_2026-12-24.checker_results_entered_2026-12-25` (what was entered as Verified on 2026-12-25, what was refused and why), `owner_answers_2026-12-24` (answers word for word and the table of states) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
 - **Official figure.** 311 modules with 9,735 tests are `Verified` with matching hashes; 99 modules await an independent check, 80 are In Progress.
 - **Last validation.** Full suite forward and reversed, 25,450 tests each, no failure; ten real-window modules OK. The first reversed run crashed because a test left widgets to be deleted by a worker thread; fixed in the test. Other tests have the same weakness: `queue_after_the_commit.widgets_left_to_a_worker_collection_2026-12-26`. Details: `latest_validation.checkpoint_commit_2026-12-26`.
-- **Order.**
-  0. First items: the main window tells a page scale refused by a bid lock; the file of pending SQL operations waits for a short lock (answer 67); a failed SQL read of the layers must not give an empty editable list; a late refusal of an old license check.
-  1. Closing: the two defects and the test checks in `queue_after_the_commit.closing_checks_2026-12-25`.
+- **Order.** First `queue_after_the_commit.top_of_the_queue_2026-12-26`: the two closing defects, then the three owner answers of 2026-12-26 (Close Anyway, existing client login, nothing will reconnect), then answer 203 and the license that was accepted but cannot be stored, then `queue_after_the_commit.removals_2026-12-26` (owner answers to the backward-compatibility review: 1.1, 3.9, 3.15, 3.18 and, under a condition, 2.7), then the test clean-up in seven files.
+  0. Then: the main window tells a page scale refused by a bid lock; the file of pending SQL operations waits for a short lock (answer 67); a failed SQL read of the layers must not give an empty editable list; a late refusal of an old license check.
+  1. Closing: the test checks in `queue_after_the_commit.closing_checks_2026-12-25`.
   2. Answers 188 and 195 to 202, then 174 with the addition to 153.
   3. Independent checks of everything marked Awaiting Verification. Undo and Redo: include delete, undo, delete, undo, redo on an Access file.
-  4. Ready tests: `saved_files_missing_tests` and `zoom_handler_missing_tests` of the queue; the guard gaps; the export defects.
-  5. The remaining groups B2 to B12, the KEEP pins and the second passes. Answer 134 last.
-- **Waiting for the owner.** 80 and 175, and the zoom part of 79 and 189 (tests in On-Screen Takeoff); question 203 (`owner_questions_2026-12-24`).
+  4. Ready tests: `saved_files_missing_tests`, `zoom_handler_missing_tests` and `zoom_97_percent_test` of the queue; the guard gaps; the export defects.
+  5. The remaining groups B2 to B12, the KEEP pins and the second passes. Answer 134 last; the owner will decide it.
+- **Waiting for the owner.** 80 and 175 (tests in On-Screen Takeoff). The zoom part of 79 and 189 is answered: identical on a PDF page, the 0.333 stays; see `owner_answers_2026-12-24.zoom_check_2026-12-26`.
 - **Not seen in the real window.** Set Scale and Adjust Images staying locked while On-Screen Takeoff runs.
 - **Native modules.** The C++ sources of `ost_geometry`, `ost_dxf` and `ost_pdf` changed; rebuild after pulling.
-- **Working folder and runner.** One folder for everything outside the repository, `OSTV-quality-review` in the session scratch folder, at most 3 GB, used by its real path; no drive mapping (Q: is gone, do not recreate it). Use the runner in its `run` folder, not the old one in `q1/run`: `SystemDrive` points into the sandbox and every write outside it is refused. Fixed there: leftovers whose names end in a dot or a space are deleted, and a refused temp file is no longer retried almost without end. Limit: native code and child programs are not covered by the block. Details: `working_folder_rules`.
+- **Working folder and runner.** One folder for everything outside the repository, `OSTV-quality-review` in the session scratch folder, at most 3 GB, used by its real path; no drive mapping (Q: is gone, do not recreate it). Use the runner in its `run` folder, not an older copy: `SystemDrive` points into the sandbox and every write outside it is refused. Fixed there: leftovers whose names end in a dot or a space are deleted, and a refused temp file is no longer retried almost without end. Limit: native code and child programs are not covered by the block. Details: `working_folder_rules`.
 - **Repo copies.** The copies named in the notes ("copy s1" and so on) were deleted; `copies-record` in the working folder holds their changed files.
 - **OSP importer.** The test sweep of 2026-12-25 (434 mutants, 417 killed, 1 timeout) left 16 survivors, recorded as unclassified in the module's entry. Earlier sweeps ran on a mapped drive and are not strictly comparable.
 
-## Answers 54 to 202 and C1 to C6: state on 2026-12-25, before the commit
+## Answers 54 to 203 and C1 to C6: state on 2026-12-25, before the commit
 
-Ledger: `owner_answers_2026-12-24.state_table_2026-12-25` (task, note and place of the exact words for each). Queued means not built, or a named part not built. T = 170, W = 162, X = 175, Y = 176, Z = 177. Question 203 is open.
+Ledger: `owner_answers_2026-12-24.state_table_2026-12-25` (task, note and place of the exact words for each). Queued means not built, or a named part not built. T = 170, W = 162, X = 175, Y = 176, Z = 177. Question 203 was answered on 2026-12-26 and is queued.
 
 | State | Count | Answers |
 | --- | --- | --- |
 | built and checked | 37 | 56, 57, 59, 61, 62, 71, 89, 90, 92, 98, 103, 114, 115, 116, 118, 122, 123, 124, 125, 126, 127, 128, 132, 133, 135, 139, 146, 147, 148, 149, 151, 157, 161, 166, 170, 180, 185 |
-| built, not checked | 79 | 54, 55, 58, 60, 63, 64, 65, 67, 70, 72, 73, 74, 75, 76, 77, 78, 81, 82, 85, 86, 87, 88, 96, 97, 101, 102, 104, 107, 110, 117, 119, 120, 129, 130, 131, 136, 137, 138, 140, 141, 142, 143, 144, 145, 150, 152, 153, 154, 155, 156, 158, 159, 160, 162, 163, 164, 165, 167, 168, 169, 171, 172, 173, 176, 177, 178, 179, 181, 182, 183, 184, 186, 187, 190, 191, 192, 193, 194, C5 |
-| queued | 30 | 66, 68, 69, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 174, 188, 195, 196, 197, 198, 199, 200, 201, 202 |
-| blocked | 4 | 79, 80, 175, 189 |
+| built, not checked | 81 | 54, 55, 58, 60, 63, 64, 65, 67, 70, 72, 73, 74, 75, 76, 77, 78, 79, 81, 82, 85, 86, 87, 88, 96, 97, 101, 102, 104, 107, 110, 117, 119, 120, 129, 130, 131, 136, 137, 138, 140, 141, 142, 143, 144, 145, 150, 152, 153, 154, 155, 156, 158, 159, 160, 162, 163, 164, 165, 167, 168, 169, 171, 172, 173, 176, 177, 178, 179, 181, 182, 183, 184, 186, 187, 189, 190, 191, 192, 193, 194, C5 |
+| queued | 31 | 66, 68, 69, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 174, 188, 195, 196, 197, 198, 199, 200, 201, 202, 203 |
+| blocked | 2 | 80, 175 |
 | decision only, nothing to build | 5 | C1, C2, C3, C4, C6 |
 
 ## Continuous round of 2026-12-23 and 2026-12-24 (older)

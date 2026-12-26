@@ -1,3 +1,4 @@
+import contextlib
 import unittest
 from types import SimpleNamespace
 
@@ -19,6 +20,8 @@ class FileStateOwnershipTests(unittest.TestCase):
         original = FileEntry("C:/projects/active.mdb", is_checked=True)
 
         class _FailingRepository:
+            saving_alone = contextlib.nullcontext
+
             def load(self):
                 return FileState(file_entries=[original])
 
@@ -35,6 +38,7 @@ class FileStateOwnershipTests(unittest.TestCase):
         repository = SimpleNamespace(
             load=lambda: FileState(file_entries=[original]),
             save=lambda _state: None,
+            saving_alone=contextlib.nullcontext,
         )
         aggregate = FileStateAggregate(repository)
         returned_entry = aggregate.file_entries[0]
@@ -52,6 +56,7 @@ class FileStateOwnershipTests(unittest.TestCase):
             save=lambda state: persisted.append(
                 FileState.from_saved(state.to_dict())[0]
             ),
+            saving_alone=contextlib.nullcontext,
         )
         aggregate = FileStateAggregate(repository)
         caller_entry = FileEntry("C:/projects/active.mdb", is_checked=True)
@@ -89,12 +94,18 @@ class _RecordingLogger:
     def error(self, message, *args):
         self.errors.append(message % args)
 
+    def warning(self, message, *args):
+        pass
+
 
 class _ScriptedRepository:
     def __init__(self, *loads, save_error=None):
         self._loads = list(loads)
         self.saved = []
         self.save_error = save_error
+
+    def saving_alone(self):
+        return contextlib.nullcontext()
 
     def load(self):
         outcome = self._loads.pop(0) if len(self._loads) > 1 else self._loads[0]
@@ -169,6 +180,55 @@ class FileStateLoadAndReloadTests(unittest.TestCase):
             [record.getMessage() for record in captured.records],
             ["Error reading file state: locked"],
         )
+
+
+class _SavingSteps:
+    def __init__(self, stored):
+        self.stored = stored
+        self.steps = []
+
+    @contextlib.contextmanager
+    def saving_alone(self):
+        self.steps.append("lock")
+        try:
+            yield
+        finally:
+            self.steps.append("unlock")
+
+    def load(self):
+        self.steps.append("load")
+        if isinstance(self.stored, BaseException):
+            raise self.stored
+        return self.stored
+
+    def save(self, state):
+        self.steps.append("save")
+        self.stored = state
+
+
+class FileStateSavingStepsTests(unittest.TestCase):
+    ENTRY = FileEntry("C:/projects/a.mdb")
+
+    def test_a_change_is_merged_and_saved_in_one_step(self):
+        repository = _SavingSteps(FileState())
+        aggregate = FileStateAggregate(repository)
+        repository.steps.clear()
+        aggregate.update_entries([self.ENTRY])
+        self.assertEqual(repository.steps, ["lock", "load", "save", "unlock"])
+
+    def test_a_change_kept_in_memory_is_saved_in_one_step(self):
+        for save in ("save_kept_changes", "reload"):
+            with self.subTest(save=save):
+                repository = _SavingSteps(OSError("in use"))
+                aggregate = FileStateAggregate(repository, _RecordingLogger())
+                aggregate.update_entries([self.ENTRY])
+                self.assertTrue(aggregate.has_unsaved_changes)
+                repository.stored = FileState()
+                repository.steps.clear()
+                getattr(aggregate, save)()
+                self.assertEqual(repository.steps, ["lock", "load", "save", "unlock"])
+                self.assertEqual(repository.stored.file_entries, [self.ENTRY])
+                self.assertFalse(aggregate.has_unsaved_changes)
 
 
 class FileStateContainsPathAndSaveTests(unittest.TestCase):

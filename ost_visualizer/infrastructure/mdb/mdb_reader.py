@@ -2,6 +2,8 @@ import logging
 from collections.abc import Generator
 from contextlib import contextmanager
 
+import pyodbc
+
 from ...domain.entities.cdn_type import CdnType
 from ...domain.entities.condition import Condition
 from ...domain.entities.hierarchy_data import HierarchyFileEntry
@@ -14,9 +16,15 @@ from ..parsers.utils.parser import decode_value
 from .components.annotation_reader import AnnotationReaderMixin
 from .components.bid_data_reader import BidDataReaderMixin
 from .components.hierarchy_reader import HierarchyReaderMixin
+from .components.raw_bid_reader import RawBidReaderMixin
 from .components.settings_reader import SettingsReaderMixin
 from .connection_manager import MdbConnectionManager
-from .schema_compatibility import MdbSchemaInspector
+from .schema_compatibility import (
+    MdbSchemaInspector,
+    are_read_errors_raised,
+    column_read_errors_raised,
+    naming_the_unread_table,
+)
 
 ParsedHierarchy = HierarchyFileEntry
 BidPages = dict[str, BidPageInfo]
@@ -28,6 +36,7 @@ CdnTypes = dict[str, CdnType]
 
 class MdbReader(
     HierarchyReaderMixin,
+    RawBidReaderMixin,
     BidDataReaderMixin,
     AnnotationReaderMixin,
     SettingsReaderMixin,
@@ -43,7 +52,13 @@ class MdbReader(
     @contextmanager
     def _connection(self, file_path: str) -> Generator[ConnectionWrapper, None, None]:
         with self._conn_manager.connection(file_path, autocommit=True) as conn:
-            yield conn
+            try:
+                yield conn
+            except pyodbc.Error as error:
+                exc = naming_the_unread_table(error, conn)
+                if exc is error:
+                    raise
+                raise exc from error
 
     def close_connection(self, db_path: str | None = None) -> None:
         if db_path:
@@ -58,7 +73,7 @@ class MdbReader(
     def _record_caught_read_error(
         _exc: BaseException, _locator: str | None = None
     ) -> bool:
-        return False
+        return are_read_errors_raised()
 
     def _schema(self, connection) -> IDatabaseSchemaInspector:
         return MdbSchemaInspector(connection, self.logger)
@@ -90,5 +105,5 @@ class MdbReader(
             return cdn_types
 
     def get_cdn_types(self, file_path: str) -> CdnTypes:
-        with self._connection(file_path) as connection:
+        with self._connection(file_path) as connection, column_read_errors_raised():
             return self._parse_cdn_types(connection)

@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
@@ -37,6 +37,8 @@ from ..texts import (
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.dialog import (
     authoritative_save_is_current,
+    close_without_unsaved_changes,
+    closed_by_cancel_key,
     save_result_mapping,
     save_result_succeeded,
 )
@@ -757,8 +759,37 @@ class EmployeesDialog(QtWidgets.QDialog):
         self._deleted_uids.clear()
         self._deleted_employees.clear()
 
+    def _compared_values(self, record: EmployeeRecord) -> dict[str, str]:
+        values = {
+            name: str(value or "").strip()
+            for name, value in asdict(record).items()
+            if name not in {"uid", "is_new"}
+        }
+        if values["pay_class_uid"] not in {str(pc.uid) for pc in self._pay_classes}:
+            values["pay_class_uid"] = ""
+        return values
+
+    def _has_unsaved_changes(self) -> bool:
+        return bool(self._deleted_uids) or any(
+            record.is_new
+            or self._compared_values(record)
+            != self._compared_values(self._employee_baselines[str(record.uid)])
+            for record in self._employees
+        )
+
+    def keyPressEvent(self, event) -> None:
+        if not (self._menu_mode and closed_by_cancel_key(self, event)):
+            super().keyPressEvent(event)
+
     def closeEvent(self, event) -> None:
         if self._operation_pending:
             event.ignore()
+            return
+        if (
+            self._menu_mode
+            and self.isVisible()
+            and self._has_unsaved_changes()
+            and not close_without_unsaved_changes(self, self.btn_select, event)
+        ):
             return
         super().closeEvent(event)

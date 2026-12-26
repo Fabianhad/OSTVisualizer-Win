@@ -1,8 +1,9 @@
+import contextlib
 import logging
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.use_cases.project.cleanup_deleted_files_use_case import (
@@ -24,13 +25,24 @@ class _FileStateRepository:
         self.load_error = load_error
         self.save_error = save_error
         self.saved = []
+        self.steps = []
+
+    @contextlib.contextmanager
+    def saving_alone(self):
+        self.steps.append("lock")
+        try:
+            yield
+        finally:
+            self.steps.append("unlock")
 
     def load(self):
+        self.steps.append("load")
         if self.load_error is not None:
             raise self.load_error
         return self.state
 
     def save(self, state):
+        self.steps.append("save")
         if self.save_error is not None:
             raise self.save_error
         self.saved.append(list(state.file_entries))
@@ -144,10 +156,55 @@ class CleanupDeletedFilesUseCaseDatabaseDescriptorTests(unittest.TestCase):
             FileState([existing_access, sql_entry]),
         )
         self.assertEqual(CleanupDeletedFilesUseCase(unchanged).execute_and_save(), 0)
-        self.assertEqual(unchanged.saved, [])
+        self.assertEqual(unchanged.steps, ["load"])
         empty = _FileStateRepository(FileState([]))
         self.assertEqual(CleanupDeletedFilesUseCase(empty).execute_and_save(), 0)
         self.assertEqual(empty.saved, [])
+
+    def test_the_list_is_read_again_and_saved_in_one_step(self):
+        missing = FileEntry(file_path=self.missing_path)
+        existing = FileEntry(file_path=self.existing_path)
+        added_elsewhere = _sql_entry()
+        repository = _FileStateRepository(FileState([missing, existing]))
+
+        def the_other_copy_adds_a_file(path):
+            repository.state = FileState([missing, existing, added_elsewhere])
+            self.assertEqual(repository.steps, ["load"])
+            return os.lstat(path)
+
+        with patch(f"{USE_CASE}.os.stat", the_other_copy_adds_a_file):
+            self.assertEqual(
+                CleanupDeletedFilesUseCase(repository).execute_and_save(), 1
+            )
+        self.assertEqual(repository.saved, [[existing, added_elsewhere]])
+        self.assertEqual(repository.steps, ["load", "lock", "load", "save", "unlock"])
+
+    def test_a_file_the_other_copy_already_removed_is_not_saved_again(self):
+        existing = FileEntry(file_path=self.existing_path)
+        repository = _FileStateRepository(
+            FileState([FileEntry(file_path=self.missing_path), existing])
+        )
+
+        def the_other_copy_removes_it(path):
+            repository.state = FileState([existing])
+            return os.lstat(path)
+
+        with patch(f"{USE_CASE}.os.stat", the_other_copy_removes_it):
+            self.assertEqual(
+                CleanupDeletedFilesUseCase(repository).execute_and_save(), 0
+            )
+        self.assertEqual(repository.steps, ["load", "lock", "load", "unlock"])
+
+    def test_a_list_another_copy_keeps_saving_is_not_changed(self):
+        repository = _FileStateRepository(
+            FileState([FileEntry(file_path=self.missing_path)])
+        )
+        repository.saving_alone = Mock(side_effect=PermissionError(13, "in use"))
+        with self.assertLogs(USE_CASE, "ERROR"):
+            self.assertEqual(
+                CleanupDeletedFilesUseCase(repository).execute_and_save(), 0
+            )
+        self.assertEqual(repository.saved, [])
 
     def test_execute_and_save_reports_zero_on_load_or_save_failure(self):
         logger = logging.getLogger("test.cleanup_deleted_files")
@@ -156,10 +213,12 @@ class CleanupDeletedFilesUseCaseDatabaseDescriptorTests(unittest.TestCase):
         for error in (FileNotFoundError(), OSError("unreadable"), ValueError("bad")):
             with self.subTest(load_error=type(error).__name__):
                 repository = _FileStateRepository(load_error=error)
-                self.assertEqual(
-                    CleanupDeletedFilesUseCase(repository, logger).execute_and_save(),
-                    0,
-                )
+                with self.assertLogs(logger, "WARNING") as logs:
+                    removed = CleanupDeletedFilesUseCase(
+                        repository, logger
+                    ).execute_and_save()
+                self.assertEqual(removed, 0)
+                self.assertIn("Could not load file state", logs.output[0])
                 self.assertEqual(repository.saved, [])
         repository = _FileStateRepository(
             FileState([FileEntry(file_path=self.missing_path)]),

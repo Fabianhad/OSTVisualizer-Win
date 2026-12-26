@@ -85,6 +85,9 @@ class _Lease:
             raise row
         return row
 
+    def nextset(self):
+        return False
+
     def commit(self):
         self.commits += 1
 

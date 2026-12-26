@@ -438,8 +438,9 @@ class ConfigAggregate:
         self._config = validated
         if config_changed and save_corrections:
             try:
-                self._save_config()
-            except OSError:
+                self._save_unless_changed_elsewhere(config)
+            except OSError as exc:
+                self._log_config_save_failure(exc)
                 self.logger.warning("Failed to save corrected config", exc_info=True)
 
     def _validated_choice_fields(self, config: Config) -> tuple[dict[str, str], bool]:
@@ -496,13 +497,6 @@ class ConfigAggregate:
             return maximum, True
         return value, False
 
-    def _save_config(self) -> None:
-        try:
-            self.repository.save(self._config)
-        except OSError as exc:
-            self._log_config_save_failure(exc)
-            raise
-
     def _log_config_save_failure(self, error: OSError) -> None:
         self.logger.error("Error saving configuration: %s", error)
 
@@ -510,7 +504,7 @@ class ConfigAggregate:
         self._config = Config()
         if save:
             try:
-                self.repository.save(self._config)
+                self._save_unless_changed_elsewhere(None)
             except OSError as exc:
                 self.logger.error(
                     "Failed to save default configuration to %s: %s",
@@ -519,21 +513,34 @@ class ConfigAggregate:
                     exc_info=True,
                 )
 
+    def _save_unless_changed_elsewhere(self, read_before: Config | None) -> None:
+        with self.repository.saving_alone():
+            try:
+                stored = self.repository.load()
+            except (FileNotFoundError, TypeError, ValueError):
+                stored = read_before
+            if stored != read_before:
+                self._apply_config(stored, save_corrections=False)
+            self.repository.save(self._config)
+
     def update_options(
         self,
         config: Config,
         chosen: Set[str] = frozenset(),
         *,
         keep_unsaved: bool = False,
+        replace_stored: bool = False,
     ) -> list[str]:
         previous_config = self._config
         self._apply_config(config, save_corrections=False)
-        changed = self._changed_since(previous_config)
+        settings = self._config.to_dict().keys()
+        changed = (
+            list(settings) if replace_stored else self._changed_since(previous_config)
+        )
         if self._settings_file_was_read:
             if changed or self._changed_before_reading:
                 self._save_changed(previous_config, changed, keep_unsaved=keep_unsaved)
         elif changed or chosen:
-            settings = self._config.to_dict().keys()
             self._changed_before_reading.update(changed, settings & chosen)
             self._save_into_stored_settings()
         return self._changed_since(previous_config)
@@ -543,18 +550,19 @@ class ConfigAggregate:
     ) -> None:
         waiting = set(self._changed_before_reading)
         self._changed_before_reading.update(changed)
+        own_settings = self._config
         try:
-            if waiting:
-                self._merge_into_stored_settings()
-            else:
-                self._save_config()
+            self._merge_into_stored_settings()
         except OSError as exc:
             if changed and not keep_unsaved:
+                self._log_config_save_failure(exc)
                 self._changed_before_reading = waiting
                 self._config = previous_config
                 raise
             self._keep_in_memory(exc)
         else:
+            if not waiting:
+                self._config = own_settings
             self._forget_kept_changes()
 
     def _changed_since(self, previous_config: Config) -> list[str]:
@@ -582,13 +590,25 @@ class ConfigAggregate:
             if key in self._changed_before_reading
         }
         try:
-            stored = self._stored_settings()
-            merged = Config.from_dict({**stored.to_dict(), **changes})
-            self._apply_config(merged, save_corrections=False)
-            self._save_config()
+            with self.repository.saving_alone():
+                stored = self._stored_settings()
+                merged = Config.from_dict({**stored.to_dict(), **changes})
+                if "display_mode_2d" in changes:
+                    self._keep_2d_mode(merged, synced=in_memory.display_modes_synced)
+                self._apply_config(merged, save_corrections=False)
+                self.repository.save(self._config)
         except OSError:
             self._config = in_memory
             raise
+
+    @staticmethod
+    def _keep_2d_mode(merged: Config, *, synced: bool) -> None:
+        if merged.display_mode_2d == merged.display_mode_3d:
+            return
+        if synced:
+            merged.display_mode_3d = merged.display_mode_2d
+        else:
+            merged.display_modes_synced = False
 
     def _keep_in_memory(self, error: OSError) -> None:
         self._damaged_file_has_no_copy = isinstance(

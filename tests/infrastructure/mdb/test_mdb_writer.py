@@ -687,6 +687,8 @@ class _TxCursor(_SqliteCursorWrapper):
 
 
 class _TxConnection:
+    failed_read = None
+
     def __init__(
         self, database, statements, events, commit_error=None, rollback_error=None
     ):

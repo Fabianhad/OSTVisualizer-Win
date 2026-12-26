@@ -1335,6 +1335,43 @@ class SnapSegmentCacheTests(unittest.TestCase):
         self.assertFalse(active)
         self.assertEqual((x, y), (10.5, 20.0))
 
+    def test_a_snap_distance_of_one_pixel_snaps_and_of_zero_does_not(self):
+        cursor = QtCore.QPointF(10.1, 20.1)
+        for threshold in (0, 1):
+            with self.subTest(threshold=threshold, target="grid"):
+                harness = _snap_support_PlacementHarness()
+                harness.mapFromScene = QtCore.QPointF.toPoint
+                harness._snap_to_takeoffs_enabled = False
+                harness._snap_to_pdf_lines_enabled = False
+                harness._snap_to_grid_threshold_px = threshold
+                kind = harness._placement_snap_from_scene(cursor)[-1]
+                self.assertEqual(
+                    kind, placement_mode.GRID if threshold else placement_mode.NONE
+                )
+            with self.subTest(threshold=threshold, target="lines"):
+                _snap_support_FakeSnapIndex.instances.clear()
+                harness = _snap_support_PlacementHarness()
+                harness._snap_to_takeoffs_threshold_px = threshold
+                harness._snap_to_pdf_lines_threshold_px = threshold
+                harness._placement_snap_from_scene(cursor)
+                self.assertEqual(
+                    sum(
+                        len(index.query_calls)
+                        for index in _snap_support_FakeSnapIndex.instances
+                    ),
+                    2 * threshold,
+                )
+            with self.subTest(threshold=threshold, target="right angle"):
+                harness = _snap_support_PlacementHarness()
+                harness.mapFromScene = QtCore.QPointF.toPoint
+                harness._snap_to_right_angle_enabled = True
+                harness._snap_to_right_angle_threshold_px = threshold
+                harness._place_points = [(10.0, 10.0)]
+                self.assertEqual(
+                    harness._right_angle_target_from_first_point(10.1, 20.0),
+                    (10.0, 20.0, True) if threshold else (10.1, 20.0, False),
+                )
+
     def test_right_angle_target_disabled_when_snap_is_off(self):
         harness = _snap_support_PlacementHarness()
         harness._place_points = [(10.0, 10.0)]
@@ -3091,7 +3128,9 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
             with self.subTest(backout=backout):
                 harness = self._area_polyline_harness(list(crossing), backout=backout)
                 harness.snap_result = (6.0, -1.0, 6.0, -1.0, placement_mode.GRID)
-                harness.update_place_preview(QtCore.QPointF(6.0, -1.0))
+                harness._pt_to_scene = lambda x, y: QtCore.QPointF(x, y) * 100
+                harness.mapFromScene = QtCore.QPointF.toPoint
+                harness.update_place_preview(QtCore.QPointF(600.0, -100.0))
                 self.assertEqual(harness.calls[0], ("dashed",))
                 self.assertEqual(harness.pattern_angles, [])
                 red_items = [
@@ -3212,13 +3251,13 @@ class PlaceBranchCharacterizationTests(unittest.TestCase):
             ],
         )
 
-    def test_area_press_near_first_point_ignores_invalid_polygon(self):
+    def test_area_press_near_first_point_flashes_an_invalid_polygon(self):
         harness = _RecordingAreaPressHarness()
         harness._place_points = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)]
         press = _ClickEvent(1, 1)
         harness.handle_place_press(press)
         self.assertTrue(press.accepted)
-        self.assertEqual(harness.calls, [])
+        self.assertEqual(harness.calls, [("flash", "#123456")])
         self.assertEqual(harness.takeoff_created.emitted, [])
         self.assertEqual(len(harness._place_points), 4)
 
@@ -3685,9 +3724,8 @@ class RepeatedPointTests(_DrawingFixture):
                 with self.subTest(tool=tool, back=back):
                     view = self._tool_view(tool)
                     restore = self._click_back(view, (220, 220), (260, 220), back)
-                    if tool in ("area", "backout"):
-                        self.assertTrue(view._place_flashing)
-                        restore[0]()
+                    self.assertTrue(view._place_flashing)
+                    restore[0]()
                     self._click(view, turn, (220, 220))
                     self.assertEqual(
                         [entry[2] for entry in self.created],
@@ -3702,7 +3740,7 @@ class RepeatedPointTests(_DrawingFixture):
                     view.set_mouse_snap_angles(angle, 0)
                     corner = (290, 220 + round(70 * math.tan(math.radians(angle))))
                     restore = self._click_back(view, (220, 220), corner, back)
-                    self.assertEqual(len(restore), tool in ("area", "backout"))
+                    self.assertEqual(len(restore), 1)
 
     def test_a_corner_on_an_earlier_side_is_refused(self):
         start = ((220, 220), (300, 220), (300, 300), (240, 300))
@@ -3713,7 +3751,7 @@ class RepeatedPointTests(_DrawingFixture):
                         self.page_options = page
                         view = self._tool_view(tool, increment=0.0)
                         restore = self._click_back(view, *start, corner)
-                        self.assertEqual(len(restore), tool in ("area", "backout"))
+                        self.assertEqual(len(restore), 1)
                         for call in restore:
                             self.assertTrue(view._place_flashing)
                             call()
@@ -3753,6 +3791,196 @@ class RepeatedPointTests(_DrawingFixture):
                         ):
                             self._press_at(view, *map(round, on_side))
                         self.assertEqual(len(view._place_points), 3 + (not refused))
+
+    THROUGH_A_CORNER = (
+        ("middle", ((230, 280), (260, 240), (290, 280), (340, 280), (340, 240))),
+        ("first", ((260, 240), (290, 280), (340, 280), (340, 240))),
+    )
+
+    def test_a_side_through_an_earlier_corner_is_refused(self):
+        for tool in self.TOOLS:
+            for label, corners in self.THROUGH_A_CORNER:
+                for page in ({}, {"rotation": 90}, {"flip_x": True}):
+                    with self.subTest(tool=tool, corner=label, page=page):
+                        self.page_options = page
+                        view = self._tool_view(tool, increment=0.0)
+                        restore = self._click_back(view, *corners, (210, 240))
+                        self.assertEqual(len(restore), 1)
+                        for call in restore:
+                            self.assertTrue(view._place_flashing)
+                            call()
+                        rest = ((340, 220), (220, 220)) if label == "middle" else ()
+                        self._click(view, *rest, corners[0])
+                        self.assertEqual(
+                            [entry[2] for entry in self.created],
+                            [
+                                [
+                                    float(value)
+                                    for point in (*corners, *rest)
+                                    for value in point
+                                ]
+                            ],
+                        )
+
+    def test_a_closing_side_through_an_earlier_corner_flashes(self):
+        corners = ((340, 240), (340, 300), (230, 280), (260, 240), (210, 220))
+        corners = (*corners, (205, 240))
+        rest = ((205, 210), (340, 210))
+        for tool in self.TOOLS:
+            for page in ({}, {"rotation": 90}, {"flip_x": True}):
+                for click in ((340, 240), (343, 240)):
+                    with self.subTest(tool=tool, page=page, click=click):
+                        self.page_options = page
+                        view = self._tool_view(tool, increment=0.0)
+                        restore = self._click_back(view, *corners, click)
+                        self.assertEqual(self.created, [])
+                        self.assertTrue(view._place_flashing)
+                        self.assertEqual(len(restore), 1)
+                        restore[0]()
+                        self._click(view, *rest, corners[0])
+                        self.assertEqual(
+                            [entry[2] for entry in self.created],
+                            [
+                                [
+                                    float(value)
+                                    for point in (*corners, *rest)
+                                    for value in point
+                                ]
+                            ],
+                        )
+
+    def test_a_closing_side_that_crosses_the_outline_flashes(self):
+        corners = ((220, 220), (300, 220), (300, 300), (240, 300), (240, 240))
+        corners = (*corners, (280, 240), (280, 270))
+        for tool in self.TOOLS:
+            with self.subTest(tool):
+                view = self._tool_view(tool, increment=0.0)
+                restore = self._click_back(view, *corners, corners[0])
+                self.assertEqual(self.created, [])
+                self.assertEqual(len(restore), 1)
+
+    def test_the_preview_is_red_where_the_closing_side_is_refused(self):
+        corners = ((340, 240), (340, 300), (230, 280), (260, 240), (210, 220))
+        for tool in ("area", "backout"):
+            for last, is_red in (((205, 240), True), ((205, 210), False)):
+                for point in ((340, 240), (343, 240)):
+                    with self.subTest(tool=tool, last=last, point=point):
+                        view = self._tool_view(tool, increment=0.0)
+                        self._click(view, *corners, last)
+                        self._move_to(view, *point)
+                        self.assertEqual(
+                            any(
+                                item.brush().color() == QColor(200, 0, 0)
+                                for item in _shown_paths(view)
+                            ),
+                            is_red,
+                        )
+
+    def test_a_refused_closing_side_is_shown_where_it_was_clicked(self):
+        corners = ((220, 220), (300, 220), (300, 300), (240, 300), (240, 240))
+        corners = (*corners, (280, 240), (280, 270))
+        for tool in ("polygon", "cloud"):
+            with self.subTest(tool):
+                view = self._tool_view(tool, increment=0.0)
+                self._click(view, *corners)
+                self._move_to(view, *corners[0])
+                closing = _shown_paths(view)[0].path()
+                self._move_to(view, 350, 350)
+                self.assertNotEqual(_shown_paths(view)[0].path(), closing)
+                self._click(view, corners[0])
+                self.assertTrue(view._place_flashing)
+                self.assertEqual(_shown_paths(view)[0].path(), closing)
+
+    def test_a_refused_annotation_corner_is_filled_red_until_the_flash_ends(self):
+        for tool in ("polygon", "cloud"):
+            for refused in ((240, 200), (260, 220)):
+                with self.subTest(tool=tool, refused=refused):
+                    view = self._tool_view(tool, increment=0.0)
+                    corners = ((220, 220), (260, 220), (260, 260))
+                    restore = self._click_back(view, *corners, refused)
+                    (item,) = _shown_paths(view)
+                    red = QColor(200, 0, 0)
+                    self.assertEqual(item.brush().color(), red)
+                    self.assertEqual(item.pen().color(), red)
+                    press = _ClickEvent(1, 2)
+                    self.assertIs(view.handle_annotation_place_press(press), True)
+                    self.assertTrue(press.accepted)
+                    self._click(view, (220, 260))
+                    self._move_to(view, 230, 250)
+                    self.assertEqual(self._draft(view), list(corners))
+                    self.assertEqual(_shown_paths(view), [item])
+                    restore[0]()
+                    self.assertFalse(view._place_flashing)
+                    self.assertEqual(item.brush().style(), Qt.BrushStyle.NoBrush)
+                    self.assertEqual(item.pen().color(), QColor("#ff0000"))
+                    self.assertEqual(item.pen().widthF(), 4.0)
+                    self._click(view, (220, 260), corners[0])
+                    self.assertEqual(
+                        [entry[2] for entry in self.created], [self.OUTLINE]
+                    )
+
+    def test_a_side_snapped_through_an_earlier_corner_is_refused(self):
+        for tool in self.TOOLS:
+            for label, corners in self.THROUGH_A_CORNER:
+                for threshold, refused in ((8, True), (7, False)):
+                    with self.subTest(tool=tool, corner=label, threshold=threshold):
+                        view = self._tool_view(tool, increment=10.0)
+                        self._click(view, *corners)
+                        before = list(self._draft(view))
+                        view._snap_to_grid_threshold_px = threshold
+                        self._click(view, (210, 236))
+                        added = [] if refused else [(210.0, 236.0)]
+                        self.assertEqual(self._draft(view), before + added)
+
+    def test_a_sloped_side_through_a_corner_is_refused_despite_rounding(self):
+        start, end = (347.9, 231.3), (210.3, 250.7)
+        for tool in ("area", "backout"):
+            for part in (0.31, 0.5, 0.77):
+                on_side = tuple(
+                    a + (b - a) * part for a, b in zip(start, end, strict=True)
+                )
+                for offset, refused in ((0.0, True), (1e-11, True), (0.01, False)):
+                    with self.subTest(tool=tool, part=part, offset=offset):
+                        view = self._tool_view(tool)
+                        view._place_points = [
+                            (220.0, 330.0),
+                            (on_side[0], on_side[1] + offset),
+                            (345.0, 330.0),
+                            start,
+                        ]
+                        with patch.object(
+                            view,
+                            "_placement_snap_from_scene",
+                            lambda scene: (
+                                *end,
+                                scene.x(),
+                                scene.y(),
+                                placement_mode.ENDPOINT,
+                            ),
+                        ):
+                            self._press_at(view, *map(round, end))
+                        self.assertEqual(len(view._place_points), 4 + (not refused))
+
+    def test_the_preview_is_red_through_an_earlier_corner_unless_it_closes(self):
+        red = QColor(200, 0, 0)
+        for tool in ("area", "backout"):
+            for label, corners in self.THROUGH_A_CORNER:
+                for point, is_red in (
+                    ((210, 240), True),
+                    ((210, 236), False),
+                    ((256, 240), label == "middle"),
+                ):
+                    with self.subTest(tool=tool, corner=label, point=point):
+                        view = self._tool_view(tool, increment=0.0)
+                        self._click(view, *corners)
+                        self._move_to(view, *point)
+                        self.assertEqual(
+                            any(
+                                item.brush().color() == red
+                                for item in _shown_paths(view)
+                            ),
+                            is_red,
+                        )
 
     def test_the_preview_is_red_on_an_earlier_side_but_not_where_it_closes(self):
         red = QColor(200, 0, 0)
@@ -4303,6 +4531,11 @@ class BackoutAtParentEdgeTests(_DrawingFixture):
             flat = placement_mode.PlanOutline([30, 0, 50, 0, 40, 0])
             self.assertFalse(flat.overlaps(other))
 
+    def test_an_outline_without_area_overlaps_nothing(self):
+        crossed = placement_mode.PlanOutline([210, 210, 250, 250, 250, 210, 210, 250])
+        other = placement_mode.PlanOutline([227, 205, 233, 205, 233, 212, 227, 212])
+        self.assertIs(crossed.overlaps(other), False)
+
     def test_an_outline_beyond_a_sloped_edge_is_not_closed(self):
         for name, parent in self.UNEVEN_PARENTS.items():
             corners = list(zip(parent[::2], parent[1::2], strict=True))
@@ -4607,8 +4840,11 @@ class PlacedItemReportTests(_DraftFixture):
             with self.subTest(tool):
                 view = self._drawing_view()
                 self._start_tool(view, tool)
-                self._click(view, *corners, (240, 200))
+                with patch.object(QtCore.QTimer, "singleShot") as timer:
+                    self._click(view, *corners, (240, 200))
                 self.assertEqual(self._draft(view), corners)
+                for call in timer.call_args_list:
+                    call.args[1]()
                 self._click(view, (220, 260))
                 self.assertEqual(self._draft(view), [*corners, (220.0, 260.0)])
 
@@ -5164,6 +5400,44 @@ class PastedBackoutTests(_DrawingFixture):
             for item in view._paste_backout_preview_items
         ]
 
+    def test_a_mouse_move_builds_every_outline_once(self):
+        siblings = [
+            self._takeoff(str(100 + index), _box(x, 210, x + 5, 215), parent="7")
+            for index, x in enumerate(range(210, 390, 10))
+        ]
+        view = self._host_view(*siblings)
+        children = [
+            self._square(str(20 + index), index * 10, 0, size=5.0)
+            for index in range(12)
+        ]
+        self._paste(view, *children)
+        built = []
+
+        class CountedOutline(placement_mode.PlanOutline):
+            def __init__(self, coordinates):
+                built.append(tuple(coordinates))
+                super().__init__(coordinates)
+
+        with patch.object(placement_mode, "PlanOutline", CountedOutline):
+            self._move_to(view, 300, 300)
+        self.assertEqual(len(built), len(set(built)))
+        self.assertEqual(len(built), 1 + len(siblings) + len(children))
+        self.assertEqual({line[1] for line in self._lines(view)}, {"#1ea046"})
+
+    def test_a_changed_host_counts_from_the_next_mouse_move(self):
+        view = self._host_view()
+        self._paste(view, self._square("20", 0, 0))
+        colors = []
+        for blocked in (False, True, False):
+            view._current_takeoffs.pop("8", None)
+            if blocked:
+                view._current_takeoffs["8"] = self._takeoff(
+                    "8", _box(290, 290, 310, 310), parent="7"
+                )
+            self._move_to(view, 300, 300)
+            colors.append(self._lines(view)[0][1])
+        self.assertEqual(colors, ["#1ea046", "#c80000", "#1ea046"])
+
     def test_the_preview_shows_which_children_fit_and_the_click_places_them(self):
         view = self._host_view()
         count = len(view._scene.items())
@@ -5586,6 +5860,64 @@ class SnapOnShownPageTests(_DrawingFixture):
                 self.assertEqual((scene_x, scene_y), (520.0, 640.0))
 
 
+class RightAngleOnTurnedPagesTests(_DrawingFixture):
+    """The first corner's page x and page y are found however the page is shown."""
+
+    PAGES = tuple(
+        {"rotation": rotation, "flip_x": flip_x, "flip_y": flip_y}
+        for rotation in (0, 90, 180, 270)
+        for flip_x in (False, True)
+        for flip_y in (False, True)
+    )
+
+    def _corners(self, tool, page, increment, clicks):
+        self.page_options = page
+        view = self._tool_view(tool, increment=increment)
+        view._snap_to_right_angle_enabled = True
+        for click in clicks:
+            self._move_to(view, *click)
+            shown = _handles(view)
+            before = len(view._place_points)
+            self._click(view, click)
+            self.assertEqual(len(view._place_points), before + 1)
+            if before:
+                corner = view._ost_to_scene_pos(*view._place_points[-1])
+                self.assertIn((round(corner.x()), round(corner.y()), 8.0), shown)
+        return view._place_points
+
+    def _assert_corners(self, increment, clicks, corners):
+        for tool in ("area", "backout"):
+            for page in self.PAGES:
+                with self.subTest(tool=tool, increment=increment, **page):
+                    drawn = self._corners(tool, page, increment, clicks)
+                    for corner, expected in zip(drawn, corners, strict=True):
+                        self.assertAlmostEqual(corner[0], expected[0], places=6)
+                        self.assertAlmostEqual(corner[1], expected[1], places=6)
+
+    def test_a_corner_beside_the_first_one_takes_only_its_x(self):
+        start = ((300, 300), (360, 300), (360, 340))
+        for increment in (0.0, 1.0, 10.0):
+            self._assert_corners(increment, (*start, (304, 340)), (*start, (300, 340)))
+
+    def test_a_corner_level_with_the_first_one_takes_only_its_y(self):
+        start = ((300, 300), (300, 340), (360, 340))
+        for increment in (0.0, 1.0, 10.0):
+            self._assert_corners(increment, (*start, (360, 304)), (*start, (360, 300)))
+
+    def test_a_slanted_side_ends_on_the_same_corner_on_every_page(self):
+        start = ((300, 300), (360, 300), (360, 340))
+        clicks = (*start, (304, 380))
+        for increment in (0.0, 1.0, 10.0):
+            self._assert_corners(increment, clicks, (*start, (300, 380)))
+
+    def test_the_length_step_stays_when_the_mouse_angle_leaves_the_right_angle(self):
+        view = self._tool_view("area", increment=10.0)
+        view._snap_to_right_angle_enabled = True
+        view.set_mouse_snap_angles(15, 0)
+        self._click(view, (300, 300), (360, 300), (360, 340), (304, 380))
+        self.assertAlmostEqual(math.dist(*view._place_points[-2:]), 70.0)
+
+
 class TakeoffPreviewTests(_DraftFixture):
     """What the takeoff tools show while the pointer moves."""
 
@@ -5700,7 +6032,9 @@ class TakeoffPreviewTests(_DraftFixture):
         )
         self._click(view, (260, 260))
         self._move_to(view, 224, 212)
-        crossing = [*corners, (448, 424)]
+        self.assertEqual(_shown_paths(view)[0].pen().color().name(), "#ff0000")
+        self._move_to(view, 240, 212)
+        crossing = [*corners, (480, 424)]
         body, outline = _shown_paths(view)
         for item in (body, outline):
             self.assertEqual(_path_points(item.path()), crossing)

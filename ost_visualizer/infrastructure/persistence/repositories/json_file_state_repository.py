@@ -28,8 +28,6 @@ class JsonFileStateRepository(JsonLimitedWaitsBase, IFileStateRepository):
     ):
         path = file_state_path or (get_app_data_dir() / "file_state.json")
         super().__init__(path, "file state", logger)
-        self.file_state_path = path
-        self._copied: bytes | None = None
 
     def load(self) -> FileState:
         content = self._read_content_when_free()
@@ -42,12 +40,6 @@ class JsonFileStateRepository(JsonLimitedWaitsBase, IFileStateRepository):
         if unreadable:
             self._keep_damaged_file(content, ", ".join(unreadable), file_state)
         return file_state
-
-    def _keep_damaged_file(self, content: bytes, reason: str, readable: object) -> None:
-        if content == self._copied:
-            return
-        super()._keep_damaged_file(content, reason, readable)
-        self._copied = content
 
     def save(self, file_state: FileState) -> None:
         self._save_json(file_state.to_dict())

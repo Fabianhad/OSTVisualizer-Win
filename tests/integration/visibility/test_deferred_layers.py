@@ -136,7 +136,7 @@ class DeferredLayerVisibilityWorkflowTests(unittest.TestCase):
             get_annotation_layer_uid=lambda: annotation_layer_uid,
         )
         coordinator._project_read_service = SimpleNamespace(
-            get_merged_bid_layers=lambda _db_path, _bid_uid: list(layers)
+            read_bid_layers=lambda _db_path, _bid_uid: list(layers)
         )
         coordinator._sidebar = SimpleNamespace(
             bid_layers_sidebar=SimpleNamespace(

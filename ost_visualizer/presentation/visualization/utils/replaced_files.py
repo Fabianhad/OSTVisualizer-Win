@@ -1,6 +1,7 @@
 import contextlib
 import os
 import shutil
+import stat
 from collections.abc import Iterator
 
 from ....domain.utils.file_beside import create_file_beside
@@ -50,6 +51,7 @@ def _copy_beside(target: str) -> str:
     copy = create_file_beside(target, ".old-")
     try:
         shutil.copy2(target, copy)
+        os.chmod(copy, stat.S_IREAD | stat.S_IWRITE)
     except BaseException:
         _discard(copy)
         raise

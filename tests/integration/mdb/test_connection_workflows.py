@@ -15,6 +15,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     ResourceRef,
 )
+from ost_visualizer.application.dtos.unread_tables import UnreadTableError
 from ost_visualizer.application.services.base_write_service import (
     DatabaseMutationWriteService,
 )
@@ -234,6 +235,9 @@ class _MaterializingRawBidReader(MdbReader):
 
     def _select_all_by_bid_or_page(self, _connection, table, bid_uid, page_uids):
         return [{"BidUID": bid_uid, "PageUID": page_uids[0], "Table": table}]
+
+    def _select_typical_area_counts(self, _connection, _bid_uid):
+        return []
 
     def _select_all_unfiltered(self, _connection, table):
         return [{"Table": table}]
@@ -480,8 +484,10 @@ class MdbConnectionWorkflowTests(unittest.TestCase):
 
         manager = MdbConnectionManager()
         parser = MdbFileParser(parser=FailingReader(conn_manager=manager))
-        with self.assertRaisesRegex(ValueError, "serialization failed"):
+        with self.assertRaises(UnreadTableError) as raised:
             parser.get_raw_bid_data("failed-export.mdb", "bid-1")
+        self.assertEqual(raised.exception.table, "Bids")
+        self.assertEqual(str(raised.exception.__cause__), "serialization failed")
         self.assert_cursors_released()
         manager.close()
         self.assert_all_resources_released()

@@ -32,6 +32,7 @@ from ost_visualizer.application.services.mcp_read_service import (
 )
 from ost_visualizer.domain.entities.area import UNASSIGNED_AREA_UID
 from ost_visualizer.domain.entities.condition import Condition as _Condition
+from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from ost_visualizer.domain.entities.hierarchy_data import HierarchyBidInfo
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.services.uom_service import UOM_SQUARE_FEET
@@ -277,9 +278,7 @@ class McpServerToolWiringTests(unittest.TestCase):
         db_path.parent.mkdir(exist_ok=True)
         db_path.write_text("", encoding="utf-8")
         (self.root / "file_state.json").write_text(
-            json.dumps(
-                {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
-            ),
+            json.dumps(FileState([FileEntry(str(db_path))]).to_dict()),
             encoding="utf-8",
         )
         return db_path
@@ -463,7 +462,7 @@ class McpServerToolWiringTests(unittest.TestCase):
             with self.subTest(tool=name):
                 self.read_service.set_databases.reset_mock()
                 (self.root / "file_state.json").write_text(
-                    json.dumps({"file_entries": []}), encoding="utf-8"
+                    json.dumps(FileState().to_dict()), encoding="utf-8"
                 )
                 self.call(name)
                 self.assertEqual(self.read_service.set_databases.call_args.args[0], [])
@@ -964,9 +963,7 @@ class McpServerHelperTests(unittest.TestCase):
         db_path.parent.mkdir()
         db_path.write_text("", encoding="utf-8")
         (folder / "file_state.json").write_text(
-            json.dumps(
-                {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
-            ),
+            json.dumps(FileState([FileEntry(str(db_path))]).to_dict()),
             encoding="utf-8",
         )
         logger = logging.getLogger("test_mcp_server_refused_lookup")
@@ -1007,9 +1004,7 @@ class McpServerHelperTests(unittest.TestCase):
         db_path = Path(tmp.name) / "demo.mdb"
         db_path.write_text("", encoding="utf-8")
         (Path(tmp.name) / "file_state.json").write_text(
-            json.dumps(
-                {"file_entries": [{"file_path": str(db_path), "is_checked": True}]}
-            ),
+            json.dumps(FileState([FileEntry(str(db_path))]).to_dict()),
             encoding="utf-8",
         )
         registry = DatabaseRegistry(app_data_dir=Path(tmp.name))

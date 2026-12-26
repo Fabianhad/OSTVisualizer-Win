@@ -477,6 +477,7 @@ class _DatabaseRuntime:
     generation: int
     session_generation: int = 0
     restored_session_generation: int = -1
+    shown_session_generation: int = -1
     retry_initial_failure: bool = True
     initial_open_callback: Callable[[bool, str], None] | None = None
     stop_event: threading.Event = field(default_factory=threading.Event)
@@ -631,6 +632,20 @@ def _checked_resources(request: QueuedMutationRequest) -> tuple[ResourceRef, ...
     return request.resources + _linked_annotations(request)
 
 
+def _refuses_the_own_plan_items(conflict: SynchronizationConflict) -> bool:
+    return (
+        conflict.resource.resource_type in _PLAN_ITEM_LISTS
+        and conflict.expected is None
+        and conflict.actual is None
+    )
+
+
+_PLAN_ITEM_LISTS = frozenset(
+    {
+        CollaborationResourceType.TAKEOFFS_COLLECTION.value,
+        CollaborationResourceType.ANNOTATIONS_COLLECTION.value,
+    }
+)
 _NO_RECOVERED_VALUE = object()
 PLACER_LOCK_GRACE_SECONDS = 10.0
 
@@ -844,6 +859,7 @@ class SqlCollaborationCoordinator:
         self._unsaved_lock = threading.Lock()
         self._unsaved_writes: dict[str, dict[str, _UnsavedWrite]] = {}
         self._kept_write_ids: set[str] = set()
+        self._withdrawn_write_ids: set[str] = set()
         self._shutdown_cleanup_errors: list[str] = []
         self._event_bus.subscribe(AppEvents.FILE_OPENED, self._on_file_opened)
         self._event_bus.subscribe(AppEvents.FILE_UNLOADED, self._on_file_unloaded)
@@ -906,7 +922,18 @@ class SqlCollaborationCoordinator:
         runtime = self._runtime(database_id)
         if runtime is None:
             return False
+        damaged = self._reconciliation.damaged_bid(database_id)
         with runtime.lock:
+            if (
+                damaged is not None
+                and runtime.session is not None
+                and not runtime.recovery_requested
+            ):
+                runtime.healthy = False
+                runtime.pending_delivery = True
+                runtime.recovery_requested = True
+                runtime.recovery_ready = False
+                runtime.recovery_keeps_queue = True
             if runtime.recovery_requested and not runtime.recovery_ready:
                 runtime.recovery_attempted = False
                 runtime.recovery_retry_count = 0
@@ -1181,6 +1208,17 @@ class SqlCollaborationCoordinator:
             runtime.bid_uid = int(bid_uid) if bid_uid else None
             runtime.page_uid = int(page_uid) if page_uid else None
             runtime.mode = mode
+        self._show_bid_damage(database_id)
+
+    def _show_bid_damage(self, database_id: str) -> None:
+        shown = self._capabilities.collaboration_status(database_id)
+        message = self._bid_damage_message(database_id)
+        if shown.state == SynchronizationState.HEALTHY and shown.message != message:
+            self._set_state(database_id, SynchronizationState.HEALTHY, message)
+
+    def _bid_damage_message(self, database_id: str) -> str:
+        damaged = self._reconciliation.damaged_bid(database_id)
+        return "" if damaged is None else damaged.message
 
     def status(self, database_id: str) -> CollaborationStatus:
         return self._capabilities.collaboration_status(database_id)
@@ -1299,7 +1337,10 @@ class SqlCollaborationCoordinator:
                 return False
             runtime.cancelled_mutation_ids.add(operation_id)
             runtime.command_event.set()
-            return True
+        with self._unsaved_lock:
+            self._withdrawn_write_ids.add(operation_id)
+        self._forget_waiting_change(operation_id)
+        return True
 
     def drain_database_mutations_async(
         self,
@@ -1427,10 +1468,12 @@ class SqlCollaborationCoordinator:
         waiting = (
             closing and runtime is not None and self._waiting_for_reconnect(runtime)
         )
+        withdrawn = self._withdrawn_writes() if waiting else frozenset()
         critical = [
             pending.state
             for pending in self._pending_mutations.for_database(database_id)
             if pending.request.lifecycle_critical
+            and pending.request.operation_id not in withdrawn
         ]
         if any(
             _blocks_a_drain(state, waiting_for_reconnect=waiting) for state in critical
@@ -1675,6 +1718,14 @@ class SqlCollaborationCoordinator:
                 ),
             )
             return
+        damaged = self._reconciliation.damaged_bid(database_id)
+        if damaged is not None and any(
+            resource.bid_uid == damaged.bid_uid for resource in normalized_resources
+        ):
+            self._dispatch_lease_result(
+                callback, EditLeaseResult(False, damaged.message)
+            )
+            return
         first_resource = normalized_resources[0]
         try:
             draft = self._local_drafts.add(
@@ -1807,15 +1858,28 @@ class SqlCollaborationCoordinator:
             started = runtime.drop_started_at
         return started is not None and not self._kept_too_long(started)
 
+    def reloading(self, database_id: str) -> bool:
+        runtime = self._runtime(database_id)
+        if runtime is None:
+            return False
+        with runtime.lock:
+            return runtime.kept_for_reload
+
     def _kept_too_long(self, started: float) -> bool:
         return self._clock() - started > KEPT_WRITES_MAX_SECONDS
 
     def writes_waiting_for_reconnect(self) -> int:
+        withdrawn = self._withdrawn_writes()
         return sum(
             pending.state == PendingMutationState.QUEUED
+            and pending.request.operation_id not in withdrawn
             for database_id in self.databases_waiting_for_reconnect()
             for pending in self._pending_mutations.for_database(database_id)
         )
+
+    def _withdrawn_writes(self) -> frozenset[str]:
+        with self._unsaved_lock:
+            return frozenset(self._withdrawn_write_ids)
 
     def request_shutdown(
         self, callback: Callable[[bool, str], None] | None = None
@@ -1989,9 +2053,9 @@ class SqlCollaborationCoordinator:
         if not recovery_requested:
             return True
         if runtime.session is not None:
-            self._reset_session(runtime, keep_queued=keep_queued)
             with runtime.lock:
                 runtime.kept_for_reload = keep_queued
+            self._reset_session(runtime, keep_queued=keep_queued)
         if not recovery_ready:
             self._expire_kept_writes(runtime)
             self._dispatch_due_recovery_retry(runtime)
@@ -2254,6 +2318,9 @@ class SqlCollaborationCoordinator:
                 or runtime.recovery_requested
             ):
                 return
+            shown = runtime.shown_session_generation == runtime.session_generation
+        if not shown and not self._capabilities.is_editable(runtime.database_id):
+            return
         self._settle_kept_writes(runtime)
         self._replay_waiting_changes(runtime)
         request = self._take_queued_mutation(runtime)
@@ -3212,6 +3279,7 @@ class SqlCollaborationCoordinator:
                     ),
                 )
                 for request in kept
+                if request.operation_id not in runtime.cancelled_mutation_ids
             )
         self._journal_waiting_changes(runtime.database_id, based)
         with self._unsaved_lock:
@@ -3252,6 +3320,14 @@ class SqlCollaborationCoordinator:
 
     def _finish_pending(self, operation_id: str) -> None:
         self._pending_mutations.finish(operation_id)
+        self._forget_waiting_change(operation_id)
+
+    def _drop_unclaimed_operation(self, operation_id: str) -> None:
+        self._remove_operation_record(operation_id)
+        if self._pending_mutations.get(operation_id) is not None:
+            self._finish_pending(operation_id)
+
+    def _forget_waiting_change(self, operation_id: str) -> None:
         if self._waiting_changes is not None:
             self._waiting_changes.forget(
                 operation_id, self._concurrency_tokens.after_own_saves
@@ -3680,6 +3756,7 @@ class SqlCollaborationCoordinator:
     def _clear_kept_writes(runtime: _DatabaseRuntime) -> None:
         with runtime.lock:
             runtime.drop_started_at = None
+            runtime.kept_for_reload = False
             runtime.tokens_before_drop.clear()
             runtime.kept_resources.clear()
             runtime.kept_bases.clear()
@@ -3753,6 +3830,7 @@ class SqlCollaborationCoordinator:
             self._kept_write_ids.discard(result.operation_id)
             if (
                 result.outcome_status in _UNSAVED_OUTCOMES
+                and result.operation_id not in self._withdrawn_write_ids
                 and pending is not None
                 and pending.request.lifecycle_critical
             ):
@@ -3782,16 +3860,18 @@ class SqlCollaborationCoordinator:
             and pending.request.lifecycle_critical
         )
         with self._unsaved_lock:
+            withdrawn = result.operation_id in self._withdrawn_write_ids
+            self._withdrawn_write_ids.discard(result.operation_id)
             kept = result.operation_id in self._kept_write_ids
             if result.outcome_status != MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN:
                 self._kept_write_ids.discard(result.operation_id)
             writes = self._unsaved_writes.setdefault(result.database_id, {})
             write = writes.get(result.operation_id)
-            if write is None and unsaved and (draining or kept):
+            if write is None and unsaved and not withdrawn and (draining or kept):
                 writes[result.operation_id] = self._unsaved_write(
                     result, pending, kept=kept
                 )
-            elif write is not None and not (write.kept or draining):
+            elif write is not None and (withdrawn or not (write.kept or draining)):
                 del writes[result.operation_id]
             if not writes:
                 del self._unsaved_writes[result.database_id]
@@ -4083,7 +4163,10 @@ class SqlCollaborationCoordinator:
             own_resources = (
                 _checked_resources(pending.request) if pending is not None else ()
             )
-            if own_resources and pending.request.compares_settings:
+            if own_resources and (
+                pending.request.compares_settings
+                or _refuses_the_own_plan_items(result.conflict)
+            ):
                 own_resources = (*own_resources, result.conflict.resource)
             publish_synchronization_conflict(
                 self._event_bus, result.conflict, own_resources
@@ -4842,8 +4925,7 @@ class SqlCollaborationCoordinator:
                 with self._lock:
                     callback_entry = self._uncertain_callbacks.get(record.operation_id)
                 if callback_entry is None:
-                    self._remove_operation_record(record.operation_id)
-                    self._finish_pending(record.operation_id)
+                    self._drop_unclaimed_operation(record.operation_id)
                 else:
                     request, _callback = callback_entry
                     self._dispatch_recovered_mutation_result(
@@ -4984,6 +5066,7 @@ class SqlCollaborationCoordinator:
             )
             runtime.ready_event.set()
             return
+        self._keep_versions_of_the_damaged_bid(runtime)
         with runtime.lock:
             runtime.versions_on_screen = {}
             recovered_operation_ids = tuple(runtime.recovered_operation_ids)
@@ -4994,8 +5077,7 @@ class SqlCollaborationCoordinator:
             with self._lock:
                 callback_entry = self._uncertain_callbacks.get(operation_id)
             if callback_entry is None:
-                self._finish_pending(operation_id)
-                self._remove_operation_record(operation_id)
+                self._drop_unclaimed_operation(operation_id)
                 continue
             request, _callback = callback_entry
             recovered_result = self._recovered_authoritative_result(
@@ -5172,18 +5254,32 @@ class SqlCollaborationCoordinator:
             affected_families=affected_families,
         )
 
+    def _keep_versions_of_the_damaged_bid(self, runtime: _DatabaseRuntime) -> None:
+        damaged = self._reconciliation.damaged_bid(runtime.database_id)
+        if damaged is None:
+            return
+        with runtime.lock:
+            on_screen = tuple(
+                (resource, version)
+                for resource, version in runtime.versions_on_screen.items()
+                if resource.bid_uid == damaged.bid_uid
+                and resource not in runtime.kept_resources
+            )
+        self._concurrency_tokens.adopt_server_tokens(runtime.database_id, on_screen)
+
     def _on_connection_restored(self, payload) -> None:
         database_id, generation, session_generation = payload
-        if not self._is_session_current(
-            database_id,
-            generation,
-            session_generation,
-        ):
+        runtime = self._session_runtime(database_id, generation, session_generation)
+        if runtime is None:
             return
         self._set_state(
             database_id,
             SynchronizationState.HEALTHY,
+            self._bid_damage_message(database_id),
         )
+        with runtime.lock:
+            runtime.shown_session_generation = session_generation
+        runtime.command_event.set()
 
     def _on_remote_batch(self, payload) -> None:
         database_id, generation, session_generation, hydrated, navigation_owner = (
@@ -5275,10 +5371,14 @@ class SqlCollaborationCoordinator:
                 and runtime.acknowledged_version >= runtime.observed_high_water_version
             )
             resume_worker = trusted and (
-                not runtime.healthy or not runtime.mutation_requests.empty()
+                not runtime.healthy
+                or not runtime.mutation_requests.empty()
+                or runtime.restored_session_generation != runtime.session_generation
             )
         if resume_worker:
             runtime.command_event.set()
+        if trusted:
+            self._show_bid_damage(database_id)
         if conflicted:
             return
         if not applied:
@@ -5495,9 +5595,10 @@ class SqlCollaborationCoordinator:
         *,
         keep_queued: bool = False,
     ) -> None:
-        self._reset_session(runtime, keep_queued=keep_queued)
         with runtime.lock:
             runtime.kept_for_reload = False
+        self._reset_session(runtime, keep_queued=keep_queued)
+        with runtime.lock:
             session_generation = runtime.session_generation
         runtime.ready_event.clear()
         self._dispatcher.dispatch(

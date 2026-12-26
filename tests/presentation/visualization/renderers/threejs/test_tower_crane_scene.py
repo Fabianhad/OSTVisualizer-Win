@@ -101,6 +101,13 @@ class TowerCraneSceneDataTests(unittest.TestCase):
             )
         )
 
+    def test_a_crane_shows_the_name_of_its_footing(self):
+        crane = _crane("t1", 0.0, 0.0, 0.0, 0.0)
+        data = build_tower_crane_scene_data(
+            [(_MESH, {**_metadata(crane), "name": "Footing F9"})]
+        )
+        self.assertEqual(data["placements"][0]["hover"], "Footing F9")
+
     def test_placements_use_the_export_frame_and_footing_keys(self):
         first = _crane("t1", -1200.0, 600.0, 48.0, -math.radians(30.0))
         second = _crane("t2", -300.0, 900.0, 12.0, 0.0, inactive=True)

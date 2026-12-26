@@ -80,21 +80,9 @@ class DatabaseRegistry:
     def _read_file_state_paths(self) -> list[str]:
         payload = self._read_json(self._app_data_dir / "file_state.json")
         entries = payload.get("database_entries") if isinstance(payload, dict) else None
-        if isinstance(entries, list):
-            return self._read_descriptor_paths(entries)
-        entries = payload.get("file_entries") if isinstance(payload, dict) else None
         if not isinstance(entries, list):
             return []
-        paths = []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            if entry.get("is_checked") is not True:
-                continue
-            file_path = entry.get("file_path")
-            if file_path:
-                paths.append(str(file_path))
-        return paths
+        return self._read_descriptor_paths(entries)
 
     @staticmethod
     def _read_descriptor_paths(entries: list) -> list[str]:

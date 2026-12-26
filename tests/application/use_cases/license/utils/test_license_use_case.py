@@ -17,6 +17,7 @@ from ost_visualizer.application.use_cases.license.utils.license_use_case import 
     build_success_result,
     clean_license_key,
     create_error_result,
+    hide_private_values,
     parse_deactivate_success_response,
     parse_failure_response,
     parse_signed_success_response,
@@ -258,15 +259,61 @@ class LicenseActivationContractTests(unittest.TestCase):
         expiry = datetime(2027, 1, 31, tzinfo=UTC)
         self.assertEqual(
             build_success_result(
-                expiry, ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL
+                expiry,
+                ACTIVATE_LICENSE_USE_CASE_MESSAGE_LICENSE_ACTIVATED_VALID_UNTIL,
+                license_stored=True,
+                license_version=1,
             ).message,
             "License activated successfully. It is valid until 2027-01-31.",
         )
         self.assertEqual(
             build_success_result(
-                expiry, VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL
+                expiry,
+                VALIDATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_IS_VALID_UNTIL,
+                license_stored=True,
+                license_version=1,
             ).message,
             "The license is valid until 2027-01-31.",
+        )
+
+    def test_private_values_are_hidden_in_every_spelling_and_the_reason_stays(self):
+        hwid = "v1:" + "0A" * 32
+        for text, expected in (
+            ("Key ABC-123-XYZ revoked", "Key [hidden] revoked"),
+            ("Key abc123xyz revoked", "Key [hidden] revoked"),
+            ("Key=xxABC 123_xyzxx revoked", "Key=xx[hidden]xx revoked"),
+            (f"HWID {hwid} unknown", "HWID [hidden] unknown"),
+            (f"HWID {hwid[3:].lower()} unknown", "HWID [hidden] unknown"),
+            (f"HWID {'-'.join(['0a'] * 32)} unknown", "HWID [hidden] unknown"),
+            (f"HWID {' '.join(['0a'] * 32)} unknown", "HWID [hidden] unknown"),
+            ("Hash " + "9f" * 32 + " differs", "Hash [hidden] differs"),
+            ("Hash " + "9F:" * 19 + "9F differs", "Hash [hidden] differs"),
+            ("Signature " + "Zq+/" * 21 + "Zg== differs", "Signature [hidden] differs"),
+            ("Signature q+/Z8== is wrong", "Signature [hidden] is wrong"),
+            ("HWID too long", "HWID too long"),
+            ("A seat is taken", "A seat is taken"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    hide_private_values(
+                        text, ("ABC-123-XYZ", hwid, "q+/Z8==", None, "")
+                    ),
+                    expected,
+                )
+
+    def test_a_value_that_ends_with_a_colon_hides_only_itself(self):
+        self.assertEqual(
+            hide_private_values("Key LIC-1234: refused", ("LIC-1234:",)),
+            "Key [hidden] refused",
+        )
+
+    def test_a_very_short_key_is_hidden_only_as_a_word(self):
+        self.assertEqual(
+            hide_private_values("Key a has a bad idea about it", ("A",)),
+            "Key [hidden] has [hidden] bad idea about it",
+        )
+        self.assertEqual(
+            hide_private_values("Key --- refused", ("---",)), "Key [hidden] refused"
         )
 
     def test_the_server_error_codes_are_the_published_contract(self):

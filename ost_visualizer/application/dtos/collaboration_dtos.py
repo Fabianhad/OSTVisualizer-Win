@@ -1029,6 +1029,19 @@ class DatabaseChangeBatch:
 
 
 @dataclass(frozen=True)
+class DamagedRow:
+    table: str
+    uid: str
+
+
+@dataclass(frozen=True)
+class DamagedBid:
+    bid_uid: int
+    row: DamagedRow
+    message: str
+
+
+@dataclass(frozen=True)
 class HydratedDatabaseChangeBatch:
     batch: DatabaseChangeBatch
     conditions_by_bid: dict[int, dict[str, Condition]] = field(default_factory=dict)
@@ -1050,6 +1063,8 @@ class HydratedDatabaseChangeBatch:
         default_factory=dict
     )
     settings_defaults: dict | None = None
+    damaged_rows_by_bid: dict[int, DamagedRow] = field(default_factory=dict)
+    reread_bid_uid: int | None = None
 
 
 @dataclass(frozen=True)

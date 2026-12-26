@@ -1,13 +1,15 @@
 from collections.abc import Callable
 from typing import Any, TypedDict, Unpack
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
 
 from ...application.dtos.write_reload_result import WriteReloadResult
 from ...domain.entities.identity_refs import UsedItems
 from ..config import COMPACT_SPACING, RELAXED_MARGINS, RELAXED_SPACING
 from ..texts import (
+    EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+    EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
     UTILS_DIALOG_BUTTON_CANCEL,
     UTILS_DIALOG_BUTTON_DELETE,
     UTILS_DIALOG_BUTTON_NEW,
@@ -19,7 +21,12 @@ from ..texts import (
 )
 from .condition_tree_style import apply_tree_indentation
 from .keyword_options import reject_unknown_options
-from .messagebox import confirm_multi_delete, save_failure_message, show_warning
+from .messagebox import (
+    confirm_multi_delete,
+    confirm_save_discard_cancel,
+    save_failure_message,
+    show_warning,
+)
 
 
 def authoritative_save_is_current(
@@ -34,6 +41,31 @@ def authoritative_save_is_current(
             or value != previous.get(uid)
         ) and value != intended:
             return False
+    return True
+
+
+def closed_by_cancel_key(dialog: QtWidgets.QDialog, event) -> bool:
+    if not event.matches(QtGui.QKeySequence.StandardKey.Cancel):
+        return False
+    dialog.close()
+    return True
+
+
+def close_without_unsaved_changes(
+    dialog: QtWidgets.QDialog, ok_button: QtWidgets.QPushButton, event
+) -> bool:
+    event.ignore()
+    reply = confirm_save_discard_cancel(
+        dialog,
+        EDIT_CONDITION_DIALOG_TITLE_UNSAVED_CHANGES,
+        EDIT_CONDITION_DIALOG_MESSAGE_DO_YOU_WANT_TO_SAVE_YOUR,
+    )
+    if reply is None or not isValid(dialog) or not dialog.isVisible():
+        return False
+    if reply:
+        ok_button.click()
+        return False
+    event.accept()
     return True
 
 

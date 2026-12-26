@@ -248,6 +248,7 @@ class PlanViewActionHandlerChaosHarness:
         self.access = FakeAccess(
             {
                 Feature.SELECT_PLAN_ITEMS,
+                Feature.ASSIGN_AREA,
                 Feature.EDIT_PLAN_ITEMS,
                 Feature.PLACE_PLAN_ITEMS,
                 Feature.PLACE_ANNOTATIONS,

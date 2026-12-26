@@ -17,6 +17,14 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
+class DatabaseWriteError(Exception):
+    """Raised when the driver refused a write, which was rolled back."""
+
+
+class DatabaseCommitError(Exception):
+    """Raised when the commit itself failed, so the write may be stored."""
+
+
 class IMutationRecorder(Protocol):
     def record(
         self,

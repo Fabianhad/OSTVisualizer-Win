@@ -40,6 +40,7 @@ from ..domain.entities.area import UNASSIGNED_AREA_UID
 from ..domain.entities.file_state import normalize_path
 from ..domain.entities.font_definition import FontDefinition
 from ..domain.entities.identity_refs import BidRef
+from ..domain.entities.layer import normalize_layer_name
 from ..domain.entities.project_constants import (
     DELETED_BIDS_PROJECT_NAME,
     DELETED_BIDS_PROJECT_UID,
@@ -1453,7 +1454,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if selected:
             return selected
         for layer in self._project_data_service.get_bid_layer_snapshot():
-            if layer.name == "Default":
+            if normalize_layer_name(layer.name) == "default":
                 return layer.uid
         return None
 
@@ -2733,12 +2734,10 @@ class MainWindow(QtWidgets.QMainWindow):
         ):
             return
         if not self._flush_deferred_persistence_before_close():
-            self._collaboration_shutdown_pending = False
-            self._closing_anyway = False
-            self._deferred_persistence_manager.abort_shutdown()
-            self.show()
-            self._resume_shutdown_deferred_callbacks()
-            return
+            if not self._closing_anyway:
+                self._on_settings_refused_while_closing()
+                return
+            self._drop_refused_settings()
         if self._close_guard is not None:
             self._close_guard.watch_shutdown(self._on_shutdown_save_wait_expired)
         collaboration = self.app_controller.get_service("sql_collaboration_coordinator")
@@ -2748,6 +2747,33 @@ class MainWindow(QtWidgets.QMainWindow):
                 attempt, success, message
             )
         )
+
+    def _on_settings_refused_while_closing(self) -> None:
+        self._collaboration_shutdown_pending = False
+        manager = self._deferred_persistence_manager
+        manager.abort_shutdown()
+        self.show()
+        waiting = manager.waiting_settings()
+        if not waiting:
+            show_error(
+                self,
+                MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
+                MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+            )
+        elif count := self._close_guard.waiting_count():
+            self._close_guard.ask(self, count, self._close_after_waiting_changes)
+        elif self._close_guard.confirm_close_without_settings(self, waiting):
+            self._drop_refused_settings()
+            self.close()
+            return
+        self._resume_shutdown_deferred_callbacks()
+
+    def _drop_refused_settings(self) -> None:
+        logger.warning(
+            MAIN_WINDOW_LOG_CLOSING_ANYWAY_NOT_EVERYTHING_WAS_SAVED,
+            MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+        )
+        self._deferred_persistence_manager.drop_waiting_saves()
 
     def _ask_about_waiting_changes(self) -> bool:
         guard = self._close_guard

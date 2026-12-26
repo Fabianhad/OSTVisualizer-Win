@@ -383,6 +383,16 @@ class McpContextBridgePipeTests(unittest.TestCase):
         self.assertEqual(results[0]["source"], "live_app")
         self.assertEqual(results[0]["selected_takeoff_uids"], ["plan-1"])
 
+    def test_a_connection_is_released_after_its_answer(self):
+        client = McpBridgeClient(timeout_ms=1000, server_name=self.server_name)
+        answers = []
+        thread = threading.Thread(target=lambda: answers.append(client.get_context()))
+        thread.start()
+        self.wait_until(lambda: not thread.is_alive())
+        thread.join(timeout=1.0)
+        self.assertTrue(answers)
+        self.wait_until(lambda: self.bridge.findChildren(QLocalSocket) == [])
+
     def wait_until(self, condition):
         deadline = time.monotonic() + 15
         while not condition() and time.monotonic() < deadline:

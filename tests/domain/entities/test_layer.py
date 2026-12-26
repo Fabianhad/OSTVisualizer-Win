@@ -78,6 +78,14 @@ class MergeLayersForBidTests(unittest.TestCase):
         self.assertTrue(template.show)
         self.assertFalse(own.show)
 
+    def test_outer_spaces_of_a_name_are_ignored_and_inner_ones_are_not(self):
+        template = BidLayer("template", "0", "Default", True, 1, is_template=True)
+        own = BidLayer("own", "bid", "  default ", False, 2)
+        inner = BidLayer("inner", "bid", "De fault", True, 3)
+        merged = merge_layers_for_bid([inner, own, template])
+        self.assertEqual([layer.uid for layer in merged], ["own", "inner"])
+        self.assertEqual([layer.name for layer in merged], ["  default ", "De fault"])
+
     def test_empty_layers_produce_empty_result(self):
         self.assertEqual(merge_layers_for_bid([]), [])
 

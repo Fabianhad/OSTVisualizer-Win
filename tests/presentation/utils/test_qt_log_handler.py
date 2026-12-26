@@ -197,12 +197,13 @@ class EmptyImagePainterBurstTests(unittest.TestCase):
         app_frame = traceback.FrameSummary(
             str(package / "presentation" / "components" / "page_combo.py"), 42, "paint"
         )
+        caller = traceback.FrameSummary(str(package / "main.py"), 7, "main")
         outer = traceback.FrameSummary("C:/Python311/Lib/runpy.py", 1, "_run")
         with (
             patch.object(
                 qt_log_handler.traceback,
                 "extract_stack",
-                return_value=[outer, app_frame],
+                return_value=[outer, caller, app_frame],
             ),
             self.assertLogs("ost_visualizer.qt", level="WARNING") as logs,
         ):
@@ -220,8 +221,11 @@ class EmptyImagePainterBurstTests(unittest.TestCase):
             self.now[0] += 61
             for line in BURST:
                 self.send(line)
-        self.assertEqual(len(logs.records), 2)
-        self.assertIn("12 more since the last report", logs.records[1].getMessage())
+            self.now[0] += 61
+            self.send(BURST[0])
+        self.assertEqual(len(logs.records), 3)
+        self.assertIn(" 12 more since the last report", logs.records[1].getMessage())
+        self.assertIn(" 0 more since the last report", logs.records[2].getMessage())
 
     def test_other_painter_and_qt_warnings_still_pass_through(self):
         with patch.object(qt_log_handler, "_qt_logger") as logger:

@@ -15,6 +15,7 @@ from ...shared.texts import (
     LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_LICENSE_CHECK,
     LICENSE_ORCHESTRATOR_MESSAGE_ANOTHER_LICENSE_OPERATION_IS_IN_PROGRESS,
     LICENSE_ORCHESTRATOR_MESSAGE_NO_ACTIVE_LICENSE,
+    LICENSE_ORCHESTRATOR_MESSAGE_THE_LICENSE_COULD_NOT_BE_STORED,
     LICENSE_ORCHESTRATOR_MESSAGE_THIS_COMPUTER_S_HARDWARE_IDENTITY_IS,
 )
 from ..dtos.license_dto import LicenseOperationResultDto, LicenseOperationStatus
@@ -57,6 +58,7 @@ class LicenseOrchestrator:
         self._operation_number = 0
         self._operation_lock = threading.Lock()
         self._closed = False
+        self._unstored_license_told = False
 
     def initialize(self) -> None:
         if self._scheduler.is_running():
@@ -157,13 +159,18 @@ class LicenseOrchestrator:
             result = self._activate_use_case.execute(license_key)
             if result.success:
                 self._apply_result(result)
-            return result.success, result.message, result.success
+            return result.success, result.message, result.license_stored
 
-        def on_main(success: bool, message: str, _extra_data: Any) -> None:
+        def on_main(success: bool, message: str, license_stored: bool | None) -> None:
             self._end_operation(operation_number)
             if success:
                 self._event_publisher.publish_activated()
-            callback(success, message)
+                self._unstored_license_told = False
+            try:
+                callback(success, message)
+            finally:
+                if success and not self._closed:
+                    self._tell_unstored_license(license_stored)
 
         try:
             self._thread_manager.spawn_with_bridge(
@@ -224,16 +231,18 @@ class LicenseOrchestrator:
     ) -> None:
         self._ensure_hwid()
 
-        def operation() -> tuple[bool, str, LicenseStatus | None]:
+        def operation() -> tuple[bool, str, LicenseOperationResultDto | None]:
             result = self._validate_use_case.execute()
-            result = self._reactivate_once_if_device_activation_inactive(result)
-            self._apply_result(result)
-            return result.success, result.message, result.license_status
+            applied = self._apply_result(result)
+            return result.success, result.message, result if applied else None
 
         def on_main(
-            _s: bool, message: str, license_status: LicenseStatus | None
+            _s: bool, message: str, result: LicenseOperationResultDto | None
         ) -> None:
-            self._publish_validation_outcome(_s, message, license_status)
+            if result is not None:
+                self._publish_validation_outcome(
+                    _s, message, result.license_status, result.license_stored
+                )
             callback(_s, message)
 
         self._thread_manager.spawn_with_bridge(
@@ -243,16 +252,6 @@ class LicenseOrchestrator:
             error_prefix="startup license validation",
             failure_message=LICENSE_ORCHESTRATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_LICENSE_CHECK,
         )
-
-    def _reactivate_once_if_device_activation_inactive(
-        self, result: LicenseOperationResultDto
-    ) -> LicenseOperationResultDto:
-        if result.operation_status != LicenseOperationStatus.DEVICE_ACTIVATION_INACTIVE:
-            return result
-        license_key = self._model.license_key
-        if not license_key:
-            return result
-        return self._activate_use_case.execute(license_key)
 
     def has_valid_license(self) -> bool:
         if self._current_license_status == LicenseStatus.VALID:
@@ -294,9 +293,12 @@ class LicenseOrchestrator:
     def _perform_periodic_validation(self) -> LicenseOperationResultDto | None:
         if self._closed:
             return None
+        license_was_unread = self._model.load_unread_license()
         if not self._model.has_license():
             return None
         try:
+            if license_was_unread and self._model.clear_if_invalid():
+                return None
             self._model.require_canonical_hwid()
         except HardwareIdentityError as exc:
             message = self._hardware_identity_failure_message(exc)
@@ -311,32 +313,43 @@ class LicenseOrchestrator:
             if callback_bridge is not None:
                 callback_bridge.dispatch(
                     self._publish_periodic_validation_outcome,
-                    (result.success, result.message, result.license_status),
+                    (
+                        result.success,
+                        result.message,
+                        result.license_status,
+                        result.license_stored,
+                    ),
                 )
             return result
         result = self._validate_use_case.execute()
-        self._apply_result(result)
+        if not self._apply_result(result):
+            return result
         callback_bridge = self._callback_bridge
         if callback_bridge is not None:
             callback_bridge.dispatch(
                 self._publish_periodic_validation_outcome,
-                (result.success, result.message, result.license_status),
+                (
+                    result.success,
+                    result.message,
+                    result.license_status,
+                    result.license_stored,
+                ),
             )
         return result
 
     def _publish_periodic_validation_outcome(
-        self, outcome: tuple[bool, str, LicenseStatus | None]
+        self, outcome: tuple[bool, str, LicenseStatus | None, bool]
     ) -> None:
         if self._closed:
             return
-        success, message, license_status = outcome
-        self._publish_validation_outcome(success, message, license_status)
+        self._publish_validation_outcome(*outcome)
 
     def _publish_validation_outcome(
         self,
         success: bool,
         message: str,
         license_status: LicenseStatus | None,
+        license_stored: bool,
     ) -> None:
         if self._closed:
             return
@@ -344,6 +357,8 @@ class LicenseOrchestrator:
             license_status == LicenseStatus.NETWORK_ERROR and self.has_valid_license()
         ):
             self._event_publisher.publish_activated()
+            if success:
+                self._tell_unstored_license(license_stored)
         elif license_status in (
             LicenseStatus.INVALID,
             LicenseStatus.EXPIRED,
@@ -352,7 +367,25 @@ class LicenseOrchestrator:
         ):
             self._event_publisher.publish_invalidated(message, license_status)
 
-    def _apply_result(self, result: LicenseOperationResultDto) -> None:
+    def _tell_unstored_license(self, license_stored: bool) -> None:
+        if license_stored:
+            self._unstored_license_told = False
+        elif not self._unstored_license_told:
+            self._unstored_license_told = True
+            self._event_publisher.publish_notice(
+                LICENSE_ORCHESTRATOR_MESSAGE_THE_LICENSE_COULD_NOT_BE_STORED
+            )
+
+    def _apply_result(self, result: LicenseOperationResultDto) -> bool:
+        if result.license_version is None:
+            self._apply_status(result)
+            return True
+        with self._model.answer_to(result.license_version) as answer_counts:
+            if answer_counts:
+                self._apply_status(result)
+            return answer_counts
+
+    def _apply_status(self, result: LicenseOperationResultDto) -> None:
         self._status_message = (
             result.message
             if result.license_status == LicenseStatus.HWID_UNAVAILABLE

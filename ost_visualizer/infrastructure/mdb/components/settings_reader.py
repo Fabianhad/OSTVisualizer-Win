@@ -21,6 +21,7 @@ from ...database.settings_cardinality import (
 from ...database.sql_text import bracketed
 from ...errors import unsupported_master_data_usage_kind
 from ...parsers.utils.parser import decode_value, parse_float
+from ..schema_compatibility import column_read_errors_raised
 from .bulk_write_helpers import USER_KINDS
 from .constants import LAYER_REFERENCE_TABLES
 
@@ -157,7 +158,7 @@ class SettingsReaderMixin:
     def get_cover_sheet_data(
         self, file_path: str, bid_uid: str
     ) -> CoverSheetData | None:
-        with self._connection(file_path) as connection:
+        with self._connection(file_path) as connection, column_read_errors_raised():
             return self._parse_cover_sheet_data(connection, bid_uid)
 
     def _parse_cover_sheet_data(
@@ -330,7 +331,7 @@ class SettingsReaderMixin:
         return root_folders, pages_without_folder
 
     def get_settings_defaults(self, file_path: str) -> dict:
-        with self._connection(file_path) as connection:
+        with self._connection(file_path) as connection, column_read_errors_raised():
             return self._parse_settings_defaults(connection)
 
     @staticmethod
@@ -406,17 +407,17 @@ class SettingsReaderMixin:
             return default
 
     def get_job_statuses(self, file_path: str) -> list[JobStatus]:
-        with self._connection(file_path) as conn:
+        with self._connection(file_path) as conn, column_read_errors_raised():
             return self._parse_job_statuses(conn, require_complete=True)
 
     def get_employees_and_pay_classes(
         self, file_path: str
     ) -> tuple[list[Employee], list[PayClass]]:
-        with self._connection(file_path) as conn:
+        with self._connection(file_path) as conn, column_read_errors_raised():
             return self._parse_employees_and_pay_classes(conn, require_complete=True)
 
     def get_bid_areas(self, file_path: str, bid_uid: str) -> list[BidArea]:
-        with self._connection(file_path) as conn:
+        with self._connection(file_path) as conn, column_read_errors_raised():
             return list(
                 self._parse_bid_areas_for_bid(
                     conn, bid_uid, self._schema(conn), require_complete=True
@@ -426,7 +427,7 @@ class SettingsReaderMixin:
     def get_master_data_uids_in_use(self, file_path: str, kind: str) -> set[str]:
         if kind not in {"employees", "job_statuses", "pay_classes"}:
             raise unsupported_master_data_usage_kind()
-        with self._connection(file_path) as connection:
+        with self._connection(file_path) as connection, column_read_errors_raised():
             if kind == "employees":
                 return self._parse_used_employee_uids(connection)
             if kind == "job_statuses":
@@ -445,7 +446,7 @@ class SettingsReaderMixin:
 
     def get_employee_uids_in_use(self, file_path: str) -> set:
         try:
-            with self._connection(file_path) as connection:
+            with self._connection(file_path) as connection, column_read_errors_raised():
                 return self._parse_used_employee_uids(connection)
         except (pyodbc.Error, TypeError, ValueError) as e:
             if self._record_caught_read_error(e, file_path):
@@ -455,7 +456,7 @@ class SettingsReaderMixin:
 
     def get_condition_type_uids_in_use(self, file_path: str) -> set:
         try:
-            with self._connection(file_path) as connection:
+            with self._connection(file_path) as connection, column_read_errors_raised():
                 schema = self._schema(connection)
                 if schema.optional_table_missing("BidConditions"):
                     return set()
@@ -473,7 +474,7 @@ class SettingsReaderMixin:
 
     def get_layer_uids_in_use(self, file_path: str, bid_uid: str) -> set:
         try:
-            with self._connection(file_path) as connection:
+            with self._connection(file_path) as connection, column_read_errors_raised():
                 schema = self._schema(connection)
                 used_kinds: dict[str, list[str]] = {}
                 with connection.cursor() as cursor:

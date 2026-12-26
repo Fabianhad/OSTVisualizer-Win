@@ -48,6 +48,7 @@ from ...shared.texts import (
     COLLABORATION_STORE_MESSAGE_THE_SQL_DATABASE_WAS_REPLACED_SINCE,
 )
 from ..errors import sql_changelog_contains_invalid_changed_field
+from .client_permissions import drain_results
 from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
 from .database_metadata_contract import DATABASE_METADATA_CURRENT_DATABASE_PREDICATE
 from .descriptor_connection import SqlDescriptorConnectionFactory
@@ -346,6 +347,7 @@ class SqlCollaborationStore(ICollaborationStore):
                         reason[:64],
                         session_id,
                     )
+                    drain_results(cursor)
                 lease.commit()
                 committed = True
             finally:
@@ -834,6 +836,7 @@ class SqlCollaborationStore(ICollaborationStore):
             "DATEADD(day, -30, SYSUTCDATETIME());",
             -COLLABORATION_STALE_SECONDS,
         )
+        drain_results(cursor)
 
 
 def _require_active_session(cursor, session_id: str) -> None:

@@ -28,8 +28,21 @@ from ....shared.texts import (
     FILE_PROJECT_REPOSITORY_MESSAGE_THE_NAVIGATION_DATABASE_WAS_UNLOADED_WHILE,
 )
 from ...mdb.mdb_reader import MdbReader
-from ...mdb.schema_compatibility import UnsupportedMdbSchemaError
+from ...mdb.schema_compatibility import (
+    MdbReadError,
+    UnsupportedMdbSchemaError,
+    unread_tables_noted,
+)
 from ...parsers.position_parser import clear_caches as _clear_position_caches
+
+
+def _read_failure_message(error: Exception) -> str:
+    if isinstance(error, MdbReadError):
+        return str(error)
+    return (
+        file_error_reason(error)
+        or FILE_PROJECT_REPOSITORY_MESSAGE_THE_FILE_COULD_NOT_BE_READ
+    )
 
 
 @dataclass
@@ -66,6 +79,9 @@ class MdbFileParser(IFileParser):
         )
 
     def load_bid_data(self, file_path: str, bid_uid: str) -> BidLoadResult:
+        with unread_tables_noted() as unread_tables:
+            bid_data = self.parser.get_bid_data(file_path, bid_uid)
+            bid_layers = self._load_bid_layers(file_path, bid_uid)
         (
             bid_conditions,
             bid_takeoffs,
@@ -79,9 +95,8 @@ class MdbFileParser(IFileParser):
             takeoff_extras,
             cover_sheet_data,
             page_delete_content_uids,
-        ) = self.parser.get_bid_data(file_path, bid_uid)
+        ) = bid_data
         pages = build_pages_from_bid_data(bid_pages, bid_takeoffs)
-        bid_layers = self._load_bid_layers(file_path, bid_uid)
         return BidLoadResult(
             bid_conditions=bid_conditions,
             bid_takeoffs=bid_takeoffs,
@@ -90,13 +105,15 @@ class MdbFileParser(IFileParser):
             pages=pages,
             page_area_selections=page_area_selections,
             bid_annotations=bid_annotations,
-            bid_layers=bid_layers,
+            bid_layers=[] if bid_layers is None else bid_layers,
+            bid_layers_unread=bid_layers is None,
             bid_condition_folders=bid_condition_folders or {},
             condition_folders_unread=bid_condition_folders is None,
             selected_page_uid=selected_page_uid,
             takeoff_extras=takeoff_extras,
             cover_sheet_data=cover_sheet_data,
             page_delete_content_uids=page_delete_content_uids,
+            unread_tables=frozenset(unread_tables),
         )
 
     def get_bid_layers_for_sidebar(self, file_path: str, bid_uid: str):
@@ -112,7 +129,7 @@ class MdbFileParser(IFileParser):
                 file_path,
                 exc,
             )
-            return []
+            return None
 
     def get_database_statistics(self, file_path: str) -> dict[str, int]:
         return self.parser.get_database_statistics(file_path)
@@ -203,8 +220,7 @@ class FileProjectRepository(IProjectRepository):
             )
             return FileLoadResult(
                 success=False,
-                error_message=file_error_reason(exc)
-                or FILE_PROJECT_REPOSITORY_MESSAGE_THE_FILE_COULD_NOT_BE_READ,
+                error_message=_read_failure_message(exc),
             )
         if result.success:
             with self._state_lock:
@@ -348,8 +364,7 @@ class FileProjectRepository(IProjectRepository):
         except Exception as exc:
             error_message = (
                 FILE_PROJECT_REPOSITORY_MESSAGE_FAILED_TO_RELOAD_DATABASE_FILE.format(
-                    reason=file_error_reason(exc)
-                    or FILE_PROJECT_REPOSITORY_MESSAGE_THE_FILE_COULD_NOT_BE_READ
+                    reason=_read_failure_message(exc)
                 )
             )
             self.logger.error(

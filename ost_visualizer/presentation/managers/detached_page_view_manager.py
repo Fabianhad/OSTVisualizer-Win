@@ -62,7 +62,7 @@ from ..texts import (
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
 )
 from ..utils.keyword_options import reject_unknown_options
-from ..utils.lock_refusal import is_bid_locked_refusal
+from ..utils.lock_refusal import is_bid_locked_refusal, local_refusal_result
 from ..utils.messagebox import (
     show_warning,
 )
@@ -1168,6 +1168,13 @@ class DetachedPageViewManager(IShutdownAware):
             )
             if saved is None:
                 saved = self._write_service.save_page_scale(db_path, page_uid, sf1, sf2)
+                if not saved:
+                    window.tell_lost_change(
+                        local_refusal_result(
+                            self._write_service, view.bid_ref, (window.page_data.page,)
+                        ),
+                        resources,
+                    )
             elif saved is False:
                 refusal = self._write_service.locked_bid_refusal(db_path)
                 if refusal is not None:

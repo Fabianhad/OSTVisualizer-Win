@@ -13,6 +13,7 @@ from ...application.dtos.collaboration_dtos import (
     QueuedMutationResult,
 )
 from ...application.dtos.write_reload_result import WriteReloadResult
+from ...application.utils.user_text import shared_user_text, user_error_message
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
@@ -97,6 +98,7 @@ class _PasteBidsResult:
     reload_success: bool
     pasted_count: int = 0
     unassigned_count: int = 0
+    error: Exception | None = None
 
 
 class ProjectWriteHandler:
@@ -632,12 +634,14 @@ class ProjectWriteHandler:
             )
         paste_result = result if isinstance(result, _PasteBidsResult) else None
         if paste_result is None or not paste_result.pasted_count:
+            error = worker_error if paste_result is None else paste_result.error
+            message = PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_PASTE_BID.format(
+                db_locked_hint=DB_LOCKED_HINT
+            )
             show_error(
                 self.window,
                 PROJECT_WRITE_HANDLER_TITLE_PASTE_ERROR,
-                PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_PASTE_BID.format(
-                    db_locked_hint=DB_LOCKED_HINT
-                ),
+                message if error is None else user_error_message(error, message),
             )
             return False
         try:
@@ -674,14 +678,18 @@ class ProjectWriteHandler:
                 if paste_result.reload_success
                 else PROJECT_WRITE_HANDLER_MESSAGE_BIDS_PASTED_REOPEN_THE_DATABASE
             )
+        message = message.format(
+            pasted_count=paste_result.pasted_count,
+            bid_count=bid_count,
+            unassigned_count=paste_result.unassigned_count,
+        )
+        reason = (
+            None if paste_result.error is None else shared_user_text(paste_result.error)
+        )
         show_warning(
             self.window,
             PROJECT_WRITE_HANDLER_TITLE_PASTE_PARTIALLY_COMPLETED,
-            message.format(
-                pasted_count=paste_result.pasted_count,
-                bid_count=bid_count,
-                unassigned_count=paste_result.unassigned_count,
-            ),
+            f"{message}\n\n{reason}" if reason else message,
         )
 
     def _paste_bids_with_reload(
@@ -696,6 +704,7 @@ class ProjectWriteHandler:
         total = len(bid_refs)
         pasted_count = 0
         unassigned_count = 0
+        error = None
         if is_cut:
             reporter.report(PROJECT_WRITE_HANDLER_LABEL_BID_DATA)
             bid_uids = [ref.bid_uid for ref in bid_refs]
@@ -712,7 +721,16 @@ class ProjectWriteHandler:
                 reporter.report(
                     PROJECT_WRITE_HANDLER_LABEL_BID_OF.format(index=index, total=total)
                 )
-                new_bid_uid = self._duplicate_pasted_bid(ref)
+                try:
+                    new_bid_uid = self._write_service.duplicate_bid(
+                        ref.file_path, ref.bid_uid, reload=False
+                    )
+                except Exception as exc:
+                    logger.exception(
+                        "Failed to paste bid %s in %s", ref.bid_uid, ref.file_path
+                    )
+                    error = exc
+                    break
                 if not new_bid_uid:
                     break
                 pasted_count += 1
@@ -728,7 +746,7 @@ class ProjectWriteHandler:
                 ):
                     unassigned_count = len(moved_uids)
         if not pasted_count:
-            return _PasteBidsResult(False, False)
+            return _PasteBidsResult(False, False, error=error)
         reporter.report(PROJECT_WRITE_HANDLER_LABEL_PROJECT_DATA)
         reload_success = self._write_service.reload_database(file_path)
         return _PasteBidsResult(
@@ -736,16 +754,8 @@ class ProjectWriteHandler:
             reload_success,
             pasted_count,
             unassigned_count,
+            error,
         )
-
-    def _duplicate_pasted_bid(self, ref: BidRef) -> str | None:
-        try:
-            return self._write_service.duplicate_bid(
-                ref.file_path, ref.bid_uid, reload=False
-            )
-        except Exception:
-            logger.exception("Failed to paste bid %s in %s", ref.bid_uid, ref.file_path)
-            return None
 
     def _paste_bid_label(self, bid_refs: list[BidRef]) -> str:
         if len(bid_refs) != 1:

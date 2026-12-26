@@ -387,6 +387,7 @@ class CtrlDragTests(unittest.TestCase):
     def _make_area_control_point_view(self, selected_uids=None, include_hole=False):
         view = self._make_view(set() if selected_uids is None else selected_uids)
         view._scene = QGraphicsScene()
+        self.addCleanup(delete, view._scene)
         view._scene_builder = _interaction_support_FakeSceneBuilder()
         view._annotation_only_selection = False
         view._hidden_layer_uids = set()

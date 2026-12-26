@@ -21,6 +21,7 @@ from ost_visualizer.application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
+from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.annotation_write_service import (
     AnnotationWriteService,
 )
@@ -47,6 +48,9 @@ from ost_visualizer.presentation.coordinators.placement_coordinator import (
 )
 from ost_visualizer.presentation.coordinators.sidebar_coordinator import (
     SidebarCoordinator,
+)
+from ost_visualizer.presentation.handlers import (
+    plan_view_action_handler as plan_handler_module,
 )
 from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
@@ -1173,6 +1177,7 @@ class ConditionDuplicateReassignmentGenericFailureTests(unittest.TestCase):
     def test_a_generic_error_from_the_duplicate_queue_call_leaves_nothing_behind(self):
         for failure in self.FAILURES:
             with self.subTest(type(failure).__name__):
+                self.doCleanups()
                 self.setUp()
                 outcome = self.start(failure)
                 swallowed = isinstance(failure, (RuntimeError, ValueError))
@@ -1223,14 +1228,32 @@ class ConditionDuplicateReassignmentGenericFailureTests(unittest.TestCase):
             ),
         )
 
-    def test_a_generic_error_while_preparing_the_completion_leaves_nothing_behind(self):
+    def test_an_error_while_preparing_the_completion_leaves_nothing_and_is_told(self):
+        """Owner answer 188: the edit is not saved, the status message says so and the
+        log has the kind of error without its text."""
         for label, make_patch in self.prepare_failures():
             for failure in self.FAILURES:
                 with self.subTest(label, error=type(failure).__name__):
+                    self.doCleanups()
                     self.setUp()
-                    outcome = self.start(prepare_patch=make_patch(failure))
-                    self.assertEqual(len(outcome), 1)
-                    self.assertIs(outcome[0], failure)
+                    notices = []
+                    self.plan_handler._event_bus.subscribe(
+                        AppEvents.STATUS_NOTICE,
+                        lambda _notices=notices, **event: _notices.append(
+                            event["message"]
+                        ),
+                    )
+                    with self.assertLogs(plan_handler_module.logger, "ERROR") as logged:
+                        outcome = self.start(prepare_patch=make_patch(failure))
+                    self.assertEqual(outcome, [])
+                    (notice,) = notices
+                    self.assertEqual(
+                        notice,
+                        "Your change was not saved. "
+                        "The operation could not be completed.",
+                    )
+                    self.assertIn(type(failure).__name__, logged.output[-1])
+                    self.assertNotIn(str(failure), "\n".join(logged.output))
                     self.write.queue_conditions_duplicate.assert_not_called()
                     self.warning.assert_not_called()
                     self.assertEqual(self.callbacks, [])

@@ -11,10 +11,16 @@ from ...shared.texts import (
     PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_SQL_BID_COULD_NOT_BE,
 )
 from ..use_cases.project.load_bid_use_case import PreparedBidLoad
+from ..utils.user_text import shared_user_text
 from .navigation_load_service import NavigationLoadService, NavigationLoadState
 
 
 def bid_open_failure_message(error: BaseException) -> str:
+    unread = shared_user_text(error)
+    if unread:
+        return PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED.format(
+            reason=unread
+        )
     return describe_failure(
         error,
         PROJECT_OPERATIONS_SERVICE_MESSAGE_THE_BID_COULD_NOT_BE_OPENED,

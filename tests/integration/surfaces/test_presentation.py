@@ -37,6 +37,7 @@ from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
 from ost_visualizer.application.dtos.render_result_dto import RenderResult
+from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.base_write_service import BaseWriteService
 from ost_visualizer.application.services.page_load_strategy_service import (
@@ -240,6 +241,12 @@ class SharedPageData(FakeProjectData):
 
     def get_area_uids_with_takeoff(self):
         return set()
+
+    def are_bid_areas_unread(self):
+        return False
+
+    def record_bid_areas_read(self, _bid_ref, _areas):
+        pass
 
     def get_area_uids_with_takeoff_for_page(self, _page_uid):
         return set()
@@ -5307,7 +5314,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.coordinator._flush_deferred_for_file = lambda _path: True
         self.coordinator._project_write_service = SimpleNamespace(
             queue_page_setting_if_sql=lambda *_args, **_options: None,
-            save_page_overlay_image=lambda *args: rejected_writes.append(args) or False,
+            save_page_overlay_image=lambda *args: (
+                rejected_writes.append(args) or WriteReloadResult()
+            ),
+            locked_bid_refusal=lambda *_args: None,
         )
         for surface in surfaces:
             surface._load_coordinator = PageLoadStrategyService(

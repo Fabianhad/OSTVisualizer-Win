@@ -10,7 +10,6 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ost_visualizer.config.di_config import configure_application
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
@@ -25,6 +24,7 @@ from ost_visualizer.presentation.config import (
 )
 from ost_visualizer.presentation.main_window import MainWindow
 from ost_visualizer.presentation.managers.icon_manager import IconId, IconManager
+from tests.helpers.app_composition import compose_isolated_application
 
 
 def _view_menu_not_found() -> AssertionError:
@@ -72,7 +72,7 @@ class PanSidebarWorkspaceTests(unittest.TestCase):
                 )
             )
             try:
-                container = configure_application(log_dir=self.home / "logs")
+                container = compose_isolated_application(stack, self.home)
                 controller = container.get("app_controller")
                 win = MainWindow(controller)
                 win.resize(1200, 800)

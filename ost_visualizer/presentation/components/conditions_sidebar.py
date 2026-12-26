@@ -182,6 +182,11 @@ class _SortableItem(QtWidgets.QTreeWidgetItem):
             other.data(col, _SORT_ROLE) if isinstance(other, _SortableItem) else None
         )
         if my_val is not None and other_val is not None:
+            is_name, other_is_name = isinstance(my_val, str), isinstance(other_val, str)
+            if is_name != other_is_name:
+                return is_name
+            if is_name:
+                return my_val.lower() < other_val.lower()
             return my_val < other_val
         return self.text(col) < other.text(col)
 

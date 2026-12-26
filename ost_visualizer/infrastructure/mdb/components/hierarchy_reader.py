@@ -9,6 +9,7 @@ from ....domain.entities.hierarchy_data import (
     HierarchyProjectInfo,
 )
 from ...database.bid_owned_identity import (
+    DamagedBidRowError,
     require_acyclic_bid_owned_parent_graph,
     require_valid_unique_bid_owned_uids,
 )
@@ -19,6 +20,8 @@ from .serialization import decode_text_blob
 
 if TYPE_CHECKING:
     import pyodbc
+
+    from ....application.dtos.collaboration_dtos import DamagedRow
 
 
 _PARSE_HIERARCHY_SELECT_SQL = (
@@ -45,7 +48,10 @@ _LOAD_EMPLOYEE_MAP_SQL = "SELECT [UID], {first_name}, {last_name} FROM [Employee
 
 class HierarchyReaderMixin:
     def _parse_hierarchy(
-        self, connection: "pyodbc.Connection", file_path: str
+        self,
+        connection: "pyodbc.Connection",
+        file_path: str,
+        damaged_rows_by_bid: "dict[int, DamagedRow] | None" = None,
     ) -> HierarchyFileEntry:
         database_name = Path(file_path).stem
         schema = self._schema(connection)
@@ -112,9 +118,15 @@ class HierarchyReaderMixin:
             bid_uid = str(bid_row.UID)
             project_uid = str(bid_row.BidProjectUID) if bid_row.BidProjectUID else None
             bid_name = decode_value(bid_row.JobName)
-            folders, pages_without_folder = self._get_bid_folder_page_structure(
-                connection, bid_uid, schema
-            )
+            try:
+                folders, pages_without_folder = self._get_bid_folder_page_structure(
+                    connection, bid_uid, schema
+                )
+            except DamagedBidRowError as exc:
+                if damaged_rows_by_bid is None:
+                    raise
+                damaged_rows_by_bid[int(bid_uid)] = exc.row
+                folders, pages_without_folder = {}, []
             raw_status_uid = (
                 str(bid_row.JobStatusUID) if bid_row.JobStatusUID is not None else None
             )

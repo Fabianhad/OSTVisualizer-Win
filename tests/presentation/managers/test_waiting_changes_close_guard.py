@@ -6,6 +6,7 @@ import os
 import unittest
 from collections import Counter
 from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6 import QtCore, QtWidgets
@@ -58,7 +59,9 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
         self.reloaded = []
         self.reload_starts = True
         self.on_hold = set()
-        self.given_up = set()
+        self.given_up = Counter()
+        self.ended_workers = set()
+        self.reloading = set()
         self.expiries = Counter()
         collaboration = SimpleNamespace(
             status=lambda database_id: SimpleNamespace(
@@ -71,6 +74,10 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
             ),
             request_reload=self._request_reload,
             databases_waiting_for_reconnect=lambda: tuple(self.dropped),
+            keeps_writes_for_reconnect=lambda database_id: (
+                database_id in self.dropped and database_id not in self.ended_workers
+            ),
+            reloading=self.reloading.__contains__,
             writes_waiting_for_reconnect=lambda: self.kept if self.dropped else 0,
             saves_still_running=lambda: self.running,
         )
@@ -78,10 +85,10 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
             held_count=lambda database_id: self.held.get(database_id, 0),
             cancel_for_file=self.cancelled.append,
             hold_file=lambda database_id: self.reloaded.append(("hold", database_id)),
-            has_held_settings=lambda database_id: (
-                database_id in self.on_hold and bool(self.held.get(database_id))
+            lost_settings=self.given_up.total,
+            databases_with_held_settings=lambda: tuple(
+                sorted(name for name in self.on_hold if self.held.get(name))
             ),
-            gave_up_settings=self.given_up.__contains__,
             ended_waits=self.expiries.__getitem__,
         )
         self.guard = WaitingChangesCloseGuard(collaboration, deferred)
@@ -320,7 +327,7 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
 
     def give_up_the_held_settings(self, database_id=_DROPPED):
         self.held.pop(database_id, None)
-        self.given_up.add(database_id)
+        self.given_up[database_id] += 1
 
     def assert_stays_open_and_tells(self, box):
         with self.assertLogs(_LOGGER, "INFO") as logged:
@@ -597,13 +604,91 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
         self.dropped.clear()
         self.assert_stays_open_and_tells(box)
 
-    def test_settings_given_up_elsewhere_do_not_stop_the_close(self):
-        self.held.pop(_HEALTHY)
-        self.given_up.add(_HEALTHY)
-        self.ask()
+    def test_a_setting_lost_in_a_database_dropped_while_asking_is_told(self):
+        box = self.ask()
+        self.dropped.append(_HEALTHY)
+        self.states[_HEALTHY] = SynchronizationState.DISCONNECTED
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 10)
+        self.give_up_the_held_settings(_HEALTHY)
         self.dropped.clear()
+        self.states[_HEALTHY] = SynchronizationState.HEALTHY
+        self.assert_stays_open_and_tells(box)
+
+    def test_a_refused_setting_can_be_left_unsaved(self):
+        for count, sentence in (
+            (1, "1 setting could not be saved."),
+            (2, "2 settings could not be saved."),
+        ):
+            for label, answer in (("Close Anyway", True), ("Cancel", False)):
+                with self.subTest(count=count, label=label):
+                    shown = []
+
+                    def press(box, label=label, shown=shown, sentence=sentence):
+                        shown.append(box)
+                        self.assertEqual(box.windowTitle(), "Shutdown Incomplete")
+                        self.assertIn(sentence, box.text())
+                        cancel = self.button(box, "Cancel")
+                        self.assertIs(box.defaultButton(), cancel)
+                        self.assertIs(box.escapeButton(), cancel)
+                        self.button(box, label).click()
+
+                    with (
+                        patch.object(QtWidgets.QMessageBox, "exec", press),
+                        self.assertLogs(_LOGGER, "WARNING") as logged,
+                    ):
+                        self.assertIs(
+                            self.guard.confirm_close_without_settings(None, count),
+                            answer,
+                        )
+                    self.assertEqual(len(shown), 1)
+                    self.assertIn(sentence, logged.output[0])
+
+    def test_a_database_dropped_while_asking_is_awaited_too(self):
+        box = self.ask()
+        self.dropped.append(_HEALTHY)
+        self.states[_HEALTHY] = SynchronizationState.DISCONNECTED
+        self.guard.refresh()
+        self.dropped.clear()
+        self.held.clear()
+        self.states[_DROPPED] = SynchronizationState.HEALTHY
+        self.states[_HEALTHY] = SynchronizationState.CATCHING_UP
+        self.guard.refresh()
+        self.assertIs(self.guard.prompt, box)
+        self.assertEqual(self.closed, [])
+        self.states[_HEALTHY] = SynchronizationState.HEALTHY
         self.guard.refresh()
         self.assertEqual(self.closed, [False])
+
+    def test_a_setting_of_a_connected_database_lost_while_asking_is_told(self):
+        def blocked(service, deferred):
+            service.expected_deferred_write_blocked = True
+            deferred.flush()
+
+        for lose in (
+            lambda _service, deferred: deferred.give_up_saves(_HEALTHY),
+            blocked,
+        ):
+            with self.subTest(lose):
+                service = FakeProjectWriteService()
+                deferred = DeferredPersistenceManager(
+                    service, _workspace_service(service)
+                )
+                self.addCleanup(deferred.deleteLater)
+                self.guard._deferred_persistence = deferred
+                self.dropped[:] = [_DROPPED]
+                self.kept = 2
+                deferred.hold_file(_DROPPED)
+                deferred.schedule_page_invert(_HEALTHY, "p1", True)
+                box = self.ask()
+                lose(service, deferred)
+                self.guard.refresh()
+                self.assert_asks_for_the_connection(box, 2)
+                self.kept = 0
+                self.dropped.clear()
+                deferred.release_file(_DROPPED)
+                self.assert_stays_open_and_tells(box)
+                self.button(box, "Cancel").click()
 
     def test_a_loss_told_in_one_question_does_not_stop_the_next_close(self):
         box = self.ask()
@@ -616,6 +701,219 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
         self.dropped.clear()
         self.guard.refresh()
         self.assertEqual(self.closed, [False])
+
+    def test_a_setting_lost_before_a_later_drop_does_not_stop_the_close(self):
+        service = FakeProjectWriteService()
+        deferred = DeferredPersistenceManager(service, _workspace_service(service))
+        self.addCleanup(deferred.deleteLater)
+        self.guard._deferred_persistence = deferred
+        self.kept = 0
+        deferred.hold_file(_DROPPED)
+        deferred.schedule_page_invert(_DROPPED, "p1", True)
+        deferred.give_up_held_saves(_DROPPED)
+        deferred.release_file(_DROPPED)
+        deferred.hold_file(_DROPPED)
+        deferred.schedule_page_view_state(_DROPPED, "b1", "p1", 1.0, 2.0, 3.0)
+        self.ask()
+        self.guard.refresh()
+        self.dropped.clear()
+        deferred.release_file(_DROPPED)
+        self.assertTrue(deferred.flush())
+        self.guard.refresh()
+        self.assertEqual(self.closed, [False])
+        self.assertIsNone(self.guard.prompt)
+
+    def test_the_question_promises_no_save_when_nothing_will_reconnect(self):
+        self.ended_workers.add(_DROPPED)
+        for state in (
+            SynchronizationState.DISCONNECTED,
+            SynchronizationState.RECONCILIATION_REQUIRED,
+        ):
+            for label, closed in (("Cancel", []), ("Close Anyway", [True])):
+                with self.subTest(state=state, label=label):
+                    self.closed.clear()
+                    self.states[_DROPPED] = state
+                    box = self.ask()
+                    self.assert_promises_no_save(box)
+                    self.guard.refresh()
+                    self.assertIs(self.guard.prompt, box)
+                    with self.assertLogs(_LOGGER, "INFO") as logged:
+                        self.button(box, label).click()
+                    self.assertIn("5 changes", "\n".join(logged.output))
+                    self.assertEqual((self.closed, self.reloaded), (closed, []))
+
+    def test_the_open_question_follows_whether_anything_will_reconnect(self):
+        box = self.ask()
+        self.assert_asks_for_the_connection(box, 5)
+        self.ended_workers.add(_DROPPED)
+        self.assert_stays_open_and_tells(box)
+        self.ended_workers.clear()
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 5)
+        self.dropped.clear()
+        self.guard.refresh()
+        self.assertEqual(self.closed, [False])
+
+    def test_one_database_that_still_reconnects_keeps_the_question(self):
+        self.dropped.append(_HEALTHY)
+        self.states[_HEALTHY] = SynchronizationState.DISCONNECTED
+        self.ended_workers.add(_HEALTHY)
+        box = self.ask()
+        self.assert_asks_for_the_connection(box, 10)
+        self.dropped.remove(_DROPPED)
+        self.held.pop(_DROPPED)
+        self.kept = 0
+        self.assert_stays_open_and_tells(box)
+
+    def ask_during_a_reload(self, *, held=3):
+        self.dropped.clear()
+        self.on_hold.add(_DROPPED)
+        self.held = {_DROPPED: held, _HEALTHY: 5}
+        self.states[_DROPPED] = SynchronizationState.CONNECTING
+        return self.ask()
+
+    def finish_the_reload(self):
+        self.on_hold.clear()
+        self.states[_DROPPED] = SynchronizationState.HEALTHY
+        self.guard.refresh()
+
+    def test_a_setting_that_waits_for_a_reload_is_asked_about_and_awaited(self):
+        rest = (
+            " to be saved because the database is being reloaded.\n\nWait keeps OST "
+            "Visualizer open and saves "
+        )
+        for held, waiting, saved in (
+            (
+                1,
+                "1 change is waiting",
+                (
+                    "it when the reload has finished. Close Anyway closes now and "
+                    "the change is not saved."
+                ),
+            ),
+            (
+                3,
+                "3 changes are waiting",
+                (
+                    "them when the reload has finished. Close Anyway closes now and "
+                    "the changes are not saved."
+                ),
+            ),
+        ):
+            with self.subTest(held=held):
+                self.closed.clear()
+                box = self.ask_during_a_reload(held=held)
+                self.assertEqual(box.text(), waiting + rest + saved)
+                self.assertEqual(
+                    sorted(button.text() for button in box.buttons()),
+                    ["Close Anyway", "Wait"],
+                )
+                self.guard.refresh()
+                self.assertIs(self.guard.prompt, box)
+                self.finish_the_reload()
+                self.assertEqual(self.closed, [False])
+
+    def test_the_answers_during_a_reload_name_the_reload_and_not_the_connection(self):
+        for label, closed, reason in (
+            ("Wait", [], "wait for a reload"),
+            ("Close Anyway", [True], "was not reloaded"),
+        ):
+            with self.subTest(label):
+                self.closed.clear()
+                box = self.ask_during_a_reload()
+                with self.assertLogs(_LOGGER, "INFO") as logged:
+                    self.button(box, label).click()
+                self.assertIn(reason, "\n".join(logged.output))
+                self.assertEqual(self.closed, closed)
+        self.guard.discard_waiting_changes()
+        self.assertEqual(self.cancelled, [_DROPPED])
+
+    def test_the_open_question_follows_a_reload(self):
+        box = self.ask_during_a_reload()
+        self.states[_DROPPED] = SynchronizationState.RECONCILIATION_REQUIRED
+        self.guard.refresh()
+        self.assert_asks_for_a_reload(box, 3)
+        self.dropped.append(_DROPPED)
+        self.kept = 0
+        self.states[_DROPPED] = SynchronizationState.DISCONNECTED
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 3)
+        self.dropped.clear()
+        self.assert_stays_open_and_tells(box)
+
+    def test_a_dropped_connection_beside_a_reload_with_the_same_count_is_named(self):
+        box = self.ask_during_a_reload()
+        self.dropped.append(_DROPPED)
+        self.kept = 0
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 3)
+
+    def test_the_question_names_the_reload_after_the_old_session_is_closed(self):
+        box = self.ask_during_a_reload()
+        during_the_reload = box.text()
+        self.kept = 0
+        self.dropped.append(_DROPPED)
+        self.reloading.add(_DROPPED)
+        with self.assertNoLogs(_LOGGER, "WARNING"):
+            self.guard.refresh()
+        self.assertEqual(box.text(), during_the_reload)
+        self.held[_HEALTHY] = 1
+        self.dropped.append(_HEALTHY)
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 4)
+        self.reloading.add(_HEALTHY)
+        self.guard.refresh()
+        self.assertIn("4 changes are waiting", box.text())
+        self.assertIn("being reloaded", box.text())
+        self.reloading.clear()
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 4)
+
+    def test_a_reload_is_named_beside_a_database_that_never_comes_back(self):
+        box = self.ask_during_a_reload()
+        self.held[_HEALTHY] = 1
+        self.dropped.append(_HEALTHY)
+        self.kept = 0
+        self.ended_workers.add(_HEALTHY)
+        self.guard.refresh()
+        self.assertIn("4 changes are waiting", box.text())
+        self.assertIn("being reloaded", box.text())
+        self.ended_workers.clear()
+        self.guard.refresh()
+        self.assert_asks_for_the_connection(box, 4)
+
+    def test_reload_is_offered_when_the_connection_was_not_lost(self):
+        box = self.ask_during_a_reload()
+        self.states[_DROPPED] = SynchronizationState.RECONCILIATION_REQUIRED
+        self.guard.refresh()
+        self.button(box, "Reload").click()
+        self.assertEqual(self.reloaded, [("hold", _DROPPED), ("reload", _DROPPED)])
+        self.assertIsNone(self.guard.prompt)
+
+    def test_a_setting_given_up_while_its_database_still_waits_is_told(self):
+        box = self.ask_about_two_databases(kept=0, held={_DROPPED: 1, _HEALTHY: 1})
+        self.states[_HEALTHY] = SynchronizationState.READ_ONLY
+        self.give_up_the_held_settings(_HEALTHY)
+        self.guard.refresh()
+        self.held.clear()
+        self.one_came_back(kept=0)
+        self.assertIs(self.guard.prompt, box)
+        self.assertEqual(self.closed, [])
+        self.assert_promises_no_save(box)
+
+    def test_a_wait_that_ended_before_a_new_drop_is_told(self):
+        self.held.clear()
+        box = self.ask()
+        self.expiries[_DROPPED] += 1
+        self.kept = 0
+        self.states[_DROPPED] = SynchronizationState.CONNECTING
+        self.guard.refresh()
+        self.states[_DROPPED] = SynchronizationState.HEALTHY
+        self.dropped.clear()
+        self.guard.refresh()
+        self.assertIs(self.guard.prompt, box)
+        self.assertEqual(self.closed, [])
+        self.assert_promises_no_save(box)
 
     def test_the_connection_coming_back_after_a_loss_does_not_close_the_app(self):
         box = self.ask()

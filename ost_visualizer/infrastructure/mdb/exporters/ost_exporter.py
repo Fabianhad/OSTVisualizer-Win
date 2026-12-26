@@ -11,6 +11,7 @@ from ....application.dtos.export_dto import (
     ExportProgressCallback,
     ExportResultDto,
 )
+from ....application.dtos.unread_tables import RECORD_KINDS
 from ....application.interfaces.i_uom_service import IUOMService
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.entities.area import UNASSIGNED_AREA_UID
@@ -28,27 +29,14 @@ from ....shared.texts import (
     EXPORT_SERVICE_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_EXPORT,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN,
     EXPORT_SERVICE_MESSAGE_THE_FILE_COULD_NOT_BE_WRITTEN_REASON,
-    OST_EXPORTER_LABEL_ANNOTATIONS,
-    OST_EXPORTER_LABEL_AREAS,
-    OST_EXPORTER_LABEL_CONDITION_FOLDERS,
-    OST_EXPORTER_LABEL_CONDITIONS,
-    OST_EXPORTER_LABEL_HOTLINKS,
-    OST_EXPORTER_LABEL_LAYERS,
-    OST_EXPORTER_LABEL_NAMED_VIEWS,
     OST_EXPORTER_LABEL_OTHER_RECORDS,
-    OST_EXPORTER_LABEL_PAGE_FOLDERS,
-    OST_EXPORTER_LABEL_PAGES,
-    OST_EXPORTER_LABEL_TAKEOFFS,
-    OST_EXPORTER_LABEL_TYPICAL_AREAS,
     OST_EXPORTER_LABEL_WRITING_OST,
-    OST_EXPORTER_LABEL_ZONES,
     OST_EXPORTER_MESSAGE_CANNOT_EXPORT_OST_BECAUSE_SOME_DATA_HAS_INVALID,
     OST_EXPORTER_MESSAGE_ITEM_WAS_LEFT_OUT_OF_THE_FILE,
     OST_EXPORTER_MESSAGE_ITEMS_WERE_LEFT_OUT_OF_THE_FILE,
     OST_EXPORTER_MESSAGE_SOME_TEXTS_CONTAINED_CHARACTERS_THAT,
 )
 from ...parsers.ost_serializer import serialize_value
-from ..components.constants import PAGE_ANNOTATION_TABLES
 from ..raw_bid_integrity import (
     count_rows_left_out_of_export,
     format_integrity_issues,
@@ -503,20 +491,6 @@ _XML_NEWLINE = "\r\n"
 _XML_FORBIDDEN_CHARACTERS = re.compile(
     "[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
 )
-_LEFT_OUT_KINDS = {
-    "BidTakeoffs": OST_EXPORTER_LABEL_TAKEOFFS,
-    **dict.fromkeys(PAGE_ANNOTATION_TABLES, OST_EXPORTER_LABEL_ANNOTATIONS),
-    "BidConditions": OST_EXPORTER_LABEL_CONDITIONS,
-    "BidConditionFolders": OST_EXPORTER_LABEL_CONDITION_FOLDERS,
-    "BidPages": OST_EXPORTER_LABEL_PAGES,
-    "BidPageFolders": OST_EXPORTER_LABEL_PAGE_FOLDERS,
-    "BidLayers": OST_EXPORTER_LABEL_LAYERS,
-    "BidAreas": OST_EXPORTER_LABEL_AREAS,
-    "BidTypAreas": OST_EXPORTER_LABEL_TYPICAL_AREAS,
-    "BidZones": OST_EXPORTER_LABEL_ZONES,
-    "BidNamedViews": OST_EXPORTER_LABEL_NAMED_VIEWS,
-    "BidHotLinks": OST_EXPORTER_LABEL_HOTLINKS,
-}
 _ALWAYS_SELF_CLOSE_CHILD = frozenset({"BidAreas", "BidTypAreas", "BidTypAreaCounts"})
 _ATTR_ORDER_MAP: dict[str, list[str]] = {
     "BidCondition": _BID_CONDITION_ATTR_ORDER,
@@ -691,10 +665,10 @@ def _remove_characters_xml_forbids(root: Element) -> bool:
 
 def _left_out_message(left_out: dict[str, int]) -> str:
     counts = dict.fromkeys(
-        (*_LEFT_OUT_KINDS.values(), OST_EXPORTER_LABEL_OTHER_RECORDS), 0
+        (*RECORD_KINDS.values(), OST_EXPORTER_LABEL_OTHER_RECORDS), 0
     )
     for table, count in left_out.items():
-        counts[_LEFT_OUT_KINDS.get(table, OST_EXPORTER_LABEL_OTHER_RECORDS)] += count
+        counts[RECORD_KINDS.get(table, OST_EXPORTER_LABEL_OTHER_RECORDS)] += count
     kinds = ", ".join(f"{kind} ({count})" for kind, count in counts.items() if count)
     item_count = sum(left_out.values())
     if item_count == 1:

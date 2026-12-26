@@ -107,6 +107,16 @@ EXPECTED = {
         (),
         Raised(RuntimeError, "The configured SQL certificate name is invalid."),
     ),
+    "configured_client_login_is_an_administrator": (
+        ("<login>",),
+        Raised(
+            RuntimeError,
+            (
+                "The configured client login <login> is the administrator login or "
+                "sa. Set OSTV_SQL_CLIENT_LOGIN to a separate login."
+            ),
+        ),
+    ),
     "configured_sql_identifier_is_invalid": (
         ("<key>",),
         Raised(RuntimeError, "The configured SQL identifier <key> is invalid."),
@@ -168,6 +178,29 @@ EXPECTED = {
     "docker_returned_an_invalid_ownership_label": (
         (),
         Raised(RuntimeError, "Docker returned an invalid ownership label inventory."),
+    ),
+    "client_login_password_was_not_changed": (
+        ("<login>", "<expected>"),
+        Raised(
+            RuntimeError,
+            (
+                "The SQL login <login> is not marked as created by this deployment. "
+                "Its password was not changed. "
+                "Set OSTV_CONFIRM_CLIENT_LOGIN_CHANGE=<expected> to change it."
+            ),
+        ),
+    ),
+    "existing_client_login_is_not_ours": (
+        ("<login>", "<expected>"),
+        Raised(
+            RuntimeError,
+            (
+                "The SQL login <login> already exists, does not accept the stored "
+                "password and is not marked as created by this deployment. It was not "
+                "changed. Set OSTV_CONFIRM_CLIENT_LOGIN_CHANGE=<expected> to give it "
+                "the stored password."
+            ),
+        ),
     ),
     "existing_secret_has_a_different_ownership": (
         ("<role>",),

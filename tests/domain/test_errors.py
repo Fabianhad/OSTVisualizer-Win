@@ -108,14 +108,6 @@ EXPECTED = {
         (),
         Raised(ValueError, "registration transform must have six numbers"),
     ),
-    "saved_access_database_entry": (
-        (),
-        Raised(ValueError, "Saved Access database entry has an unsupported format"),
-    ),
-    "saved_access_file_path_invalid": (
-        (),
-        Raised(ValueError, "Saved Access database file_path value is invalid"),
-    ),
     "saved_checked_state_invalid": (
         (),
         Raised(ValueError, "Saved database checked state is invalid"),

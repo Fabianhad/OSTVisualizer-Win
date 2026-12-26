@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from .page_scale_transform import is_standard_scale
 
 _MIN_PAGES_FOR_LOCATION_VOTE = 3
+_INCHES_IN_A_FOOT = 12.0
 
 
 Box = tuple[float, float, float, float]
@@ -43,30 +44,69 @@ _SCALE_MARKS = _QUOTES | str.maketrans(
 _LEADING_POINT = r"(?<!\.)\."
 _DECIMAL = rf"\d+(?:\.\d+)?|{_LEADING_POINT}\d+"
 _FRACTION = rf"(?:(\d+)(?:\s+|\s*-\s*))?(\d+)\s*/\s*(\d+)|({_DECIMAL})"
-_INCH = r"\s*(?:\"|''|IN\.?)"
-_FOOT = r"\s*(?:'(?!')|FT\.?)"
-_INCH_VALUE_END = r"\s*(?:\"|''|IN(?![A-Z]))(?!\.?\s*[=X\u00d7])"
+_INCH_WORD = r"INCH(?:ES)?\b"
+_INCH_MARK = rf"(?:\"|''|{_INCH_WORD}|IN\.?)"
+_INCH = rf"\s*{_INCH_MARK}"
+_INCH_VALUE_END = rf"\s*(?:\"|''|{_INCH_WORD}|IN(?![A-Z]))(?!\.?\s*[=X\u00d7])"
+_AND = r"\s*(?:,|&|AND\b)\s*"
+_FOOT_WORD = r"(?:FOOT|FEET)\b"
+_COUNT_WORD = (
+    r"(?:ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN|ELEVEN|TWELVE"
+    r"|HALF|QUARTERS?)\b"
+)
+_NUMBER_WORD = rf"(?:{_COUNT_WORD}|AN?\b)"
+_FOOT = (
+    rf"\s*(?:'(?!\s*')|FT(?:\.|(?!\.))"
+    rf"|{_FOOT_WORD}(?!{_AND}[\d.][\d\s/.\-]*{_INCH_VALUE_END}))"
+)
 _PART = r"(?:\s+|\s*-\s*)\d+\s*/\s*\d+"
 _NOT_ZERO = r"(?=[\d\s/.\-]*[1-9])"
 _UNDER_A_FOOT = r"0*(?:1[01]|\d)"
+_FEW_INCHES = (
+    rf"(?:{_UNDER_A_FOOT}(?:\.\d+)?(?:{_PART})?|\d+\s*/\s*\d+|{_LEADING_POINT}\d+)"
+)
 _NO_ODD_INCHES = (
-    rf"(?!\s*-\s*{_NOT_ZERO}\d[\d\s/.\-]*{_INCH_VALUE_END}"
-    rf"|\s*{_NOT_ZERO}(?:0\s*-?\s*)?(?:{_UNDER_A_FOOT}(?:\.\d+)?(?:{_PART})?|\d+\s*/\s*\d+)"
-    rf"{_INCH_VALUE_END}"
-    rf"|-0*(?:1[01]|[1-9])(?![\dA-Z])(?!\s*[\"'X\u00d7]))"
+    rf"(?!\s*-\s*{_NOT_ZERO}[\d.][\d\s/.\-]*{_INCH_VALUE_END}"
+    rf"|\s*{_NOT_ZERO}(?:0\s*-?\s*)?{_FEW_INCHES}{_INCH_VALUE_END}"
+    rf"|-0*(?:1[01]|[1-9])(?![\dA-Z])(?!\s*[\"'X\u00d7])"
+    rf"|{_AND}{_NOT_ZERO}{_FEW_INCHES}\s*{_INCH_WORD}(?!\s*[=X\u00d7])"
+    rf"|[\s,&\-]*(?:AND\b\s*)?{_NUMBER_WORD}(?:[\s\-]*(?:AND\b|{_NUMBER_WORD}))*\s*{_INCH_WORD})"
 )
 _WHOLE_FEET = rf"{_FOOT}{_NO_ODD_INCHES}(?:\s*-?\s*0{_INCH}?)?"
 _ARCH_SCALE = re.compile(rf"(?:{_FRACTION}){_INCH}\s*=\s*1{_WHOLE_FEET}", re.IGNORECASE)
 _ENGINEER_SCALE = re.compile(
-    rf"(?:\b|(\d+\.|{_LEADING_POINT}))1{_INCH}\s*=\s*(\d+(?:\.\d+)?){_WHOLE_FEET}",
+    rf"(?:\b|(?<=\bSCALE)|(\d+\.|{_LEADING_POINT}))1{_INCH}\s*=\s*(\d+(?:\.\d+)?){_WHOLE_FEET}",
     re.IGNORECASE,
 )
+_GLUED_TO_A_WORD = r"(?<=[^\W\d_]{2})"
+_WORD_BEFORE = re.compile(rf"{_GLUED_TO_A_WORD}$")
 _FEET_BEFORE = re.compile(
-    rf"(=\s*)?(?:\b|(?<=SCALE))(\d*[1-9]\d*){_FOOT}\s*-?\s*$", re.IGNORECASE
+    rf"(=\s*)?(?:\b|{_GLUED_TO_A_WORD})(\d*[1-9]\d*)"
+    rf"{_FOOT}\s*(-|,)?\s*$",
+    re.IGNORECASE,
 )
+_WORDED = re.compile(rf"{_INCH_WORD}|{_FOOT_WORD}", re.IGNORECASE)
+_COUNT_BEFORE = re.compile(rf"\b{_COUNT_WORD}\s*(?:&|AND\b)\s*$", re.IGNORECASE)
+_WORD_NUMBER_BEFORE = re.compile(
+    rf"(=\s*[\d.]+{_FOOT}(?:\s*-?\s*0{_INCH}?)?\s*)?"
+    rf"(?:&|\bAND\b|\b{_NUMBER_WORD}(?:\s*{_FOOT_WORD})?)[\s,\-]*$",
+    re.IGNORECASE,
+)
+_JOINER = r"(?:AND|_|[^\w\"'=:;|#@%\u00b0()\[\]{}])*"
+_GLUED_MARK = (
+    r"(?:(?:[^\w']|'')*\s[(\[{]?+)?(?:_|[^\w\s\"'=:;|#@%\u00b0()\[\]{}])*"
+    r"(?:[\"=:;|#@%\u00b0()\[\]{}]|'')(?:_|''|[^\w\s'])*"
+)
+_BETWEEN = rf"(?:{_INCH})?(?:{_JOINER}|{_GLUED_MARK})"
+_ZERO_INCHES_OF_A_SCALE = rf"=\s*[\d.]+{_FOOT}\s*-?\s*0{_BETWEEN}"
+_SHEET_SIZE = (
+    rf"(?:\d|{_INCH_MARK})\s*[X\u00d7]\s*\d+(?:\.\d+)?(?:{_PART})?"
+    rf"{_INCH}(?=[^\w\s]*\s){_JOINER}"
+)
+_NUMBER_START = rf"(?:(?<![^\W_])|{_GLUED_TO_A_WORD}|(?<=[\d\"'][X\u00d7])(?=\d+\"))"
 _NUMBER_BEFORE = re.compile(
-    rf"(?:=\s*[\d.]+{_FOOT}\s*-?\s*0|(?:(?<![^\W_])|(?<=SCALE))(\d+(?:\s*/\s*\d+)?))"
-    r"((?:AND|_|[^\w\"'=:;|#@%\u00b0()\[\]{}])*)$",
+    rf"(?:{_ZERO_INCHES_OF_A_SCALE}|{_SHEET_SIZE}"
+    rf"|{_NUMBER_START}(\d+(?:\s*/\s*\d+)?)({_BETWEEN}))$",
     re.IGNORECASE,
 )
 _PART_OF_A_NUMBER = re.compile(r"[.,/\u2044\u2215]")
@@ -317,14 +357,28 @@ def _number_before(match: re.Match[str], label: str) -> str:
     return number if _PART_OF_A_NUMBER.search(number + label) else ""
 
 
+def _word_number_before(match: re.Match[str]) -> str:
+    before = match.string[: match.start()]
+    number = _COUNT_BEFORE.search(before)
+    if number is None and _WORDED.search(match.group()):
+        number = _WORD_NUMBER_BEFORE.search(before)
+        if number is not None and number.group(1):
+            return ""
+    return "" if number is None else number.group()
+
+
 def _readings_with_text_before(
     match: re.Match[str], value: float, label: str
 ) -> list[tuple[float | None, str]]:
-    number = _number_before(match, label)
+    number = _number_before(match, label) or _word_number_before(match)
     if number:
         return [(None, f"{number}{label}")]
     feet = _FEET_BEFORE.search(match.string[: match.start()])
     if feet is None or feet.group(1):
+        return [(value, label)]
+    if feet.group(3) == "," and not (
+        value < _INCHES_IN_A_FOOT and _WORDED.search(match.group())
+    ):
         return [(value, label)]
     whole = feet.group(2)
     return [(float(whole) * 12.0 + value, f"{whole}'-{label}"), (value, label)]
@@ -344,7 +398,7 @@ def _scale_readings(match: re.Match[str]) -> list[tuple[float | None, str]]:
     mixed = (float(whole) + part, f"{whole} {label}")
     if _SCALE_STARTS.search(before):
         return [mixed] if is_standard_scale(mixed[0], 12.0) else [mixed, (part, label)]
-    if before[-1].isalnum():
+    if before[-1].isalnum() and not _WORD_BEFORE.search(before):
         return [(part, label)]
     return [mixed, (part, label)]
 

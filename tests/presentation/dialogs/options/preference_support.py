@@ -1,3 +1,4 @@
+import contextlib
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -30,6 +31,9 @@ class FakeConfigRepository:
     def __init__(self, config=None):
         self.saved = []
         self._config = config or Config()
+
+    def saving_alone(self):
+        return contextlib.nullcontext()
 
     def load(self):
         return self._config

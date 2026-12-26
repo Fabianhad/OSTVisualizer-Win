@@ -4,6 +4,8 @@ import contextvars
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, TypeVar
 
+import pyodbc
+
 from ...application.dtos.collaboration_dtos import (
     ChangeOperation,
     DatabaseMutationRequest,
@@ -11,6 +13,10 @@ from ...application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     PlanTakeoffOwnership,
     ResourceRef,
+)
+from ...application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+    DatabaseWriteError,
 )
 from ...domain.entities.database_descriptor import DatabaseBackend
 from ...shared.texts import (
@@ -123,9 +129,11 @@ class DatabaseProjectWriter(SqlProjectWriter):
         with self._backend_scope(request.database_id) as backend:
             if backend == DatabaseBackend.SQL_SERVER:
                 return SqlProjectWriter.execute(self, request, operation)
+            commit_started = False
             try:
                 with MdbWriter._connection(self, request.database_id):
                     value = operation(_AccessMutationRecorder())
+                    commit_started = self._access_transaction_error.get() is None
             except MissingBidOwnedUidError as exc:
                 self.logger.exception(
                     "MDB mutation rejected an invalid owner: database=%s operation=%s",
@@ -137,6 +145,10 @@ class DatabaseProjectWriter(SqlProjectWriter):
                     outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
                     failure_reason=str(exc),
                 )
+            except pyodbc.Error as exc:
+                if commit_started:
+                    raise DatabaseCommitError(str(exc)) from exc
+                raise DatabaseWriteError(str(exc)) from exc
             return DatabaseMutationResult(
                 operation_id=request.operation_id,
                 outcome_status=MutationOutcomeStatus.COMMITTED,

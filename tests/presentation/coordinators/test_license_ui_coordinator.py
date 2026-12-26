@@ -222,6 +222,51 @@ class DialogLifecycleTests(unittest.TestCase):
         self.assertTrue(dialogs[0].cleaned)
         self.assertEqual(status_updates, [False])
 
+    def open_coordinator(self, orchestrator, shown):
+        return LicenseUICoordinator(
+            window=object(),
+            icon_provider=object(),
+            license_orchestrator=orchestrator,
+            event_bus=_dialog_lifecycle_support_FakeEventBus(),
+            status_panel=SimpleNamespace(
+                set_license_active=lambda active: shown.append(("panel", active))
+            ),
+            menu_controller=SimpleNamespace(
+                update_menu_states=lambda: shown.append("menus")
+            ),
+        )
+
+    def test_the_start_of_the_license_check_shows_the_first_status(self):
+        shown = []
+
+        def start():
+            shown.append("license check started")
+            orchestrator.get_view_model = lambda: LicenseViewModelDto(has_license=True)
+
+        orchestrator = _dialog_lifecycle_support_FakeLicenseOrchestrator()
+        orchestrator.initialize = start
+        coordinator = self.open_coordinator(orchestrator, shown)
+        self.assertEqual(shown, [])
+        coordinator.initialize()
+        self.assertEqual(shown, ["license check started", ("panel", True), "menus"])
+        shown.clear()
+        coordinator.cleanup()
+        coordinator.initialize()
+        self.assertEqual(shown, [])
+
+    def test_a_changed_status_is_read_again_for_the_panel_and_the_menus(self):
+        for active in (True, False):
+            with self.subTest(active=active):
+                shown = []
+                coordinator = self.open_coordinator(
+                    _dialog_lifecycle_support_FakeLicenseOrchestrator(
+                        LicenseViewModelDto(has_license=active)
+                    ),
+                    shown,
+                )
+                coordinator.on_license_status_changed(not active)
+                self.assertEqual(shown, [("panel", active), "menus"])
+
     def test_closed_coordinator_does_not_open_dialog_or_update(self):
         status_updates = []
 

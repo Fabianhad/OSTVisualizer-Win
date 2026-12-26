@@ -32,6 +32,9 @@ from ost_visualizer.infrastructure.mdb.components.bid_data_reader import (
 from ost_visualizer.infrastructure.mdb.components.hierarchy_reader import (
     HierarchyReaderMixin,
 )
+from ost_visualizer.infrastructure.mdb.components.raw_bid_reader import (
+    RawBidReaderMixin,
+)
 from ost_visualizer.infrastructure.mdb.components.settings_reader import (
     SettingsReaderMixin,
 )
@@ -409,12 +412,13 @@ class MdbReaderCdnTypeAndParseFileTests(unittest.TestCase):
 
 
 class MdbReaderCompositionTests(unittest.TestCase):
-    def test_the_reader_is_the_facade_of_the_four_reader_mixins(self):
+    def test_the_reader_is_the_facade_of_the_five_reader_mixins(self):
 
         self.assertEqual(
             MdbReader.__bases__,
             (
                 HierarchyReaderMixin,
+                RawBidReaderMixin,
                 BidDataReaderMixin,
                 AnnotationReaderMixin,
                 SettingsReaderMixin,
@@ -422,6 +426,7 @@ class MdbReaderCompositionTests(unittest.TestCase):
         )
         for mixin, name in (
             (HierarchyReaderMixin, "_parse_hierarchy"),
+            (RawBidReaderMixin, "get_raw_bid_data"),
             (BidDataReaderMixin, "get_bid_data"),
             (AnnotationReaderMixin, "_parse_bid_annotations_for_bid"),
             (SettingsReaderMixin, "get_settings_defaults"),

@@ -17,6 +17,7 @@ import pyodbc
 
 from .console import echo
 from .errors import (
+    configured_client_login_is_an_administrator,
     configured_container_name_is_invalid,
     configured_docker_network_name_is_invalid,
     configured_interface_name_is_invalid,
@@ -81,6 +82,11 @@ DEPLOYMENT_KIND_PROPERTY = "OSTVisualizerDeploymentKind"
 DATABASE_PROPERTY = "OSTVisualizerUbuntuDatabase"
 BACKUP_PROPERTY = "OSTVisualizerUbuntuBackupDirectory"
 DISPOSABLE_PROPERTY = "OSTVisualizerDisposableTestRun"
+CLIENT_LOGIN_PROPERTY = "OSTVisualizerClientLogin"
+GENERATED_CREDENTIAL_PREFIX = "Ov!"
+_GENERATED_CREDENTIAL = re.compile(
+    re.escape(GENERATED_CREDENTIAL_PREFIX) + r"[A-Za-z0-9_-]+", re.ASCII
+)
 EXPECTED_DRIVER = "ODBC Driver 18 for SQL Server"
 SAFE_SQL_IDENTIFIER = re.compile(r"\A[A-Za-z][A-Za-z0-9_]{0,127}\Z", re.ASCII)
 SAFE_CONTAINER_NAME = re.compile(r"\A[A-Za-z][A-Za-z0-9_.-]{0,127}\Z", re.ASCII)
@@ -401,7 +407,7 @@ def redact_text(text: str, secrets: tuple[str, ...]) -> str:
     redacted = text
     for secret in sorted((value for value in secrets if value), key=len, reverse=True):
         redacted = redacted.replace(secret, "<redacted>")
-    return redacted
+    return _GENERATED_CREDENTIAL.sub("<redacted>", redacted)
 
 
 def load_environment() -> dict[str, str]:
@@ -429,6 +435,9 @@ def _require_valid_environment_names(values: dict[str, str]) -> None:
     for key in ("OSTV_SQL_DATABASE", "OSTV_SQL_ADMIN_LOGIN", "OSTV_SQL_CLIENT_LOGIN"):
         if not SAFE_SQL_IDENTIFIER.fullmatch(values[key]):
             raise configured_sql_identifier_is_invalid(key)
+    client_login = values["OSTV_SQL_CLIENT_LOGIN"]
+    if client_login.casefold() in {"sa", values["OSTV_SQL_ADMIN_LOGIN"].casefold()}:
+        raise configured_client_login_is_an_administrator(client_login)
     if not SAFE_CONTAINER_NAME.fullmatch(values["OSTV_CONTAINER_NAME"]):
         raise configured_container_name_is_invalid()
     if not SAFE_CONTAINER_NAME.fullmatch(values["OSTV_DOCKER_NETWORK"]):

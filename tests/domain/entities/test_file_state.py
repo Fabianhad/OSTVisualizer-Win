@@ -22,39 +22,16 @@ def _readable(data):
 
 
 class FileStateDatabaseDescriptorTests(unittest.TestCase):
-    def test_legacy_file_state_migrates_to_stable_access_descriptor(self):
-        raw = {
-            "file_entries": [{"file_path": r"C:\data\sample.mdb", "is_checked": True}]
-        }
-        first = _readable(raw)
-        second = _readable(raw)
-        self.assertEqual(first.file_entries[0].backend, DatabaseBackend.ACCESS)
-        self.assertEqual(
-            first.file_entries[0].database_id,
-            second.file_entries[0].database_id,
-        )
-        serialized = first.to_dict()
-        self.assertEqual(serialized["version"], 2)
-        self.assertIn("database_entries", serialized)
-        self.assertEqual(len(first.file_entries), 1)
-        self.assertEqual(first.file_entries[0].file_path, r"C:\data\sample.mdb")
-        self.assertTrue(first.file_entries[0].is_checked)
-        self.assertEqual(_readable(serialized), first)
-        self.assertEqual(
-            raw,
-            {
-                "file_entries": [
-                    {"file_path": r"C:\data\sample.mdb", "is_checked": True}
-                ]
-            },
-        )
-
     def test_canonical_file_entry_rejects_non_boolean_checked_state(self):
         descriptor = DatabaseDescriptor.for_access(r"C:\data\sample.mdb")
-        with self.assertRaisesRegex(ValueError, "checked state"):
-            FileEntry.from_dict(
-                {"descriptor": descriptor.to_dict(), "is_checked": "false"}
-            )
+        for checked in ("false", 1, 0, None):
+            with (
+                self.subTest(checked=checked),
+                self.assertRaisesRegex(ValueError, "checked state"),
+            ):
+                FileEntry.from_dict(
+                    {"descriptor": descriptor.to_dict(), "is_checked": checked}
+                )
 
 
 def _sql_descriptor(server="Srv", database="DB", guid=""):
@@ -152,26 +129,15 @@ class FileEntryFromDictValidationTests(unittest.TestCase):
             "Saved database entry has an unsupported format",
         )
 
-    def test_legacy_entry_accepts_only_path_and_checked_keys(self):
-        entry = FileEntry.from_dict({"file_path": "C:/a.mdb", "is_checked": False})
-        self.assertEqual((entry.file_path, entry.is_checked), ("C:/a.mdb", False))
-        message = "Saved Access database entry has an unsupported format"
-        self.assertEqual(self.failure({"file_path": "C:/a.mdb"}), message)
-        self.assertEqual(
-            self.failure({"file_path": "C:/a.mdb", "is_checked": True, "x": 1}), message
-        )
-        self.assertEqual(self.failure({"descriptor": 5, "is_checked": True}), message)
-
-    def test_legacy_path_must_be_text_and_checked_state_must_be_boolean(self):
-        self.assertEqual(
-            self.failure({"file_path": 5, "is_checked": True}),
-            "Saved Access database file_path value is invalid",
-        )
-        for checked in (1, 0, None, "true"):
-            with self.subTest(checked=checked):
+    def test_an_entry_without_a_descriptor_object_is_rejected(self):
+        for data in (
+            {"file_path": "C:/a.mdb", "is_checked": True},
+            {"descriptor": 5, "is_checked": True},
+            {"is_checked": True},
+        ):
+            with self.subTest(data=data):
                 self.assertEqual(
-                    self.failure({"file_path": "C:/a.mdb", "is_checked": checked}),
-                    "Saved database checked state is invalid",
+                    self.failure(data), "Saved database entry has an unsupported format"
                 )
 
 
@@ -179,13 +145,33 @@ class SavedFileStateTests(unittest.TestCase):
     def test_a_file_without_a_list_of_files_is_unreadable_unless_it_is_empty(self):
         self.assertEqual(FileState.from_saved({}), (FileState(), ()))
         self.assertEqual(
-            FileState.from_saved({"other": 1}), (FileState(), ("file_entries",))
+            FileState.from_saved({"version": 2}), (FileState(), ("database_entries",))
         )
-        for key in ("file_entries", "database_entries"):
-            for value in (None, "C:/a.mdb", {"a": 1}):
-                with self.subTest(key=key, value=value):
-                    saved = {"version": 2, key: value}
-                    self.assertEqual(FileState.from_saved(saved), (FileState(), (key,)))
+        for value in (None, "C:/a.mdb", {"a": 1}):
+            with self.subTest(value=value):
+                saved = {"version": 2, "database_entries": value}
+                self.assertEqual(
+                    FileState.from_saved(saved), (FileState(), ("database_entries",))
+                )
+
+    def test_the_old_formats_of_the_list_are_not_read(self):
+        old_entry = {"file_path": "C:/a.mdb", "is_checked": True}
+        self.assertEqual(
+            FileState.from_saved({"file_entries": [old_entry, "C:/b.mdb"]}),
+            (
+                FileState(),
+                (
+                    "Saved database entries use an unsupported version",
+                    "database_entries",
+                ),
+            ),
+        )
+        self.assertEqual(
+            FileState.from_saved(
+                {"version": 2, "database_entries": [old_entry, "C:/b.mdb"]}
+            ),
+            (FileState(), ("entry 1", "entry 2")),
+        )
 
     def test_another_version_is_reported_and_its_readable_files_stay(self):
         entry = FileEntry("C:/a.mdb")
@@ -211,34 +197,18 @@ class SavedFileStateTests(unittest.TestCase):
         )
         self.assertEqual(state.file_entries, [good])
         self.assertEqual(unreadable, ("entry 1", "entry 3", "entry 4", "entry 5"))
-        state, unreadable = FileState.from_saved({"file_entries": [None, "C:/a.mdb"]})
-        self.assertEqual(state.file_entries, [FileEntry("C:/a.mdb")])
-        self.assertEqual(unreadable, ("entry 1",))
 
-    def test_legacy_file_entries_accept_objects_and_bare_paths_and_deduplicate(self):
-        state = _readable(
-            {
-                "file_entries": [
-                    "C:/a.mdb",
-                    {"file_path": "c:/A.MDB", "is_checked": False},
-                    {"file_path": "C:/b.mdb", "is_checked": False},
-                ]
-            }
-        )
+    def test_saved_entries_of_the_same_file_become_one(self):
+        entries = [
+            FileEntry("C:/a.mdb"),
+            FileEntry("c:/A.MDB", is_checked=False),
+            FileEntry("C:/b.mdb", is_checked=False),
+        ]
+        state = _readable(FileState(entries).to_dict())
         self.assertEqual(
             [(e.file_path, e.is_checked) for e in state.file_entries],
             [("C:/a.mdb", True), ("C:/b.mdb", False)],
         )
-
-    def test_database_entries_take_precedence_over_legacy_entries(self):
-        state = _readable(
-            {
-                "version": 2,
-                "database_entries": [FileEntry("C:/new.mdb").to_dict()],
-                "file_entries": ["C:/old.mdb"],
-            }
-        )
-        self.assertEqual([e.file_path for e in state.file_entries], ["C:/new.mdb"])
 
     def test_to_dict_is_versioned_and_round_trips(self):
         state = FileState(

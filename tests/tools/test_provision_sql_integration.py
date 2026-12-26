@@ -20,9 +20,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    HOSTILE_PASSWORDS,
+    built_statements,
+)
 from tools import manage_sql_development, provision_sql_integration as provision
 
 EXECUTOR_CREDENTIAL = "stored-executor-password"
+_FIXTURE_EXECUTOR_CREDENTIAL = "executor-secret-value"
 _QUOTENAME_LIMIT = 128
 PROCEDURES = {
     "CreateDatabase": provision._create_database_procedure,
@@ -73,6 +78,12 @@ class _Cursor:
         pending = self._connection.pending
         return pending.pop(0) if pending else None
 
+    def nextset(self):
+        for text, error in self._connection.late.items():
+            if text in self._connection.executed[-1][0]:
+                raise error
+        return False
+
     def close(self):
         self.closed = True
 
@@ -81,6 +92,7 @@ class _Connection:
     def __init__(self, handler=lambda sql, parameters: ()):
         self.handler = handler
         self.executed = []
+        self.late = {}
         self.pending = []
         self.cursors = []
         self.closed = False
@@ -156,7 +168,7 @@ class ProcedureGuardTextTests(unittest.TestCase):
                 text = build()
                 self.assertIn(
                     "@DatabaseName COLLATE Latin1_General_100_BIN2 NOT LIKE "
-                    "N'OSTV_IT[_]%'",
+                    "N'OSTV[_]IT[_]%'",
                     text,
                 )
                 self.assertIn("LEN(@DatabaseName) <= LEN(N'OSTV_IT_')", text)
@@ -357,13 +369,19 @@ class ServerMarkerTests(unittest.TestCase):
 
 
 class ConfigureServerTests(unittest.TestCase):
-    def configure(self, update_executor_password=True):
+    def configure(
+        self,
+        update_executor_password=True,
+        executor_password=_FIXTURE_EXECUTOR_CREDENTIAL,
+        late=None,
+    ):
         connection = _Connection()
+        connection.late = late or {}
         provision._configure_server(
             connection,
             "server-marker",
             r"C:\ProgramData\OSTVisualizer\SqlIntegrationBackups",
-            "executor-secret-value",
+            executor_password,
             "master-key-secret-value",
             update_executor_password=update_executor_password,
         )
@@ -462,6 +480,52 @@ class ConfigureServerTests(unittest.TestCase):
         self.assertLess(
             executor[0].index("REVOKE EXECUTE ON SCHEMA"),
             executor[0].index("GRANT EXECUTE"),
+        )
+
+    def test_an_error_after_the_first_statement_of_a_batch_is_not_lost(self):
+        for text in (
+            "contained database authentication",
+            "ALTER LOGIN [OSTV_IT_EXECUTOR] ENABLE",
+            "GRANT CONNECT ANY DATABASE",
+            "GRANT EXECUTE ON OBJECT",
+        ):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(RuntimeError, "^refused late$"),
+            ):
+                self.configure(late={text: RuntimeError("refused late")})
+
+    def test_the_executor_statements_quote_the_password(self):
+        for password in HOSTILE_PASSWORDS:
+            with self.subTest(password=password):
+                connection = self.configure(executor_password=password)
+                [batch] = [
+                    batch
+                    for batch in connection.executed
+                    if "CREATE LOGIN [OSTV_IT_EXECUTOR]" in batch[0]
+                ]
+                quoted = password.replace("'", "''")
+                self.assertEqual(
+                    built_statements(*batch),
+                    [
+                        (
+                            f"CREATE LOGIN [OSTV_IT_EXECUTOR] WITH PASSWORD='{quoted}', "
+                            "CHECK_POLICY=ON, CHECK_EXPIRATION=OFF, "
+                            "DEFAULT_DATABASE=[master]"
+                        ),
+                        f"ALTER LOGIN [OSTV_IT_EXECUTOR] WITH PASSWORD='{quoted}'",
+                    ],
+                )
+
+    def test_the_executor_user_is_created_only_when_it_is_missing(self):
+        self.assertTrue(
+            self.configure()
+            .statements()[-1]
+            .startswith(
+                "IF USER_ID(N'OSTV_IT_EXECUTOR') IS NULL "
+                "CREATE USER [OSTV_IT_EXECUTOR] FOR LOGIN [OSTV_IT_EXECUTOR]; "
+                "REVOKE EXECUTE"
+            )
         )
 
     def test_the_executor_login_is_policy_checked_and_enabled(self):

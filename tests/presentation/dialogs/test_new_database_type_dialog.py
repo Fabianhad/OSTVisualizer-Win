@@ -4,7 +4,8 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from unittest.mock import Mock
 
-from PySide6 import QtWidgets
+from PySide6 import QtCore, QtWidgets
+from PySide6.QtTest import QTest
 from shiboken6 import delete
 
 from ost_visualizer.domain.entities.database_descriptor import (
@@ -54,6 +55,19 @@ class NewDatabaseTypeDialogSqlDialogTests(unittest.TestCase):
         finally:
             sql.cleanup()
             sql.deleteLater()
+
+    def test_esc_and_the_window_x_close_without_a_choice(self):
+        for close in (
+            lambda dialog: QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape),
+            lambda dialog: dialog.close(),
+        ):
+            dialog = NewDatabaseTypeDialog(self.icon_provider)
+            self.addCleanup(delete, dialog)
+            dialog.show()
+            close(dialog)
+            self.assertFalse(dialog.isVisible())
+            self.assertIsNone(dialog.selected_backend())
+            self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Rejected)
 
     def test_each_panel_describes_the_type_it_selects(self):
         dialog = NewDatabaseTypeDialog(self.icon_provider)

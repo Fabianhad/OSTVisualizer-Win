@@ -71,7 +71,7 @@ class HideAllSharedLayerAgreementTests(unittest.TestCase):
         self.ref = BidRef("bid.mdb", "7")
         self.service, self.aggregate = _real_service()
         self.aggregate.current_bid_ref = self.ref
-        merged = self.read_service.get_merged_bid_layers("bid.mdb", "7")
+        merged = self.read_service.read_bid_layers("bid.mdb", "7")
         self.service.set_bid_layer_visibility(merged)
         own_layers = self._own_layers()
         self.aggregate.bid_conditions = {
@@ -124,7 +124,7 @@ class HideAllSharedLayerAgreementTests(unittest.TestCase):
     def _assert_memory_sidebar_and_reload_agree(self, expected):
         reloaded = {
             layer.uid: layer.show
-            for layer in self.read_service.get_merged_bid_layers("bid.mdb", "7")
+            for layer in self.read_service.read_bid_layers("bid.mdb", "7")
         }
         sidebar = {
             layer.uid: self.sidebar.get_layer_visibility(layer.uid)

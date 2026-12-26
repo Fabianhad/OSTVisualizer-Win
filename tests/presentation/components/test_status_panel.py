@@ -12,6 +12,7 @@ from ost_visualizer.presentation.texts import (
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
+    STATUS_PANEL_STATUS_SQL_BID_DAMAGED,
     STATUS_PANEL_STATUS_SQL_CHANGES_WAITING,
     STATUS_PANEL_STATUS_SQL_COMMIT_UNKNOWN,
     STATUS_PANEL_STATUS_SQL_CONNECTED,
@@ -53,7 +54,7 @@ class StatusPanelTests(unittest.TestCase):
 
     def test_pending_and_uncertain_mutations_override_presence_projection(self):
         panel = StatusPanel()
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("healthy")
         panel.set_collaboration_presence(
             [
                 SimpleNamespace(
@@ -125,14 +126,15 @@ class StatusPanelTests(unittest.TestCase):
         }
         for state, text in expected.items():
             with self.subTest(state=state):
-                panel.set_collaboration_state(state, f"{state} message")
+                message = "" if state == "healthy" else f"{state} message"
+                panel.set_collaboration_state(state, message)
                 self.assertEqual(panel.collaboration_label.text(), text)
                 self.assertEqual(
                     panel.collaboration_label.toolTip(),
                     (
-                        f"{state} message\nClick to reload the database."
+                        f"{message}\nClick to reload the database."
                         if state == "reconciliation_required"
-                        else f"{state} message"
+                        else message
                     ),
                 )
                 self.assertFalse(panel.collaboration_label.isHidden())
@@ -140,7 +142,7 @@ class StatusPanelTests(unittest.TestCase):
 
     def test_pending_mutation_without_message_falls_back_to_connection_message(self):
         panel = StatusPanel()
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("catching_up", "Connected")
         panel.set_collaboration_mutation_state("executing", 1)
         self.assertEqual(panel.collaboration_label.text(), "SQL: SAVING")
         self.assertEqual(panel.collaboration_label.toolTip(), "Connected")
@@ -148,7 +150,7 @@ class StatusPanelTests(unittest.TestCase):
         self.assertEqual(panel.collaboration_label.text(), "SQL: COMMIT UNKNOWN")
         self.assertEqual(panel.collaboration_label.toolTip(), "Connected")
         panel.set_collaboration_mutation_state("uncertain", -3, "Ignored")
-        self.assertEqual(panel.collaboration_label.text(), "SQL: CONNECTED")
+        self.assertEqual(panel.collaboration_label.text(), "SQL: SYNCING")
         panel.deleteLater()
 
     def test_terminal_connection_state_overrides_recovering_mutation(self):
@@ -183,14 +185,14 @@ class StatusPanelTests(unittest.TestCase):
 
     def test_saving_and_recovery_return_to_connected_when_pending_reaches_zero(self):
         panel = StatusPanel()
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("healthy")
         panel.set_collaboration_mutation_state("queued", 2, "Queued")
         self.assertEqual(panel.collaboration_label.text(), "SQL: SAVING")
         panel.set_collaboration_mutation_state("recovering", 1, "Recovering")
         self.assertEqual(panel.collaboration_label.text(), "SQL: RECOVERING")
         panel.set_collaboration_mutation_state("queued", 0)
         self.assertEqual(panel.collaboration_label.text(), "SQL: CONNECTED")
-        self.assertEqual(panel.collaboration_label.toolTip(), "Connected")
+        self.assertEqual(panel.collaboration_label.toolTip(), "")
         panel.deleteLater()
 
     def test_failed_recovery_remains_a_clear_terminal_status(self):
@@ -236,6 +238,34 @@ class StatusPanelTests(unittest.TestCase):
         self.assertEqual(requested, [True])
         panel.deleteLater()
 
+    def test_a_damaged_bid_is_shown_and_can_be_reloaded(self):
+        panel = StatusPanel()
+        self.addCleanup(panel.deleteLater)
+        requested = []
+        panel.reload_requested.connect(lambda: requested.append(True))
+        label = panel.collaboration_label
+        panel.set_collaboration_state("healthy", "Row 81 is damaged.")
+        panel.set_collaboration_presence(
+            [
+                SimpleNamespace(
+                    mode=SimpleNamespace(value="editing"),
+                    display_name="Editor",
+                    application_version="1",
+                )
+            ]
+        )
+        self.assertEqual(label.text(), STATUS_PANEL_STATUS_SQL_BID_DAMAGED)
+        self.assertEqual(
+            label.toolTip(), "Row 81 is damaged.\nClick to reload the database."
+        )
+        self.assertFalse(label.isHidden())
+        QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(requested, [True])
+        panel.set_collaboration_state("healthy")
+        self.assertNotEqual(label.text(), STATUS_PANEL_STATUS_SQL_BID_DAMAGED)
+        QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(requested, [True])
+
     def test_a_click_reloads_only_while_a_reload_is_offered(self):
         panel = StatusPanel()
         self.addCleanup(panel.deleteLater)
@@ -260,7 +290,9 @@ class StatusPanelTests(unittest.TestCase):
                 self.assertEqual(label.cursor().shape(), hand)
                 QtTest.QTest.mouseClick(label, QtCore.Qt.MouseButton.RightButton)
                 self.assertEqual(requested, [])
-                panel.set_collaboration_state(state, "Status")
+                panel.set_collaboration_state(
+                    state, "" if state == "healthy" else "Status"
+                )
                 self.assertFalse(label.isHidden())
                 self.assertFalse(panel.reload_offered())
                 self.assertNotEqual(label.cursor().shape(), hand)
@@ -272,7 +304,7 @@ class StatusPanelTests(unittest.TestCase):
 
     def test_a_plan_edit_refusal_shows_until_it_is_cleared(self):
         panel = StatusPanel()
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("healthy")
         self.assertTrue(panel.plan_edit_notice_label.isHidden())
         message = "This item is being edited by Alice on PC-7."
         panel.set_plan_edit_notice(message)
@@ -317,8 +349,8 @@ class StatusPanelTests(unittest.TestCase):
         panel.page_info_label = page_label
         license_label = _CountingLabel(STATUS_PANEL_STATUS_NOT_ACTIVATED)
         panel.license_label = license_label
-        panel.set_collaboration_state("healthy", "Connected")
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("catching_up", "Connected")
+        panel.set_collaboration_state("catching_up", "Connected")
         panel.set_collaboration_presence([])
         panel.set_page_info("Page One")
         panel.set_page_info("Page One")
@@ -328,7 +360,7 @@ class StatusPanelTests(unittest.TestCase):
         self.assertEqual(collaboration_label.visibility_updates, 1)
         self.assertEqual(page_label.text_updates, 1)
         self.assertEqual(license_label.text_updates, 0)
-        panel.set_collaboration_state("healthy", "Connected again")
+        panel.set_collaboration_state("healthy")
         panel.set_page_info("Page Two")
         panel.set_license_active(True)
         self.assertEqual(collaboration_label.text_updates, 2)
@@ -354,7 +386,7 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
     def _panel(self):
         panel = StatusPanel()
         self.addCleanup(panel.deleteLater)
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("healthy")
         return panel
 
     def _shown(self, panel):
@@ -694,7 +726,7 @@ class StatusPanelNoticeWidthTests(unittest.TestCase):
         self.panel = StatusPanel()
         self.window.setCentralWidget(self.panel)
         self.panel.set_page_info("Page 1")
-        self.panel.set_collaboration_state("healthy", "Connected")
+        self.panel.set_collaboration_state("healthy")
 
     def _painted(self, label):
         image = (
@@ -867,7 +899,7 @@ class StatusPanelLabelTests(unittest.TestCase):
         self.assertIn(shown, (before, datetime.now().date()))
 
     def test_connecting_is_shown_while_other_users_are_known(self):
-        self.panel.set_collaboration_state("healthy", "Connected")
+        self.panel.set_collaboration_state("healthy")
         self.panel.set_collaboration_presence(
             [
                 SimpleNamespace(
@@ -897,7 +929,7 @@ class StatusPanelWaitingChangesTests(unittest.TestCase):
     def _panel(self):
         panel = StatusPanel()
         self.addCleanup(panel.deleteLater)
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("healthy")
         return panel
 
     def test_queued_writes_and_delayed_saves_are_counted_while_disconnected(self):
@@ -955,7 +987,7 @@ class StatusPanelWaitingChangesTests(unittest.TestCase):
         panel = self._panel()
         panel.set_collaboration_state("disconnected", "Connection unavailable")
         panel.set_waiting_saves(2)
-        panel.set_collaboration_state("healthy", "Connected")
+        panel.set_collaboration_state("healthy")
         self.assertEqual(
             panel.collaboration_label.text(), STATUS_PANEL_STATUS_SQL_CONNECTED
         )

@@ -1,4 +1,5 @@
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,6 +75,23 @@ class FilesReplacedOnSuccessTests(unittest.TestCase):
                 ):
                     self._export()
                 self.assertEqual(self._contents(), expected)
+
+    def test_a_read_only_file_is_kept_and_leaves_no_copy_beside_it(self):
+        old = {
+            "first.txt": b"old first",
+            "second.txt": b"old second",
+            ".old-mine.tmp": b"a file of the user",
+        }
+        for name, content in old.items():
+            (self.folder / name).write_bytes(content)
+        for read_only in (self.first, self.second):
+            with self.subTest(read_only=read_only.name):
+                read_only.chmod(stat.S_IREAD)
+                with self.assertRaises(PermissionError):
+                    self._export()
+                self.assertEqual(self._contents(), old)
+                self.assertFalse(read_only.stat().st_mode & stat.S_IWRITE)
+                read_only.chmod(stat.S_IREAD | stat.S_IWRITE)
 
     def test_the_old_copy_stays_when_it_cannot_be_put_back(self):
         self.first.write_bytes(b"old first")

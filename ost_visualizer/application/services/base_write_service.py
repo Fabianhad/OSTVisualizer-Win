@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from ...shared.texts import (
     BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS,
     BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE,
+    PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_CHANGE,
 )
 from ..dtos.collaboration_dtos import (
     CollaborationMutationType,
@@ -25,11 +26,13 @@ from ..dtos.collaboration_dtos import (
 from ..dtos.collaboration_resource_catalog import CollaborationResourceType
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
+    DatabaseWriteError,
     IDatabaseMutationExecutor,
     IMutationRecorder,
 )
 from ..interfaces.i_database_session_registry import IDatabaseSessionRegistry
 from ..interfaces.i_mdb_connection_manager import DatabaseConnectionUnavailableError
+from ..utils.user_text import shared_user_text
 from .database_capability_service import DatabaseCapabilityService
 from .database_concurrency_token_service import DatabaseConcurrencyTokenService
 from .synchronization_conflict_publisher import publish_synchronization_conflict
@@ -191,6 +194,37 @@ class DatabaseMutationWriteService(BaseWriteService):
             )
 
         return result
+
+    def _execute_edit_mutation(
+        self,
+        database_id: str,
+        resources: tuple[ResourceRef, ...],
+        operation: Callable[[IMutationRecorder], object],
+        **options,
+    ) -> DatabaseMutationResult:
+        try:
+            return self._execute_database_mutation(
+                database_id, resources, operation, **options
+            )
+        except DatabaseWriteError as error:
+            self._log_refused_write(resources, error)
+            return DatabaseMutationResult(
+                operation_id=options.get("operation_id") or str(uuid.uuid4()),
+                outcome_status=MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                failure_reason=shared_user_text(error)
+                or PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_CHANGE,
+            )
+
+    def _log_refused_write(
+        self, resources: tuple[ResourceRef, ...], error: DatabaseWriteError
+    ) -> None:
+        driver_error = error.__cause__
+        self.logger.warning(
+            "The driver refused a change of %s: %s",
+            ", ".join(f"{item.resource_type} {item.resource_id}" for item in resources),
+            shared_user_text(error)
+            or (driver_error.args[0] if driver_error and driver_error.args else ""),
+        )
 
     def _known_dependencies(
         self, database_id: str, dependencies: tuple[ResourceRef, ...]

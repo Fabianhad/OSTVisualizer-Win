@@ -74,7 +74,7 @@ class PageAreaPickerBackendContractTests(unittest.TestCase):
                     _master_data_support_FakeIconProvider(),
                     event_bus=EventBus(),
                     area_callbacks=SettingsBarAreaCallbacks(
-                        load_areas_fn=lambda _file_path, bid_uid: [
+                        load_areas_to_edit_fn=lambda _file_path, bid_uid: [
                             BidArea("area-1", bid_uid, "", "Area 1", 1)
                         ],
                         save_areas_fn=save_areas,

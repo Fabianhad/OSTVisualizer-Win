@@ -279,6 +279,17 @@ class _LayoutChecks:
                     self.assertAlmostEqual(along, length)
                     self.assertGreater(length, 0.05)
                     self.assertIn(round(side, 6), thicknesses)
+                    across, axis, other = (matrix[k::4] for k in range(3))
+                    self.assertAlmostEqual(math.hypot(*other), side)
+                    for first, second in (
+                        (across, axis),
+                        (across, other),
+                        (axis, other),
+                    ):
+                        self.assertAlmostEqual(
+                            sum(a * b for a, b in zip(first, second, strict=True)), 0.0
+                        )
+                    self.assertEqual(across[2], 0.0)
         # Every rope is the kit's one unit rope, which draws no edge lines.
         self.assertIs(self.kit["parts"]["rope"]["edges"], False)
 
@@ -320,8 +331,19 @@ class _LayoutChecks:
                 for _start, end, _side, _matrix in jib_pendants:
                     self.assertAlmostEqual(end[1], top + anchors["jib_pendant"]["dy"])
                     self.assertIn(round(end[2], 6), [round(v, 6) for v in laterals])
-                    # Each pendant lands on a lug (within the lug's own length).
-                    self.assertLess(min(abs(end[0] - lug[0]) for lug in lugs), 0.4)
+                placed = [
+                    lug
+                    for lug in self.kit["jib"]["lugs"]
+                    if spec.jib >= lug["min_bays"]
+                ]
+                self.assertEqual(
+                    sorted(round(end[0], 6) for _start, end, _side, _m in jib_pendants),
+                    sorted(
+                        round(origin[0] + lug["attach_dx"], 6)
+                        for origin, lug in zip(lugs, placed, strict=True)
+                        for _lateral in laterals
+                    ),
+                )
                 (cjib_lug,) = _origins(layout, "cjib_lug")
                 for _start, end, _side, _matrix in counter_pendants:
                     self.assertAlmostEqual(
@@ -347,8 +369,19 @@ class _LayoutChecks:
                 ]
                 self.assertEqual(len(hoists), len(falls))
                 self.assertEqual(
-                    sorted(round(r[0][0] - trolley[0], 6) for r in hoists),
-                    sorted(round(top_dx, 6) for top_dx, _b, _z in falls),
+                    sorted(
+                        tuple(
+                            round(value, 6)
+                            for value in (
+                                start[0] - trolley[0],
+                                end[0] - trolley[0],
+                                start[2],
+                                end[2],
+                            )
+                        )
+                        for start, end, _side, _matrix in hoists
+                    ),
+                    sorted((top_dx, bottom_dx, z, z) for top_dx, bottom_dx, z in falls),
                 )
                 for start, end, _side, _matrix in hoists:
                     self.assertAlmostEqual(start[1], trolley[1] + hoist_dy)
@@ -374,7 +407,11 @@ class _LayoutChecks:
                 self.assertTrue(runs)
                 if runs[0][0][0] < trolley[0]:
                     self.assertAlmostEqual(runs[0][1][0], trolley[0] - run_dx)
-                    self.assertLess(runs[0][0][0], self.kit["jib"]["first_bay_x"] + 1.0)
+                    self.assertAlmostEqual(
+                        runs[0][0][0],
+                        self.kit["jib"]["start_x"]
+                        + self.kit["trolley"]["rope_start_dx"],
+                    )
                 if runs[-1][1][0] > trolley[0]:
                     self.assertAlmostEqual(runs[-1][0][0], trolley[0] + run_dx)
                     self.assertAlmostEqual(

@@ -20,6 +20,8 @@ class LockGuardTests(unittest.TestCase):
         lambda d: d.setdefault("b", 2),
         lambda d: d.update(b=2),
         lambda d: d.pop("a"),
+        lambda d: d.popitem(),
+        lambda d: d.__delitem__("a"),
         lambda d: d.clear(),
     )
     SET_USES = (
@@ -27,10 +29,15 @@ class LockGuardTests(unittest.TestCase):
         len,
         sorted,
         lambda s: s.copy(),
+        lambda s: next(iter(s)),
         lambda s: s.union({"b"}),
+        lambda s: s.difference({"b"}),
+        lambda s: s.intersection({"a"}),
+        lambda s: s.issubset({"a"}),
         lambda s: s.add("b"),
         lambda s: s.discard("b"),
         lambda s: s.remove("a"),
+        lambda s: s.pop(),
         lambda s: s.update({"b"}),
         lambda s: s.clear(),
     )

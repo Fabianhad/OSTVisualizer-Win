@@ -170,6 +170,9 @@ class _ProjectData:
         self.condition_folders = dict(folders)
         return True
 
+    def are_bid_areas_unread(self):
+        return False
+
     def is_annotation_layer_visible(self):
         return self.annotation_layer_visible
 
