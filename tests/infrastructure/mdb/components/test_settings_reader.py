@@ -34,7 +34,10 @@ from ost_visualizer.infrastructure.mdb.components.settings_reader import (
     _clean_optional_text,
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbSchemaInspector
+from ost_visualizer.infrastructure.mdb.schema_compatibility import (
+    MdbReadError,
+    MdbSchemaInspector,
+)
 from tests.helpers.mdb.operations import (
     _SqliteConnectionWrapper,
     _SqliteCursorWrapper,
@@ -1868,6 +1871,39 @@ class _InspectedReader(SettingsReaderMixin):
     @staticmethod
     def _record_caught_read_error(_exc, _locator=None):
         return False
+
+
+class _UnlistedColumnsCursor(_FakeCursor):
+    def columns(self, table=None):
+        if table == self._connection.unlisted:
+            msg = "HY000"
+            raise pyodbc.Error(msg, "columns refused")
+        return super().columns(table)
+
+
+class _UnlistedColumnsConnection(_FakeConnection):
+    def __init__(self, table):
+        super().__init__({table: {"UID"}}, {})
+        self.unlisted = table
+
+    def cursor(self):
+        return _UnlistedColumnsCursor(self)
+
+
+class SettingsReaderUnlistedColumnsTests(unittest.TestCase):
+    def test_an_entry_is_never_called_unused_when_its_users_cannot_be_listed(self):
+        for method, args, table in (
+            ("get_condition_type_uids_in_use", (), "BidConditions"),
+            ("get_layer_uids_in_use", ("7",), "BidConditions"),
+            ("get_master_data_uids_in_use", ("employees",), "Bids"),
+            ("get_master_data_uids_in_use", ("job_statuses",), "Bids"),
+            ("get_master_data_uids_in_use", ("pay_classes",), "Employees"),
+        ):
+            with self.subTest(method=method, args=args):
+                reader = _InspectedReader(_UnlistedColumnsConnection(table))
+                with self.assertRaises(MdbReadError) as unread:
+                    getattr(reader, method)("x.mdb", *args)
+                self.assertEqual(unread.exception.table, table)
 
 
 class SettingsReaderSchemaReportTests(unittest.TestCase):

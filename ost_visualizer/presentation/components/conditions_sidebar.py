@@ -202,6 +202,7 @@ class ConditionsSidebar(ReadablePanel):
     edit_requested = Signal(list)
     create_folder_requested = Signal(str)
     folder_renamed = Signal(str, str)
+    typed_name_lost = Signal()
     folder_delete_requested = Signal(list)
     condition_layer_change_requested = Signal(list, str)
     condition_type_change_requested = Signal(list, str)
@@ -487,7 +488,19 @@ class ConditionsSidebar(ReadablePanel):
             self._block_item_changed = item_changes_blocked
         self._sync_button_states()
 
+    def _is_new_name_typed(self) -> bool:
+        item = self.tree.currentItem()
+        if item is None:
+            return False
+        column = _COL_NAME if self._editing_folder is None else _COL_NO
+        editor = self.tree.itemWidget(item, column)
+        return isinstance(
+            editor, QtWidgets.QLineEdit
+        ) and editor.text().strip() not in ("", item.text(column))
+
     def _rebuild_tree(self, preserve_scroll: bool = True) -> None:
+        if self._is_new_name_typed():
+            self.typed_name_lost.emit()
         self._tree_revision += 1
         self.tree.cancel_drag()
         self._cancel_folder_edit()
@@ -1013,10 +1026,12 @@ class ConditionsSidebar(ReadablePanel):
             return
         condition_uid = data[1]
         condition = self._conditions[condition_uid]
+        new_name = item.text(_COL_NAME).strip()
         if not self._edit_allowed:
             self._restore_condition_item_name(item, condition.name)
+            if new_name not in ("", condition.name):
+                self.typed_name_lost.emit()
             return
-        new_name = item.text(_COL_NAME).strip()
         if not new_name:
             self._restore_condition_item_name(item, condition.name)
             return
@@ -1621,6 +1636,8 @@ class ConditionsSidebar(ReadablePanel):
         new_name = item.text(_COL_NO).strip()
         if not self._structure_edit_allowed:
             item.setText(_COL_NO, original_name)
+            if new_name not in ("", original_name):
+                self.typed_name_lost.emit()
             return
         if not new_name:
             if original_name:

@@ -331,18 +331,19 @@ class OverlayAlignModeMixin:
         return [pair for pair in self._overlay_align_pairs if pair[1] is not None]
 
     def _overlay_align_page_bounds(self) -> tuple[float, float, float, float]:
-        frame = self._current_page.overlay_frame()
-        return (0.0, 0.0, frame.effective_width_pts, frame.effective_height_pts)
+        scale = self._scene_scale or 1.0
+        width, height = self._page_scene_size(scale)
+        return (0.0, 0.0, width / scale, height / scale)
 
     def _overlay_page_point(self, scene_pos: QtCore.QPointF) -> Point:
         scale = self._scene_scale or 1.0
-        transform = self._overlay_scene_transform(self._current_page, scale)
+        transform = self._overlay_scene_transform(scale)
         point = transform.inverted()[0].map(scene_pos)
         return (point.x() / scale, point.y() / scale)
 
     def _overlay_scene_point(self, page_point: Point) -> QtCore.QPointF:
         scale = self._scene_scale or 1.0
-        transform = self._overlay_scene_transform(self._current_page, scale)
+        transform = self._overlay_scene_transform(scale)
         return transform.map(
             QtCore.QPointF(page_point[0] * scale, page_point[1] * scale)
         )

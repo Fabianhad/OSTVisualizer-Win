@@ -60,10 +60,12 @@ from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
+from ost_visualizer.domain.services.ai_polygon_simplify import simplify_slab
 from ost_visualizer.shared.texts import (
     AI_CHANGESET_MESSAGE_A_POLYGON_CANNOT_TOUCH_ITSELF,
     AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
     AI_CHANGESET_MESSAGE_A_POLYGON_NEEDS_AT_LEAST_THREE,
+    AI_CHANGESET_MESSAGE_EVERY_HOLE_MUST_LIE_INSIDE_ITS,
     AI_CHANGESET_MESSAGE_HIGH_IMPACT_ASSUMPTIONS_MUST_BE_ACCEPTED,
     AI_CHANGESET_MESSAGE_POLYGON_COORDINATES_MUST_BE_FINITE,
     AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
@@ -1432,6 +1434,124 @@ class HoleContainmentTests(unittest.TestCase):
                 self.assertRaises(ChangesetError),
             ):
                 _validate_hole(outline, hole)
+
+
+def _points(ring):
+    return list(zip(ring[0::2], ring[1::2], strict=True))
+
+
+def _flat(points):
+    return tuple(value for point in points for value in point)
+
+
+class HoleThatCoversTheOutlineTests(unittest.TestCase):
+    def assert_refused(self, outline, hole):
+        with self.assertRaises(ChangesetError) as raised:
+            _validate_hole(outline, hole)
+        self.assertEqual(
+            (raised.exception.code, raised.exception.message),
+            ("invalid_geometry", AI_CHANGESET_MESSAGE_EVERY_HOLE_MUST_LIE_INSIDE_ITS),
+        )
+
+    def test_the_outline_as_a_hole_is_refused_from_every_corner_both_ways(self):
+        for count in (3, 8, 11):
+            outline = _circle(count, 100.0)
+            points = _points(outline)
+            for start in range(count):
+                turned = points[start:] + points[:start]
+                for order in (turned, turned[::-1]):
+                    with self.subTest(count=count, hole=order[0], next=order[1]):
+                        self.assert_refused(outline, _flat(order))
+
+    def test_the_outline_with_more_corners_or_a_tiny_shift_is_refused_as_a_hole(self):
+        for degrees in TURNS:
+            outline = _turned(SQUARE, degrees, 300.0)
+            points = _points(outline)
+            (ax, ay), (bx, by) = points[1], points[2]
+            on_the_side = (ax + (bx - ax) * 0.37, ay + (by - ay) * 0.37)
+            for label, hole in {
+                "corner twice": [*points[2:], *points[:2], points[1]],
+                "closed": [*points[1:], points[0], points[1]],
+                "corner on a side": [*points[:2], on_the_side, *points[2:]],
+                "shifted": [(x + 1e-10, y + 1e-10) for x, y in points[::-1]],
+                "a hair smaller": [
+                    (300 + (x - 300) * (1 - 1e-12), 300 + (y - 300) * (1 - 1e-12))
+                    for x, y in points
+                ],
+            }.items():
+                with self.subTest(label=label, degrees=degrees):
+                    self.assert_refused(outline, _flat(hole))
+
+    def test_a_traced_hole_equal_to_the_outline_is_left_out(self):
+        outline = _circle(8, 100.0)
+        points = _points(outline)
+        for start in range(8):
+            with self.subTest(start=start):
+                slab = simplify_slab(outline, [_flat(points[start:] + points[:start])])
+                self.assertEqual((slab.holes, slab.holes_dropped), ((), 1))
+
+    def test_a_hole_that_leaves_a_thin_rim_is_still_accepted(self):
+        for degrees in TURNS:
+            with self.subTest(degrees=degrees):
+                _validate_hole(
+                    _turned(SQUARE, degrees, 300.0),
+                    _turned(_box(0.01, 0.01, 479.99, 359.99), degrees, 300.0),
+                )
+                _validate_hole(
+                    _turned(SQUARE, degrees, 300.0),
+                    _turned(_box(0, 0, 480, 359.99), degrees, 300.0),
+                )
+
+    def test_an_outline_far_away_with_one_more_corner_is_refused_as_its_hole(self):
+        for offset, radius in ((1e6, 1.0), (1e7, 100.0), (1e8, 10000.0)):
+            for degrees in TURNS:
+                outline = _turned(_circle(9, radius), degrees, offset)
+                points = _points(outline)
+                (ax, ay), (bx, by) = points[0], points[1]
+                on_the_side = ((ax + bx) / 2, (ay + by) / 2)
+                with self.subTest(offset=offset, degrees=degrees):
+                    self.assert_refused(
+                        outline, _flat([points[0], on_the_side, *points[1:]])
+                    )
+
+    def test_a_thin_rim_far_from_the_origin_is_still_accepted(self):
+        for degrees in TURNS:
+            with self.subTest(degrees=degrees):
+                _validate_hole(
+                    _turned(_box(0, 0, 1000, 2), degrees, 1e7),
+                    _turned(_box(0.01, 0, 1000, 2), degrees, 1e7),
+                )
+
+
+class HolesThatCoverTheOutlineTogetherTests(unittest.TestCase):
+    def test_holes_that_leave_nothing_of_the_slab_are_refused(self):
+        for label, holes in {
+            "two halves": (_box(0, 0, 240, 360), _box(240, 0, 480, 360)),
+            "two triangles": (SQUARE[:6], (0.0, 0.0, 480.0, 360.0, 0.0, 360.0)),
+        }.items():
+            for degrees in TURNS:
+                with self.subTest(label=label, degrees=degrees):
+                    with self.assertRaises(ChangesetError) as raised:
+                        ProposedTakeoff(
+                            "t1",
+                            "page-1",
+                            "c1",
+                            _turned(SQUARE, degrees, 300.0),
+                            tuple(_turned(hole, degrees, 300.0) for hole in holes),
+                        ).validate()
+                    self.assertEqual(
+                        raised.exception.message,
+                        AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
+                    )
+
+    def test_two_holes_with_a_thin_strip_between_them_are_accepted(self):
+        ProposedTakeoff(
+            "t1",
+            "page-1",
+            "c1",
+            SQUARE,
+            (_box(0, 0, 240, 360), _box(240.01, 0, 480, 360)),
+        ).validate()
 
 
 class ResolutionTests(unittest.TestCase):

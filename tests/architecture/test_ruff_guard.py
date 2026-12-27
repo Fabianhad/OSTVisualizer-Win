@@ -41,8 +41,44 @@ SUPPRESSION_PATTERN = re.compile(
     r"#\s*(?:noqa\b|type\s*:|(?:fmt|yapf|ruff|isort|flake8)\s*:)", re.IGNORECASE
 )
 PER_FILE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
+RULE_KEYS = ("select", "extend-select", "ignore", "extend-ignore")
 EXCLUSION_KEYS = ("exclude", "extend-exclude")
 CONFIGURATION_FILES = frozenset({"ruff.toml", ".ruff.toml", "pyproject.toml"})
+# A rule family leaves this list, or a rule joins the ignored ones, only by a
+# change here that gives its reason in ruff.toml.
+KNOWN_RULES = {
+    "lint.select": [
+        "A",
+        "B",
+        "C4",
+        "E",
+        "EM",
+        "ERA",
+        "F",
+        "FLY",
+        "FURB",
+        "I",
+        "ICN",
+        "ISC",
+        "LOG",
+        "PERF",
+        "PGH",
+        "PIE",
+        "PL",
+        "RET",
+        "RSE",
+        "RUF",
+        "S",
+        "SIM",
+        "SLOT",
+        "T20",
+        "TC",
+        "TRY",
+        "UP",
+        "W",
+    ],
+    "lint.ignore": ["S603"],
+}
 KNOWN_EXCLUSIONS = {
     "extend-exclude": [
         "./build",
@@ -104,6 +140,16 @@ def per_file_rule_tables(configuration: dict) -> list[str]:
         for key in PER_FILE_KEYS
         if key in section
     ]
+
+
+def rule_tables(configuration: dict) -> dict[str, list[str]]:
+    sections = (("", configuration), ("lint", configuration.get("lint", {})))
+    return {
+        f"{name}.{key}".lstrip("."): section[key]
+        for name, section in sections
+        for key in RULE_KEYS
+        if key in section
+    }
 
 
 def exclusion_tables(configuration: dict) -> dict[str, list[str]]:
@@ -179,6 +225,9 @@ class RuffConfigurationTests(unittest.TestCase):
     def test_every_file_follows_the_same_rules(self):
         self.assertEqual(per_file_rule_tables(self.configuration()), [])
 
+    def test_only_the_known_rules_are_selected_and_ignored(self):
+        self.assertEqual(rule_tables(self.configuration()), KNOWN_RULES)
+
     def test_only_the_known_folders_are_left_out(self):
         self.assertEqual(exclusion_tables(self.configuration()), KNOWN_EXCLUSIONS)
 
@@ -218,6 +267,7 @@ class SuppressionScannerSelfTests(unittest.TestCase):
             "# ruff is the only linter\n"
             "# flake8: noqa\n"
             "# flake8: noqa: F401\n"
+            "# isort: skip_file\n"
         )
         self.assertEqual(
             suppression_comments(source, "x.py"),
@@ -236,6 +286,7 @@ class SuppressionScannerSelfTests(unittest.TestCase):
                 "x.py:14: # ruff: noqa",
                 "x.py:16: # flake8: noqa",
                 "x.py:17: # flake8: noqa: F401",
+                "x.py:18: # isort: skip_file",
             ],
         )
 
@@ -271,6 +322,18 @@ class SuppressionScannerSelfTests(unittest.TestCase):
         self.assertEqual(
             inherited_configuration({"extend": "other.toml", "lint": {}}),
             ["other.toml"],
+        )
+
+    def test_every_way_to_choose_rules_is_found(self):
+        keys = ("select", "extend-select", "ignore", "extend-ignore")
+        section = {key: [key.upper()] for key in keys}
+        self.assertEqual(
+            rule_tables({**section, "lint": {**section, "exclude": ["a"]}}),
+            {
+                f"{prefix}{key}": [key.upper()]
+                for prefix in ("", "lint.")
+                for key in keys
+            },
         )
 
     def test_every_way_to_leave_files_out_is_found(self):

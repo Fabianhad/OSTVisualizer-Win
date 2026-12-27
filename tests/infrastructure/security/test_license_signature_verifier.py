@@ -242,6 +242,15 @@ class LicenseSignatureVerifierTests(unittest.TestCase):
             with self.subTest(genuine_part=genuine in (signature or "")):
                 self.assert_refused(self.verifier(), PAYLOAD, signature)
 
+    def test_a_text_that_cannot_be_encoded_is_refused(self):
+        for name in PAYLOAD:
+            with self.subTest(name=name):
+                self.assert_refused(
+                    self.verifier(),
+                    {**PAYLOAD, name: "\ud800"},
+                    _encoded(self.signature),
+                )
+
     def test_missing_fields_are_signed_as_empty_text(self):
         signature = _encoded(self.key.sign("::"))
         for payload in (

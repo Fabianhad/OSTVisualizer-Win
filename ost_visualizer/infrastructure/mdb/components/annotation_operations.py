@@ -14,6 +14,7 @@ from ....domain.entities.annotation import (
     ANNOTATION_TYPE_TEXT,
 )
 from ....domain.entities.named_view import normalize_named_view_position
+from ....domain.services.annotation_text_storage import ANNOTATION_TEXT_ENCODING
 from ....shared.texts import (
     ANNOTATION_OPERATIONS_MESSAGE_ANNOTATION_MUTATION_TARGETS_DO_NOT_BELONG,
     ANNOTATION_OPERATIONS_MESSAGE_NAMED_VIEW_DELETION_MUST_INCLUDE_EVERY,
@@ -223,7 +224,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     "Annotation text in %s was not saved: the database stores "
                     "annotation text as %s, which cannot hold %r",
                     db_path,
-                    exc.encoding,
+                    ANNOTATION_TEXT_ENCODING,
                     exc.object[exc.start : exc.end],
                 )
                 return False

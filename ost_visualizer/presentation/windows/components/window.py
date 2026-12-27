@@ -4,7 +4,7 @@ import weakref
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import partial, wraps
 from typing import TypedDict, Unpack, cast
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -135,6 +135,7 @@ from ...utils.annotation_style_controls import (
     apply_annotation_tool_icon_color,
     create_annotation_tool_split_button,
 )
+from ...utils.annotation_text_refusal import refuse_unstorable_annotation_text
 from ...utils.keyword_options import reject_unknown_options
 from ...utils.lock_refusal import (
     EDIT_LEASE_REFUSED,
@@ -170,6 +171,7 @@ from ...utils.plan_edit_saves import (
 from ...utils.plan_tool_registry import PlanToolSpec
 from ...utils.qt_lifecycle import delete_later_if_valid
 from ...utils.scales import ALL_SCALES, format_custom_scale
+from ...utils.uncertain_save import recover_uncertain_save, save_or_reload
 
 _SCALE_MATCH_TOLERANCE = 1e-9
 _POINT_COORDINATE_COUNT = 2
@@ -177,6 +179,22 @@ _POINT_COORDINATE_COUNT = 2
 
 NamedViewEntry = tuple[str, str, str, str]
 _PAGE_LOAD_TIMEOUT_MS = 5000
+
+
+def _reloads_after_a_failed_commit(
+    restore: Callable[..., None] | None = None,
+) -> Callable[[Callable], Callable]:
+    def decorate(edit: Callable) -> Callable:
+        @wraps(edit)
+        def run(window: "DetachedPageViewWindow", *changes) -> None:
+            window._save_or_reload(
+                lambda: edit(window, *changes),
+                None if restore is None else partial(restore, window, *changes),
+            )
+
+        return run
+
+    return decorate
 
 
 @dataclass(frozen=True)
@@ -1722,6 +1740,32 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             refused_local_save_result(db_path), [change[:2] for change in changes]
         )
 
+    def _save_or_reload(
+        self,
+        save: Callable[[], object],
+        restore: Callable[[], None] | None = None,
+        uncertain: object | None = None,
+    ) -> object | None:
+        def recover() -> None:
+            recover_uncertain_save(
+                self._get_db_path(),
+                data_service=self._annotation_write_coordinator._data_svc,
+                undo_service=self._undo_svc,
+                write_service=self._project_write_svc,
+                show=self._tell_uncertain_save,
+                restore=restore,
+            )
+
+        return save_or_reload(save, recover, uncertain)
+
+    def _tell_uncertain_save(self, message: str) -> None:
+        if self._is_closing:
+            self.event_bus.publish(
+                AppEvents.STATUS_NOTICE, message=message, unsaved_change=True
+            )
+            return
+        self._show_unsaved_change(message)
+
     def _push_local_history(
         self,
         undo: Callable[[], bool],
@@ -1740,8 +1784,12 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             return local_refusal_result(self._project_write_svc, bid_ref, pages)
 
         self._undo_svc.push_local(
-            LocalHistoryAction(undo, refusal),
-            LocalHistoryAction(redo, refusal),
+            LocalHistoryAction(
+                lambda: self._save_or_reload(undo, uncertain=True), refusal
+            ),
+            LocalHistoryAction(
+                lambda: self._save_or_reload(redo, uncertain=True), refusal
+            ),
             annotation_targets=annotation_targets,
         )
 
@@ -2704,7 +2752,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         pasted_anchor=None,
         reactivate_annotation_type: str | None = None,
     ) -> None:
-        if not specs:
+        if not specs or self._refuse_unstorable_text(specs):
             return
         with self._sql_edit_preparation(bid_ref.file_path) as preparation:
             specs = self._drawn_specs_at_project_scale(specs)
@@ -3080,6 +3128,11 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             bid_ref, payload, history, deleted=True
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda window, _takeoffs, changes: window.plan_view.restore_flushed_positions(
+            [], changes
+        )
+    )
     def _on_positions_flushed(self, _takeoff_changes: list, ann_changes: list) -> None:
         if not self._editing_enabled():
             if ann_changes:
@@ -3129,6 +3182,23 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             _undo_move, _redo_move, annotation_targets=tuple(history.targets.values())
         )
 
+    def _refuses_annotation_text(self, changes: list) -> bool:
+        if renames_named_view_to_blank(changes):
+            show_blank_named_view_name(self)
+            return True
+        return refuse_unstorable_annotation_text(
+            self,
+            (
+                (annotation_type, new_properties)
+                for _uid, annotation_type, _old_properties, new_properties in changes
+            ),
+        )
+
+    @_reloads_after_a_failed_commit(
+        lambda window, changes: window.plan_view.restore_annotation_text_properties(
+            changes
+        )
+    )
     def _on_annotation_text_properties_flushed(self, changes: list) -> None:
         if not self._text_editing_enabled():
             if changes:
@@ -3139,9 +3209,8 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         db_path = self._get_db_path()
         if not db_path:
             return
-        if renames_named_view_to_blank(changes):
+        if self._refuses_annotation_text(changes):
             self.plan_view.restore_annotation_text_properties(changes)
-            show_blank_named_view_name(self)
             return
         if self._uses_sql_mutation_queue():
             self._queue_sql_annotation_properties(
@@ -3190,6 +3259,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             annotation_targets=tuple(history.targets.values()),
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda window, changes: window.plan_view.restore_annotation_styles(changes)
+    )
     def _on_annotation_styles_flushed(self, changes: list) -> None:
         if not self._editing_enabled():
             if changes:
@@ -3263,9 +3335,16 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             bid_ref, specs, ref_remap=ref_remap
         )
 
+    def _refuse_unstorable_text(self, specs: list[InsertAnnotationSpec]) -> bool:
+        return refuse_unstorable_annotation_text(
+            self, ((spec.annotation_type, spec.properties or {}) for spec in specs)
+        )
+
     def _insert_annotations_or_tell(
         self, bid_ref, specs: list[InsertAnnotationSpec]
     ) -> list[str]:
+        if self._refuse_unstorable_text(specs):
+            return []
         new_uids = self._insert_annotations(bid_ref, specs)
         if not new_uids:
             pages = map(self._page_entity_for_uid, {spec.page_uid for spec in specs})
@@ -3424,6 +3503,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
         usable = all(page is None or usable_page_scale(page) for page in pages)
         return self._annotation_clipboard_scale if usable else None
 
+    @_reloads_after_a_failed_commit()
     def _on_paste_requested(self) -> None:
         if not self._can_paste_annotations():
             return
@@ -3521,6 +3601,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             annotation_targets=history.history_targets(),
         )
 
+    @_reloads_after_a_failed_commit()
     def _on_annotation_created(
         self, annotation_type: str, position: list, page_uid: str
     ) -> None:
@@ -3579,6 +3660,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             cmd.undo, cmd.redo, annotation_targets=tuple(history.targets.values())
         )
 
+    @_reloads_after_a_failed_commit()
     def _on_text_annotation_created(
         self, position: list, page_uid: str, properties: dict
     ) -> None:
@@ -3650,6 +3732,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             cmd.undo, cmd.redo, annotation_targets=tuple(history.targets.values())
         )
 
+    @_reloads_after_a_failed_commit()
     def _on_named_view_created(
         self, position: list, page_uid: str, properties: dict
     ) -> None:
@@ -3726,6 +3809,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             cmd.undo, cmd.redo, annotation_targets=tuple(history.targets.values())
         )
 
+    @_reloads_after_a_failed_commit()
     def _on_hotlink_placement_requested(self, position: list, page_uid: str) -> None:
         if not self._annotation_placement_enabled():
             return
@@ -3855,6 +3939,9 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
         return run
 
+    @_reloads_after_a_failed_commit(
+        lambda window, uids: window.plan_view.set_selected_uids(set(uids))
+    )
     def _on_elements_deleted(self, uids: list) -> None:
         if not self._editing_enabled():
             return

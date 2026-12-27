@@ -123,6 +123,8 @@ class ReaderRouterSqlCleanupTests(unittest.TestCase):
                 raise original
 
         class _Connection:
+            failed_read = None
+
             @staticmethod
             def cursor():
                 return _Cursor()

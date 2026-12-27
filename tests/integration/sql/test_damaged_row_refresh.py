@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import create_autospec
@@ -17,6 +18,7 @@ from unittest.mock import create_autospec
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
     CollaborationMutationType,
+    DamagedRow,
     DatabaseChange,
     DatabaseChangeBatch,
     DatabaseChangePollResult,
@@ -334,6 +336,12 @@ _DAMAGE = {
         "UPDATE BidTakeoffs SET BidConditionUID=80 WHERE UID=81",
         ("BidTakeoffs", "81"),
     ),
+    "takeoff on a condition of another bid": (
+        ("takeoff", "80"),
+        "UPDATE BidTakeoffs SET BidConditionUID=90 WHERE UID=81",
+        "UPDATE BidTakeoffs SET BidConditionUID=80 WHERE UID=81",
+        ("BidTakeoffs", "81"),
+    ),
     "takeoff with a missing parent": (
         ("takeoff", "80"),
         "UPDATE BidTakeoffs SET ParentUID=999 WHERE UID=81",
@@ -373,12 +381,6 @@ _DAMAGE = {
         "DELETE FROM BidConditions WHERE UID=0",
         ("BidConditions", "0"),
     ),
-    "condition folder that is its own parent": (
-        ("condition", "80"),
-        "UPDATE BidConditionFolders SET ParentUID=80 WHERE UID=80",
-        "UPDATE BidConditionFolders SET ParentUID=NULL WHERE UID=80",
-        ("BidConditionFolders", "80"),
-    ),
     "layer number": (
         ("layer", "80"),
         "INSERT INTO BidLayers (UID, BidUID, Name) VALUES (0, 8, 'z')",
@@ -395,6 +397,36 @@ _DAMAGE = {
 _NO_PAGE = _DAMAGE["takeoff without a page"]
 _SHOWN = {"80": ("80", "80", 0.0), "81": ("80", "80", 0.0)}
 _TURN_80 = "UPDATE BidTakeoffs SET Rotation=5 WHERE UID=80"
+_NOT_SHOWN = {
+    "bid 0": (
+        "INSERT INTO Bids (UID, JobName) VALUES (0, 'z')",
+        "DELETE FROM Bids WHERE UID=0",
+        "row 0 of the table Bids",
+    ),
+    "bid -1": (
+        "INSERT INTO Bids (UID, JobName) VALUES (-1, 'z')",
+        "DELETE FROM Bids WHERE UID=-1",
+        "row -1 of the table Bids",
+    ),
+    "project": (
+        "INSERT INTO BidProjects (UID, Name) VALUES (0, 'z')",
+        "DELETE FROM BidProjects WHERE UID=0",
+        "row 0 of the table BidProjects",
+    ),
+    "default layer": (
+        "INSERT INTO BidLayers (UID, IsTemplate, Name) VALUES (0, 1, 'z')",
+        "DELETE FROM BidLayers WHERE UID=0",
+        "row 0 of the table BidLayers",
+    ),
+    "locked default layer": (
+        (
+            "INSERT INTO BidLayers (UID, IsTemplate, IsLocked, Name) "
+            "VALUES (0, 1, 1, 'z')"
+        ),
+        "DELETE FROM BidLayers WHERE UID=0",
+        "row 0 of the table BidLayers",
+    ),
+}
 
 
 class DamagedRowRefreshTests(unittest.TestCase):
@@ -430,6 +462,30 @@ class DamagedRowRefreshTests(unittest.TestCase):
         refresh.rounds()
         self.assertEqual(refresh.shown_takeoffs()["80"], ("80", "80", 5.0))
         self.assertEqual((refresh.notices, self.message(refresh)), ([], ""))
+
+    def test_a_backout_is_damaged_only_when_it_lies_on_another_page(self):
+        to_page_82 = "UPDATE BidTakeoffs SET BidPageUID=82 WHERE UID=81"
+        for moved, notices, rotation in (((), 0, 5.0), ((to_page_82,), 1, 0.0)):
+            with self.subTest(moved=moved):
+                refresh = self.start()
+                refresh.execute(
+                    "INSERT INTO BidPages (UID, BidUID, Name) VALUES (82, 8, 'n')"
+                )
+                refresh.b_edits(
+                    "takeoff",
+                    "80",
+                    (
+                        "UPDATE BidTakeoffs SET ParentUID=80 WHERE UID=81",
+                        *moved,
+                        _TURN_80,
+                    ),
+                )
+                refresh.rounds()
+                self.assert_connected(refresh)
+                self.assertEqual(refresh.shown_takeoffs()["80"][2], rotation)
+                self.assertEqual(len(refresh.notices), notices)
+                for notice in refresh.notices:
+                    self.assertIn("row 81 of the table BidTakeoffs ", notice)
 
     def test_a_damaged_row_keeps_the_connection_and_the_last_good_picture(self):
         for name, (saved, damage, repair, row) in _DAMAGE.items():
@@ -654,6 +710,176 @@ class DamagedRowRefreshTests(unittest.TestCase):
             BidRef(refresh.a.database_id, "8")
         )
         self.assertEqual({page.uid for page in info.pages_without_folder}, {"80", "82"})
+
+    def reconnect(self, refresh) -> None:
+        refresh.a.store.arm("heartbeat", OSError(10054, "reset"))
+        refresh.rounds(30)
+        self.assertTrue(refresh.a.worker_alive())
+        self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+
+    def shown_lists(self, refresh) -> tuple:
+        file_entry = refresh.data.get_hierarchy().loaded_files[0]
+        layers = refresh.data.get_default_layer_snapshot(refresh.a.database_id)
+        return (
+            [project.name for project in file_entry.bid_projects.values()],
+            [bid.uid for bid in file_entry.orphan_bids],
+            [layer.name for layer in layers],
+        )
+
+    def test_a_damaged_row_of_no_bid_is_named_and_the_rest_goes_on(self):
+        for name, (damage, repair, words) in _NOT_SHOWN.items():
+            with self.subTest(damage=name):
+                refresh = self.start(self.journal())
+                refresh.execute("INSERT INTO BidProjects (UID, Name) VALUES (5, 'P')")
+                refresh.execute(
+                    "INSERT INTO BidLayers (UID, IsTemplate, Name) VALUES (5, 1, 'L')"
+                )
+                self.waiting(refresh, damage)
+                refresh.execute(_TURN_80)
+                refresh.rounds(40)
+                self.assertTrue(refresh.a.worker_alive())
+                self.assertEqual(refresh.a.state(), SynchronizationState.HEALTHY)
+                self.assertEqual(refresh.stored("81"), 7)
+                self.assertEqual(refresh.shown_takeoffs()["80"], ("80", "80", 5.0))
+                self.assertEqual(self.shown_lists(refresh), (["P"], ["8", "9"], ["L"]))
+                self.assertEqual(len(refresh.notices), 1)
+                self.assertIn(words, refresh.notices[0])
+                self.assertEqual(self.message(refresh), "")
+                self.reconnect(refresh)
+                self.assertEqual(len(refresh.notices), 1)
+                refresh.execute(repair)
+                self.reconnect(refresh)
+                self.assertEqual(len(refresh.notices), 1)
+                refresh.execute(damage)
+                self.reconnect(refresh)
+                self.assertEqual(len(refresh.notices), 2)
+
+    def test_damaged_rows_of_no_bid_are_named_together(self):
+        refresh = self.start()
+        for name in ("bid 0", "bid -1", "project", "locked default layer"):
+            refresh.execute(_NOT_SHOWN[name][0])
+        self.reconnect(refresh)
+        self.assertEqual(
+            refresh.notices,
+            [
+                (
+                    "Damaged in the database and not shown until repaired: row 0 of "
+                    "the table BidProjects, row -1 of the table Bids, row 0 of the "
+                    "table Bids, row 0 of the table BidLayers. Everything else works "
+                    "as before, and changes that are waiting are still saved."
+                )
+            ],
+        )
+
+    def test_a_damaged_row_of_no_bid_is_known_until_its_table_is_read_again(self):
+        refresh = self.start()
+        remote = refresh.a.coordinator._remote_reader
+        sound = remote.initial_reconciliation(refresh.a.database_id, None, 0)
+        rows = {
+            table: DamagedRow(table, "")
+            for table in ("Bids", "BidProjects", "BidLayers")
+        }
+        tree_only = replace(
+            sound,
+            batch=replace(sound.batch, changes=sound.batch.changes[:1]),
+            default_layers=None,
+        )
+        layers_only = replace(
+            sound,
+            batch=replace(sound.batch, changes=sound.batch.changes[1:2]),
+            hierarchy_file=None,
+        )
+        for table, other_reading, own_reading in (
+            ("Bids", layers_only, tree_only),
+            ("BidProjects", layers_only, tree_only),
+            ("BidLayers", tree_only, layers_only),
+        ):
+            with self.subTest(table=table):
+                refresh.notices.clear()
+                damaged = replace(own_reading, damaged_shared_rows=(rows[table],))
+                for hydrated, notices in (
+                    (damaged, 1),
+                    (other_reading, 1),
+                    (damaged, 1),
+                    (own_reading, 1),
+                    (damaged, 2),
+                ):
+                    self.assertTrue(refresh.a.reconciliation.apply(hydrated).applied)
+                    self.assertEqual(len(refresh.notices), notices)
+                self.assertIn(
+                    f": a row without a number in the table {table}. ",
+                    refresh.notices[0],
+                )
+
+    def test_a_damaged_row_of_no_bid_is_met_by_a_change_of_another_user(self):
+        for name, kind, uid in (
+            ("bid 0", "bid", "9"),
+            ("project", "bid", "9"),
+            ("locked default layer", "layer", "80"),
+        ):
+            with self.subTest(damage=name):
+                refresh = self.start()
+                refresh.b_edits(
+                    kind,
+                    uid,
+                    (
+                        _NOT_SHOWN[name][0],
+                        "UPDATE Bids SET JobName='Renamed' WHERE UID=9",
+                        "UPDATE BidLayers SET Name='Renamed' WHERE UID=80",
+                    ),
+                )
+                refresh.rounds()
+                self.assert_connected(refresh)
+                self.assertEqual(len(refresh.notices), 1)
+                self.assertIn(_NOT_SHOWN[name][2], refresh.notices[0])
+                self.assertEqual(self.message(refresh), "")
+                if kind == "bid":
+                    ref = BidRef(refresh.a.database_id, "9")
+                    info = refresh.data.get_hierarchy().find_bid_info(ref)
+                    self.assertEqual(info.name, "Renamed")
+                else:
+                    self.assertEqual(
+                        [layer.name for layer in refresh.project.bid_layers],
+                        ["Renamed"],
+                    )
+                refresh.b_edits(kind, uid)
+                refresh.rounds()
+                self.assertEqual(len(refresh.notices), 1)
+
+    def test_condition_folders_that_contain_each_other_are_shown_at_the_top(self):
+        for kind in ("condition", "takeoff"):
+            with self.subTest(saved=kind):
+                refresh = self.start()
+                refresh.b_edits(
+                    kind,
+                    "80",
+                    (
+                        (
+                            "INSERT INTO BidConditionFolders "
+                            "(UID, BidUID, Name, ParentUID) VALUES (81, 8, 'O', 80)"
+                        ),
+                        "UPDATE BidConditionFolders SET ParentUID=81 WHERE UID=80",
+                        (
+                            "UPDATE BidConditions SET BidConditionFolderUID=80 "
+                            "WHERE UID=80"
+                        ),
+                        _TURN_80,
+                    ),
+                )
+                refresh.rounds()
+                self.assert_connected(refresh)
+                self.assertEqual((refresh.notices, self.message(refresh)), ([], ""))
+                self.assertEqual(
+                    {
+                        uid: folder.parent_uid
+                        for uid, folder in (
+                            refresh.data.get_bid_condition_folders().items()
+                        )
+                    },
+                    {"80": "", "81": ""},
+                )
+                condition = refresh.data.get_bid_conditions()["80"]
+                self.assertEqual(condition.folder_uid, "80")
 
     def test_a_damaged_bid_that_was_deleted_leaves_the_tree(self):
         refresh = self.start()

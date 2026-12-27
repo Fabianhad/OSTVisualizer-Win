@@ -455,6 +455,28 @@ class RejectionTests(_AlignFixture):
             view.overlay_alignment_status_text(),
         )
 
+    def test_the_drawing_not_its_stored_size_decides_what_is_outside_the_page(self):
+        for width, height, inside, outside in (
+            (650.0, 830.0, (640.0, 820.0), (651.0, 820.0)),
+            (650.0, 830.0, (640.0, 820.0), (640.0, 831.0)),
+            (650.0, 830.0, (640.0, 820.0), (-1.0, 820.0)),
+            (650.0, 830.0, (640.0, 820.0), (640.0, -1.0)),
+            (580.0, 760.0, (570.0, 750.0), (600.0, 750.0)),
+            (580.0, 760.0, (570.0, 750.0), (570.0, 780.0)),
+        ):
+            with self.subTest(size=(width, height), outside=outside):
+                view, _ = self._view()
+                view._ensure_page_canvas(width * 2.0, height * 2.0)
+                self.assertTrue(view.start_overlay_alignment())
+                view.add_overlay_alignment_point((500.0, 700.0))
+                self.assertFalse(view.add_overlay_alignment_point(outside))
+                self.assertIn(
+                    texts.PLAN_VIEW_ALIGN_MESSAGE_POINT_OUTSIDE_THE_DRAWING,
+                    view.overlay_alignment_status_text(),
+                )
+                self.assertTrue(view.add_overlay_alignment_point(inside))
+                self.assertEqual(len(view._complete_overlay_align_pairs()), 1)
+
     def test_a_rejected_pair_is_dropped_and_the_last_good_preview_stays(self):
         view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))

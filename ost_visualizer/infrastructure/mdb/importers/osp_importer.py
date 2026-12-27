@@ -20,6 +20,7 @@ from ....presentation.visualization.exporters import ost_cab
 from ....shared.texts import (
     OSP_IMPORTER_LOG_OSP_IMPORT_COULD_NOT_RESOLVE_REFERENCED,
     OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
+    OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER,
 )
 from ...app_paths import get_default_working_dir
 from ..xml_documents import parse_xml_file
@@ -30,10 +31,10 @@ _DIRECT_IMAGE_MEMBER_DEPTH = 2
 
 logger = logging.getLogger(__name__)
 _OSP_TEMP_PREFIX = "ostv_osp_"
+_TEMP_NAME_RANDOM_LENGTH = 8
 _WINDOWS_PATH_LIMIT = 240
 _IMAGE_MEMBER_ROOT = "TempImages!.tmp"
 _IMAGE_PATH_ATTRS = ("ImagePath", "OverlayImagePath")
-_SYSTEM_DRIVE_VARIABLE = "SystemDrive"
 _WINDOWS_DEVICE_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {
@@ -46,6 +47,14 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 
 class _OspFormatError(ValueError):
     """Raised when an OSP archive violates the supported package format."""
+
+
+class _TempFolderTooLongError(OSError):
+    """Raised when even short names would not fit under the temporary folder."""
+
+
+def _temp_folder_path_is_too_long() -> _TempFolderTooLongError:
+    return _TempFolderTooLongError("the path of the temporary folder is too long")
 
 
 def _image_staging_content_address_collision(dest_path_name) -> _OspFormatError:
@@ -128,20 +137,6 @@ def _cab_extract_output_dir(path: Path) -> str:
     return "\\\\?\\" + resolved
 
 
-def _extract_temp_parent_candidates() -> list[Path]:
-    default_parent = Path(tempfile.gettempdir())
-    if os.name != "nt":
-        return [default_parent]
-    candidates = [default_parent]
-    drive_root = (
-        default_parent.anchor or f"{os.environ.get(_SYSTEM_DRIVE_VARIABLE, 'C:')}\\"
-    )
-    short_parent = Path(drive_root) / "OSTVTemp"
-    if short_parent != default_parent:
-        candidates.append(short_parent)
-    return candidates
-
-
 def _is_safe_extract_root(root: Path, member_names: tuple[str, ...]) -> bool:
     if os.name != "nt":
         return True
@@ -174,26 +169,13 @@ def _is_safe_cab_member_name(member_name: str) -> bool:
     )
 
 
-def _create_extract_temp_dir(member_names: tuple[str, ...]) -> Path:
-    fallback_error: OSError | None = None
-    candidates = _extract_temp_parent_candidates()
-    default_parent = candidates[0]
-    for parent in candidates:
-        try:
-            parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = Path(tempfile.mkdtemp(prefix=_OSP_TEMP_PREFIX, dir=str(parent)))
-        except OSError as exc:
-            fallback_error = exc
-            continue
-        if _is_safe_extract_root(tmp_path, member_names) or parent != default_parent:
-            return tmp_path
-        _remove_temp_tree(tmp_path)
-    try:
-        return Path(tempfile.mkdtemp(prefix=_OSP_TEMP_PREFIX))
-    except OSError as system_temp_error:
-        if fallback_error is not None:
-            raise fallback_error from system_temp_error
-        raise
+def _create_extract_temp_dir(file_names: tuple[str, ...]) -> Path:
+    parent = Path(tempfile.gettempdir())
+    longest_root = parent / (_OSP_TEMP_PREFIX + "x" * _TEMP_NAME_RANDOM_LENGTH)
+    if not _is_safe_extract_root(longest_root, file_names):
+        raise _temp_folder_path_is_too_long()
+    parent.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=_OSP_TEMP_PREFIX, dir=str(parent)))
 
 
 def _cab_member_destination(root: Path, member_name: str) -> Path:
@@ -260,6 +242,10 @@ def _inspect_package(member_names: Iterable[str]) -> _OspPackage:
 _DAMAGED_OSP = ImportResult(
     ImportStatus.DAMAGED, OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED
 )
+_TEMP_FOLDER_TOO_LONG = ImportResult(
+    ImportStatus.UNEXPECTED,
+    OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER,
+)
 
 
 def _log_corrupt_embedded_ost(osp_file_path: str, error: ET.ParseError) -> None:
@@ -270,7 +256,7 @@ def _log_corrupt_embedded_ost(osp_file_path: str, error: ET.ParseError) -> None:
     )
 
 
-def _log_damaged_osp(osp_file_path: str, error: Exception) -> None:
+def _log_refused_osp(osp_file_path: str, error: Exception) -> None:
     logger.error("Cannot import OSP %s: %s", osp_file_path, error)
 
 
@@ -290,11 +276,14 @@ class OspImporter:
                     str(ost_path), target_db_path, target_project_uid
                 )
         except _OspFormatError as exc:
-            _log_damaged_osp(osp_file_path, exc)
+            _log_refused_osp(osp_file_path, exc)
             return _DAMAGED_OSP
         except ET.ParseError as exc:
             _log_corrupt_embedded_ost(osp_file_path, exc)
             return _DAMAGED_OSP
+        except _TempFolderTooLongError as exc:
+            _log_refused_osp(osp_file_path, exc)
+            return _TEMP_FOLDER_TOO_LONG
         except Exception:
             logger.exception("Unexpected OSP import failure: %s", osp_file_path)
             return IMPORT_FAILED_UNEXPECTEDLY
@@ -315,27 +304,39 @@ class OspImporter:
                     recorder,
                 )
         except _OspFormatError as exc:
-            _log_damaged_osp(osp_file_path, exc)
+            _log_refused_osp(osp_file_path, exc)
             raise ValueError(OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED) from exc
         except ET.ParseError as exc:
             _log_corrupt_embedded_ost(osp_file_path, exc)
             raise ValueError(OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED) from exc
+        except _TempFolderTooLongError as exc:
+            _log_refused_osp(osp_file_path, exc)
+            raise ValueError(
+                OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER
+            ) from exc
 
     @contextmanager
     def _extracted_ost(self, osp_file_path: str):
         package = _inspect_package(ost_cab.list_cab(osp_file_path))
-        tmp_path = _create_extract_temp_dir(package.member_names)
+        used_members = (
+            package.ost_member_name,
+            *package.image_members_by_path.values(),
+        )
+        tmp_path = _create_extract_temp_dir(
+            tuple(_short_member_name(name) for name in used_members)
+        )
         try:
+            output_dir = _cab_extract_output_dir(tmp_path)
             for name in package.member_names:
-                _create_cab_member_parent_dir(tmp_path, name)
-            if not ost_cab.extract_cab(
-                osp_file_path, _cab_extract_output_dir(tmp_path)
-            ):
+                _create_cab_member_parent_dir(Path(output_dir), name)
+            if not ost_cab.extract_cab(osp_file_path, output_dir):
                 raise _osp_archive_could_not_be_extracted()
-            ost_path = _cab_member_path(tmp_path, package.ost_member_name)
+            _shorten_long_member_paths(tmp_path, used_members)
+            ost_path = _unpacked_member_path(tmp_path, package.ost_member_name)
             if not ost_path.is_file():
                 raise _embedded_ost_member_was_not_extracted(package.ost_member_name)
-            bid_name = bid_name_for_filename(ost_path.stem.rstrip(". "))
+            ost_stem = PureWindowsPath(package.ost_member_name).stem
+            bid_name = bid_name_for_filename(ost_stem.rstrip(". "))
             dest_dir = get_default_working_dir() / bid_name
             self._extract_images(
                 tmp_path,
@@ -399,14 +400,14 @@ class OspImporter:
         image_refs: list[_ImageReference],
     ) -> dict[str, str]:
         for image_ref in image_refs:
-            source_path = _cab_member_path(tmp_path, image_ref.member_name)
+            source_path = _unpacked_member_path(tmp_path, image_ref.member_name)
             if not source_path.is_file():
                 raise _image_member_was_not_extracted(image_ref.member_name)
         copied_paths: dict[str, str] = {}
         destinations_by_member: dict[str, str] = {}
         members_by_destination: dict[str, str] = {}
         for image_ref in image_refs:
-            source_path = _cab_member_path(tmp_path, image_ref.member_name)
+            source_path = _unpacked_member_path(tmp_path, image_ref.member_name)
             member_key = image_ref.member_name.casefold()
             destination = destinations_by_member.get(member_key)
             if destination is None:
@@ -486,10 +487,13 @@ def _image_destination_relative_path(member_name: str) -> Path:
     filename = member_parts[-1]
     if len(member_parts) == _DIRECT_IMAGE_MEMBER_DEPTH:
         return Path(filename)
-    digest = hashlib.sha1(
+    return Path("Images") / _member_name_digest(member_name) / filename
+
+
+def _member_name_digest(member_name: str) -> str:
+    return hashlib.sha1(
         member_name.casefold().encode("utf-8"), usedforsecurity=False
     ).hexdigest()[:16]
-    return Path("Images") / digest / filename
 
 
 def _non_conflicting_image_destination(source_path: Path, dest_path: Path) -> Path:
@@ -530,3 +534,23 @@ def _file_content_digest(path: Path) -> str:
 
 def _cab_member_path(root: Path, member_name: str) -> Path:
     return root.joinpath(*_windows_path_parts(member_name))
+
+
+def _short_member_name(member_name: str) -> str:
+    return _member_name_digest(member_name) + PureWindowsPath(member_name).suffix
+
+
+def _unpacked_member_path(root: Path, member_name: str) -> Path:
+    if _is_safe_extract_root(root, (member_name,)):
+        return _cab_member_path(root, member_name)
+    return root / _short_member_name(member_name)
+
+
+def _shorten_long_member_paths(root: Path, member_names: Iterable[str]) -> None:
+    extended_root = Path(_cab_extract_output_dir(root))
+    for member_name in member_names:
+        if _is_safe_extract_root(root, (member_name,)):
+            continue
+        unpacked_path = _cab_member_path(extended_root, member_name)
+        if unpacked_path.is_file():
+            unpacked_path.replace(extended_root / _short_member_name(member_name))

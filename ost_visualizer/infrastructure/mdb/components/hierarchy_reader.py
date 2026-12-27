@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -46,14 +47,38 @@ _GET_BID_FOLDER_PAGE_STRUCTURE_SELECT_2_SQL = (
 _LOAD_EMPLOYEE_MAP_SQL = "SELECT [UID], {first_name}, {last_name} FROM [Employees]"
 
 
+@dataclass(frozen=True)
+class DamagedRows:
+    by_bid: "dict[int, DamagedRow]" = field(default_factory=dict)
+    of_no_bid: "list[DamagedRow]" = field(default_factory=list)
+
+
+def readable_rows(rows, table: str, damaged_rows: "list[DamagedRow] | None"):
+    readable = rows
+    if damaged_rows is not None:
+        readable = []
+        for row in rows:
+            try:
+                require_valid_unique_bid_owned_uids((row[0],), table)
+            except DamagedBidRowError as exc:
+                damaged_rows.append(exc.row)
+            else:
+                readable.append(row)
+    require_valid_unique_bid_owned_uids((row[0] for row in readable), table)
+    return readable
+
+
 class HierarchyReaderMixin:
     def _parse_hierarchy(
         self,
         connection: "pyodbc.Connection",
         file_path: str,
-        damaged_rows_by_bid: "dict[int, DamagedRow] | None" = None,
+        damaged_rows: DamagedRows | None = None,
     ) -> HierarchyFileEntry:
         database_name = Path(file_path).stem
+        damaged_rows_of_no_bid = (
+            None if damaged_rows is None else damaged_rows.of_no_bid
+        )
         schema = self._schema(connection)
         schema.require_column("BidProjects", "UID")
         schema.require_column("BidProjects", "Name")
@@ -74,9 +99,8 @@ class HierarchyReaderMixin:
                     project_description=project_description
                 )
             )
-            project_rows = cursor.fetchall()
-            require_valid_unique_bid_owned_uids(
-                (row[0] for row in project_rows), "BidProjects"
+            project_rows = readable_rows(
+                cursor.fetchall(), "BidProjects", damaged_rows_of_no_bid
             )
             for project_uid, bid_name, description in project_rows:
                 project_uid_str = str(project_uid)
@@ -110,8 +134,7 @@ class HierarchyReaderMixin:
                     bid_select=bid_select, bid_order=bid_order
                 )
             )
-            bid_rows = cursor.fetchall()
-            require_valid_unique_bid_owned_uids((row.UID for row in bid_rows), "Bids")
+            bid_rows = readable_rows(cursor.fetchall(), "Bids", damaged_rows_of_no_bid)
         status_map = self._load_status_map(connection)
         employee_map = self._load_employee_map(connection)
         for bid_row in bid_rows:
@@ -123,9 +146,9 @@ class HierarchyReaderMixin:
                     connection, bid_uid, schema
                 )
             except DamagedBidRowError as exc:
-                if damaged_rows_by_bid is None:
+                if damaged_rows is None:
                     raise
-                damaged_rows_by_bid[int(bid_uid)] = exc.row
+                damaged_rows.by_bid[int(bid_uid)] = exc.row
                 folders, pages_without_folder = {}, []
             raw_status_uid = (
                 str(bid_row.JobStatusUID) if bid_row.JobStatusUID is not None else None

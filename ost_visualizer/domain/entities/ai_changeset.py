@@ -214,6 +214,11 @@ class ProposedTakeoff:
                 ERROR_INVALID_GEOMETRY,
                 AI_CHANGESET_MESSAGE_THE_HOLES_OF_A_SLAB_MUST_NOT,
             )
+        if self.holes and _leaves_nothing(self.polygon, self.holes):
+            raise ChangesetError(
+                ERROR_INVALID_GEOMETRY,
+                AI_CHANGESET_MESSAGE_A_POLYGON_MUST_ENCLOSE_AN_AREA,
+            )
 
 
 def _ring_points(ring: tuple[float, ...]) -> list[tuple[float, float]]:
@@ -261,10 +266,24 @@ def _properly_cross(first_start, first_end, second_start, second_end) -> bool:
     return d1 * d2 < 0.0 and d3 * d4 < 0.0
 
 
+def _area_from(ring: tuple[float, ...], origin: tuple[float, ...]) -> float:
+    moved = tuple(value - origin[index % 2] for index, value in enumerate(ring))
+    return abs(polygon_area(moved))
+
+
+def _leaves_nothing(
+    outline: tuple[float, ...], holes: tuple[tuple[float, ...], ...]
+) -> bool:
+    origin = outline[:2]
+    left = _area_from(outline, origin) - sum(_area_from(hole, origin) for hole in holes)
+    length = sum(math.dist(*edge) for edge in _edges(_ring_points(outline)))
+    return left <= _SAME_POINT_IN * length
+
+
 def ring_within(inner: tuple[float, ...], outer: tuple[float, ...]) -> bool:
     inner_points = _ring_points(inner)
     outer_points = _ring_points(outer)
-    if abs(polygon_area(inner)) >= abs(polygon_area(outer)):
+    if _leaves_nothing(outer, (inner,)):
         return False
     if not all(_inside_or_on(point, outer_points) for point in inner_points):
         return False

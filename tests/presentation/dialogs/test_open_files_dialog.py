@@ -814,6 +814,11 @@ class OpenFilesTableTests(unittest.TestCase):
             self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
             self.assertEqual(len(dialog.get_file_entries()), 1)
 
+    def test_another_key_does_not_close_the_window(self):
+        dialog = self._dialog([FileEntry(str(self._file("Alpha.mdb")))])
+        QTest.keyClick(dialog, QtCore.Qt.Key.Key_F2)
+        self.assertTrue(dialog.isVisible())
+
     def test_a_cancelled_file_choice_adds_nothing(self):
         dialog = self._dialog([])
         with patch.object(

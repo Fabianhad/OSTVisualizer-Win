@@ -59,6 +59,9 @@ from ost_visualizer.application.dtos.queue_submission_failure import (
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.utils.non_cryptographic_random import (
     NonCryptographicRandom,
 )
@@ -112,6 +115,7 @@ from ost_visualizer.presentation.texts import (
     UNDO_REDO_SERVICE_TITLE_UNDO,
 )
 from ost_visualizer.presentation.utils import (
+    annotation_text_refusal,
     lock_refusal as lock_refusal_module,
     messagebox as messagebox_module,
     named_view_validation as validation_module,
@@ -3765,6 +3769,27 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
                     self.assertEqual(self.undo_labels(), steps)
                     self.assertIs(self.undo.can_undo(), bool(steps))
                     self.assertEqual(self.page_state() == self.OLD, not steps)
+
+    def test_an_undo_whose_commit_fails_reloads_and_draws_nothing(self):
+        forbid_message_boxes(self)
+        undo = UndoRedoService()
+        undo.set_active_bid(BidRef("bid.mdb", "7"))
+        handler = self.handler(undo=undo)
+        handler.save_current_page_overlay_placement(*self.NEW)
+        self.assertIs(undo.can_undo(), True)
+        self.bus.events.clear()
+        self.write.save_page_overlay_placement_result = lambda *_args, **_options: (
+            fail_with(DatabaseCommitError("HY000"))
+        )
+        undo.undo()
+        self.assertEqual(
+            self.bus.events,
+            [PlanViewActionHandlerUncertainSaveTests.NOTICE_WITH_CLEARED_UNDO],
+        )
+        self.assertEqual(self.write.reloads, ["bid.mdb"])
+        self.assertEqual(self.page_state(), self.NEW)
+        self.assertEqual(self.plan_view.projected_overlay_rects, [])
+        self.assertFalse(undo.can_undo() or undo.can_redo())
 
     def test_undo_and_redo_of_a_placement_follow_a_later_scale(self):
         handler = self.saving_handler(sql=True)
@@ -13945,6 +13970,15 @@ class PlanViewActionHandlerPreparedPropertyCompletionTests(
                     self.assertEqual(undo.count, 0)
                     self.assertEqual(undo.forward_mutations, [])
 
+    def test_a_current_owner_gets_its_selection_and_history(self):
+        handler, plan_view, _write, _data, undo = self._setup()
+        complete, _abort = self._prepare(handler, owner_is_current=lambda: True)
+        plan_view.selected = set()
+        complete(_committed())
+        self.assertEqual(plan_view.selected, {"t1"})
+        self.assertEqual(undo.count, 1)
+        self.assertEqual(undo.forward_mutations, [])
+
     def test_a_current_owner_is_restored_by_a_failure_and_by_an_abort(self):
         for via_abort in (False, True):
             with self.subTest(via_abort=via_abort):
@@ -20263,11 +20297,11 @@ class PlanViewActionHandlerInsertResultTests(_PlanViewActionHandlerFixture):
 
 
 class PlanViewActionHandlerUnstorableAnnotationTextTests(_PlanViewActionHandlerFixture):
-    """Annotation text that the Access database cannot store is refused by name."""
+    """Annotation text that the database cannot store is refused by name."""
 
-    EURO_MESSAGE = (
+    OMEGA_MESSAGE = (
         "The annotation text was not saved because this database cannot store the "
-        'character "€" (U+20AC). Remove or replace that character, then try '
+        'character "Ω" (U+03A9). Remove or replace that character, then try '
         "again."
     )
 
@@ -20299,46 +20333,68 @@ class PlanViewActionHandlerUnstorableAnnotationTextTests(_PlanViewActionHandlerF
                     color="#ff0000",
                     width=1.0,
                     layer_uid="L1",
-                    properties={"Text": "Cost 5 €"},
+                    properties={"Text": "Cost 5 Ω"},
                 )
                 bid = handler._ui_state.get_selected_bid_ref()
-                with patch.object(handler_module, "show_warning") as warning:
+                with patch.object(annotation_text_refusal, "show_warning") as warning:
                     self.assertEqual(handler._insert_annotations_fast(bid, [spec]), [])
                 self.assertEqual(ann_write.insert_calls, [])
                 warning.assert_called_once_with(
-                    handler._plan_view, "Annotation Text", self.EURO_MESSAGE
+                    handler._plan_view, "Annotation Text", self.OMEGA_MESSAGE
                 )
 
     def test_an_edited_text_with_an_unstorable_character_is_refused_and_restored(
         self,
     ):
         handler, ann_write = self._handler()
-        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Cost €"})]
-        with patch.object(handler_module, "show_warning") as warning:
+        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Cost Ω"})]
+        with patch.object(annotation_text_refusal, "show_warning") as warning:
             handler.on_annotation_text_properties_flushed(changes)
         self.assertEqual(ann_write.text_property_calls, [])
         self.assertEqual(handler._plan_view.restored_text_properties, [changes])
         warning.assert_called_once_with(
-            handler._plan_view, "Annotation Text", self.EURO_MESSAGE
+            handler._plan_view, "Annotation Text", self.OMEGA_MESSAGE
         )
 
-    def test_latin_1_text_is_still_saved(self):
+    def test_windows_1252_text_is_still_saved(self):
         handler, ann_write = self._handler()
-        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Café °"})]
-        with patch.object(handler_module, "show_warning") as warning:
+        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Café ° 5 € “q”"})]
+        with patch.object(annotation_text_refusal, "show_warning") as warning:
             handler.on_annotation_text_properties_flushed(changes)
         warning.assert_not_called()
         self.assertEqual(len(ann_write.text_property_calls), 1)
 
-    def test_a_sql_bid_stores_a_text_that_access_cannot(self):
+    def test_a_shared_database_refuses_an_edited_text_at_once(self):
         handler, _ann_write = self._handler(sql=True)
-        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Cost €"})]
-        with patch.object(handler_module, "show_warning") as warning:
+        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "Cost Ω"})]
+        with patch.object(annotation_text_refusal, "show_warning") as warning:
+            handler.on_annotation_text_properties_flushed(changes)
+        warning.assert_called_once_with(
+            handler._plan_view, "Annotation Text", self.OMEGA_MESSAGE
+        )
+        self.assertEqual(handler._write_svc.queued_properties, [])
+        self.assertEqual(handler._plan_view.restored_text_properties, [changes])
+
+    def test_a_shared_database_refuses_a_new_text_at_once(self):
+        handler, ann_write = self._handler(sql=True)
+        with patch.object(annotation_text_refusal, "show_warning") as warning:
+            handler.on_text_annotation_created(
+                [1.0, 2.0, 3.0, 4.0], "p1", {"Text": "Cost Ω"}
+            )
+        warning.assert_called_once_with(
+            handler._plan_view, "Annotation Text", self.OMEGA_MESSAGE
+        )
+        self.assertEqual(handler._write_svc.queued_pastes, [])
+        self.assertEqual(ann_write.insert_calls, [])
+
+    def test_a_shared_database_still_queues_windows_1252_text(self):
+        handler, _ann_write = self._handler(sql=True)
+        changes = [("a1", "text", {"Text": "Cost"}, {"Text": "5 € “q”"})]
+        with patch.object(annotation_text_refusal, "show_warning") as warning:
             handler.on_annotation_text_properties_flushed(changes)
         warning.assert_not_called()
         (queued,) = handler._write_svc.queued_properties
-        self.assertEqual(queued[3], [("a1", "text", {"Text": "Cost €"})])
-        self.assertEqual(handler._plan_view.restored_text_properties, [])
+        self.assertEqual(queued[3], [("a1", "text", {"Text": "5 € “q”"})])
 
 
 class PlanViewActionHandlerBlankNamedViewRenameTests(_PlanViewActionHandlerFixture):
@@ -22836,6 +22892,25 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
                 self.assertEqual(_write_count(write), 0)
                 self.assertEqual(write.local_pastes, [])
                 self.assertEqual(undo.count, 0)
+
+    def test_a_refused_local_paste_is_told_once(self):
+        handler, _plan_view, write, _ann_write, _data, _undo = self._handler()
+        write.uid_batches = [[]]
+        handler._clipboard_svc = FakeClipboard([self._regular()])
+        handler.on_paste_requested()
+        self.assertEqual(
+            [
+                event
+                for event in handler._event_bus.events
+                if event[0] == AppEvents.STATUS_NOTICE
+            ],
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {"message": _GENERIC_REFUSAL, "unsaved_change": True},
+                )
+            ],
+        )
 
     def test_a_regular_takeoff_pasted_with_a_hole_does_not_need_the_place_right(self):
         allowed = set(Feature) - {Feature.PLACE_PLAN_ITEMS}
@@ -26546,6 +26621,249 @@ class PlanViewActionHandlerRefusedAccessHistoryTests(_PlanViewActionHandlerFixtu
                         )
                     ],
                 )
+
+
+class PlanViewActionHandlerUncertainSaveTests(_PlanViewActionHandlerFixture):
+    """A failed commit is told as uncertain and answered with a reload, not a refusal."""
+
+    BID = BidRef("bid.mdb", "7")
+    STEPS = PlanViewActionHandlerRefusedAccessHistoryTests.STEPS
+    NOTICE = (
+        AppEvents.STATUS_NOTICE,
+        {
+            "message": (
+                "It is not certain that your change was saved, because the database "
+                "failed at the last step of saving. Check the change before you "
+                "continue."
+            ),
+            "unsaved_change": True,
+        },
+    )
+    NOTICE_WITH_CLEARED_UNDO = (
+        AppEvents.STATUS_NOTICE,
+        {
+            "message": (
+                "It is not certain that your change was saved, because the database "
+                "failed at the last step of saving. The Undo history was cleared. "
+                "Check the change before you continue."
+            ),
+            "unsaved_change": True,
+        },
+    )
+    EDITS = (
+        ("on_condition_text_properties_flushed", 1),
+        ("on_assign_to_area", 1),
+        ("on_reassign_condition", 2),
+        ("on_set_negative", 2),
+        ("on_set_curved", 2),
+        ("on_positions_flushed", 2),
+        ("on_annotation_text_properties_flushed", 1),
+        ("on_annotation_styles_flushed", 1),
+        ("on_rotations_flushed", 1),
+        ("on_group_rotation_flushed", 3),
+        ("on_takeoff_created", 3),
+        ("on_annotation_created", 3),
+        ("on_text_annotation_created", 3),
+        ("on_named_view_created", 3),
+        ("on_hotlink_placement_requested", 2),
+        ("on_hole_created", 4),
+        ("on_elements_deleted", 1),
+        ("on_paste_requested", 0),
+        ("on_paste_backouts_placed", 2),
+    )
+
+    _session = PlanViewActionHandlerRefusedAccessHistoryTests._session
+    _notices = PlanViewActionHandlerRefusedAccessHistoryTests._notices
+
+    def _fail_every_commit(self, *services):
+        def fail(*_args, **_options):
+            fail_with(DatabaseCommitError("HY000"))
+
+        for service in services:
+            for name in dir(service):
+                if name.startswith(("execute_", "insert_", "save_", "delete_", "set_")):
+                    setattr(service, name, fail)
+
+    def _assert_told_and_reloaded(self, handler, undo, write, act):
+        reloads = len(write.reloads)
+        notice = (
+            self.NOTICE_WITH_CLEARED_UNDO
+            if undo.can_undo() or undo.can_redo()
+            else self.NOTICE
+        )
+        with self.assertLogs("ost_visualizer", "INFO") as logs:
+            act()
+        self.assertEqual(self._notices(handler), [notice])
+        self.assertEqual(write.reloads[reloads:], ["bid.mdb"])
+        self.assertEqual(len(logs.output), 1, logs.output)
+        self.assertIn("HY000", logs.output[0])
+        self.assertNotIn("98765", logs.output[0])
+        self.assertFalse(undo.can_undo() or undo.can_redo())
+
+    def test_every_edit_with_a_failed_commit_is_told_once_and_reloads(self):
+        forbid_message_boxes(self)
+        for name, _moves, step in self.STEPS:
+            with self.subTest(name):
+                handler, undo, _data, services = self._session()
+                handler.on_set_negative(["t1"], True)
+                self.assertIs(undo.can_undo(), True)
+                self._fail_every_commit(*services)
+                self._assert_told_and_reloaded(
+                    handler,
+                    undo,
+                    services[0],
+                    lambda h=handler, s=step: s(h, 98765.0),
+                )
+
+    def test_an_undo_or_redo_with_a_failed_commit_leaves_no_step(self):
+        forbid_message_boxes(self)
+        for name, _moves, step in self.STEPS:
+            for redo in (False, True):
+                with self.subTest(name, redo=redo):
+                    handler, undo, _data, services = self._session()
+                    step(handler, 98765.0)
+                    if redo:
+                        undo.undo()
+                    self._fail_every_commit(*services)
+                    self._assert_told_and_reloaded(
+                        handler, undo, services[0], undo.redo if redo else undo.undo
+                    )
+                    self.assertIs(undo.undo_waits_for_save(), False)
+
+    def test_every_way_to_edit_the_plan_answers_a_failed_commit(self):
+        for name, count in self.EDITS:
+            with self.subTest(name):
+                handler, undo, _data, (write, _ann_write) = self._session()
+                handler._is_allowed = lambda _feature: fail_with(
+                    DatabaseCommitError("HY000")
+                )
+                handler._ui_state = SimpleNamespace(
+                    get_selected_bid_ref=lambda: fail_with(DatabaseCommitError("HY000"))
+                )
+                self._assert_told_and_reloaded(
+                    handler,
+                    undo,
+                    write,
+                    lambda h=handler, n=name, c=count: getattr(h, n)(*([["x"]] * c)),
+                )
+
+    def test_the_view_keeps_the_reloaded_values_or_goes_back_without_a_reload(self):
+        cases = {
+            "takeoff move": (
+                "restored_positions",
+                [([("t1", [0.0, 0.0], [2.0, 1.0])], [])],
+            ),
+            "rotation": ("restored_rotations", [[("t1", 0.0, 2.0)]]),
+            "text": (
+                "restored_text_properties",
+                [[("a1", "rect", {"Text": "old"}, {"Text": "2.0"})]],
+            ),
+            "style": (
+                "restored_annotation_styles",
+                [[("a1", "rect", {"Width": 1.0}, {"Width": 2.0})]],
+            ),
+            "delete of a takeoff": ("selected", {"t1"}),
+        }
+        for name, _moves, step in self.STEPS:
+            if name not in cases:
+                continue
+            attribute, restored = cases[name]
+            for reloaded in (True, False):
+                with self.subTest(name, reloaded=reloaded):
+                    handler, _undo, _data, services = self._session()
+                    self._fail_every_commit(*services)
+                    services[0].reload_and_notify = lambda _path, r=reloaded: r
+                    step(handler, 2.0)
+                    self.assertEqual(self._notices(handler), [self.NOTICE])
+                    self.assertEqual(
+                        getattr(handler._plan_view, attribute),
+                        type(restored)() if reloaded else restored,
+                    )
+
+    def test_label_and_group_edits_go_back_without_a_reload(self):
+        handler, _undo, _data, services = self._session()
+        self._fail_every_commit(*services)
+        services[0].reload_and_notify = lambda _path: False
+        moves = [("t1", [0.0, 0.0], [2.0, 1.0])]
+        turns = [("t1", 0.0, 45.0)]
+        label = [("t1", "name", {"name_font_size": 8}, {"name_font_size": 9})]
+        handler.on_group_rotation_flushed(moves, [], turns)
+        handler.on_condition_text_properties_flushed(label)
+        view = handler._plan_view
+        self.assertEqual(view.restored_positions, [(moves, [])])
+        self.assertEqual(view.restored_rotations, [turns])
+        self.assertEqual(view.restored_condition_text_properties, [label])
+
+    def test_an_edit_without_a_preview_is_told_when_the_reload_fails_too(self):
+        handler, undo, _data, services = self._session()
+        self._fail_every_commit(*services)
+        services[0].reload_and_notify = lambda _path: False
+        handler.on_set_negative(["t1"], True)
+        self.assertEqual(self._notices(handler), [self.NOTICE])
+        self.assertFalse(undo.can_undo())
+
+    def test_a_reload_that_leaves_the_bid_announces_no_deleted_note(self):
+        handler, _undo, data, services = self._session()
+        self._fail_every_commit(*services)
+
+        def reload(_path):
+            data.annotations = []
+            data.get_current_bid_ref = lambda: None
+            return True
+
+        services[0].reload_and_notify = reload
+        handler.on_elements_deleted(["a1_rect"])
+        self.assertEqual(
+            [event for event, _payload in handler._event_bus.events],
+            [AppEvents.STATUS_NOTICE],
+        )
+
+    def test_the_second_window_learns_of_a_note_the_reload_no_longer_holds(self):
+        for reloaded, gone, expected in (
+            (True, True, [(("p1", "rect", "a1"),)]),
+            (True, False, []),
+            (False, True, []),
+        ):
+            with self.subTest(reloaded=reloaded, gone=gone):
+                handler, _undo, data, services = self._session()
+                self._fail_every_commit(*services)
+
+                def reload(_path, data=data, gone=gone, reloaded=reloaded):
+                    if gone:
+                        data.annotations = []
+                    return reloaded
+
+                services[0].reload_and_notify = reload
+                handler.on_elements_deleted(["a1_rect"])
+                self.assertEqual(
+                    [
+                        payload["identities"]
+                        for event, payload in handler._event_bus.events
+                        if event == AppEvents.ANNOTATION_LIFETIMES_DELETED
+                    ],
+                    expected,
+                )
+
+    def test_a_save_of_another_database_keeps_the_undo_history(self):
+        handler, undo, _data, (write, _ann_write) = self._session()
+        handler.on_set_negative(["t1"], True)
+        handler.save_or_reload(
+            "other.mdb", lambda: fail_with(DatabaseCommitError("HY000"))
+        )
+        self.assertEqual(self._notices(handler), [self.NOTICE])
+        self.assertEqual(write.reloads, ["other.mdb"])
+        self.assertIs(undo.can_undo(), True)
+
+    def test_a_step_that_can_only_be_redone_is_named_as_cleared_too(self):
+        handler, undo, _data, _services = self._session()
+        handler.on_set_negative(["t1"], True)
+        undo.undo()
+        self.assertEqual((undo.can_undo(), undo.can_redo()), (False, True))
+        handler.save_or_reload(
+            "bid.mdb", lambda: fail_with(DatabaseCommitError("HY000"))
+        )
+        self.assertEqual(self._notices(handler), [self.NOTICE_WITH_CLEARED_UNDO])
+        self.assertIs(undo.can_redo(), False)
 
 
 class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):

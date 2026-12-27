@@ -19,8 +19,10 @@ from unittest.mock import patch
 
 from sql_server.python.ostv_sql_admin import admin, common
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    ADMINISTRATOR_LOGIN_IS_SA,
     HOSTILE_PASSWORDS,
     built_statements,
+    private_state_with_login_sa,
     windows_safe_replace,
 )
 
@@ -1003,6 +1005,28 @@ class SqlAdminMainTests(unittest.TestCase):
             (code, out, err),
             (1, "", "RuntimeError: private state root is missing\n"),
         )
+
+    def test_every_command_refuses_the_administrator_login_sa_before_its_first_step(
+        self,
+    ):
+        commands = {command: entry[1] for command, entry in self.COMMANDS.items()}
+        commands |= {"validate": (), "backup": ()}
+        for command, extra in commands.items():
+            with (
+                self.subTest(command=command),
+                tempfile.TemporaryDirectory() as folder,
+                private_state_with_login_sa(Path(folder)) as files,
+                patch.object(admin, "PRIVATE_STATE_ROOT", common.PRIVATE_STATE_ROOT),
+                patch.object(common.pyodbc, "connect") as connect,
+            ):
+                before = files()
+                code, out, err = self.run_main([command, *extra])
+                self.assertEqual(
+                    (code, out, err),
+                    (1, "", f"RuntimeError: {ADMINISTRATOR_LOGIN_IS_SA}\n"),
+                )
+                connect.assert_not_called()
+                self.assertEqual(files(), before)
 
     def test_every_reason_of_a_failed_migration_is_printed_without_a_password(self):
         generated = common.GENERATED_CREDENTIAL_PREFIX + "a" * 96

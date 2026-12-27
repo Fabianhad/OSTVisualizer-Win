@@ -88,7 +88,7 @@ class PositionStorageSerializationTests(unittest.TestCase):
 
 
 class TextAnnotationStorageTests(unittest.TestCase):
-    def test_legacy_text_encoding_rejects_unrepresentable_characters_without_replacement(
+    def test_text_encoding_rejects_unrepresentable_characters_without_replacement(
         self,
     ):
         for text in ("中文", "\U0001f600"):
@@ -106,15 +106,21 @@ class TextAnnotationStorageTests(unittest.TestCase):
         )
 
     def test_text_roundtrip_preserves_significant_whitespace(self):
-        for text in ("", " \t ", "  indented\nsecond line  \n", "café 'quote'\tend "):
+        for text in (
+            "",
+            " \t ",
+            "  indented\nsecond line  \n",
+            "café 'quote'\tend ",
+            "5 € “q”",
+        ):
             with self.subTest(text=text):
                 self.assertEqual(
                     decode_annotation_text(encode_annotation_text(text)), text
                 )
 
-    def test_text_uses_latin1_bytes_and_decoding_normalizes_crlf_and_nul(self):
-        self.assertEqual(encode_annotation_text("café"), b"caf\xe9")
-        self.assertEqual(decode_annotation_text(b"caf\xe9"), "café")
+    def test_text_uses_windows_1252_bytes_and_decoding_normalizes_crlf_and_nul(self):
+        self.assertEqual(encode_annotation_text("café €"), b"caf\xe9 \x80")
+        self.assertEqual(decode_annotation_text(b"caf\xe9 \x80"), "café €")
         self.assertEqual(decode_annotation_text(b"a\r\nb\x00c"), "a\nbc")
 
 

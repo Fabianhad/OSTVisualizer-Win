@@ -5,7 +5,8 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from ost_visualizer.application.dtos.annotation_caption_dto import (
     AnnotationCaptionSettingsDto,
@@ -55,6 +56,10 @@ def _pdfium_could_not_open(path) -> AssertionError:
     return AssertionError(f"PDFium could not open {path}")
 
 
+def _picture_not_written(path) -> AssertionError:
+    return AssertionError(f"Qt could not write {path}")
+
+
 def _write_pdf(path, width, height, centers):
     content = b"".join(
         b"0 g %.4f %.4f %.4f %.4f re f\n"
@@ -80,6 +85,23 @@ def _write_pdf(path, width, height, centers):
     Path(path).write_bytes(data)
 
 
+def _write_tiff(path, width, height, centers):
+    image = QImage(
+        round(width * _SCALE), round(height * _SCALE), QImage.Format.Format_RGB32
+    )
+    image.fill(QColor(255, 255, 255))
+    painter = QPainter(image)
+    size = _MARK * _SCALE
+    for x, y in centers:
+        painter.fillRect(
+            QRectF(x * _SCALE - size / 2.0, y * _SCALE - size / 2.0, size, size),
+            QColor(0, 0, 0),
+        )
+    painter.end()
+    if not image.save(str(path)):
+        raise _picture_not_written(path)
+
+
 def _overlay_marks():
     return [
         (u * _WIDTH, v * _HEIGHT)
@@ -87,15 +109,16 @@ def _overlay_marks():
     ]
 
 
-def _shown_with_the_page(point, rotation, flip_x, flip_y):
+def _shown_with_the_page(point, rotation, flip_x, flip_y, size=(_WIDTH, _HEIGHT)):
+    width, height = size
     x, y = point
-    x = _WIDTH - x if flip_x else x
-    y = _HEIGHT - y if flip_y else y
+    x = width - x if flip_x else x
+    y = height - y if flip_y else y
     return {
         0: (x, y),
-        90: (y, _WIDTH - x),
-        180: (_WIDTH - x, _HEIGHT - y),
-        270: (_HEIGHT - y, x),
+        90: (y, width - x),
+        180: (width - x, height - y),
+        270: (height - y, x),
     }[rotation]
 
 
@@ -154,10 +177,7 @@ def _pdf_pixels(path):
     return _Pixels(width, height, pixel)
 
 
-class OverlayAlignmentAgreementTests(unittest.TestCase):
-    """After a three-point alignment the on-screen composite and the exported
-    PDF draw each overlay mark on its drawing mark, within half a point."""
-
+class _OverlayExportHarness(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="ostv_overlay_align_")
         self.addCleanup(temp.cleanup)
@@ -179,22 +199,6 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
             page_index=0,
             image_show_mode=SHOW_BOTH,
             overlay_rect=(0.0, 0.0, _WIDTH, _HEIGHT),
-        )
-
-    def _aligned_page(self):
-        start = page_overlay_placement(self.page)
-        result = solve_overlay_alignment(
-            start,
-            list(zip(_overlay_marks(), _MARKS, strict=False)),
-            (0.0, 0.0, _WIDTH, _HEIGHT),
-        )
-        self.assertLess(result.max_error, 1e-6)
-        storage = overlay_storage_for(self.page, result.placement)
-        return replace(
-            self.page,
-            overlay_rect=storage.rect,
-            overlay_rotation=storage.rotation,
-            overlay_resized=storage.resized,
         )
 
     def _composite(self, page):
@@ -223,6 +227,27 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
         )
         self.assertTrue(result.success, result.error_message)
         return _pdf_pixels(self.output)
+
+
+class OverlayAlignmentAgreementTests(_OverlayExportHarness):
+    """After a three-point alignment the on-screen composite and the exported
+    PDF draw each overlay mark on its drawing mark, within half a point."""
+
+    def _aligned_page(self):
+        start = page_overlay_placement(self.page)
+        result = solve_overlay_alignment(
+            start,
+            list(zip(_overlay_marks(), _MARKS, strict=False)),
+            (0.0, 0.0, _WIDTH, _HEIGHT),
+        )
+        self.assertLess(result.max_error, 1e-6)
+        storage = overlay_storage_for(self.page, result.placement)
+        return replace(
+            self.page,
+            overlay_rect=storage.rect,
+            overlay_rotation=storage.rotation,
+            overlay_resized=storage.resized,
+        )
 
     def _visible_base_ink(self, pixels, mark):
         cx, cy = mark
@@ -302,6 +327,136 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
         expected = (14.0, -9.0, 384.0, 291.0)
         for actual, value in zip(page.overlay_rect, expected, strict=False):
             self.assertAlmostEqual(actual, value, places=6)
+
+
+class OverlayOnADrawingOfAnotherSizeTests(_OverlayExportHarness):
+    """The overlay keeps its stored place and size in the exported PDF when the
+    drawing file is not as large as the stored page."""
+
+    def setUp(self):
+        super().setUp()
+        self.scan = self.base.with_suffix(".tif")
+        self.overlay_scan = self.overlay.with_suffix(".tif")
+        _write_pdf(self.overlay, _WIDTH, _HEIGHT, _MARKS)
+        _write_tiff(self.overlay_scan, _WIDTH, _HEIGHT, _MARKS)
+
+    def _assert_overlay_marks_in_place(self, page, size, marks=_MARKS):
+        exported = self._export(page)
+        turned = page.rotation in (90, 270)
+        self.assertEqual(
+            (exported.width / _SCALE, exported.height / _SCALE),
+            size[::-1] if turned else size,
+        )
+        for mark in marks:
+            point = _shown_with_the_page(
+                mark, page.rotation, page.flip_x, page.flip_y, size
+            )
+            printed = exported.ink_centroid(point, channel=0)
+            self.assertIsNotNone(printed, mark)
+            self.assertLess(math.dist(printed, point), _TOLERANCE_PTS, mark)
+
+    def _assert_in_place_in_every_turn(self, page, size):
+        for overlay, show_mode, rotation, flip_x, flip_y in itertools.product(
+            (self.overlay, self.overlay_scan),
+            (SHOW_OVERLAY, SHOW_BOTH),
+            (0, 90, 180, 270),
+            (False, True),
+            (False, True),
+        ):
+            with self.subTest(
+                size=size,
+                overlay=overlay.suffix,
+                show_mode=show_mode,
+                rotation=rotation,
+                flip_x=flip_x,
+                flip_y=flip_y,
+            ):
+                self._assert_overlay_marks_in_place(
+                    replace(
+                        page,
+                        overlay_image_path=str(overlay),
+                        image_show_mode=show_mode,
+                        rotation=rotation,
+                        flip_x=flip_x,
+                        flip_y=flip_y,
+                    ),
+                    size,
+                )
+
+    def test_a_full_page_overlay_keeps_its_stored_size_on_a_larger_drawing(self):
+        size = (416.0, 312.0)
+        _write_pdf(self.base, *size, _MARKS)
+        self._assert_in_place_in_every_turn(self.page, size)
+
+    def test_a_full_page_overlay_keeps_its_stored_size_on_a_smaller_drawing(self):
+        size = (384.0, 288.0)
+        _write_pdf(self.base, *size, _MARKS)
+        self._assert_in_place_in_every_turn(self.page, size)
+
+    def test_a_full_page_overlay_keeps_its_stored_size_on_a_drawing_of_another_shape(
+        self,
+    ):
+        for size in ((416.0, 300.0), (400.0, 330.0)):
+            _write_pdf(self.base, *size, _MARKS)
+            self._assert_in_place_in_every_turn(self.page, size)
+
+    def test_a_full_page_overlay_keeps_its_stored_size_over_a_scan_of_another_shape(
+        self,
+    ):
+        _write_tiff(self.scan, 400.0, 330.0, ())
+        self._assert_in_place_in_every_turn(
+            replace(self.page, image_path=str(self.scan)), (_WIDTH, _HEIGHT)
+        )
+
+    def test_an_overlay_as_large_as_the_drawing_keeps_its_place(self):
+        size = (416.0, 312.0)
+        _write_pdf(self.base, *size, _MARKS)
+        _write_pdf(self.overlay, *size, _MARKS)
+        _write_tiff(self.overlay_scan, *size, _MARKS)
+        self._assert_in_place_in_every_turn(
+            replace(self.page, overlay_rect=(0.0, 0.0, *size)), size
+        )
+
+    def test_a_moved_overlay_keeps_its_place_on_a_drawing_of_another_size(self):
+        size = (416.0, 312.0)
+        _write_pdf(self.base, *size, _MARKS)
+        page = replace(self.page, overlay_rect=(10.0, 6.0, _WIDTH, _HEIGHT))
+        for overlay, show_mode in itertools.product(
+            (self.overlay, self.overlay_scan), (SHOW_OVERLAY, SHOW_BOTH)
+        ):
+            with self.subTest(overlay=overlay.suffix, show_mode=show_mode):
+                self._assert_overlay_marks_in_place(
+                    replace(
+                        page,
+                        overlay_image_path=str(overlay),
+                        image_show_mode=show_mode,
+                    ),
+                    size,
+                    [(x + 10.0, y + 6.0) for x, y in _MARKS],
+                )
+
+    def test_an_overlay_beside_a_larger_drawing_gives_a_blank_page(self):
+        size = (416.0, 312.0)
+        _write_pdf(self.base, *size, _MARKS)
+        exported = self._export(
+            replace(
+                self.page,
+                image_show_mode=SHOW_OVERLAY,
+                overlay_rect=(900.0, 0.0, _WIDTH, _HEIGHT),
+            )
+        )
+        self.assertEqual(
+            (exported.width / _SCALE, exported.height / _SCALE),
+            size,
+        )
+        self.assertEqual(
+            {
+                exported._pixel(x, y)
+                for x in range(exported.width)
+                for y in range(exported.height)
+            },
+            {(255, 255, 255)},
+        )
 
 
 if __name__ == "__main__":

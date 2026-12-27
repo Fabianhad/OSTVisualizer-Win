@@ -416,6 +416,180 @@ class FileListInUseTests(FileListTestCase):
         self.model.save_kept_changes()
         self.assertEqual(self.saved(), [("a", True), ("b", True)])
 
+    def start_with_a_waiting_reading(self, *stored):
+        self.store(*stored)
+        self.start()
+        program = self.lock()
+        with self.waits():
+            self.model.reload()
+        program.let_go()
+        self.seconds_later += 2.5
+
+    def test_the_same_old_list_saved_again_never_brings_back_a_removed_file(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        for in_use in (False, True):
+            for given in (b, b.with_checked(False)):
+                with self.subTest(in_use=in_use, given=given.is_checked):
+                    self.start_with_a_waiting_reading(a, b)
+                    if not in_use:
+                        self.model.reload()
+                    self.store(a)
+                    self.model.update_entries([a, given, c])
+                    self.assertEqual(self.saved(), [("a", True), ("c", True)])
+                    for checked in (False, True):
+                        self.model.update_entries([a, given, c.with_checked(checked)])
+                        self.assertEqual(self.saved(), [("a", True), ("c", checked)])
+
+    def test_the_old_list_given_back_never_brings_back_a_file_removed_elsewhere(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        self.start_with_a_waiting_reading(a, b, c)
+        self.model.reload()
+        self.store(a, c)
+        self.model.update_entries([a])
+        self.model.update_entries([a, b, c])
+        self.assertEqual(self.saved(), [("a", True), ("c", True)])
+
+    def test_an_old_list_saved_again_while_the_file_is_in_use_stays_without_it(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        self.start_with_a_waiting_reading(a, b)
+        self.store(a)
+        reader = self.lock(SHARE_READING)
+        with self.waits():
+            for checked in (True, False):
+                self.model.update_entries([a, b.with_checked(checked), c])
+                self.assertEqual(self.shown(), [("a", True), ("c", True)])
+        reader.let_go()
+        self.seconds_later += 2.5
+        self.model.update_entries([a, b, c.with_checked(False)])
+        self.assertEqual(self.saved(), [("a", True), ("c", False)])
+        self.assertFalse(self.model.has_unsaved_changes)
+
+    def test_an_old_list_given_after_a_shorter_one_does_not_bring_a_file_back(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        self.start_with_a_waiting_reading(a, b)
+        self.store(a)
+        self.lock(SHARE_READING)
+        with self.waits():
+            for entries in ([a, b, c], [a, c.with_checked(False)], [a, b, c]):
+                self.model.update_entries(entries)
+        self.assertEqual(self.shown(), [("a", True), ("c", True)])
+
+    def test_a_check_mark_changed_before_the_file_came_back_is_not_a_new_change(self):
+        a, b = self.entry("a"), self.entry("b")
+        self.store(a, b)
+        self.start()
+        self.store(a)
+        unchecked = [a, b.with_checked(False)]
+        self.model.update_entries(unchecked)
+        self.store(a, b)
+        self.model.update_entries(unchecked)
+        self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_a_file_removed_elsewhere_can_be_added_by_hand_after_a_new_reading(self):
+        a, b = self.entry("a"), self.entry("b")
+        for in_use in (False, True):
+            with self.subTest(in_use=in_use):
+                self.start_with_a_waiting_reading(a, b)
+                if not in_use:
+                    self.model.reload()
+                self.store(a)
+                self.model.update_entries([a.with_checked(False), b])
+                self.model.reload()
+                self.assertEqual(self.shown(), [("a", False)])
+                self.model.update_entries([a, b])
+                self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_a_new_file_where_the_other_copy_removed_one_is_added(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        for name in ("free", "after a save that waited", "in use"):
+            with self.subTest(name):
+                self.start_with_a_waiting_reading(a, b)
+                if name == "free":
+                    self.model.reload()
+                self.store(a)
+                if name == "after a save that waited":
+                    self.model.update_entries([a.with_checked(False), b])
+                    self.store(a)
+                program = self.lock() if name == "in use" else None
+                reports = []
+                self.model.on_changes_kept = lambda reports=reports: reports.append(1)
+                with self.waits():
+                    self.model.add_entry(b)
+                self.assertEqual(self.shown(), [("a", True), ("b", True)])
+                self.assertEqual(reports, [1] if program else [])
+                if program:
+                    program.let_go()
+                    self.seconds_later += 2.5
+                    self.model.update_entries([a, b, c])
+                    self.assertEqual(
+                        self.saved(), [("a", True), ("b", True), ("c", True)]
+                    )
+                else:
+                    self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_adding_a_listed_file_changes_nothing(self):
+        text = self.store(self.entry("a", False), self.entry("b"))
+        self.start()
+        self.lock(SHARE_READING)
+        with self.waits():
+            self.model.add_entry(self.entry("a"))
+        self.assertEqual(self.path.read_bytes(), text)
+        self.assertEqual(self.shown(), [("a", False), ("b", True)])
+
+    def test_adding_a_listed_file_while_the_list_is_in_use_keeps_its_check_mark(self):
+        a, b = self.entry("a"), self.entry("b", False)
+        self.start_with_a_waiting_reading(a, b)
+        program = self.lock()
+        with self.waits():
+            self.model.add_entry(self.entry("b"))
+        self.assertEqual(self.shown(), [("a", True), ("b", False)])
+        program.let_go()
+        self.store(a)
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("b", False)])
+
+    def test_a_new_file_keeps_what_the_other_copy_added(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        self.store(a)
+        self.start()
+        self.store(a, c)
+        self.model.add_entry(b)
+        self.assertEqual(self.saved(), [("a", True), ("c", True), ("b", True)])
+        self.assertFalse(self.model.has_unsaved_changes)
+
+    def test_a_connection_removed_and_added_again_elsewhere_keeps_its_new_data(self):
+        a, old, new = self.entry("a"), _sql_entry(10), _sql_entry(30)
+        for last, expected in (
+            ([a, old], [a, new]),
+            ([a, old.with_checked(False)], [a, new.with_checked(False)]),
+            ([a], [a, new]),
+        ):
+            with self.subTest(last=len(last), checked=last[-1].is_checked):
+                self.start_with_a_waiting_reading(a, old)
+                self.store(a)
+                self.model.update_entries([a.with_checked(False), old])
+                self.assertEqual(self.stored_entries(), [a.with_checked(False)])
+                self.store(a, new)
+                self.model.update_entries(last)
+                self.assertEqual(self.stored_entries(), expected)
+
+    def test_a_removed_file_added_again_elsewhere_stays_when_the_save_waits(self):
+        a, old, new = self.entry("a"), _sql_entry(10), _sql_entry(30)
+        self.start_with_a_waiting_reading(a, old)
+        self.store(a)
+        reader = self.lock(SHARE_READING)
+        with self.waits():
+            self.model.update_entries([a.with_checked(False), old])
+            self.model.update_entries([a.with_checked(False), old.with_checked(False)])
+        reader.let_go()
+        self.store(a, new)
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(
+            self.stored_entries(), [a.with_checked(False), new.with_checked(False)]
+        )
+
     def test_a_file_added_again_and_removed_again_while_waiting_is_removed(self):
         only_a = [self.entry("a")]
         self.change_while_waiting(only_a, [*only_a, self.entry("b")], only_a)

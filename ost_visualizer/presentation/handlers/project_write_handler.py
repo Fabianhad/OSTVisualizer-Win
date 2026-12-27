@@ -13,6 +13,9 @@ from ...application.dtos.collaboration_dtos import (
     QueuedMutationResult,
 )
 from ...application.dtos.write_reload_result import WriteReloadResult
+from ...application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ...application.utils.user_text import shared_user_text, user_error_message
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
@@ -87,6 +90,7 @@ from ..utils.messagebox import (
     show_warning,
 )
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.uncertain_save import save_or_reload
 
 _DELETED_BIDS_PROJECT_UID = "1"
 logger = logging.getLogger(__name__)
@@ -189,6 +193,13 @@ class ProjectWriteHandler:
             raise
         return True
 
+    def _save_or_reload(
+        self, file_path: str, save: Callable[[], object]
+    ) -> object | None:
+        return save_or_reload(
+            save, lambda: self._ui_event_coordinator.recover_uncertain_save(file_path)
+        )
+
     def set_duplicate_action(self, action) -> None:
         self._duplicate_action = action
 
@@ -243,22 +254,26 @@ class ProjectWriteHandler:
         reporter = ProgressReporter()
         self._set_duplicate_busy(True)
         try:
-            _rc, result, worker_error = self._run_progress_dialog(
-                bid_name,
-                lambda: self._duplicate_bid_with_reload(bid_ref, reporter),
-                label_text=PROGRESS_DIALOG_LABEL_DUPLICATING,
-                reporter=reporter,
+            outcome = self._save_or_reload(
+                bid_ref.file_path,
+                lambda: self._run_progress_dialog(
+                    bid_name,
+                    lambda: self._duplicate_bid_with_reload(bid_ref, reporter),
+                    label_text=PROGRESS_DIALOG_LABEL_DUPLICATING,
+                    reporter=reporter,
+                ),
             )
         finally:
             self._set_duplicate_busy(False)
-        if not isValid(self.window):
+        if outcome is None or not isValid(self.window):
             return
+        _rc, result, worker_error = outcome
         if worker_error is not None:
             show_error(
                 self.window,
                 PROJECT_WRITE_HANDLER_TITLE_DUPLICATE_ERROR,
                 PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_DUPLICATE_BID.format(
-                    db_locked_hint=DB_LOCKED_HINT
+                    db_locked_hint=user_error_message(worker_error, DB_LOCKED_HINT)
                 ),
                 worker_error,
                 context=f"Bid duplication worker raised: {worker_error}",
@@ -346,9 +361,14 @@ class ProjectWriteHandler:
                     callback,
                 ),
             )
-        result = self._write_service.rename_project(
-            resolved_path, project_uid, new_name.strip()
+        result = self._save_or_reload(
+            resolved_path,
+            lambda: self._write_service.rename_project(
+                resolved_path, project_uid, new_name.strip()
+            ),
         )
+        if result is None:
+            return True
         if result.refresh_failed:
             self._warn_saved_without_refresh()
             return True
@@ -410,9 +430,14 @@ class ProjectWriteHandler:
                 ),
             )
             return
-        result = self._write_service.update_bid_job_status_result(
-            bid_ref.file_path, bid_ref.bid_uid, job_status_uid
+        result = self._save_or_reload(
+            bid_ref.file_path,
+            lambda: self._write_service.update_bid_job_status_result(
+                bid_ref.file_path, bid_ref.bid_uid, job_status_uid
+            ),
         )
+        if result is None:
+            return
         if result.refresh_failed:
             self._warn_saved_without_refresh()
         elif not result:
@@ -467,10 +492,17 @@ class ProjectWriteHandler:
             if not flushed and not moved_count:
                 return False
             result = (
-                self._write_service.move_bid_groups(file_path, groups)
+                self._save_or_reload(
+                    file_path,
+                    lambda fp=file_path, moved=groups: (
+                        self._write_service.move_bid_groups(fp, moved)
+                    ),
+                )
                 if flushed
                 else WriteReloadResult()
             )
+            if result is None:
+                return False
             if not result.write_success:
                 self._show_move_failure(
                     title, failure_message, moved_count, groups_by_file, refresh_failed
@@ -608,20 +640,24 @@ class ProjectWriteHandler:
     ) -> bool:
         label = self._paste_bid_label(bid_refs)
         reporter = ProgressReporter()
-        _rc, result, worker_error = self._run_progress_dialog(
-            label,
-            lambda: self._paste_bids_with_reload(
-                bid_refs,
-                target_project_uid,
-                is_cut,
-                source_projects,
-                reporter,
+        outcome = self._save_or_reload(
+            file_path,
+            lambda: self._run_progress_dialog(
+                label,
+                lambda: self._paste_bids_with_reload(
+                    bid_refs,
+                    target_project_uid,
+                    is_cut,
+                    source_projects,
+                    reporter,
+                ),
+                label_text=PROGRESS_DIALOG_LABEL_PASTING,
+                reporter=reporter,
             ),
-            label_text=PROGRESS_DIALOG_LABEL_PASTING,
-            reporter=reporter,
         )
-        if not isValid(self.window):
+        if outcome is None or not isValid(self.window):
             return False
+        _rc, result, worker_error = outcome
         if worker_error is not None:
             logger.error(
                 "Bid paste worker raised: %s",
@@ -725,6 +761,8 @@ class ProjectWriteHandler:
                     new_bid_uid = self._write_service.duplicate_bid(
                         ref.file_path, ref.bid_uid, reload=False
                     )
+                except DatabaseCommitError:
+                    raise
                 except Exception as exc:
                     logger.exception(
                         "Failed to paste bid %s in %s", ref.bid_uid, ref.file_path
@@ -780,6 +818,8 @@ class ProjectWriteHandler:
             rc = dialog.exec()
             if not isValid(dialog):
                 return rc, None, None
+            if isinstance(dialog.error, DatabaseCommitError) and isValid(self.window):
+                raise dialog.error
             return rc, dialog.result, dialog.error
         finally:
             try:
@@ -922,21 +962,29 @@ class ProjectWriteHandler:
                 return False
             clears_active_bid = self._holds_selected_bid(file_path, uids)
             try:
-                deleted = flushed and self._write_service.delete_bids(
+                deleted = flushed and self._save_or_reload(
                     file_path,
-                    uids,
-                    publish_database_refreshed_after_write=False,
+                    lambda fp=file_path, deleting=uids: self._write_service.delete_bids(
+                        fp,
+                        deleting,
+                        publish_database_refreshed_after_write=False,
+                    ),
                 )
             except Exception as exc:
                 show_error(
                     self.window,
                     PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
                     self._purge_failure_text(
-                        deleted_count, uids_by_file, refresh_failed
+                        deleted_count,
+                        uids_by_file,
+                        refresh_failed,
+                        user_error_message(exc, ""),
                     ),
                     exc,
                     context=f"Failed to delete bids {uids} in {file_path}",
                 )
+                return False
+            if deleted is None:
                 return False
             if not deleted:
                 show_error(
@@ -960,18 +1008,28 @@ class ProjectWriteHandler:
 
     @staticmethod
     def _purge_failure_text(
-        deleted_count: int, uids_by_file: dict[str, list[str]], refresh_failed: bool
+        deleted_count: int,
+        uids_by_file: dict[str, list[str]],
+        refresh_failed: bool,
+        reason: str = "",
     ) -> str:
-        if not deleted_count:
-            message = PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_DELETE_BIDS
-        elif refresh_failed:
-            message = PROJECT_WRITE_HANDLER_MESSAGE_BIDS_DELETED_REOPEN_THE_DATABASE
-        else:
-            message = PROJECT_WRITE_HANDLER_MESSAGE_BIDS_DELETED_THE_OTHER_BIDS_WERE_NOT
+        bid_count = sum(len(uids) for uids in uids_by_file.values())
+        if refresh_failed:
+            message = (
+                PROJECT_WRITE_HANDLER_MESSAGE_BIDS_DELETED_REOPEN_THE_DATABASE.format(
+                    stored_count=deleted_count, bid_count=bid_count
+                )
+            )
+            return f"{message}\n\n{reason}" if reason else message
+        message = (
+            PROJECT_WRITE_HANDLER_MESSAGE_BIDS_DELETED_THE_OTHER_BIDS_WERE_NOT
+            if deleted_count
+            else PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_DELETE_BIDS
+        )
         return message.format(
             stored_count=deleted_count,
-            bid_count=sum(len(uids) for uids in uids_by_file.values()),
-            db_locked_hint=DB_LOCKED_HINT,
+            bid_count=bid_count,
+            db_locked_hint=reason or DB_LOCKED_HINT,
         )
 
     def _holds_selected_bid(self, file_path: str, uids: list[str]) -> bool:
@@ -1090,9 +1148,15 @@ class ProjectWriteHandler:
             if not flushed and not moved_count:
                 return
             clears_active_bid = self._holds_selected_bid(file_path, uids)
-            if not flushed or not self._write_service.move_bid_groups(
-                file_path, groups, publish_database_refreshed_after_write=False
-            ):
+            moved = flushed and self._save_or_reload(
+                file_path,
+                lambda fp=file_path, moving=groups: self._write_service.move_bid_groups(
+                    fp, moving, publish_database_refreshed_after_write=False
+                ),
+            )
+            if moved is None:
+                return
+            if not moved:
                 self._show_move_failure(
                     PROJECT_WRITE_HANDLER_TITLE_MOVE_ERROR,
                     PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_MOVE_BIDS_TO_DELETED,
@@ -1293,7 +1357,12 @@ class ProjectWriteHandler:
                 ),
             )
             return
-        result = self._write_service.delete_projects(file_path, deletable)
+        result = self._save_or_reload(
+            file_path,
+            lambda: self._write_service.delete_projects(file_path, deletable),
+        )
+        if result is None:
+            return
         if result.refresh_failed:
             self._warn_saved_without_refresh()
         elif not result:

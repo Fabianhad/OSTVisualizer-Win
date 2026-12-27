@@ -246,6 +246,15 @@ class SetScaleDialogChoiceTests(unittest.TestCase):
                 self.assertEqual(saved, [ScaleSettings(sf1, sf2, False)])
                 self.assertFalse(dialog._apply_btn.isEnabled())
 
+    def test_another_style_keeps_the_chosen_scale_when_it_offers_it_too(self):
+        dialog = self._dialog(1.0, 1.0, [])
+        combo = dialog._style_combo
+        self.assertEqual(dialog._predefined_combo.currentText(), '1" = 1"')
+        combo.setCurrentIndex(combo.findData(3))
+        self.assertEqual(dialog._predefined_combo.currentText(), "1 : 1")
+        combo.setCurrentIndex(combo.findData(1))
+        self.assertEqual(dialog._predefined_combo.currentIndex(), 0)
+
     def test_a_typed_value_that_cannot_be_a_scale_is_refused_with_its_reason(self):
         empty = SET_SCALE_DIALOG_MESSAGE_CUSTOM_SCALE_VALUES_CANNOT_BE_EMPTY
         positive = SET_SCALE_DIALOG_MESSAGE_CUSTOM_SCALE_VALUES_MUST_BE_POSITIVE
@@ -491,6 +500,7 @@ class SetScaleDialogQueuedSaveTests(unittest.TestCase):
                 dialog = self._dialog(save_async)
                 if error is None:
                     dialog._on_ok()
+                    dialog._on_apply()
                 else:
                     with self.assertRaises(error):
                         dialog._on_ok()

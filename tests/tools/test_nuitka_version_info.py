@@ -133,6 +133,15 @@ class ApplicationVersionTests(unittest.TestCase):
                     nuitka_version_info.read_application_version(path)
                 self.assertIn(str(path), str(caught.exception))
 
+    def test_a_version_that_is_not_text_is_refused_naming_the_file(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            path = write_application_info(
+                Path(folder), "holder.version = '9.9'\nAPPLICATION_VERSION = 1.4\n"
+            )
+            with self.assertRaises(ValueError) as caught:
+                nuitka_version_info.read_application_version(path)
+        self.assertIn(str(path), str(caught.exception))
+
     def test_the_default_source_is_the_one_application_info(self):
         self.assertEqual(nuitka_version_info.APPLICATION_INFO, APPLICATION_INFO)
         self.assertEqual(

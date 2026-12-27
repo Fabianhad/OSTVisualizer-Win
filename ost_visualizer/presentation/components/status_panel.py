@@ -2,8 +2,13 @@ from datetime import datetime
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ...shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
+)
 from ..config import INLINE_MARGINS, LOCK_REFUSAL_NOTICE_MS, NO_SPACING
 from ..texts import (
+    STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_IS_UNCERTAIN,
     STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED,
     STATUS_PANEL_STATUS_ACTIVATED,
     STATUS_PANEL_STATUS_NOT_ACTIVATED,
@@ -75,12 +80,23 @@ _NOTICE_OUTRANKING_STATUSES = frozenset(
 )
 
 
-def unsaved_change_text(shown: str, message: str) -> str:
+_UNCERTAIN_SAVES = frozenset(
+    {
+        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
+        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    }
+)
+
+
+def unsaved_change_text(shown: list[str], message: str) -> str:
     if not shown:
         return message
-    return STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED.format(
-        message=shown
+    more = (
+        STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED
+        if _UNCERTAIN_SAVES.isdisjoint((*shown, message))
+        else STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_IS_UNCERTAIN
     )
+    return more.format(message=shown[0])
 
 
 def _wrapping_tooltip(text: str) -> str:
@@ -143,7 +159,7 @@ class UnsavedChangeLabel(ElidedNoticeLabel):
     def add_notice(self, message: str, *, repeated: bool = False) -> None:
         if repeated and message in self._messages:
             return
-        text = unsaved_change_text(self._messages[0] if self._messages else "", message)
+        text = unsaved_change_text(self._messages, message)
         if self.text() != text:
             self.setText(text)
         if message not in self._messages:

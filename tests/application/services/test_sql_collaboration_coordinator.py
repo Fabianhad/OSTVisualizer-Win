@@ -10714,6 +10714,10 @@ class SqlCollaborationMutationDrainTests(_SecondPassBase):
         self.assertEqual(len(set(named)), len(CollaborationMutationType))
 
 
+def _refused_open(**causes):
+    return DatabaseCatalogError("The database could not be opened.", **causes)
+
+
 class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
     """2026-12-24: a change queued while the connection is down hung the
     application, because it was recorded for the reconnect with a dispatch under
@@ -11137,7 +11141,11 @@ class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
         def stopping(runtime):
             runtime.stop_event.set()
 
+        def ended(runtime):
+            runtime.end_reason = _WorkerEndReason.INTERNAL_ERROR
+
         for name, dropped, changes, lost in (
+            ("worker just ended", False, (ended,), True),
             ("queue full", False, (full,), False),
             ("queue full in a drop", True, (full,), True),
             ("no session", False, (without_session,), True),
@@ -11161,6 +11169,104 @@ class SqlCollaborationQueuedDuringADropTests(_SecondPassBase):
                     [(r.outcome_status, r.connection_lost) for r in results],
                     [(MutationOutcomeStatus.REJECTED, lost)],
                 )
+
+    def test_a_refusal_during_a_drain_names_no_lost_connection(self):
+        request = _placement_request(self.runtime.database_id, "during-a-drain")
+        with patch.dict(
+            self.coordinator._mutation_drain_callbacks, {request.database_id: []}
+        ):
+            self.coordinator.queue_request(
+                request, lambda: _committed_execution("501"), self.results.append
+            )
+        self.assertEqual(
+            [(r.outcome_status, r.connection_lost) for r in self.results],
+            [(MutationOutcomeStatus.REJECTED, False)],
+        )
+
+    def test_nothing_waits_any_more_once_the_worker_has_ended(self):
+        def fails(error):
+            return {"side_effect": error}
+
+        for reason, opening in (
+            ("CREDENTIAL_REQUIRED", fails(_refused_open(credential_required=True))),
+            ("READ_ONLY_REQUIRED", fails(_refused_open(read_only_required=True))),
+            ("SESSION_EXPIRED", fails(_refused_open(session_expired=True))),
+            ("NON_RETRYABLE_ERROR", fails(_refused_open())),
+            ("NON_RETRYABLE_ERROR", fails(_refused_open(connection_lost=True))),
+            ("MARKER_LOOKUP_BLOCKED", fails(_refused_open())),
+            ("INTERNAL_ERROR", fails(RuntimeError("unexpected"))),
+            ("TRANSIENT_OPEN_FAILURE", fails(_refused_open(retryable=True))),
+            ("TRANSIENT_OPEN_FAILURE", fails(OSError("network down"))),
+        ):
+            with self.subTest(reason, opening=opening):
+                self.setUp()
+                first_open = reason == "TRANSIENT_OPEN_FAILURE"
+                self.runtime.established = not first_open
+                self.runtime.retry_initial_failure = not first_open
+                self.runtime.marker_lookup_blocked = reason == "MARKER_LOOKUP_BLOCKED"
+                self.coordinator._handle_worker_failure(
+                    self.runtime, "dropped", keep_queued=True
+                )
+                waited = self.queue("waited")
+                self.assertEqual(self.coordinator.writes_waiting_for_reconnect(), 1)
+                with patch.object(self.coordinator, "_open_worker_session", **opening):
+                    self.coordinator._worker(self.runtime)
+                self.assertEqual(self.runtime.end_reason, _WorkerEndReason[reason])
+                late = _placement_request(self.runtime.database_id, "late")
+                returned = self.coordinator.queue_request(
+                    late, lambda: _committed_execution("502"), self.results.append
+                )
+                self.assertEqual(returned, -1)
+                self.assertEqual(
+                    [(r.operation_id, r.outcome_status) for r in self.results],
+                    [
+                        (waited, MutationOutcomeStatus.CANCELLED_BEFORE_START),
+                        (late.operation_id, MutationOutcomeStatus.REJECTED),
+                    ],
+                )
+                self.assertEqual(
+                    self.results[-1].message,
+                    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+                )
+                self.assertEqual(set(self.kept), {waited})
+                self.assertEqual(self.coordinator.databases_waiting_for_reconnect(), ())
+                self.assertEqual(self.coordinator.writes_waiting_for_reconnect(), 0)
+
+    def test_a_change_queued_as_the_worker_ends_is_answered(self):
+        direct = self.coordinator._dispatcher
+        self.coordinator._dispatcher = dispatcher = _UiThreadDispatcher()
+        self.coordinator._handle_worker_failure(
+            self.runtime, "dropped", keep_queued=True
+        )
+        error = _refused_open(credential_required=True)
+        with patch.object(self.coordinator, "_open_worker_session", side_effect=error):
+            worker = threading.Thread(
+                target=self.coordinator._worker, args=(self.runtime,), daemon=True
+            )
+
+            def end_the_worker(_request):
+                worker.start()
+                worker.join(0.3)
+
+            request = _placement_request(self.runtime.database_id, "as-it-ends")
+            with self.before_the_put(end_the_worker):
+                self.coordinator.queue_request(
+                    request, lambda: _committed_execution("501"), self.results.append
+                )
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        dispatcher.pump_until(lambda: bool(self.results), 5)
+        self.coordinator._dispatcher = direct
+        self.assertEqual(
+            [(r.operation_id, r.outcome_status) for r in self.results],
+            [
+                (
+                    request.operation_id,
+                    MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                )
+            ],
+        )
+        self.assertTrue(self.runtime.mutation_requests.empty())
 
     def test_a_change_refused_by_a_full_queue_is_not_recorded(self):
         self.coordinator._keep_queued_writes(self.runtime)
@@ -18702,13 +18808,17 @@ class SqlCollaborationRefreshReprobeTests(_SecondPassBase):
             with self.subTest(failure=name):
                 store = _StartFailureStore()
                 store.always = error
-                coordinator, dispatcher, database_id, _events = self.started(
+                coordinator, dispatcher, database_id, events = self.started(
                     store,
                     clock=_ManualClock(100.0),
                     retry_initial_failure=retry_initial_failure,
                 )
                 self.settle(dispatcher)
                 self.assertIs(coordinator._runtime(database_id).end_reason, expected)
+                self.assertEqual(
+                    events.published[-1],
+                    (AppEvents.KEPT_WRITES_EXPIRED, {"database_id": database_id}),
+                )
                 self.end_subtest(coordinator, dispatcher)
         # A healthy worker records no reason; an expired session found by the
         # heartbeat ends it as SESSION_EXPIRED.
@@ -18720,11 +18830,16 @@ class SqlCollaborationRefreshReprobeTests(_SecondPassBase):
         self.assertTrue(dispatcher.pump_until(healthy.is_set, 5))
         live = coordinator._runtime(database_id)
         self.assertIsNone(live.end_reason)
+        self.assertEqual(self.published(coordinator, AppEvents.KEPT_WRITES_EXPIRED), [])
         store.heartbeat_errors.append(
             DatabaseCatalogError("Session expired.", session_expired=True)
         )
         self.settle(dispatcher)
         self.assertIs(live.end_reason, _WorkerEndReason.SESSION_EXPIRED)
+        self.assertEqual(
+            events.published[-1],
+            (AppEvents.KEPT_WRITES_EXPIRED, {"database_id": database_id}),
+        )
 
     def test_user_refresh_of_an_ended_worker_asks_for_one_reconfigured_restart(self):
         coordinator, runtime, stop = self.ended_runtime()

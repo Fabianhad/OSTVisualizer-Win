@@ -712,7 +712,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                         "1",
                         "text",
                         {
-                            "Text": "H\u00e9llo",
+                            "Text": "H\u00e9llo €",
                             "FontName": "Calibri",
                             "FontColor": "#112233",
                             "FontSize": 20,
@@ -733,7 +733,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             [
                 (
                     1,
-                    "H\u00e9llo".encode("latin-1"),
+                    b"H\xe9llo \x80",
                     "Calibri",
                     0x332211,
                     20,
@@ -760,8 +760,8 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self,
     ):
         for text, character in (
-            ("Price €5", "€"),
-            ("“quoted”", "“"),
+            ("Price ≥5", "≥"),
+            ("“Ω”", "Ω"),
         ):
             with self.subTest(text=text):
                 conn = sqlite3.connect(":memory:")
@@ -792,7 +792,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
                             "WARNING",
                             (
                                 "Annotation text in bid.mdb was not saved: the database "
-                                "stores annotation text as latin-1, which cannot hold "
+                                "stores annotation text as cp1252, which cannot hold "
                                 f"{character!r}"
                             ),
                         )

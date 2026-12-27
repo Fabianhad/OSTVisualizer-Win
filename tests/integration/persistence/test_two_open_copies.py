@@ -466,6 +466,11 @@ class TwoCopiesFileListTests(FileListTestCase):
         self.assertEqual(self.shown(), [("a", True), ("b", True)])
         self.assertTrue(self.records[-1].startswith("Error saving file state: "))
 
+    def test_a_start_while_another_copy_keeps_saving_shows_the_list(self):
+        with JsonFileStateRepository(self.path).saving_alone():
+            self.start()
+        self.assertEqual(self.shown(), [("a", True), ("b", True)])
+
     def test_waiting_changes_stay_while_another_copy_keeps_saving(self):
         program = self.lock()
         self.model.reload()

@@ -6,7 +6,85 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.helpers.check_script import script_exit_code, write_files
 from tools import check_text_wording as wording
+
+_SINK_KINDS = {
+    "QAction": "action",
+    "QCheckBox": "option",
+    "QCommandLinkButton": "button",
+    "QGroupBox": "group",
+    "QLabel": "label",
+    "QMenu": "menu",
+    "QPushButton": "button",
+    "QRadioButton": "option",
+    "QToolButton": "button",
+    "action_spec": "action",
+    "addAction": "action",
+    "addButton": "button",
+    "addMenu": "menu",
+    "addTab": "tab",
+    "insertTab": "tab",
+    "setHeaderLabels": "header",
+    "setHorizontalHeaderLabels": "header",
+    "setPlaceholderText": "placeholder",
+    "setStatusTip": "tooltip",
+    "setTabText": "tab",
+    "setTitle": "group",
+    "setToolTip": "tooltip",
+    "setVerticalHeaderLabels": "header",
+    "setWindowTitle": "title",
+    "showMessage": "status",
+}
+_BRITISH_SPELLINGS = (
+    "behaviour",
+    "catalogue",
+    "centimetre",
+    "centimetres",
+    "centre",
+    "colour",
+    "colours",
+    "dialogue",
+    "finalise",
+    "grey",
+    "greyscale",
+    "initialise",
+    "initialised",
+    "initialising",
+    "licence",
+    "metre",
+    "metres",
+    "millimetre",
+    "millimetres",
+    "neighbour",
+    "neighbouring",
+    "organise",
+    "pre-defined",
+    "synchronise",
+    "visualise",
+    "whilst",
+)
+_DOMAIN_NOUNS = (
+    "Annotation",
+    "Annotations",
+    "Area",
+    "Areas",
+    "Bid",
+    "Bids",
+    "Condition",
+    "Conditions",
+    "Delete",
+    "Folder",
+    "Folders",
+    "Layer",
+    "Layers",
+    "Page",
+    "Pages",
+    "Project",
+    "Projects",
+    "Takeoff",
+    "Takeoffs",
+)
 
 
 class RepositoryWordingTests(unittest.TestCase):
@@ -325,6 +403,26 @@ class MechanicalRuleTests(unittest.TestCase):
                 "space before punctuation",
             ),
             "space before period": ("Saved .", "space before punctuation"),
+            "space before a colon and a value": (
+                "Reason : {reason}",
+                "space before punctuation",
+            ),
+            "space before a colon and a number": (
+                "Pages : 12",
+                "space before punctuation",
+            ),
+            "space only before a scale colon": (
+                "Scale 1 :100",
+                "space before punctuation",
+            ),
+            "space before the period of a sentence end": (
+                "Saved .Reopen the bid.",
+                "space before punctuation",
+            ),
+            "space before a period and a long word": (
+                "Saved .reopened",
+                "space before punctuation",
+            ),
             "unit without space": ("{width}px", "no space before unit"),
             "number unit without space": ("12pt", "no space before unit"),
             "inches without space": ("Slab {thickness:g}in", "no space before unit"),
@@ -429,6 +527,9 @@ class MechanicalRuleTests(unittest.TestCase):
             "The conditions list could not be refreshed.",
             "{action_label} could not be undone.\n\n{reason}",
             "To .csv File",
+            "To .{file_format} File",
+            "Scale 1 : 100",
+            "The tag [{tag_name} ...] is not known.",
             "Set the page scale to {sf1:g} : {sf2:g}.",
             "PDF Files (*.pdf);;All Files (*.*)",
             "Slab {thickness:g} in",
@@ -719,6 +820,174 @@ class UsageKindTests(unittest.TestCase):
             "NAME: ellipsis character instead of three periods: 'Loading…'",
             output.getvalue(),
         )
+
+    def test_an_item_argument_is_known_by_its_place_or_its_name(self):
+        kinds = self.scan(
+            """
+            confirm_multi_delete(self, TITLE, ITEMS, USED, EXTRA)
+            confirm_multi_delete(self, TITLE, items, used, more=NAMED)
+            confirm_multi_delete(self, TITLE, items, used_by=USERS, used_uids=used)
+            """
+        )
+        self.assertEqual(kinds["ITEMS"], {"item"})
+        self.assertEqual(kinds["USED"], {"item"})
+        self.assertEqual(kinds["USERS"], {"item"})
+        self.assertEqual(kinds["EXTRA"], {"message"})
+        self.assertEqual(kinds["NAMED"], {"message"})
+
+    def test_a_text_given_to_the_constructor_of_the_base_class_has_its_kind(self):
+        kinds = self.scan(
+            """
+            class Tip:
+                def __init__(self, parent, text):
+                    button.setToolTip(text)
+            class Shown(Tip):
+                def __init__(self, parent):
+                    super().__init__(parent, TIP)
+            class Edges(QtWidgets.QCheckBox):
+                def __init__(self, parent):
+                    super().__init__(CHECK, parent)
+            """
+        )
+        self.assertEqual(kinds["TIP"], {"tooltip"})
+        self.assertEqual(kinds["CHECK"], {"option"})
+
+    def test_a_dialog_and_a_result_give_their_texts_a_kind(self):
+        kinds = self.scan(
+            """
+            QMessageBox.question(self, BOX_TITLE, BOX_MESSAGE)
+            other.question(self, OTHER, OTHER)
+            QMessageBox.addNote(self, NOTE, NOTE)
+            QFileDialog.getOpenFileName(self, FILE_TITLE, FOLDER)
+            ValidationResult(RESULT)
+            DatabaseCatalogError(ERROR)
+            """
+        )
+        self.assertEqual(kinds["BOX_TITLE"], {"title"})
+        self.assertEqual(kinds["BOX_MESSAGE"], {"message"})
+        self.assertEqual(kinds["FILE_TITLE"], {"title"})
+        self.assertEqual(kinds["RESULT"], {"message"})
+        self.assertEqual(kinds["ERROR"], {"message"})
+        self.assertFalse({"OTHER", "NOTE", "FOLDER"} & set(kinds))
+
+    def test_helpers_of_one_name_give_each_text_its_own_kind(self):
+        first = """
+            class First:
+                def _show(self, uid, heading):
+                    self.setWindowTitle(heading)
+                def run(self):
+                    self._show(1, HEADING)
+            """
+        second = """
+            class Second:
+                def _show(self, current, total, tip):
+                    button.setToolTip(tip)
+                def run(self):
+                    self._show(1, 2, TIP)
+            """
+        for source in (first + second, second + first):
+            with self.subTest(source=source[:32]):
+                kinds = self.scan(source)
+                self.assertEqual(kinds["HEADING"], {"title"})
+                self.assertEqual(kinds["TIP"], {"tooltip"})
+
+
+class CheckPartsTests(unittest.TestCase):
+    """Every part of the check reaches the result, with every name of its tables."""
+
+    def problems(self, name, *values, kinds=None):
+        found = wording.check({name: values}, {name: kinds or set()})
+        return [problem for _name, _value, problem in found]
+
+    def outcome(self, returns):
+        output = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for name, value in returns.items():
+                stack.enter_context(patch.object(wording, name, return_value=value))
+            stack.enter_context(contextlib.redirect_stdout(output))
+            return wording.main([]), output.getvalue()
+
+    def test_a_text_without_a_kind_follows_the_label_rules(self):
+        self.assertIn(
+            "label ending with a colon is not sentence case",
+            self.problems("PLAIN", "Wall Name:"),
+        )
+        self.assertIn(
+            "No without its period (use No.)", self.problems("PLAIN", "Page No missing")
+        )
+
+    def test_a_label_and_a_header_follow_the_label_rules(self):
+        for kind in ("label", "header"):
+            with self.subTest(kind=kind):
+                self.assertIn(
+                    "No without its period (use No.)",
+                    self.problems("PLAIN", "Page No missing", kinds={kind}),
+                )
+
+    def test_a_running_text_starts_at_four_words(self):
+        problem = "capitalized 'Page' in running text"
+        self.assertIn(problem, self.problems("PLAIN", "Open the Page now"))
+        self.assertNotIn(problem, self.problems("PLAIN", "Open the Page"))
+
+    def test_every_form_of_a_log_text_is_checked(self):
+        first = self.problems("A_LOG_X", "The path  is wrong")
+        self.assertTrue(first)
+        self.assertEqual(
+            self.problems("A_LOG_X", "Fine text", "The path  is wrong"), first
+        )
+
+    def test_a_title_starts_with_a_capital_even_on_a_small_word(self):
+        self.assertFalse(wording.is_title_case("the Page"))
+        self.assertTrue(wording.is_title_case("The Page"))
+
+    def test_the_command_pairs_are_part_of_the_check(self):
+        texts = {"A": ("Open",), "B": ("Open...",)}
+        found = wording.check(texts, {"A": {"action"}, "B": {"action"}})
+        self.assertEqual([name for name, *_rest in found], ["A"])
+
+    def test_each_part_fails_the_command_line_check(self):
+        parts = (
+            "check",
+            "viewer_button_problems",
+            "check_shared",
+            "repository_progress_step_problems",
+        )
+        clean = {part: [] for part in parts}
+        self.assertEqual(self.outcome(clean)[0], 0)
+        for part in parts:
+            with self.subTest(part=part):
+                status, output = self.outcome(
+                    {**clean, part: [("NAME", "text", "planted")]}
+                )
+                self.assertEqual(status, 1)
+                self.assertIn("NAME: planted: 'text'", output)
+
+    def test_each_table_keeps_its_names(self):
+        for word in _BRITISH_SPELLINGS:
+            with self.subTest(word=word):
+                problems = wording.mechanical_problems(f"The {word} here.")
+                self.assertTrue(any("British" in problem for problem in problems))
+        for noun in _DOMAIN_NOUNS:
+            with self.subTest(noun=noun):
+                self.assertTrue(wording.domain_noun_problems(f"The {noun} is here."))
+        self.assertEqual(wording.INPUT_SYNTAX_TOKENS, {"host,port"})
+        self.assertEqual(wording.SINK_KIND, _SINK_KINDS)
+
+    def test_a_finding_ends_the_script_with_a_failure(self):
+        viewer = wording.VIEWER_TEMPLATE.relative_to(wording.REPO_ROOT).as_posix()
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(
+                repo,
+                {
+                    "ost_visualizer/presentation/texts.py": (
+                        'A_MESSAGE_B = "The colour is grey."\n'
+                    ),
+                    "ost_visualizer/shared/texts.py": "",
+                    viewer: "",
+                },
+            )
+            self.assertEqual(script_exit_code(repo, "check_text_wording"), 1)
 
 
 if __name__ == "__main__":

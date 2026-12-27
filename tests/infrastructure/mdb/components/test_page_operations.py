@@ -1927,6 +1927,49 @@ class PageOperationsRealContractTests(unittest.TestCase):
         )
         self.assertEqual(ops.skips, [])
 
+    def test_turning_several_pages_carries_every_overlay_and_keeps_a_damaged_one(self):
+        conn = self.database()
+        for uid, rect in ((20, "10,20,110,70"), (21, "1,2,x,4"), (30, "1,2,31,42")):
+            conn.execute(
+                "UPDATE BidPages SET OverlayRect=? WHERE UID=?",
+                (rect, uid),
+            )
+        conn.execute("INSERT INTO BidPages SELECT * FROM BidPages WHERE UID=20")
+        conn.execute(
+            "UPDATE BidPages SET UID=22, OverlayRect='5,6,25,16' "
+            "WHERE rowid=(SELECT MAX(rowid) FROM BidPages)"
+        )
+        conn.commit()
+        with self.assertLogs("test", level="WARNING") as logs:
+            self.assertIs(
+                self.ops_class(conn).save_page_image_adjustments(
+                    "x.mdb", ["20", "21", "22"], 90, False, False, False, False
+                ),
+                True,
+            )
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                (
+                    "Leaving OverlayRect of page 21 unchanged: "
+                    "OverlayRect values must be numeric"
+                )
+            ],
+        )
+        self.assertEqual(
+            sorted(
+                self.pages(
+                    conn, "UID, Rotation, OverlayRect, OverlayOffsetX, OverlayOffsetY"
+                )
+            ),
+            [
+                (20, 90, "110.000000,20.000000,10.000000,70.000000", 110.0, 20.0),
+                (21, 90, "1,2,x,4", 0.0, 0.0),
+                (22, 90, "25.000000,6.000000,5.000000,16.000000", 25.0, 6.0),
+                (30, 0, "1,2,31,42", 0.0, 0.0),
+            ],
+        )
+
 
 _SCALED_TABLES = (
     "BidTakeoffs",

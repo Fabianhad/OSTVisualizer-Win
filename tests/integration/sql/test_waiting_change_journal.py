@@ -51,6 +51,9 @@ from ost_visualizer.application.dtos.waiting_sql_change_dtos import (
     WAITING_SQL_CHANGES_MAX_SECONDS,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_catalog import (
+    DatabaseCatalogError,
+)
 from ost_visualizer.application.services import (
     sql_collaboration_coordinator as coordinator_module,
     waiting_sql_change_keeper,
@@ -83,6 +86,8 @@ from ost_visualizer.shared.texts import (
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_ANOTHER_USER as CHANGED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_CHANGED_AGAIN as CHANGED_AGAIN,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_CHANGES_MADE_BEFORE_THE_RESTART_NOT_SENT as NOT_SENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR as NOT_READY,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED as STOPPED_BEFORE_SENT,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_CURRENT_VERSION_OF_THIS_SQL as NOT_CONFIRMED,
     SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_DELETE as DELETE,
     SQL_COLLABORATION_COORDINATOR_TEXT_CHANGE_KIND_MOVE as MOVE,
@@ -1294,6 +1299,100 @@ class RefusalNotShownBeforeADropTests(_JournalBase):
         self.assertEqual(self.x(first), before)
         self.assertEqual(self.a.replayed, [])
         self.assertEqual(self.a.notices, [])
+
+
+class ReconnectEndedForGoodTests(_TwoEditorsBase):
+    """2026-12-26: after a drop the reconnect ended for good, but every change
+    made from then on still waited for it and was lost without a word."""
+
+    def ended(self, failure):
+        """A drop with one waiting change, then a reconnect that ends the worker."""
+        first, _second, _third = self.takeoffs
+        client = self.a
+        self.drop()
+        waited = self.mine.move(first, _FIRST_X)
+        self.assertEqual(client.coordinator.writes_waiting_for_reconnect(), 1)
+        client.store.go_offline(0)
+        with (
+            patch.object(client.capabilities, "mark_connected", return_value=False)
+            if failure is None
+            else patch.object(
+                client.coordinator._remote_reader,
+                "initial_reconciliation",
+                side_effect=failure,
+            )
+        ):
+            self.rounds(lambda: not client.worker_alive(), skip=(self.b,))
+            self.rounds(count=2, skip=(self.b,))
+        self.assertFalse(client.worker_alive())
+        return waited
+
+    def assert_nothing_waits(self):
+        coordinator = self.a.coordinator
+        self.assertEqual(coordinator.databases_waiting_for_reconnect(), ())
+        self.assertEqual(coordinator.writes_waiting_for_reconnect(), 0)
+        self.assertEqual(self.journaled(), ())
+        self.assertEqual(self.a.journal.list_all(), ())
+        self.assertEqual(self.a.pending.for_database(self.a.database_id), ())
+
+    def test_changes_after_a_lost_permission_are_refused_at_once(self):
+        self.check_an_end(SynchronizationState.READ_ONLY, None)
+
+    def test_changes_after_a_needed_sign_in_are_refused_at_once(self):
+        self.check_an_end(
+            SynchronizationState.CREDENTIAL_REQUIRED,
+            DatabaseCatalogError("Sign in again.", credential_required=True),
+        )
+
+    def test_changes_after_an_expired_session_are_refused_at_once(self):
+        self.check_an_end(
+            SynchronizationState.DISCONNECTED,
+            DatabaseCatalogError("Session expired.", session_expired=True),
+        )
+
+    def test_changes_after_an_unexpected_error_are_refused_at_once(self):
+        self.check_an_end(SynchronizationState.DISCONNECTED, RuntimeError("unexpected"))
+
+    def check_an_end(self, state, failure):
+        first, second, third = self.takeoffs
+        rows = self.model.database.rows
+        before = copy.deepcopy([rows[("takeoff", uid)] for uid in self.takeoffs])
+        waited = self.ended(failure)
+        self.assertEqual(self.a.state(), state)
+        self.assertEqual(
+            [(r.outcome_status, r.message) for r in waited.results],
+            [(MutationOutcomeStatus.CANCELLED_BEFORE_START, STOPPED_BEFORE_SENT)],
+        )
+        self.assert_nothing_waits()
+        for change in (
+            self.mine.move(second, _LATER_X),
+            self.mine.negative(third, True),
+            self.mine.text(first, name_font_bold=True),
+        ):
+            self.assertEqual(
+                [(r.outcome_status, r.message) for r in change.results],
+                [(MutationOutcomeStatus.REJECTED, NOT_READY)],
+            )
+        self.assert_nothing_waits()
+        drained = []
+        self.a.coordinator.drain_all_mutations_async(
+            lambda *answer: drained.append(answer)
+        )
+        self.assertEqual([success for success, _message in drained], [False])
+        self.assertNotIn(WAITING_FOR_RECONNECT, drained[0][1])
+        self.a.coordinator.drain_all_mutations_async(
+            lambda *answer: drained.append(answer)
+        )
+        self.assertEqual(drained[1:], [(True, "")])
+        self.a.events.publish(
+            AppEvents.DATABASE_CAPABILITIES_CHANGED, file_path=self.a.database_id
+        )
+        self.assertTrue(
+            self.rounds(lambda: self.a.state() == SynchronizationState.HEALTHY)
+        )
+        self.settled()
+        self.assertEqual([rows[("takeoff", uid)] for uid in self.takeoffs], before)
+        self.assertEqual((self.a.replayed, self.a.notices), ([], []))
 
 
 class CancelledPlacementTests(_PlacingEditorsBase):

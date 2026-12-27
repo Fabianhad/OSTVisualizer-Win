@@ -174,10 +174,7 @@ class AppController:
                 return None
             db_str = str(db_path)
             entry = FileEntry(file_path=db_str, is_checked=True)
-            if not self._file_state_model.contains_path(db_str):
-                entries = list(self._file_state_model.file_entries)
-                entries.append(entry)
-                self._file_state_model.update_entries(entries)
+            self._file_state_model.add_entry(entry)
             if self._database_descriptor_registry is not None:
                 self._database_descriptor_registry.register(entry.descriptor)
         except Exception as exc:

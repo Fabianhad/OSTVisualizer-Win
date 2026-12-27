@@ -586,11 +586,14 @@ class CompositeRendererTests(unittest.TestCase):
         class ColoredCache(_FramePageCache):
             def get_tinted_page(self, file_path, *_args, **_kwargs):
                 image = _image()
-                image.fill(QColor("red" if file_path == "base.pdf" else "blue"))
+                image.fill(QColor("red" if file_path == "base.tif" else "blue"))
                 return image
 
         cache = ColoredCache()
-        page = _page(overlay_rect=(0.0, 0.0, 50.0 / 72.0 * 64.0, 50.0 / 72.0 * 64.0))
+        page = _page(
+            image_path="base.tif",
+            overlay_rect=(0.0, 0.0, 50.0 / 72.0 * 64.0, 50.0 / 72.0 * 64.0),
+        )
         first = CompositeRenderer(cache).render_composite(page, None, 1.0, 0)
         second = CompositeRenderer(cache).render_composite(
             replace(page, width_pts=200.0), None, 1.0, 0
@@ -1589,6 +1592,52 @@ class CompositePixelTests(unittest.TestCase):
                     ],
                 )
 
+    def test_the_overlay_keeps_its_stored_size_on_a_drawing_of_another_size(self):
+        for base, image_size, file_size, left, top, right, bottom in (
+            ("base.pdf", (240, 270), (80.0, 90.0), 54, 54, 162, 108),
+            ("base.pdf", (180, 192), (60.0, 64.0), 54, 54, 162, 108),
+            ("base.tif", (144, 160), (144.0, 160.0), 36, 36, 108, 72),
+            ("base.tif", (144, 160), (0.0, 0.0), 36, 40, 108, 80),
+        ):
+            with self.subTest(base=base, file_size=file_size):
+                green, yellow = (0, 200, 0), (255, 255, 0)
+                renderer = self.renderer(
+                    images={
+                        base: _solid(*image_size, green),
+                        "overlay.pdf": _solid(20, 10, yellow),
+                    },
+                    sizes={base: file_size},
+                )
+                image = renderer.render_composite(_sheet(image_path=base), None, 3.0, 0)
+                self.assertColours(
+                    image,
+                    {
+                        (left - 2, top + 9): green,
+                        (left + 1, top + 9): yellow,
+                        (right - 2, top + 9): yellow,
+                        (right + 1, top + 9): green,
+                        (left + 9, top - 2): green,
+                        (left + 9, top + 1): yellow,
+                        (left + 9, bottom - 2): yellow,
+                        (left + 9, bottom + 1): green,
+                    },
+                )
+
+    def test_a_page_without_a_stored_size_shows_the_drawing_alone(self):
+        green = (0, 200, 0)
+        for width, height in ((0.0, 0.0), (0.0, 72.0), (72.0, 0.0)):
+            with self.subTest(size=(width, height)):
+                renderer = self.renderer(
+                    images={
+                        "base.pdf": _solid(216, 216, green),
+                        "overlay.pdf": _solid(20, 10, (255, 255, 0)),
+                    }
+                )
+                image = renderer.render_composite(
+                    _sheet(width_pts=width, height_pts=height), None, 3.0, 0
+                )
+                self.assertColours(image, {(1, 1): green, (100, 80): green})
+
     def test_composite_draws_the_overlay_over_the_base_inside_its_rect_only(self):
         renderer = self.renderer(
             images={
@@ -1866,6 +1915,30 @@ class CompositeFramePixelTests(unittest.TestCase):
         self.assertEqual(len(self.cache.calls), calls)
         self.assertEqual(again, image)
 
+    def test_a_frame_reaches_the_edge_of_a_drawing_of_another_size(self):
+        for size, expected in (
+            ((80.0, 90.0), (20.0, 30.0)),
+            ((66.0, 64.0), (6.0, 4.0)),
+        ):
+            with self.subTest(size=size):
+                renderer = self.renderer(
+                    sizes={"base.pdf": size, "overlay.pdf": (72.0, 72.0)},
+                    frames={
+                        "base.pdf": _solid(20, 20, (0, 0, 200)),
+                        "overlay.pdf": _solid(20, 20, (255, 255, 0)),
+                    },
+                )
+                page = _sheet(overlay_rect=(0.0, 0.0, 64.0, 64.0))
+                self.assertIsNotNone(
+                    renderer.render_composite_frame(
+                        page, 1.0, 60.0, 60.0, 40.0, 30.0, 0
+                    )
+                )
+                self.assertEqual(
+                    self.cache.calls[0],
+                    ("frame", "base.pdf", 0, 1.0, 60.0, 60.0, *expected, 0, True),
+                )
+
     def test_frames_are_clipped_to_the_page_before_anything_is_requested(self):
         renderer = self.renderer(
             sizes={"overlay.pdf": (72.0, 72.0)},
@@ -2034,6 +2107,31 @@ class CompositeFramePixelTests(unittest.TestCase):
         self.assertEqual(_rgb(image, 5, 5), (255, 0, 0))
         self.assertEqual(_rgb(image, 100, 5), (0, 255, 0))
         self.assertEqual(_rgb(image, 5, 100), (0, 200, 0))
+
+    def test_a_frame_beyond_the_stored_size_is_drawn_and_kept_apart(self):
+        renderer = self.renderer(
+            sizes={"base.pdf": (90.0, 90.0), "overlay.pdf": (72.0, 72.0)},
+            frames={
+                "base.pdf": _solid(5, 5, (0, 0, 200)),
+                "overlay.pdf": _solid(5, 5, (255, 255, 0)),
+            },
+        )
+        page = _sheet(overlay_rect=(0.0, 0.0, 80.0, 80.0))
+        for left, width in ((74.0, 5.0), (60.0, 15.0), (60.0, 25.0)):
+            with self.subTest(left=left, width=width):
+                self.assertIsNotNone(
+                    renderer.render_composite_frame(
+                        page, 1.0, left, 10.0, width, 5.0, 0
+                    )
+                )
+        self.assertEqual(
+            [call[4:8] for call in self.cache.calls if call[1] == "base.pdf"],
+            [
+                (74.0, 10.0, 5.0, 5.0),
+                (60.0, 10.0, 15.0, 5.0),
+                (60.0, 10.0, 25.0, 5.0),
+            ],
+        )
 
 
 def _split_base(width, height, hole=None):
@@ -2389,7 +2487,9 @@ class CompositeEdgeAndCachingTests(unittest.TestCase):
                 30.0,
                 0,
             )
-        self.assertEqual(sizes, [("overlay.pdf", 0), ("overlay.tif", 0)])
+        self.assertEqual(
+            set(sizes), {("base.pdf", 0), ("overlay.pdf", 0), ("overlay.tif", 0)}
+        )
 
     def test_a_rotated_overlay_has_antialiased_edges_over_the_base(self):
         renderer = self.renderer(
@@ -3823,7 +3923,7 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
                         72.0,
                         90,
                     )
-                    self.assertEqual(sizes, [(overlay, 0)])
+                    self.assertEqual(set(sizes), {("base.pdf", 3), (overlay, 0)})
                     # A PDF overlay of unknown size is never requested at all.
                     asked = {"base.pdf": (3, 90)}
                     if known_size or overlay == "overlay.tif":

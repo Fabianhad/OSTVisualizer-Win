@@ -4676,8 +4676,9 @@ class TakeoffPlanView(
         page = self._current_page
         if page is None or self._white_canvas_item is not None:
             return
-        width = page.effective_width_pts * self._scene_scale
-        height = page.effective_height_pts * self._scene_scale
+        frame = page.overlay_frame()
+        width = frame.effective_width_pts * self._scene_scale
+        height = frame.effective_height_pts * self._scene_scale
         if width <= 0.0 or height <= 0.0:
             return
         self._ensure_page_canvas(width, height)

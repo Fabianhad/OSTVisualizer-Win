@@ -86,6 +86,7 @@ class _ProjectData:
         self.visible_only_calls = []
         self.area_snapshot_takeoffs = []
         self.page_area_selections = {}
+        self.unread_tables = frozenset()
         self.conditions = {
             "visible": Condition(uid="visible"),
             "hidden": Condition(uid="hidden", layer_visible=False),
@@ -163,6 +164,9 @@ class _ProjectData:
     def get_page_area_selections(self):
         return dict(self.page_area_selections)
 
+    def get_unread_tables(self):
+        return self.unread_tables
+
     def get_bid_layer_snapshot(self):
         return list(self.layers)
 
@@ -212,6 +216,7 @@ class ExportServiceFailureBoundaryTests(unittest.TestCase):
             get_page_name=Mock(return_value="Page One"),
             get_current_bid=Mock(return_value=Bid(uid="bid", name="Bid")),
             get_page_area_selections=Mock(return_value={}),
+            get_unread_tables=Mock(return_value=frozenset()),
             get_bid_conditions=Mock(return_value={}),
         )
         self.service = ExportService(
@@ -440,6 +445,65 @@ class ExportStrategyInputTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.strategy.prepare_title.return_value = title
                 self.assertEqual(self._export()["title"], "3D View")
+
+
+class ExportWithUnreadTablesTests(unittest.TestCase):
+    MESSAGE = (
+        "The {name} file was not written because the {kinds} could not be read when"
+        " the bid was opened. An older file with this name was not changed. Open the"
+        " bid again and repeat the export."
+    )
+
+    def export(self, extension, *unread_tables):
+        strategy = _ExportStrategy(extension)
+        strategy.name = extension.upper()
+        project_data = _ProjectData()
+        project_data.unread_tables = frozenset(unread_tables)
+        service = ExportService(
+            _Provider(strategy),
+            project_data,
+            PageVisualizationMetadataService(project_data),
+        )
+        result = service.export(
+            Config(), ExportRequestDto(["page-1"], extension, f"out.{extension}")
+        )
+        return result, strategy.calls
+
+    def test_a_table_the_file_needs_stops_the_export_and_is_named(self):
+        for extension, tables, kinds in (
+            ("obj", ("BidLayers", "BidAreas", "BidTexts"), "layers"),
+            ("fbx", ("BidLayers",), "layers"),
+            ("dxf", ("BidLayers",), "layers"),
+            ("html", ("BidLayers",), "layers"),
+            ("html", ("BidAreas",), "areas"),
+            ("html", ("BidLayers", "BidAreas", "BidTexts"), "layers, areas"),
+        ):
+            with self.subTest(extension=extension, tables=tables):
+                name = extension.upper()
+                self.assertEqual(
+                    self.export(extension, *tables),
+                    (
+                        ExportResultDto(
+                            success=False,
+                            format_name=name,
+                            error_message=self.MESSAGE.format(name=name, kinds=kinds),
+                            error_code=ExportErrorCode.UNEXPECTED,
+                        ),
+                        [],
+                    ),
+                )
+
+    def test_a_table_that_is_not_part_of_the_file_does_not_stop_the_export(self):
+        for extension, tables in (
+            ("obj", ("BidAreas", "BidTexts", "BidConditionFolders")),
+            ("fbx", ("BidAreas",)),
+            ("dxf", ("BidAreas",)),
+            ("html", ("BidTexts", "BidNamedViews", "BidConditionFolders")),
+        ):
+            with self.subTest(extension=extension):
+                result, calls = self.export(extension, *tables)
+                self.assertTrue(result.success)
+                self.assertEqual(len(calls), 1)
 
 
 class ThreejsExportLayerTests(unittest.TestCase):

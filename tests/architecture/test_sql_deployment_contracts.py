@@ -109,6 +109,29 @@ class SqlDeploymentContractTests(unittest.TestCase):
             any("<<'PY'" in path.read_text(encoding="utf-8") for path in shell_files)
         )
 
+    def test_setup_changes_nothing_on_the_host_before_the_configuration_is_accepted(
+        self,
+    ):
+        setup = (_environment_support_SQL_SERVER_ROOT / "setup.sh").read_text(
+            encoding="utf-8"
+        )
+        before, accepted, after = setup.partition(
+            "\npython3 -m ostv_sql_admin.common validate\n"
+        )
+        self.assertTrue(accepted)
+        for step in (
+            "systemctl",
+            "unlink",
+            "create_credentials.sh",
+            "apt-get",
+            "chown",
+            "compose",
+            "run_admin",
+        ):
+            with self.subTest(step=step):
+                self.assertNotIn(step, before)
+                self.assertIn(step, after)
+
     def test_backups_and_unrelated_docker_resources_have_no_cleanup_target(self):
         shell_files = _shell_sources()
         self.assertGreaterEqual(len(shell_files), 15)

@@ -644,6 +644,35 @@ class WaitingChangesCloseGuardTests(unittest.TestCase):
                     self.assertEqual(len(shown), 1)
                     self.assertIn(sentence, logged.output[0])
 
+    def test_a_file_can_be_unloaded_without_its_refused_settings(self):
+        for count, sentence in (
+            (1, "1 setting of Tower could not be saved."),
+            (2, "2 settings of Tower could not be saved."),
+        ):
+            for label, answer in (("Unload Anyway", True), ("Cancel", False)):
+                with self.subTest(count=count, label=label):
+
+                    def press(box, label=label, sentence=sentence):
+                        self.assertEqual(box.windowTitle(), "Unload File")
+                        self.assertIn(sentence, box.text())
+                        self.assertIn("Unload Anyway", box.text())
+                        cancel = self.button(box, "Cancel")
+                        self.assertIs(box.defaultButton(), cancel)
+                        self.assertIs(box.escapeButton(), cancel)
+                        self.button(box, label).click()
+
+                    with (
+                        patch.object(QtWidgets.QMessageBox, "exec", press),
+                        self.assertLogs(_LOGGER, "WARNING") as logged,
+                    ):
+                        self.assertIs(
+                            self.guard.confirm_unload_without_settings(
+                                None, "Tower", count
+                            ),
+                            answer,
+                        )
+                    self.assertIn(sentence, logged.output[0])
+
     def test_a_database_dropped_while_asking_is_awaited_too(self):
         box = self.ask()
         self.dropped.append(_HEALTHY)

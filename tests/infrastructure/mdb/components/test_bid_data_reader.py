@@ -236,13 +236,14 @@ class BidDataReaderPersistenceTests(unittest.TestCase):
                 ):
                     load(ops, connection, ops._schema_ref)
 
-    def test_condition_folder_reader_rejects_parent_cycles(self):
+    def test_condition_folders_that_contain_each_other_are_read_at_the_top_level(self):
         fixtures = (
             ((7, 7),),
             ((7, 8), (8, 7)),
             ((7, 8), (8, 9), (9, 7)),
         )
-        for rows in fixtures:
+        for ring in fixtures:
+            rows = (*ring, (20, 7), (21, 20), (30, None))
             with self.subTest(rows=rows):
                 conn = sqlite3.connect(":memory:")
                 conn.execute(
@@ -253,16 +254,29 @@ class BidDataReaderPersistenceTests(unittest.TestCase):
                     "INSERT INTO BidConditionFolders VALUES (?, 1, 'Folder', ?)",
                     rows,
                 )
-                with self.assertRaisesRegex(
-                    RuntimeError,
-                    "BidConditionFolders.UID=7 participates in a ParentUID cycle",
-                ):
-                    MdbReader._parse_bid_condition_folders_for_bid(
-                        _SqliteMdbOps(conn),
-                        _SqliteConnectionWrapper(conn),
-                        "1",
-                        _SqliteSchema(conn),
+                ops = _SqliteMdbOps(conn)
+                with self.assertLogs(ops.logger, "WARNING") as logs:
+                    folders = MdbReader._parse_bid_condition_folders_for_bid(
+                        ops, _SqliteConnectionWrapper(conn), "1", _SqliteSchema(conn)
                     )
+                self.assertEqual(
+                    {uid: folder.parent_uid for uid, folder in folders.items()},
+                    {
+                        **{str(uid): "" for uid, _parent in ring},
+                        "20": "7",
+                        "21": "20",
+                        "30": "",
+                    },
+                )
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    [
+                        (
+                            f"Condition folders that contain each other: {len(ring)}. "
+                            "They are shown at the top level."
+                        )
+                    ],
+                )
 
     def test_bid_area_reader_rejects_missing_or_cross_bid_parent(self):
         for other_bid_rows in ((), ((99, 2, "Other bid", None),)):

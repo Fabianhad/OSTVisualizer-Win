@@ -2611,6 +2611,94 @@ class MainWindowAbandonedCloseTests(sql_coordinator._SecondPassBase):
         self.assertIn("1 change is waiting", self.guard.prompt.text())
         self.guard.prompt.escapeButton().click()
 
+    def close_with_work_and_a_plan_window_put_aside(self, during_the_close=None):
+        def work():
+            if not self.window._defer_during_application_shutdown("work", work):
+                self.log.append("work done")
+
+        plan = QtWidgets.QWidget()
+        self.addCleanup(_a3_delete, plan)
+        plan.show()
+        self.window._detached_plan_windows = lambda: (plan,)
+        MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.assertFalse(plan.isVisible())
+        work()
+        if during_the_close is not None:
+            during_the_close()
+        self.run_timers()
+        return plan
+
+    def assert_works_as_before_the_close(self, plan):
+        self.run_timers()
+        self.assertFalse(self.window._collaboration_shutdown_pending)
+        self.assertTrue(plan.isVisible())
+        self.assertEqual(self.log[-1], "work done")
+        self.assertNotIn("stop", self.log)
+        saved = []
+        self.assertTrue(
+            self.deferred.schedule(
+                "setting",
+                ("setting", "later.mdb"),
+                "later",
+                lambda: saved.append("later") or True,
+            )
+        )
+        self.assertTrue(self.deferred._timer.isActive())
+        self.assertTrue(self.deferred.flush_for_file("later.mdb"))
+        self.assertEqual(saved, ["later"])
+
+    def test_cancel_for_a_refused_setting_leaves_everything_as_before(self):
+        self.refuse_a_setting_of_another_file()
+        self.answer_refused_settings(False)
+        plan = self.close_with_work_and_a_plan_window_put_aside()
+        self.assert_works_as_before_the_close(plan)
+        self.assertEqual(self.deferred.waiting_settings(), 1)
+
+    def test_a_setting_lost_while_closing_leaves_everything_as_before(self):
+        service = FakeProjectWriteService()
+        service.expected_deferred_write_blocked = True
+        self.deferred._write_service = service
+        self.deferred.schedule_page_invert("other.mdb", "p1", True)
+        plan = self.close_with_work_and_a_plan_window_put_aside()
+        self.assertIn(
+            MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT, self.log
+        )
+        self.assert_works_as_before_the_close(plan)
+
+    def test_wait_after_the_connection_dropped_leaves_everything_as_before(self):
+        self.save(self.first, "waiting")
+        plan = self.close_with_work_and_a_plan_window_put_aside(
+            lambda: self.coordinator._keep_queued_writes(self.first)
+        )
+        self.guard.prompt.escapeButton().click()
+        self.assert_works_as_before_the_close(plan)
+
+    def test_wait_after_close_anyway_leaves_everything_as_before(self):
+        self.refuse_an_access_setting()
+        self.save(self.first, "waiting")
+        self.answer_refused_settings()
+
+        def answer(_parent, _count):
+            self.coordinator._keep_queued_writes(self.first)
+            return True
+
+        self.guard.confirm_close_without_settings = answer
+        plan = self.close_with_work_and_a_plan_window_put_aside()
+        self.guard.prompt.escapeButton().click()
+        self.assert_works_as_before_the_close(plan)
+        self.assertEqual(self.deferred.pending_count, 0)
+
+    def test_a_slow_save_after_close_anyway_leaves_everything_as_before(self):
+        self.refuse_a_setting_of_another_file()
+        self.save(self.first, "slow")
+        self.answer_refused_settings(True)
+        plan = self.close_with_work_and_a_plan_window_put_aside()
+        self.assertTrue(self.window._collaboration_shutdown_pending)
+        self.assertFalse(plan.isVisible())
+        self.guard._shutdown_timer.timeout.emit()
+        self.assertIn(MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED, self.log)
+        self.assert_works_as_before_the_close(plan)
+
     def test_close_anyway_closes_when_a_setting_of_another_file_is_refused(self):
         self.save(self.first, "waiting")
         self.coordinator._keep_queued_writes(self.first)
@@ -4494,6 +4582,19 @@ class ProjectTreeMasterDataReadTests(unittest.TestCase):
             MainWindow._get_project_tree_job_statuses(owner, "access.mdb"), expected
         )
         self.assertEqual(reads, ["access.mdb"])
+
+    def test_unreadable_job_statuses_give_an_empty_menu(self):
+        owner = SimpleNamespace(
+            _project_write_service=SimpleNamespace(
+                uses_sql_collaboration_mutations=lambda _file_path: False
+            ),
+            _project_read_service=SimpleNamespace(
+                get_job_statuses=lambda _file_path: None
+            ),
+        )
+        self.assertEqual(
+            MainWindow._get_project_tree_job_statuses(owner, "access.mdb"), []
+        )
 
 
 class DialogLifecycleTests(unittest.TestCase):

@@ -7,6 +7,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from base64 import b64encode
 from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -53,6 +54,9 @@ from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.infrastructure.external.license_api_client import LicenseApiClient
 from ost_visualizer.infrastructure.persistence.repositories.json_license_repository import (
     JsonLicenseRepository,
+)
+from ost_visualizer.infrastructure.security.license_signature_verifier import (
+    LicenseSignatureVerifier,
 )
 from ost_visualizer.shared.texts import (
     DEACTIVATE_LICENSE_USE_CASE_MESSAGE_THE_LICENSE_WAS_RELEASED_BUT_THE_LICENSE_FILE,
@@ -963,3 +967,166 @@ class ReadOnlyLicenseFileTests(unittest.TestCase):
         self.assertTrue(result.license_file_kept)
         self.assertTrue(self.path.exists())
         self.assertFalse(self.restart().can_use_offline_grace())
+
+    def test_an_unstored_license_beside_a_refused_one_keeps_that_refusal(self):
+        self.refuse()
+        model = self.restart()
+        self.assertTrue(self.confirm("LIC-another-license", "activate", model).success)
+        self.assertFalse(self.restart().can_use_offline_grace())
+        self.assertFalse(model.clear())
+        self.assertFalse(self.restart().can_use_offline_grace())
+
+    def refuse_activation(self, model, key=KEY):
+        self.server.activate = lambda _key, _hwid: (
+            False,
+            {**self.REFUSAL, "success": False},
+        )
+        result = ActivateLicenseUseCase(
+            model, self.server, logging.getLogger("test")
+        ).execute(key)
+        self.assertIsNotNone(result.error_code)
+
+    def assert_no_key_beside_the_license_file(self):
+        for other in self.folder.iterdir():
+            if other != self.path:
+                self.assertNotIn("LIC-", other.read_text(encoding="utf-8"))
+
+    def test_a_refusal_while_the_license_file_is_in_use_is_remembered(self):
+        for read_again in (True, False):
+            with self.subTest(read_again=read_again):
+                model, orchestrator = self.start_while_the_file_is_in_use([])
+                with self.file_in_use():
+                    self.refuse_activation(model)
+                    self.refuse_activation(model, "LIC-another-license")
+                self.assert_no_key_beside_the_license_file()
+                self.server.validate = lambda _key, _hwid: (False, None)
+                if read_again:
+                    orchestrator._scheduler.task()
+                    self.assertEqual(model.license_key, self.KEY)
+                    self.assertFalse(orchestrator.has_valid_license())
+                self.assertFalse(self.restart().can_use_offline_grace())
+                self.assertTrue(self.confirm(self.KEY).success)
+                self.assertTrue(self.restart().can_use_offline_grace())
+
+    def test_a_refusal_of_a_license_accepted_beside_an_unread_file_counts(self):
+        for freed_before in (True, False):
+            with self.subTest(freed_before=freed_before):
+                self.assertTrue(self.confirm(self.KEY).success)
+                model, orchestrator = self.start_while_the_file_is_in_use([])
+                with self.file_in_use():
+                    self.assertTrue(self.confirm(self.KEY, "activate", model).success)
+                    if not freed_before:
+                        self.refuse(model=model)
+                if freed_before:
+                    self.refuse(model=model)
+                self.server.validate = lambda _key, _hwid: (False, None)
+                orchestrator._scheduler.task()
+                self.assertFalse(orchestrator.has_valid_license())
+                self.assertFalse(self.restart().can_use_offline_grace())
+
+    def test_a_late_refusal_beside_an_unread_file_counts_for_its_own_key(self):
+        other = "LIC-another-license"
+        for changes, remembered in (
+            ((other,), True),
+            ((self.KEY,), False),
+            ((self.KEY, other), False),
+        ):
+            with self.subTest(changes=changes):
+                self.assertTrue(self.confirm(self.KEY).success)
+                model, _orchestrator = self.start_while_the_file_is_in_use([])
+                with self.file_in_use():
+                    self.confirm(self.KEY, "activate", model)
+                    self.check_with_changes_meanwhile(
+                        model,
+                        (False, self.REFUSAL),
+                        *(
+                            partial(self.confirm, key, "activate", model)
+                            for key in changes
+                        ),
+                    )
+                self.assertTrue(model.has_valid_license())
+                self.assertIs(self.restart().can_use_offline_grace(), not remembered)
+
+    def test_an_acceptance_after_a_refusal_beside_an_unread_file_cancels_it(self):
+        self.age_the_stored_check(timedelta(hours=71))
+        stored_check = self.restart().last_validated
+        for same_session in (True, False):
+            with self.subTest(same_session=same_session):
+                model, _orchestrator = self.start_while_the_file_is_in_use([])
+                with self.file_in_use():
+                    self.refuse_activation(model)
+                if not same_session:
+                    model, _orchestrator = self.start_while_the_file_is_in_use([])
+                with self.file_in_use():
+                    self.assertTrue(self.confirm(self.KEY, "activate", model).success)
+                self.assertEqual(list(self.folder.iterdir()), [self.path])
+                self.assertTrue(self.restart().can_use_offline_grace())
+                self.assertEqual(self.restart().last_validated, stored_check)
+
+    def test_a_license_released_beside_an_unread_file_no_longer_counts(self):
+        model, orchestrator = self.start_while_the_file_is_in_use([])
+        with self.file_in_use():
+            self.confirm(self.KEY, "activate", model)
+            result = DeactivateLicenseUseCase(
+                model, self.server, logging.getLogger("test")
+            ).execute()
+        self.assertTrue(result.success)
+        self.assertTrue(result.license_file_kept)
+        self.assert_no_key_beside_the_license_file()
+        self.server.validate = lambda _key, _hwid: (False, None)
+        orchestrator._scheduler.task()
+        self.assertFalse(model.has_license())
+        orchestrator = self.app(self.restart(), [])
+        orchestrator.initialize()
+        self.assertFalse(orchestrator.has_valid_license())
+        self.assertTrue(self.confirm(self.KEY, "activate").success)
+        self.assertTrue(self.restart().can_use_offline_grace())
+
+    def test_an_acceptance_while_the_file_is_in_use_cancels_a_refusal_or_release(self):
+        for end in ("refused", "released", "refused in the file"):
+            with self.subTest(end=end):
+                self.make_writable()
+                self.assertTrue(self.confirm(self.KEY).success)
+                if end == "refused in the file":
+                    self.refuse()
+                self.path.chmod(stat.S_IREAD)
+                model = self.restart()
+                with self.file_in_use():
+                    if end == "refused":
+                        self.refuse(model=model)
+                    elif end == "released":
+                        self.assertFalse(model.clear())
+                    self.assertTrue(self.confirm(self.KEY, "activate", model).success)
+                self.assertTrue(model.can_use_offline_grace())
+                self.assertTrue(self.restart().can_use_offline_grace())
+
+    def test_a_damaged_license_file_neither_stops_the_start_nor_gives_a_license(self):
+        self.make_writable()
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        key = b64encode(bytes(256)).decode("ascii")
+        for field, value in (
+            ("last_validated", "0001-01-01T00:00:00+05:00"),
+            ("last_validated", "9999-12-31T23:59:59-05:00"),
+            ("license_key", "\ud800"),
+            ("license_key", 5),
+            ("license_key", ["LIC"]),
+            ("license_key", True),
+            ("signature", 5),
+            ("hwid_version", ["v1"]),
+            ("signed_expiry_date", 5),
+        ):
+            with self.subTest(field=field, value=ascii(value)):
+                damaged = {**stored, "signature": key, field: value}
+                self.path.write_text(json.dumps(damaged), encoding="utf-8")
+                self.server.validate = lambda _key, _hwid: (False, None)
+                model = self.restart()
+                if field != "last_validated":
+                    model.signature_verifier = LicenseSignatureVerifier()
+                else:
+                    model.signature_verifier = SimpleNamespace(
+                        verify_license_payload=lambda _payload, _signature: True
+                    )
+                orchestrator = self.app(model, [])
+                orchestrator.initialize()
+                orchestrator._scheduler.task()
+                self.assertFalse(orchestrator.has_valid_license())

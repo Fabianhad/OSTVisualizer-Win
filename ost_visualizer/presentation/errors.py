@@ -319,3 +319,7 @@ def editable_detached_views_require_an_annotation() -> ValueError:
 
 def unexpected_keyword_argument(function_name: str, name: str) -> TypeError:
     return TypeError(f"{function_name}() got an unexpected keyword argument {name!r}")
+
+
+def uncertain_save(message: str) -> RuntimeError:
+    return RuntimeError(message)

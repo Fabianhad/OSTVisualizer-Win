@@ -24,6 +24,10 @@ from ost_visualizer.presentation.texts import (
     STATUS_PANEL_STATUS_SQL_SAVING,
     STATUS_PANEL_STATUS_WAITING_FOR_A_SAVE_TO_FINISH,
 )
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
+)
 
 
 def _plain(tooltip):
@@ -629,6 +633,59 @@ class StatusPanelLockRefusalNoticeTests(unittest.TestCase):
                     _plain(panel.unsaved_change_label.toolTip()),
                     f"{more}\n{self.OTHER}\nClick to hide this message.",
                 )
+
+    def test_an_uncertain_save_beside_another_notice_is_not_told_as_not_saved(self):
+        also = "At least one other change was not saved or is uncertain."
+        uncertain = (
+            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
+        )
+        for first, *others in (
+            *((message, self.HELD) for message in uncertain),
+            *((self.HELD, message) for message in uncertain),
+            (uncertain[0], uncertain[0]),
+            uncertain,
+            (self.HELD, uncertain[0], self.OTHER),
+        ):
+            with self.subTest(first=first, others=others):
+                panel = self._panel()
+                for message in (first, *others):
+                    panel.show_unsaved_change_notice(message)
+                self.assertEqual(self._unsaved(panel), f"{first} {also}")
+                tooltip = _plain(panel.unsaved_change_label.toolTip())
+                for message in others:
+                    self.assertIn(message, tooltip)
+
+    def test_a_later_uncertain_save_corrects_the_words_already_shown(self):
+        panel = self._panel()
+        for message in (self.HELD, self.OTHER):
+            panel.show_unsaved_change_notice(message)
+        self.assertEqual(
+            self._unsaved(panel),
+            f"{self.HELD} At least one other change was also not saved.",
+        )
+        panel.show_unsaved_change_notice(
+            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+        )
+        self.assertEqual(
+            self._unsaved(panel),
+            f"{self.HELD} At least one other change was not saved or is uncertain.",
+        )
+
+    def test_a_click_forgets_an_uncertain_save(self):
+        panel = self._panel()
+        panel.show_unsaved_change_notice(
+            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+        )
+        QtTest.QTest.mouseClick(
+            panel.unsaved_change_label, QtCore.Qt.MouseButton.LeftButton
+        )
+        for message in (self.HELD, self.OTHER):
+            panel.show_unsaved_change_notice(message)
+        self.assertEqual(
+            self._unsaved(panel),
+            f"{self.HELD} At least one other change was also not saved.",
+        )
 
     def test_the_same_change_refused_again_is_not_another_change(self):
         panel = self._panel()

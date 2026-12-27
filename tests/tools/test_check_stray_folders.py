@@ -16,10 +16,12 @@ import stat
 import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.helpers import skips
+from tests.helpers.check_script import script_exit_code
 from tools import check_stray_folders as stray
 
 _DEEP_PATH_LENGTH = 320
@@ -461,6 +463,20 @@ class FingerprintTests(_Case):
             blocked = stray.fingerprint_tree(top)
         self.assertEqual(blocked["entries"], empty["entries"] + 1)
         self.assertNotEqual(blocked["digest"], empty["digest"])
+
+    def test_a_folder_after_an_unreadable_one_is_still_read(self):
+        top = os.path.join(self.root, "T")
+        for name in ("a", "b"):
+            os.makedirs(os.path.join(top, name))
+        self._set_times(top, 1_700_000_000)
+        with self._scandir_failing_for(os.path.join(top, "a")):
+            before = stray.fingerprint_tree(top)
+            with open(os.path.join(top, "b", "new.txt"), "wb"):
+                pass
+            self._set_times(os.path.join(top, "b"), 1_700_000_000)
+            after = stray.fingerprint_tree(top)
+        self.assertEqual(after["entries"], before["entries"] + 1)
+        self.assertNotEqual(after["digest"], before["digest"])
 
     def test_nothing_is_scanned_after_the_bound_was_hit(self):
         top = os.path.join(self.root, "T")
@@ -1833,6 +1849,22 @@ class MainTests(_Case):
         ):
             self.assertEqual(stray.main(argv, windows=False), 2)
         self.assertFalse(os.path.exists(inside))
+
+    def test_a_failure_is_the_exit_code_of_the_script(self):
+        repo = os.path.join(self.root, "repo")
+        os.makedirs(repo)
+        code = script_exit_code(
+            Path(repo),
+            "check_stray_folders",
+            "compare",
+            "--state",
+            os.path.join(self.root, "missing", "state.json"),
+            "--root",
+            self.root,
+            "--temp",
+            self.temp,
+        )
+        self.assertEqual(code, 2)
 
 
 if __name__ == "__main__":

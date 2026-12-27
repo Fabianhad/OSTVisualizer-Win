@@ -259,7 +259,15 @@ class CompositeRenderer:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
             painter.drawImage(0, 0, red)
-            self._draw_overlay_image(painter, blue, page, canvas_w, canvas_h)
+            drawing_w, drawing_h = self._drawing_size_pts(page)
+            if drawing_w > 0.0 and drawing_h > 0.0:
+                self._draw_overlay_image(
+                    painter,
+                    blue,
+                    page,
+                    page.effective_width_pts * canvas_w / drawing_w,
+                    page.effective_height_pts * canvas_h / drawing_h,
+                )
         finally:
             painter.end()
         return result
@@ -269,8 +277,8 @@ class CompositeRenderer:
         painter: QPainter,
         overlay: QImage,
         page: Page,
-        canvas_w: int,
-        canvas_h: int,
+        canvas_w: float,
+        canvas_h: float,
     ) -> None:
         if overlay.width() <= 0 or overlay.height() <= 0:
             return
@@ -351,8 +359,7 @@ class CompositeRenderer:
             frame_y_pts,
             frame_w_pts,
             frame_h_pts,
-            page.effective_width_pts,
-            page.effective_height_pts,
+            *self._drawing_size_pts(page),
         )
         if frame is None:
             return None
@@ -392,8 +399,7 @@ class CompositeRenderer:
             frame_y_pts,
             frame_w_pts,
             frame_h_pts,
-            page.effective_width_pts,
-            page.effective_height_pts,
+            *self._drawing_size_pts(page),
         )
         if frame is None:
             return None, False
@@ -720,6 +726,15 @@ class CompositeRenderer:
     ) -> float:
         overlay_scale = render_scale * max(abs(scale_x), abs(scale_y))
         return quantize_constrained_render_scale(overlay_scale)
+
+    def _drawing_size_pts(self, page: Page) -> tuple[float, float]:
+        page_w, page_h = page.effective_width_pts, page.effective_height_pts
+        width, height = self._page_cache.get_page_size(page.image_path, page.page_index)
+        if width <= 0.0 or height <= 0.0:
+            return page_w, page_h
+        if is_pdf_suffix(page.image_path):
+            return width, height
+        return page_w, page_w * height / width
 
     def _clip_frame_to_page(
         self,

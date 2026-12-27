@@ -210,6 +210,7 @@ def _startup_probe(style, platform):
         patch.object(bootstrap, "QLocalSocket", return_value=socket),
         patch.object(bootstrap, "QLocalServer"),
         patch.object(bootstrap, "SplashScreen", side_effect=inspect_before_splash),
+        patch.object(bootstrap, "configure_application"),
         contextlib.suppress(ProbeComplete),
     ):
         bootstrap.main()

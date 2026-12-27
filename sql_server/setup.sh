@@ -7,14 +7,6 @@ require_root
 require_ubuntu_amd64
 umask 077
 
-# These scheduled validation units were retired. Removing them here makes
-# an in-place rebuild converge with a fresh installation as well.
-systemctl disable --now ostv-sql-maintenance.timer \
-    ostv-sql-maintenance.service >/dev/null 2>&1 || true
-unlink /etc/systemd/system/ostv-sql-maintenance.timer 2>/dev/null || true
-unlink /etc/systemd/system/ostv-sql-maintenance.service 2>/dev/null || true
-systemctl daemon-reload
-
 migration_backup=""
 source_marker=""
 expected_fingerprint=""
@@ -35,6 +27,14 @@ if [[ ! -f $OSTV_SQL_STATE_ROOT/.env ]]; then
 fi
 require_private_file "$OSTV_SQL_STATE_ROOT/.env"
 python3 -m ostv_sql_admin.common validate
+
+# These scheduled validation units were retired. Removing them here makes
+# an in-place rebuild converge with a fresh installation as well.
+systemctl disable --now ostv-sql-maintenance.timer \
+    ostv-sql-maintenance.service >/dev/null 2>&1 || true
+unlink /etc/systemd/system/ostv-sql-maintenance.timer 2>/dev/null || true
+unlink /etc/systemd/system/ostv-sql-maintenance.service 2>/dev/null || true
+systemctl daemon-reload
 
 for directory in config secrets secrets/container tls tls/server wireguard wireguard/server \
     wireguard/peers data backups logs logs/sqlserver ownership temporary; do

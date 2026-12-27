@@ -266,6 +266,9 @@ class _ScriptedRepository:
         self.save_error = save_error
         self.clear_error = clear_error
         self.cancel_error = None
+        self.key_error = None
+        self.refused_keys = []
+        self.forgotten_keys = []
         self.saves = []
         self.clears = 0
         self.cancelled = 0
@@ -293,6 +296,16 @@ class _ScriptedRepository:
         if self.cancel_error is not None:
             raise self.cancel_error
         self.cancelled += 1
+
+    def remember_refused_key(self, license_key):
+        if self.key_error is not None:
+            raise self.key_error
+        self.refused_keys.append(license_key)
+
+    def forget_refused_key(self, license_key):
+        if self.key_error is not None:
+            raise self.key_error
+        self.forgotten_keys.append(license_key)
 
 
 def _valid_license(**changes):
@@ -846,6 +859,96 @@ class LicenseAggregateRefusalTests(_LicenseClockFixture):
         repository.save_error = None
         aggregate.end_offline_grace("LIC-1")
         self.assertIs(_aggregate(repository, cached).can_use_offline_grace(), False)
+
+    def test_a_refusal_beside_an_unread_license_that_cannot_be_kept_is_logged(self):
+        cached = _valid_license()
+        logger = _CapturingLogger()
+        repository = _ScriptedRepository(cached, load_error=OSError("in use"))
+        aggregate = _aggregate(repository, cached, logger=logger)
+        repository.key_error = OSError("disk full")
+        logger.records.clear()
+        aggregate.end_offline_grace("LIC-1")
+        self.assertEqual(
+            logger.records,
+            [("warning", "Unable to store the license refusal: disk full")],
+        )
+        aggregate.update(
+            license_key="LIC-1",
+            expiry_date=cached.expiry_date,
+            signature="signed",
+            hwid=TEST_HWID,
+            hwid_version=HWID_VERSION,
+            signed_expiry_date=cached.signed_expiry_date,
+        )
+        self.assertTrue(aggregate.has_valid_license())
+
+    def test_a_refusal_after_an_unread_license_was_removed_is_not_kept(self):
+        repository = _ScriptedRepository(load_error=OSError("in use"))
+        aggregate = _aggregate(repository, logger=_CapturingLogger())
+        aggregate.end_offline_grace("LIC-1")
+        self.assertEqual(repository.refused_keys, ["LIC-1"])
+        self.assertIs(aggregate.clear(), True)
+        aggregate.end_offline_grace("LIC-2")
+        self.assertEqual(repository.refused_keys, ["LIC-1"])
+
+    def test_a_refusal_goes_into_the_license_once_it_was_read_or_stored(self):
+        cached = _valid_license()
+        for name in ("read", "stored"):
+            with self.subTest(name=name):
+                repository = _ScriptedRepository(cached, load_error=OSError("in use"))
+                aggregate = _aggregate(repository, cached, logger=_CapturingLogger())
+                repository.load_error = None
+                if name == "read":
+                    self.assertTrue(aggregate.load_unread_license())
+                else:
+                    self.confirm(aggregate, cached)
+                version = aggregate.license_version
+                aggregate.end_stored_offline_grace("LIC-1", version)
+                self.assertTrue(repository.value.refused_by_server)
+                self.assertEqual(repository.refused_keys, [])
+
+    def test_a_confirmation_beside_an_unread_license_forgets_its_refused_key(self):
+        cached = _valid_license()
+        logger = _CapturingLogger()
+        repository = _ScriptedRepository(
+            cached, load_error=OSError("in use"), save_error=OSError("in use")
+        )
+        aggregate = _aggregate(repository, cached, logger=logger)
+        for error in (None, OSError("disk full")):
+            repository.key_error = error
+            logger.records.clear()
+            aggregate.update(
+                license_key="LIC-1",
+                expiry_date=cached.expiry_date,
+                signature="signed",
+                hwid=TEST_HWID,
+                hwid_version=HWID_VERSION,
+                signed_expiry_date=cached.signed_expiry_date,
+            )
+            self.assertTrue(aggregate.has_valid_license())
+            self.assertEqual(repository.forgotten_keys, ["LIC-1"])
+            self.assertEqual(
+                ("warning", "Unable to cancel the license refusal: disk full")
+                in logger.records,
+                error is not None,
+            )
+
+    def test_a_cache_with_a_field_that_is_not_text_is_refused(self):
+        stored = _valid_license().to_dict()
+        for field in (
+            "license_key",
+            "signature",
+            "hwid",
+            "hwid_version",
+            "last_validated",
+            "signed_expiry_date",
+        ):
+            for value in (5, ["x"], {"a": 1}, True):
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaisesRegex(ValueError, f"required fields {field}$"),
+                ):
+                    License.from_dict(stored | {field: value})
 
     def test_the_refusal_is_part_of_the_cache_and_older_caches_have_none(self):
         refused = _valid_license(refused_by_server=True)

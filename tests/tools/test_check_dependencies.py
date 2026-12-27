@@ -5,6 +5,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
+from tests.helpers.check_script import script_exit_code, write_files
 from tools import check_dependencies as dependencies
 
 _BUILD_SCRIPT = textwrap.dedent(
@@ -32,6 +33,8 @@ _MAIN = textwrap.dedent(
         from win32com.client import Dispatch
     """
 )
+_REQUIREMENTS = "pyodbc\nPySide6==6.10.2\nNuitka\npywin32\n"
+_UNKNOWN = "'requests' is imported but has no entry in IMPORT_DISTRIBUTIONS"
 
 
 class RepositoryDependencyTests(unittest.TestCase):
@@ -183,6 +186,79 @@ class DependencyCheckRuleTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_every_way_to_import_by_name_is_read(self):
+        for line in (
+            '__import__("requests")\n',
+            'from importlib import import_module\nimport_module("requests")\n',
+        ):
+            with self.subTest(line=line):
+                findings = self._check(_REQUIREMENTS, main=_MAIN + line)
+                self.assertEqual([f.split(": ", 1)[1] for f in findings], [_UNKNOWN])
+
+    def test_an_entry_script_is_production_code(self):
+        for name in ("Visualizer.py", "McpServer.py", "McpTakeoffServer.py"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = self._repo(folder, _REQUIREMENTS)
+                (root / name).write_text("import requests\n", encoding="utf-8")
+                self.assertIn(f"{name}:1: {_UNKNOWN}", dependencies.check(root))
+
+    def test_a_missing_build_tool_is_reported(self):
+        self.assertEqual(
+            self._check("pyodbc\nPySide6==6.10.2\npywin32\n"),
+            ["BUILD_ONLY_REQUIREMENTS: 'Nuitka' is not in requirements.txt"],
+        )
+
+    def test_a_module_inside_an_excluded_package_is_reported(self):
+        findings = self._check(_REQUIREMENTS, main=_MAIN + "import sqlite3.dbapi2\n")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("excludes 'sqlite3'", findings[0])
+
+    def test_every_tls_class_and_platform_choice_is_reported(self):
+        for line, found in (
+            ("x.QSslSocket()\n", "'QSslSocket'"),
+            ("QDtls()\n", "'QDtls'"),
+            ("x.QNetworkAccessManager()\n", "'QNetworkAccessManager'"),
+            ("QNetworkRequest()\n", "'QNetworkRequest'"),
+            ("x = 'QT_QPA_PLATFORM'\n", "'QT_QPA_PLATFORM'"),
+            ("x = ['-platform']\n", "'-platform'"),
+        ):
+            with self.subTest(line=line):
+                findings = self._check(_REQUIREMENTS, main=_MAIN + line)
+                self.assertEqual(len(findings), 1, findings)
+                self.assertIn(found, findings[0])
+
+    def test_an_exclusion_in_one_build_script_is_enough(self):
+        use = "import sqlite3\nx = 'QT_QPA_PLATFORM'\nQSslSocket()\n"
+        plugins = _BUILD_SCRIPT.replace("plugins=tls", "plugins=other,tls")
+        self.assertNotEqual(plugins, _BUILD_SCRIPT)
+        for name in ("scripts/build.ps1", "scripts/build-visualizer.ps1"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                root = self._repo(folder, _REQUIREMENTS, _MAIN + use, build="")
+                (root / name).write_text(plugins, encoding="utf-8")
+                found = " ".join(
+                    f for f in dependencies.check(root) if "QT_MODULES" not in f
+                )
+                for text in (
+                    f"{Path(name).name} excludes 'sqlite3'",
+                    "'QSslSocket'",
+                    "'QT_QPA_PLATFORM'",
+                ):
+                    self.assertIn(text, found)
+
+    def test_a_finding_ends_the_script_with_a_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(
+                repo,
+                {
+                    "ost_visualizer/a.py": "import requests\n",
+                    "requirements.txt": "",
+                    "scripts/build.ps1": "",
+                    "scripts/build-visualizer.ps1": "",
+                },
+            )
+            self.assertEqual(script_exit_code(repo, "check_dependencies"), 1)
 
 
 if __name__ == "__main__":

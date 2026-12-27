@@ -212,6 +212,13 @@ def _focus_is_within(widget: QtWidgets.QWidget | None) -> bool:
     )
 
 
+def _log_closing_without_settings() -> None:
+    logger.warning(
+        MAIN_WINDOW_LOG_CLOSING_ANYWAY_NOT_EVERYTHING_WAS_SAVED,
+        MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+    )
+
+
 class MainWindow(QtWidgets.QMainWindow):
     update_dialog_requested = Signal(object)
     MAIN_TOOLBAR_KEY = "main_toolbar"
@@ -927,6 +934,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 sql_collaboration_coordinator=self.app_controller.get_service(
                     "sql_collaboration_coordinator"
                 ),
+                close_guard=self._close_guard,
             ),
             workspace_state_model=self._workspace_state_model,
             database_services=FileOperationDatabaseServices(
@@ -2763,16 +2771,15 @@ class MainWindow(QtWidgets.QMainWindow):
         elif count := self._close_guard.waiting_count():
             self._close_guard.ask(self, count, self._close_after_waiting_changes)
         elif self._close_guard.confirm_close_without_settings(self, waiting):
-            self._drop_refused_settings()
+            _log_closing_without_settings()
+            manager.give_up_all_saves()
+            self._resume_shutdown_deferred_callbacks()
             self.close()
             return
         self._resume_shutdown_deferred_callbacks()
 
     def _drop_refused_settings(self) -> None:
-        logger.warning(
-            MAIN_WINDOW_LOG_CLOSING_ANYWAY_NOT_EVERYTHING_WAS_SAVED,
-            MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
-        )
+        _log_closing_without_settings()
         self._deferred_persistence_manager.drop_waiting_saves()
 
     def _ask_about_waiting_changes(self) -> bool:

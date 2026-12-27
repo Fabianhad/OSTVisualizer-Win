@@ -16,6 +16,7 @@ from sql_server.python.ostv_sql_admin import common
 from tests.helpers import skips
 from tests.paths import REPO_ROOT
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    ADMINISTRATOR_LOGIN_IS_SA,
     _environment_text as _environment_support__environment_text,
     windows_safe_replace,
 )
@@ -1086,6 +1087,47 @@ class SqlAdminEnvironmentValidationTests(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception),
                     str(common.configured_client_login_is_an_administrator(client)),
+                )
+
+    def test_the_administrator_login_must_not_be_sa(self):
+        for administrator in ("sa", "SA", "Sa", "sA", "sa  "):
+            for client in ("OSTV_CLIENT", "sa"):
+                with self.subTest(administrator=administrator, client=client):
+                    self.write(
+                        {
+                            "OSTV_SQL_ADMIN_LOGIN": administrator,
+                            "OSTV_SQL_CLIENT_LOGIN": client,
+                        }
+                    )
+                    with self.assertRaises(RuntimeError) as raised:
+                        common.load_config()
+                    self.assertEqual(str(raised.exception), ADMINISTRATOR_LOGIN_IS_SA)
+
+    def test_sa_inside_spaces_brackets_or_quotes_is_not_a_login_name(self):
+        for administrator in (" sa", "[sa]", "[SA]", '"sa"', "'sa'", "N'sa'", "s a"):
+            with self.subTest(administrator=administrator):
+                self.write({"OSTV_SQL_ADMIN_LOGIN": administrator})
+                with self.assertRaisesRegex(
+                    RuntimeError, "SQL identifier OSTV_SQL_ADMIN_LOGIN is invalid"
+                ):
+                    common.load_config()
+
+    def test_an_administrator_login_that_only_resembles_sa_is_accepted(self):
+        for administrator in ("sa_admin", "OSTV_sa", "s", "sa1", "saa"):
+            with self.subTest(administrator=administrator):
+                self.write({"OSTV_SQL_ADMIN_LOGIN": administrator})
+                self.assertEqual(common.load_config().admin_login, administrator)
+
+    def test_validate_and_get_refuse_the_administrator_login_sa(self):
+        for argv in (["validate"], ["get", "OSTV_SQL_DATABASE"]):
+            with self.subTest(argv=argv):
+                self.write({"OSTV_SQL_ADMIN_LOGIN": "sa"})
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = common.main(argv)
+                self.assertEqual(
+                    (code, out.getvalue(), err.getvalue()),
+                    (1, "", f"Configuration error: {ADMINISTRATOR_LOGIN_IS_SA}\n"),
                 )
 
     def test_a_client_login_that_only_resembles_an_administrator_is_accepted(self):

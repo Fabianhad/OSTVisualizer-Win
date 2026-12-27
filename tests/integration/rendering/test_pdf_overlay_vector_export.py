@@ -683,6 +683,20 @@ class OverlayExportFailureTests(_OverlayExportCase):
         )
         self.assertEqual(_image_count(self.output), 1)
 
+    def test_an_overlay_alone_keeps_its_stored_size_in_the_picture_too(self):
+        _write_pdf(self.base, 416, 312, _BASE_CONTENT)
+        exporter = _exporter()
+        exporter._writer = _FailLayeredMerge(exporter._writer)
+        with self.assertLogs(_LOGGER_NAME, level="WARNING"):
+            self.export(
+                _page(self.base, self.overlay, show=SHOW_OVERLAY), exporter=exporter
+            )
+        self.assertEqual(_image_count(self.output), 1)
+        self.assertEqual(_media_box_size(self.output), (416.0, 312.0))
+        rendered = _render(self.output)
+        self.assertTrue(_near(rendered.rgb(100, 250), _BLACK), rendered.rgb(100, 250))
+        self.assertTrue(_near(rendered.rgb(390, 250), _WHITE), rendered.rgb(390, 250))
+
 
 if __name__ == "__main__":
     unittest.main()

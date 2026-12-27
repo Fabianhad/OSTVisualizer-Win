@@ -80,7 +80,9 @@ PDF_TABLES = frozenset(
         "BidNamedViews",
     }
 )
-SUMMARY_TABLES = frozenset({"BidConditionFolders"})
+SUMMARY_TABLES = frozenset({"BidConditionFolders", "Bids"})
+MODEL_3D_TABLES = frozenset({"BidLayers"})
+HTML_TABLES = MODEL_3D_TABLES | {"BidAreas"}
 
 
 class UnreadTableError(Exception):

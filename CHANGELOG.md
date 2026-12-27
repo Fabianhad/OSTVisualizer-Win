@@ -264,9 +264,9 @@
   names the field and keeps the typed text.
 - **Drawing.** The plan flashes red when the closing side of an area or backout,
   or any side of a polygon or cloud, is refused. A side that runs through an
-  earlier corner is refused, too. Snap to right angle lands exactly on the right
-  angle, also when a length step is set, and pasting many backouts follows the
-  mouse much faster.
+  earlier corner is refused, too. Without a mouse snap angle, snap to right
+  angle lands exactly on the right angle, also when a length step is set. Pasting
+  many backouts follows the mouse much faster.
 - **AI takeoff in rotated buildings.** Rooms with a recess and holes that lie
   against a wall are no longer refused. When a room is filled from the picture
   of the lines, the notice says that pits and columns inside it are not left out
@@ -287,6 +287,50 @@
   password and uninstalling it no longer touch a SQL login that the deployment
   did not create, unless you confirm it. The setup refuses a client login that
   is the administrator login or sa.
+- **Overlays on drawings whose file has another size than the page.** The
+  overlay keeps its place and size at every zoom level, and moving or aligning
+  it shows what will be saved. A PDF export of the overlay alone keeps its size
+  and place, too.
+- **Refused page changes on shared databases.** When a scale, rotation or flip
+  cannot be saved because another user holds the page or the connection is lost,
+  the app now says so.
+- **Names typed while a bid gets locked.** You are told that a layer, condition
+  or folder name you were typing was not saved.
+- **When Access fails at the last step of saving.** For page, layer, condition,
+  bid and project changes, the app now says that it is not certain whether the
+  change was saved, and reads the file again. The message also says when the
+  Undo history was cleared.
+- **Text of notes.** Characters such as the euro sign, curly quotes and long
+  dashes in notes and callouts are stored and shown as in On-Screen Takeoff. A
+  character that cannot be stored is refused at once and named, also on shared
+  databases.
+- **Shared databases after the connection has ended for good.** A later change
+  is refused at once with a notice instead of waiting and being lost, and a
+  waiting page or layer setting is dropped with a notice.
+- **Damaged lists in a shared database.** A damaged row in the projects, the
+  bids or the default layers no longer ends the connection or cancels waiting
+  changes. The row is left out and named.
+- **Condition folders that contain each other.** Such a bid now opens and shows
+  these folders at the top level.
+- **Bids that cannot be read completely.** When a bid cannot be opened,
+  duplicated or deleted for good, the message names what could not be read. A
+  metric bid is no longer shown in imperial units in that case.
+- **Unloading a file.** If a page or layer setting cannot be saved, the app
+  asks: Cancel, or Unload Anyway without that setting. The setting is dropped
+  only when the file is really unloaded.
+- **Closing called off after Close Anyway.** Later page settings are saved
+  again, and the plan and 3D windows come back.
+- **License file in use or damaged.** A refusal or a released license is
+  remembered also while another program holds the license file. A damaged
+  license file no longer stops the start of the app.
+- **OSP import with long picture names.** It no longer creates a folder at the
+  root of the drive. If the Windows temporary folder path is too long, a message
+  says so.
+- **OBJ, FBX and DXF colors.** A condition used inside and outside the selected
+  area is exported in both colors.
+- **AI takeoff slabs.** A proposal whose holes cover the whole slab is refused.
+- **Refresh Error.** In Employees, Job Statuses and Payroll Classes the message
+  appears once per visit of the window.
 
 ### Changed
 

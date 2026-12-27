@@ -167,6 +167,8 @@ USER_TEXT_KEYWORD_SUFFIX = re.compile(r"_(text|title|label|tooltip)$")
 DISPLAY_COLLECTION = re.compile(
     r"(CATEGORIES|LABELS|CHOICES|TITLES|ITEMS|STYLES|ORDER|OPTIONS)$"
 )
+CONSTRUCTOR = "__init__"
+BASE_CONSTRUCTOR = "super().__init__"
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 _PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 
@@ -498,19 +500,67 @@ def _text_position_names(node, assigned, visiting=frozenset()):
             yield from _text_position_names(leaf, assigned, visiting)
 
 
-def _helper_arguments(call, text_params):
-    name = _call_name(call)[0]
-    if name not in text_params:
-        return []
-    positions, hits = text_params[name]
-    arguments = [
-        argument
+def _is_super_constructor(node):
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == CONSTRUCTOR
+        and isinstance(node.func.value, ast.Call)
+        and _call_name(node.func.value)[0] == "super"
+    )
+
+
+def _name_base_constructors(class_node):
+    bases = [_base_name(base) for base in class_node.bases]
+    settled = [
+        base
+        for base in bases
+        if base in WIDGET_CONSTRUCTORS or base.endswith(("Error", "Exception"))
+    ]
+    if not settled and len(bases) != 1:
+        return
+    for member in class_node.body:
+        for call in filter(_is_super_constructor, _scope_nodes(member)):
+            call.func = (
+                ast.Name(id=settled[0])
+                if settled
+                else ast.Attribute(value=ast.Name(id=bases[0]), attr=BASE_CONSTRUCTOR)
+            )
+
+
+def parse_shown(source):
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            _name_base_constructors(node)
+    return tree
+
+
+def helper_name(call, text_params):
+    name, owner = _call_name(call)
+    if name != BASE_CONSTRUCTOR:
+        return name
+    return owner if owner in text_params else CONSTRUCTOR
+
+
+def helper_parameter_slots(call, text_params):
+    signatures, hits = text_params.get(
+        helper_name(call, text_params), ((), frozenset())
+    )
+    positional = [
+        (parameter, argument)
         for index, argument in enumerate(call.args)
-        if index < len(positions) and positions[index] in hits
+        for parameter in sorted(
+            {names[index] for names in signatures if index < len(names)} & hits
+        )
     ]
-    return arguments + [
-        keyword.value for keyword in call.keywords if keyword.arg in hits
+    return positional + [
+        (keyword.arg, keyword.value) for keyword in call.keywords if keyword.arg in hits
     ]
+
+
+def _helper_arguments(call, text_params):
+    return [argument for _name, argument in helper_parameter_slots(call, text_params)]
 
 
 def _functions(tree):
@@ -519,7 +569,7 @@ def _functions(tree):
             yield node.name, node
         elif isinstance(node, ast.ClassDef):
             for child in node.body:
-                if isinstance(child, ast.FunctionDef) and child.name == "__init__":
+                if isinstance(child, ast.FunctionDef) and child.name == CONSTRUCTOR:
                     yield node.name, child
 
 
@@ -548,14 +598,13 @@ def text_parameters(trees):
                             node, text_params
                         ):
                             used.update(_text_position_names(argument, assigned))
-                hits = frozenset(parameters & used)
-                if (
-                    hits
-                    and text_params.get(name, (None, frozenset()))[1] | hits
-                    != text_params.get(name, (None, frozenset()))[1]
-                ):
-                    previous = text_params.get(name, (ordered, frozenset()))[1]
-                    text_params[name] = (ordered, previous | hits)
+                hits = parameters & used
+                if not hits and name == function.name:
+                    continue
+                known = text_params.get(name, (frozenset(), frozenset()))
+                merged = (known[0] | {tuple(ordered)}, known[1] | hits)
+                if merged != known:
+                    text_params[name] = merged
                     changed = True
     return text_params
 
@@ -1031,7 +1080,7 @@ def _is_application_module(relative_path):
 def find_user_text(
     source, relative_path, text_params=None, attributes=None, constructors=None
 ):
-    tree = ast.parse(source)
+    tree = parse_shown(source)
     if text_params is None:
         text_params = text_parameters([tree])
     if attributes is None:
@@ -1666,7 +1715,7 @@ def scan(root=PRESENTATION, repo_root=REPO_ROOT):
         sources[path.relative_to(repo_root).as_posix()] = path.read_text(
             encoding="utf-8-sig"
         )
-    trees = [ast.parse(source) for source in sources.values()]
+    trees = [parse_shown(source) for source in sources.values()]
     text_params = text_parameters(trees)
     attributes = shown_attributes(trees, text_params)
     constructors = WIDGET_CONSTRUCTORS | widget_subclasses(trees)
@@ -1703,7 +1752,9 @@ def main(argv=None):
     logs = log_text_violations(log_findings, log_baseline)
     stale += stale_allowlist_entries(log_findings, log_baseline)
     dialog_allowlist = load_error_dialog_allowlist()
-    dialogs = error_dialog_violations(scan_error_dialogs(), dialog_allowlist)
+    dialog_findings = scan_error_dialogs()
+    dialogs = error_dialog_violations(dialog_findings, dialog_allowlist)
+    stale += stale_allowlist_entries(dialog_findings, dialog_allowlist)
     copies = scan_cross_module_duplicates()
     for path, line, text in found:
         echo(f"{path}:{line}: user-facing text outside texts.py: {text!r}")

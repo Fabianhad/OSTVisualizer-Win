@@ -101,7 +101,6 @@ from ost_visualizer.presentation.managers.waiting_changes_close_guard import (
 )
 from ost_visualizer.presentation.texts import (
     FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_RECONNECTING as NOT_RECONNECTED,
-    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD as NOT_UNLOADED,
     LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED as NOT_SAVED_NOTICE,
     LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_THE,
     MAIN_WINDOW_MESSAGE_CHANGES_ARE_STILL_BEING_SAVED,
@@ -299,12 +298,18 @@ class _Ui:
             )
 
 
+def _process_state():
+    patched = (coordinator_module._DatabaseRuntime, coordinator_module.time)
+    return patched, frozenset(threading.enumerate())
+
+
 class _DropBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     def setUp(self):
+        self.addCleanup(self._assert_nothing_left_behind, *_process_state())
         self.boxes = []
         self.conflict_dialogs = []
         created = self.conflict_dialogs
@@ -334,7 +339,7 @@ class _DropBase(unittest.TestCase):
         report.start()
         self.addCleanup(report.stop)
         self.model = TwoSessionModel()
-        self.addCleanup(self._close)
+        self.addCleanup(self._close, self.model)
         self.model.seed_bid(takeoffs=3)
         self.a = self.model.add_client(
             "A", user="alice", computer="PC-1", cached_versions=True
@@ -348,8 +353,17 @@ class _DropBase(unittest.TestCase):
         self.takeoffs = self.model.database.live("takeoff")
         self.ui = _Ui(self, self.a)
 
-    def _close(self):
-        self.assertEqual(self.model.close(), [])
+    def _close(self, model):
+        self.assertEqual(model.close(), [])
+
+    def _assert_nothing_left_behind(self, patched, threads):
+        """Every setUp cleans up after itself, also when a subtest calls it again."""
+        now, running = _process_state()
+        self.assertEqual(now, patched)
+        left = running - threads
+        for thread in left:
+            thread.join(_LOAD_SECONDS)
+        self.assertEqual([thread.name for thread in left if thread.is_alive()], [])
 
     def rounds(self, until=None, count=_ROUNDS, skip=()):
         for _ in range(count):
@@ -898,7 +912,8 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
         entry = FileEntry.for_descriptor(
             registry.resolve(client.database_id), is_checked=True
         )
-        self.warnings, self.unloaded, self.stopped = [], [], []
+        self.warnings, self.unloaded, self.stopped, self.asked = [], [], [], []
+        self.unload_anyway = False
         for target, name, value in (
             (
                 file_operation_module,
@@ -929,6 +944,11 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
                 deferred_persistence_manager=self.saves,
                 ui_access_manager=None,
                 sql_collaboration_coordinator=client.coordinator,
+                close_guard=SimpleNamespace(
+                    confirm_unload_without_settings=lambda _parent, _name, count: (
+                        self.asked.append(count) or self.unload_anyway
+                    )
+                ),
             ),
             make_workspace_state_model(),
             file_operation_module.FileOperationDatabaseServices(
@@ -951,16 +971,11 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
     def test_a_held_save_blocks_unload_and_reconnect_only_until_the_limit(self):
         self.drop_and_hold_an_edit(_LONG_DROP_SECONDS)
         handler = self.file_handler()
-        for leave, refusal in (
-            (lambda: handler.unload_file_path(self.a.database_id), NOT_UNLOADED),
-            (
-                lambda: handler._restart_sql_connection(self.a.database_id),
-                NOT_RECONNECTED,
-            ),
-        ):
-            leave()
-            self.assertEqual(self.warnings, [refusal])
-            self.warnings.clear()
+        handler.unload_file_path(self.a.database_id)
+        self.assertEqual((self.asked, self.warnings), ([1], []))
+        handler._restart_sql_connection(self.a.database_id)
+        self.assertEqual(self.warnings, [NOT_RECONNECTED])
+        self.warnings.clear()
         self.assertEqual((self.unloaded, self.stopped), ([], []))
         self.assertTrue(self.data.get_page("11").invert)
         self.assertNotIn(SETTING_NOT_SAVED, self.ui.notices)
@@ -972,6 +987,33 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
         self.assertEqual(self.unloaded, [self.a.database_id])
         self.assertEqual(self.warnings, [])
         self.assert_nothing_is_sent_after_the_reconnect()
+
+    def test_unload_anyway_drops_a_held_save_only_when_the_unload_goes_ahead(self):
+        uid = self.takeoffs[0]
+        for refused in (False, True):
+            with self.subTest(refused=refused):
+                self.doCleanups()
+                self.setUp()
+                self.drop_and_hold_an_edit(_LEASE_OUTLASTING_SECONDS)
+                edit = self.edit(self.a, uid, 5)
+                if refused:
+                    self.remote_change(uid)
+                handler = self.file_handler()
+                self.unload_anyway = True
+                handler.unload_file_path(self.a.database_id)
+                self.assertEqual((self.asked, self.unloaded), ([1], []))
+                self.assertTrue(self.saves.has_held_settings(self.a.database_id))
+                self.assertTrue(self.data.get_page("11").invert)
+                self.assertTrue(self.healthy())
+                self.assertTrue(self.saves.flush())
+                self.rounds(count=6)
+                self.assertIsNotNone(self.outcome(edit))
+                self.assertTrue(self.saves.flush())
+                self.assertEqual(self.data.get_page("11").invert, refused)
+                self.assertEqual(self.unloaded, [] if refused else [self.a.database_id])
+                self.assertEqual(len(self.warnings), int(refused))
+                self.assertEqual(self.sent, [(1, [("11", 1)])] if refused else [])
+                self.assertEqual(self.saves.pending_count, 0)
 
     def test_a_refused_reconnect_runs_once_the_held_save_is_sent(self):
         self.drop_and_hold_an_edit()
@@ -1062,12 +1104,16 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
         self.assertEqual(closed, [])
 
     def test_a_held_save_does_not_block_unload_when_nothing_reconnects(self):
+        self._refuse_the_next_reconnect()
+        self.drop_and_hold_an_edit(_LEASE_OUTLASTING_SECONDS)
         self.a.store.arm("start_session", DatabaseCatalogError("database is gone"))
-        self.drop_and_hold_an_edit()
-        self.assertTrue(self.rounds(lambda: not self.a.worker_alive()))
-        self.assertTrue(self.saves.has_held_settings(self.a.database_id))
+        self.model.tick(_LEASE_OUTLASTING_SECONDS)
+        self.assertTrue(
+            self.rounds(lambda: not self.saves.has_held_settings(self.a.database_id))
+        )
+        self.assertFalse(self.a.worker_alive())
         self.file_handler().unload_file_path(self.a.database_id)
-        self.assertEqual(self.warnings, [])
+        self.assertEqual((self.asked, self.warnings), ([], []))
         self.assertEqual(self.unloaded, [self.a.database_id])
         self.assert_given_up_once()
 
@@ -1089,10 +1135,25 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
 
     def test_a_save_ended_by_the_database_state_is_restored_and_shown(self):
         endings = {
-            "read-only": ({"read_only_required": True}, SynchronizationState.READ_ONLY),
+            "read-only": (
+                DatabaseCatalogError("no", read_only_required=True),
+                SynchronizationState.READ_ONLY,
+            ),
             "sign-in": (
-                {"credential_required": True},
+                DatabaseCatalogError("no", credential_required=True),
                 SynchronizationState.CREDENTIAL_REQUIRED,
+            ),
+            "expired": (
+                DatabaseCatalogError("no", session_expired=True),
+                SynchronizationState.DISCONNECTED,
+            ),
+            "other error": (
+                DatabaseCatalogError("no"),
+                SynchronizationState.DISCONNECTED,
+            ),
+            "unexpected error": (
+                RuntimeError("no"),
+                SynchronizationState.DISCONNECTED,
             ),
             "stopped": (None, SynchronizationState.STOPPED),
         }
@@ -1112,8 +1173,7 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
         with self.assertLogs(logger, "WARNING") as logs:
             if refusal is not None:
                 self.a.store.arm(
-                    "start_session" if dropped else "poll_changes",
-                    DatabaseCatalogError("no", **refusal),
+                    "start_session" if dropped else "poll_changes", refusal
                 )
             if dropped:
                 self.drop()
@@ -1130,7 +1190,9 @@ class DelayedSavesStayWithTheirBidTests(_DelayedSavesBase):
                     )
                 )
             else:
-                self.assertTrue(self.rounds(lambda: self.a.state() == state))
+                self.assertTrue(self.rounds(lambda: not self.a.worker_alive()))
+                self.rounds(count=2)
+                self.assertEqual(self.a.state(), state)
         self.assertEqual(len(logs.records), 1)
         self.assertFalse(self.data.get_page("11").invert)
         self.assertEqual(self.saves.pending_count, 0)
@@ -3520,14 +3582,16 @@ class ClosingWithDelayedSettingsTests(_SharedSettingsBase):
         self.assertEqual(self.closing.errors, [])
         self.assertEqual(self.stored("page", _PAGE, "invert"), (False,))
 
-    def test_a_database_gone_without_a_dropped_connection_is_told_at_closing(self):
+    def test_a_database_gone_without_a_dropped_connection_is_told_before_closing(self):
         self.invert()
         self.a.store.arm("heartbeat", DatabaseCatalogError("database is gone"))
         self.model.tick(30)
         self.assertTrue(self.rounds(lambda: not self.a.worker_alive()))
+        self.rounds(count=2)
+        self.assertEqual(self.ui.notices.count(SETTING_NOT_SAVED), 1)
+        self.assertEqual(self.shown(_PAGE, "invert"), (False,))
         self.closing.close()
-        self.assertIn("could not be saved", self.closing.prompt().text())
-        self.closing.answer(WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY)
+        self.assertIsNone(self.closing.prompt())
         self.closing.run_scheduled()
         self.assertEqual(len(self.closing.stops), 1)
 

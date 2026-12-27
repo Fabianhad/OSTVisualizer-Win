@@ -46,8 +46,9 @@ class LicenseAggregate:
         self._license = License()
         self._stored_license = self._license
         self._license_version = 0
-        self._stored_license_version = 0
+        self._accepted_versions: dict[str, int] = {}
         self._stored_license_is_unread = False
+        self._stored_license_is_awaited = False
         self._lock = threading.RLock()
         self.load()
 
@@ -56,15 +57,17 @@ class LicenseAggregate:
         self._license = self._read_stored_license(unread_license)
         self._stored_license = self._license
         self._stored_license_is_unread = self._license is unread_license
+        self._stored_license_is_awaited = self._stored_license_is_unread
 
     def load_unread_license(self) -> bool:
         with self._lock:
-            if not self._stored_license_is_unread:
+            if not self._stored_license_is_awaited:
                 return False
             stored_license = self._read_stored_license(self._license)
             if stored_license is self._license:
                 return False
             self._stored_license_is_unread = False
+            self._stored_license_is_awaited = False
             if not stored_license.license_key:
                 return False
             self._license = self._stored_license = stored_license
@@ -104,9 +107,10 @@ class LicenseAggregate:
             self._license_version += 1
             if self._safe_clear():
                 self._stored_license = self._license
+                self._stored_license_is_unread = False
                 return True
-            if released_key and released_key == self._stored_license.license_key:
-                self._store_refusal()
+            if released_key:
+                self._refuse_stored_license(released_key)
             return False
 
     @property
@@ -141,9 +145,8 @@ class LicenseAggregate:
         with self._lock:
             self._accept(accepted_license)
             self._license_version += 1
-            self._stored_license_is_unread = False
-            if license_key == self._stored_license.license_key:
-                self._stored_license_version = self._license_version
+            self._stored_license_is_awaited = False
+            self._accepted_versions[license_key] = self._license_version
             return self._license_version
 
     def _accept(self, accepted_license: License) -> None:
@@ -152,6 +155,7 @@ class LicenseAggregate:
         self._license = accepted_license
         stored = self._try_save()
         if stored:
+            self._stored_license_is_unread = False
             self._stored_license = self._read_stored_license(accepted_license)
         if stored and self._stored_license.license_key:
             self._license = self._stored_license
@@ -167,6 +171,8 @@ class LicenseAggregate:
             raise
         if self._license.refused_by_server:
             self._cancel_refusal()
+        elif self._stored_license_is_unread:
+            self._forget_refused_key(self._license.license_key)
 
     def _try_save(self) -> bool:
         try:
@@ -185,11 +191,20 @@ class LicenseAggregate:
     def _cancel_refusal(self) -> None:
         try:
             self.repository.cancel_refusal()
-        except (OSError, ValueError) as exc:
-            self.logger.warning("Unable to cancel the license refusal: %s", exc)
+        except OSError as exc:
+            self._log_uncancelled_refusal(exc)
             return
         self._license.refused_by_server = False
         self._stored_license.refused_by_server = False
+
+    def _forget_refused_key(self, license_key: str) -> None:
+        try:
+            self.repository.forget_refused_key(license_key)
+        except OSError as exc:
+            self._log_uncancelled_refusal(exc)
+
+    def _log_uncancelled_refusal(self, error: OSError) -> None:
+        self.logger.warning("Unable to cancel the license refusal: %s", error)
 
     @property
     def license_is_stored(self) -> bool:
@@ -266,21 +281,20 @@ class LicenseAggregate:
             if license_key == self._license.license_key:
                 self._license.refused_by_server = True
                 self._license_version += 1
-            if license_key == self._stored_license.license_key:
-                self._store_refusal()
+            self._refuse_stored_license(license_key)
 
     def end_stored_offline_grace(self, license_key: str, license_version: int) -> None:
         with self._lock:
-            if (
-                license_key == self._stored_license.license_key
-                and license_version >= self._stored_license_version
-            ):
-                self._store_refusal()
+            if license_version >= self._accepted_versions.get(license_key, 0):
+                self._refuse_stored_license(license_key)
 
-    def _store_refusal(self) -> None:
-        self._stored_license.refused_by_server = True
+    def _refuse_stored_license(self, license_key: str) -> None:
         try:
-            self.repository.save(self._stored_license)
+            if self._stored_license_is_unread:
+                self.repository.remember_refused_key(license_key)
+            elif license_key == self._stored_license.license_key:
+                self._stored_license.refused_by_server = True
+                self.repository.save(self._stored_license)
         except OSError as exc:
             self.logger.warning("Unable to store the license refusal: %s", exc)
 
@@ -397,4 +411,7 @@ class LicenseAggregate:
             return None
         if value.tzinfo is None:
             return value.replace(tzinfo=UTC)
-        return value.astimezone(UTC)
+        try:
+            return value.astimezone(UTC)
+        except OverflowError:
+            return None

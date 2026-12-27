@@ -181,6 +181,48 @@ class JsonLicenseRepositoryTests(unittest.TestCase):
         self.record.write_text("{}", encoding="utf-8")
         self.assertEqual(self.stored(), REFUSED)
 
+    def test_a_refused_key_counts_for_a_license_with_that_key_only(self):
+        for key, refused in (
+            ("LIC-OTHER", False),
+            ("LIC-TEST", True),
+            ("LIC-THIRD", True),
+        ):
+            with self.subTest(key=key):
+                self.repository.remember_refused_key(key)
+                self.assertIs(self.stored().refused_by_server, refused)
+                self.assertNotIn("LIC-", self.record.read_text(encoding="utf-8"))
+
+    def test_a_refused_key_is_forgotten_alone(self):
+        for key in ("LIC-TEST", "LIC-OTHER", "LIC-TEST"):
+            self.repository.remember_refused_key(key)
+        self.repository.forget_refused_key("LIC-TEST")
+        self.assertFalse(self.stored().refused_by_server)
+        self.assertTrue(self.record.exists())
+        self.repository.forget_refused_key("LIC-OTHER")
+        self.assertFalse(self.record.exists())
+        self.repository.forget_refused_key("LIC-OTHER")
+        self.assertFalse(self.record.exists())
+
+    def test_a_refused_key_leaves_the_rest_of_the_record_alone(self):
+        self.refuse_while_read_only()
+        before = json.loads(self.record.read_bytes())
+        self.repository.forget_refused_key("LIC-TEST")
+        self.repository.remember_refused_key("LIC-OTHER")
+        self.assertTrue(self.stored().refused_by_server)
+        self.repository.forget_refused_key("LIC-OTHER")
+        self.assertEqual(json.loads(self.record.read_bytes()), before)
+
+    def test_a_damaged_list_of_refused_keys_is_ignored_and_replaced(self):
+        for damaged in (5, "text", None, {"a": 1}):
+            with self.subTest(damaged=damaged):
+                self.record.write_text(
+                    json.dumps({"refused_keys_sha256": damaged}), encoding="utf-8"
+                )
+                self.assertEqual(self.stored(), LICENSE)
+                self.repository.forget_refused_key("LIC-TEST")
+                self.repository.remember_refused_key("LIC-TEST")
+                self.assertTrue(self.stored().refused_by_server)
+
     def test_an_empty_license_file_holds_no_license(self):
         for content in ("{}", "[]", "null", "0"):
             with self.subTest(content=content):

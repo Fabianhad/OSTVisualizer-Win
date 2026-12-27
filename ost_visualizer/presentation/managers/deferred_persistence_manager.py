@@ -124,6 +124,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._timer.setInterval(self.DEBOUNCE_MS)
         self._timer.timeout.connect(self.flush)
         self._held_files: set[str] = set()
+        self._unloading_files: set[str] = set()
         self._lost_settings = 0
         self._ended_waits: Counter[str] = Counter()
         self._after_hold: dict[str, Callable[[], None]] = {}
@@ -1327,7 +1328,20 @@ class DeferredPersistenceManager(QtCore.QObject):
     def forget_after_hold(self, db_path: str) -> None:
         self._after_hold.pop(str(db_path), None)
 
+    def hold_until_unloaded(self, db_path: str) -> None:
+        self._unloading_files.add(str(db_path))
+
+    def keep_after_failed_unload(self, db_path: str) -> None:
+        self._unloading_files.discard(str(db_path))
+        if self.holds_file(db_path):
+            return
+        if self.held_count(db_path):
+            self._timer.start()
+        self._run_after_hold(db_path)
+
     def _run_after_hold(self, db_path: str) -> None:
+        if str(db_path) in self._unloading_files:
+            return
         action = self._after_hold.pop(str(db_path), None)
         if action is not None:
             action()
@@ -1342,7 +1356,7 @@ class DeferredPersistenceManager(QtCore.QObject):
             self.save_failed.emit(result)
 
     def holds_file(self, db_path: str) -> bool:
-        return str(db_path) in self._held_files
+        return str(db_path) in self._held_files | self._unloading_files
 
     def _waiting_settings(self, db_path: str) -> list[DeferredPersistenceItem]:
         return [
@@ -1360,11 +1374,13 @@ class DeferredPersistenceManager(QtCore.QObject):
     def databases_with_held_settings(self) -> tuple[str, ...]:
         return tuple(
             db_path
-            for db_path in sorted(self._held_files)
+            for db_path in sorted(self._held_files | self._unloading_files)
             if self.has_held_settings(db_path)
         )
 
-    def waiting_settings(self) -> int:
+    def waiting_settings(self, db_path: str | None = None) -> int:
+        if db_path is not None:
+            return len(self._waiting_settings(db_path))
         return sum(item.blocks_shutdown for item in self._pending.values())
 
     def lost_settings(self) -> int:
@@ -1375,10 +1391,16 @@ class DeferredPersistenceManager(QtCore.QObject):
 
     def give_up_held_saves(self, db_path: str) -> None:
         self._ended_waits[str(db_path)] += 1
+        if self.holds_file(db_path):
+            self._drop_view_states(db_path)
         self._give_up(db_path, self._held_settings(db_path))
 
     def give_up_saves(self, db_path: str) -> None:
         self._give_up(db_path, self._waiting_settings(db_path))
+
+    def give_up_all_saves(self) -> None:
+        for db_path in dict.fromkeys(str(key[1]) for key in self._pending):
+            self.give_up_saves(db_path)
 
     def _give_up(self, db_path: str, given_up: list[DeferredPersistenceItem]) -> None:
         if not given_up:
@@ -1395,7 +1417,7 @@ class DeferredPersistenceManager(QtCore.QObject):
         self._run_after_hold(db_path)
 
     def _is_held(self, key: DeferredPersistenceKey) -> bool:
-        return len(key) > 1 and str(key[1]) in self._held_files
+        return len(key) > 1 and self.holds_file(str(key[1]))
 
     def flush(self) -> bool:
         if self._flushing:
@@ -1416,7 +1438,7 @@ class DeferredPersistenceManager(QtCore.QObject):
     ) -> bool:
         if not db_path:
             return self.flush()
-        if self._flushing or str(db_path) in self._held_files:
+        if self._flushing or self.holds_file(db_path):
             return True
 
         matching = {
@@ -1565,12 +1587,15 @@ class DeferredPersistenceManager(QtCore.QObject):
             str(item.key[1]), item.bid_uid
         )
 
-    def keep_settings_after_reload(self, db_path: str) -> None:
+    def _drop_view_states(self, db_path: str) -> None:
         for key, item in list(self._pending.items()):
             if item.kind in NON_RETRYABLE_UI_STATE_KINDS and str(key[1]) == str(
                 db_path
             ):
                 self._pending.pop(key)
+
+    def keep_settings_after_reload(self, db_path: str) -> None:
+        self._drop_view_states(db_path)
         self.invalidate_page_visual_revisions(db_path)
         self.invalidate_layer_visual_revisions(db_path)
 
@@ -1578,6 +1603,9 @@ class DeferredPersistenceManager(QtCore.QObject):
         if not db_path:
             return
         self.forget_after_hold(db_path)
+        if str(db_path) in self._unloading_files:
+            self._unloading_files.discard(str(db_path))
+            self.give_up_saves(db_path)
         cancelled = [
             self._pending.pop(key)
             for key in list(self._pending)

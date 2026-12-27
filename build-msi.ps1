@@ -59,7 +59,13 @@ if ($FileContent -match $VersionPattern) {
 Write-Host "`nStep 3/4: Building MSI package..." -ForegroundColor Cyan
 Write-Host "  This may take a few minutes..." -ForegroundColor Gray
 
-& $PythonExe -B $GeneratorScript --config $RepoMsiConfigFile --staging $BuildOutputDir --output-dir $MsiWorkDir --version $Version | Tee-Object -Variable BuildOutput | Out-Host
+$ConsoleEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    & $PythonExe -X utf8 -B $GeneratorScript --config $RepoMsiConfigFile --staging $BuildOutputDir --output-dir $MsiWorkDir --version $Version | Tee-Object -Variable BuildOutput | Out-Host
+} finally {
+    [Console]::OutputEncoding = $ConsoleEncoding
+}
 if ($LASTEXITCODE -ne 0) {
     Stop-Build @("Failed to build MSI package.", "tools\build_msi.py exited with code $LASTEXITCODE")
 }

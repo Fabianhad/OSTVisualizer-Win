@@ -6,10 +6,12 @@ from shiboken6 import isValid
 
 from ...application.dtos.collaboration_dtos import SynchronizationState
 from ..texts import (
+    FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
     MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD,
+    WAITING_CHANGES_CLOSE_GUARD_BUTTON_UNLOAD_ANYWAY,
     WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT,
     WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_A_RELOAD,
     WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSE_CANCELLED_CHANGES_WAIT_FOR_THE_CONNECTION,
@@ -24,7 +26,9 @@ from ..texts import (
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BECAUSE_THE_DATABASE,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_CHANGE_IS_WAITING_BEING_RELOADED,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_COULD_NOT_BE_SAVED,
+    WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_OF_NAME_COULD_NOT,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_COULD_NOT_BE_SAVED,
+    WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_OF_NAME_COULD_NOT,
     WAITING_CHANGES_CLOSE_GUARD_MESSAGE_THE_CHANGES_THAT_WERE_WAITING_COULD,
     WAITING_CHANGES_CLOSE_GUARD_TITLE_CHANGES_NOT_SAVED_YET,
 )
@@ -304,22 +308,40 @@ class WaitingChangesCloseGuard(QtCore.QObject):
     def confirm_close_without_settings(
         self, parent: QtWidgets.QWidget | None, count: int
     ) -> bool:
-        message = (
+        return self._confirm_without_settings(
+            parent,
+            MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
             WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_COULD_NOT_BE_SAVED
             if count == 1
             else WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_COULD_NOT_BE_SAVED.format(
                 count=count
-            )
+            ),
+            WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
         )
-        log_user_notice(
-            logging.WARNING,
-            MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
-            message,
-            logger=logger,
+
+    def confirm_unload_without_settings(
+        self, parent: QtWidgets.QWidget | None, name: str, count: int
+    ) -> bool:
+        message = (
+            WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_OF_NAME_COULD_NOT
+            if count == 1
+            else WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_OF_NAME_COULD_NOT
         )
+        return self._confirm_without_settings(
+            parent,
+            FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
+            message.format(name=name, count=count),
+            WAITING_CHANGES_CLOSE_GUARD_BUTTON_UNLOAD_ANYWAY,
+        )
+
+    @staticmethod
+    def _confirm_without_settings(
+        parent: QtWidgets.QWidget | None, title: str, message: str, anyway_label: str
+    ) -> bool:
+        log_user_notice(logging.WARNING, title, message, logger=logger)
         box = QtWidgets.QMessageBox(
             QtWidgets.QMessageBox.Icon.Warning,
-            MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
+            title,
             message,
             QtWidgets.QMessageBox.StandardButton.NoButton,
             parent,
@@ -328,15 +350,14 @@ class WaitingChangesCloseGuard(QtCore.QObject):
             WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL,
             QtWidgets.QMessageBox.ButtonRole.RejectRole,
         )
-        close = box.addButton(
-            WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY,
-            QtWidgets.QMessageBox.ButtonRole.DestructiveRole,
+        anyway = box.addButton(
+            anyway_label, QtWidgets.QMessageBox.ButtonRole.DestructiveRole
         )
         box.setDefaultButton(cancel)
         box.setEscapeButton(cancel)
         try:
             box.exec()
-            return box.clickedButton() is close
+            return box.clickedButton() is anyway
         finally:
             delete_later_if_valid(box)
 

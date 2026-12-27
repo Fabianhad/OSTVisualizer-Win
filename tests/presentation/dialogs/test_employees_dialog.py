@@ -1396,6 +1396,16 @@ class EmployeesUnsavedChangesTests(_EmployeesDialogTests):
         self.question.assert_not_called()
         self.assertEqual(self.saves, [])
 
+    def test_another_key_does_not_close_the_window(self):
+        dialog = self._menu()
+        self._in_detail(dialog, 1, "Bea")
+        QTest.keyClick(dialog, QtCore.Qt.Key.Key_F2)
+        self.question.assert_not_called()
+        self.assertTrue(dialog.isVisible())
+        QTest.keyClick(dialog, QtCore.Qt.Key.Key_Return)
+        self.assertEqual(self.saves, [["Ava", "Bea", "Cy"]])
+        self.assertFalse(dialog.isVisible())
+
     def test_a_new_pay_class_alone_is_a_change(self):
         def choose(detail):
             detail.combo_pay_class.setCurrentIndex(

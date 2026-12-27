@@ -4,29 +4,29 @@ The audit is **not finished**. This file says where it stands and where the next
 
 Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
 
-## Commit of 2026-12-26: resume here
+## Commit of 2026-12-27: resume here
 
-Two commits on the owner's order: `324c939e`, and the checkpoint after it (overlay position as in On-Screen Takeoff, answer 175, and the overlay defects). This section replaces the order in the sections below.
+All work since `2fe0c38c` was committed on the owner's order. This section replaces the order in the sections below.
 
-- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24.queue_next_2026-12-26` (the next work, in order), `owner_answers_2026-12-24` (answers word for word, `state_table_2026-12-26`, `queue_245_to_253_2026-12-26`) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
-- **Official figure.** 358 of 778 modules with 9,562 of 26,332 tests are `Verified` with matching hashes; 118 modules are Awaiting Verification, 37 are In Progress. Corrected on 2026-12-26: the count script had missed five changed production files, so the 375 of `324c939e` was four too high (`official_figure_correction_2026-12-26`). 75 of the counted modules name no production hash. Nothing without a check of its own counts.
-- **Order.** Full check of the modules of 175 and the five modules whose production file changed; neutral check of the check tools; three defects the checks found (waiting change lost silently, refused license key, removed database comes back) and the AI hole equal to the outline; independent checks of the built answers; new builds 204, 207, 213, 216, 218, 228, 237, 241, then 245 to 253 and 80; the rest of the queue; 242 low priority; 134 last.
-- **Waiting for the owner.** The overlay convention on turned pages is inferred, not proven, until the owner has tested it with On-Screen Takeoff (90, 180, 270; resized or angled overlays; vertical flip; flipped and turned). Proven by the owner: a moved overlay matches on an unturned and on a horizontally flipped page. To look at in the app: a second window follows a moved overlay. Every overlay change was looked at by separate agents except the last line (no undo step after resetting an overlay without a size); see `owner_answers_2026-12-24.build_175_2026-12-26`. One unexplained single failure of `test_plan_view_action_handler` did not come back in 200 recorded runs; its cause is unknown (ledger `check_5`). 80 and the questions 245 to 253 are answered and queued.
-- **Last validation.** Full suite forward 26,303 tests (59 skipped) and reversed 26,303 (59 skipped), all OK; native window modules not run separately; no live SQL Server. Details: `latest_validation.checkpoint_2026-12-26`.
-- **Working folder.** `OSTV-quality-review` in the session scratch folder. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder, and logs other outside writes in `run/outside.log`; `run/full.py f|r 8` runs the whole suite in parts.
-- **Old folder q1.** Deleted. Paths that start with `q1/` are now under `q1_kept/` in the working folder; about 70 older report files named in the ledger were already gone before.
-- **Stray folders.** The baseline is `stray.json` in the working folder, taken again on 2026-12-26 after q1 was deleted; `Config.Msi` is a known Windows Installer folder and is not reported.
+- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24.queue_next_2026-12-27` (the next work, in order), `resume_2026-12-24.round2_defects` (defects), `owner_answers_2026-12-24` (answers word for word, `state_table_2026-12-26`, `open_questions_round2`) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
+- **Official figure.** 389 of 782 modules with 11,659 of 26,619 tests are `Verified` with matching hashes; 101 modules are Awaiting Verification, 40 are In Progress. Nothing without a check of its own counts.
+- **Partly built.** 251 (uncertain save on Access): not built for new bid, new project, Cover Sheet, page scale of a detached window and delayed settings; the driver text still reaches the log when the reload itself fails. Exact edits: note of 251 in the state table. 224: two messages. 202: a removed database can still come back in two rare cases.
+- **Order.** Finish 251, 224 and 202; add the ready tests; the defects the checks found; independent checks of the built answers; 250; 257 with 266 and 268; 270, 271; 204, 207, 213, 216, 218, 228, 237, 253; the older answers; 264; 242 low priority; 134 last. For 267 and 269 build nothing.
+- **Open questions.** 272 (3D view when the drawing has another size than the page), 273 (damaged row when a shared database is opened), 274 (right angle with the mouse snap angle), 275 (uninstall when `sa` was enabled again).
+- **Waiting for the owner's files.** The overlay convention on turned pages is inferred, not proven, until the owner has tested it with On-Screen Takeoff (90, 180, 270; resized or angled overlays; vertical flip; flipped and turned). Zoom on pages turned 270 and on mirrored pages. The text fields that are not in `test257.mdb`. The SQL server scripts wait for a Linux test server.
+- **Last validation.** Full suite forward 26,607 tests (59 skipped) and reversed 26,607 (59 skipped), all OK; native window modules not run separately; no live SQL Server. Details: `latest_validation.commit_2026-12-27`.
+- **Working folder.** `OSTV-quality-review` in the session scratch folder, with the reports and ready tests under `agents/`. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder; `run/full.py f|r <n>` runs the whole suite in parts.
 
-### Answers 54 to 253 and C1 to C6
+### Answers 54 to 271 and C1 to C6
 
-A partly finished answer has the state of its least finished part.
+A partly finished answer has the state of its least finished part; 251 is partly built.
 
 | State | Count | Answers |
 | --- | --- | --- |
-| built and checked | 49 | 56, 57, 59, 61, 62, 71, 89, 90, 92, 98, 103, 114, 115, 116, 118, 122, 123, 124, 125, 126, 127, 128, 132, 133, 135, 139, 146, 147, 148, 149, 151, 156, 157, 161, 166, 170, 180, 185, 188, 195, 196, 197, 198, 201, 203, 214, 215, 222, 229 |
-| built, not checked | 105 | 54, 55, 58, 60, 63, 64, 65, 67, 70, 72, 73, 74, 75, 76, 77, 78, 79, 81, 82, 85, 86, 87, 88, 96, 97, 101, 102, 104, 107, 110, 117, 119, 120, 129, 130, 131, 136, 137, 138, 140, 141, 142, 143, 144, 145, 150, 152, 153, 154, 155, 158, 159, 160, 162, 163, 164, 165, 167, 168, 169, 171, 172, 173, 175, 176, 177, 178, 179, 181, 182, 183, 184, 186, 187, 189, 190, 191, 192, 193, 194, 199, 200, 202, 205, 206, 208, 209, 210, 217, 219, 220, 221, 223, 224, 225, 226, 227, 230, 231, 232, 233, 234, 235, 236, C5 |
-| queued | 40 | 66, 68, 69, 80, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 174, 204, 207, 213, 216, 218, 228, 237, 241, 242, 245, 246, 247, 248, 249, 250, 251, 252, 253 |
-| decision only, nothing to build | 12 | 211, 212, 238, 239, 240, 243, 244, C1, C2, C3, C4, C6 |
+| built and checked | 148 | 54, 55, 56, 57, 59, 60, 61, 62, 63, 64, 65, 67, 70, 71, 72, 73, 74, 77, 80, 81, 82, 85, 86, 87, 88, 89, 90, 92, 96, 97, 98, 102, 103, 104, 110, 114, 115, 116, 117, 118, 119, 120, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 135, 136, 138, 139, 141, 142, 143, 144, 145, 146, 147, 148, 149, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 203, 205, 208, 214, 215, 217, 220, 221, 222, 223, 225, 226, 227, 229, 231, 232, 233, 241, 246, 247, 248, 249, 252, 255, 256, 258, 259, 260, 261, 262, 263, 265, C5 |
+| built, not checked | 25 | 58, 75, 76, 78, 79, 101, 107, 137, 140, 150, 173, 175, 189, 202, 206, 209, 210, 219, 224, 230, 234, 235, 236, 245, 251 |
+| queued | 36 | 66, 68, 69, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 204, 207, 213, 216, 218, 228, 237, 242, 250, 253, 257, 264, 266, 268, 270, 271 |
+| decision only, nothing to build | 15 | 211, 212, 238, 239, 240, 243, 244, 254, 267, 269, C1, C2, C3, C4, C6 |
 
 ## Continuation of 2026-12-24 and 2026-12-25 (older)
 

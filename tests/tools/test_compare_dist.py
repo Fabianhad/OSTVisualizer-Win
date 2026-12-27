@@ -50,6 +50,37 @@ class CompareDistTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("Not a folder:", output.getvalue())
 
+    def test_the_command_line_prints_the_report_of_the_old_and_the_new_folder(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            old, new = Path(folder) / "old", Path(folder) / "new"
+            _write(old, "gone.dll", 7)
+            _write(new, "b.dll", 5)
+            _write(new, "a.dll", 5)
+            _write(new, "small.dll", 1)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                code = compare_dist.main([str(old), str(new), "--top", "2"])
+        self.assertEqual(code, 0)
+        lines = output.getvalue().splitlines()
+        self.assertEqual(lines[0], "Removed: 1 files, 7 bytes")
+        self.assertEqual(
+            lines[-3:],
+            [
+                "Biggest 2 files of the new folder:",
+                "               5  a.dll",
+                "               5  b.dll",
+            ],
+        )
+
+    def test_a_missing_old_folder_is_refused_too(self):
+        with (
+            tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            code = compare_dist.main([str(Path(folder) / "missing"), folder])
+        self.assertEqual(code, 2)
+        self.assertIn("Not a folder:", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

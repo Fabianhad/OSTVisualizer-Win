@@ -7482,6 +7482,18 @@ class TakeoffPlanViewLocalEditsOverReloadTests(_TakeoffPlanViewOverlayRefreshFix
         self.load(view)
         self.assertEqual(set(self.positions(view).values()), {self.STORED})
 
+    def test_a_refused_edit_shows_the_database_after_a_reload_during_a_drag(self):
+        view = self.view()
+        self.edit(view)
+        view.set_newer_local_edit_uids({"1", "a1"})
+        self.load(view, invert=True)
+        view._overlay_move_dragging = True
+        view.set_newer_local_edit_uids(())
+        self.assertTrue(view._force_reload_current_page_visuals())
+        view._overlay_move_dragging = False
+        view._show_stored_items()
+        self.assertEqual(set(self.positions(view).values()), {self.STORED})
+
     def test_a_newer_edit_keeps_its_place_on_a_page_without_a_usable_scale(self):
         for first, second in ((1.0, 0.0), (0.0, 48.0), (0.0, 0.0)):
             with self.subTest(scale=(first, second)):
@@ -12120,6 +12132,27 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
             RenderResult("page-1", True, image, None), 3
         )
         self.assertIsNone(view._overlay_move_preview_base_item)
+
+    def test_the_white_canvas_of_a_turned_page_has_the_unturned_size(self):
+        for rotation in (90, 180, 270):
+            with self.subTest(rotation=rotation):
+                view, page = self._view(self._page(rotation=rotation))
+                calls = []
+                view._ensure_page_canvas = lambda w, h, *, calls=calls: calls.append(
+                    (w, h)
+                )
+                view._white_canvas_item = None
+                view._ensure_overlay_move_white_canvas()
+                self.assertNotEqual(page.width_pts, page.height_pts)
+                self.assertEqual(
+                    calls,
+                    [
+                        (
+                            page.width_pts * view._scene_scale,
+                            page.height_pts * view._scene_scale,
+                        )
+                    ],
+                )
 
 
 class TakeoffPlanViewOverlayMoveOverlayPreviewTests(

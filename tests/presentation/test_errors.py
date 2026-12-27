@@ -315,6 +315,7 @@ EXPECTED = {
         ([RuntimeError("<errors>")],),
         Raised(ExceptionGroup, "UI event coordinator cleanup failed (1 sub-exception)"),
     ),
+    "uncertain_save": (("<message>",), Raised(RuntimeError, "<message>")),
     "unknown_annotation_tool_type": (
         ("<annotation_type>",),
         Raised(ValueError, "Unknown annotation tool type: '<annotation_type>'"),

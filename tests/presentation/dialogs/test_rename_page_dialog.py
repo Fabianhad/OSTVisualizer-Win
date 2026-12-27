@@ -354,6 +354,15 @@ class RenamePageSaveTests(unittest.TestCase):
         self.question.assert_not_called()
         self.assertEqual(self.saved, [])
 
+    def test_an_untouched_name_with_outer_spaces_goes_straight_to_the_other_page(self):
+        dialog = self._dialog()
+        dialog._pages[1] = PageRenameTarget("b", " Page B ")
+        dialog._load_current_page()
+        self._click(dialog._next_btn)
+        self.assertEqual(dialog._current_page().uid, "c")
+        self.question.assert_not_called()
+        self.assertEqual(self.saved, [])
+
     def test_a_name_that_cannot_be_saved_stays_on_its_page(self):
         self.question.return_value = True
         for typed, saved in (("Renamed", [("b", "Renamed")]), ("  ", [])):

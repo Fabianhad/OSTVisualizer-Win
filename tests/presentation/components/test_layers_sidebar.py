@@ -406,11 +406,65 @@ class LayersSidebarInteractionTests(unittest.TestCase):
             self.assertEqual(renamed, [])
             self.assertEqual(item.text(1), "Layer 1")
             sidebar.set_interactive(True)
+            self.assertEqual(
+                sidebar._table.editTriggers(),
+                QtWidgets.QAbstractItemView.EditTrigger.DoubleClicked,
+            )
             item.setText(1, "Authorized rename")
             self.assertEqual(renamed, [("layer-1", "Authorized rename")])
         finally:
             sidebar.close()
             sidebar.deleteLater()
+
+    def test_a_name_typed_when_the_list_closes_or_reloads_is_reported_lost(self):
+        layers = [self._layer("1", "Old", 1), self._layer("2", "Other", 2)]
+
+        def finish(sidebar, editor):
+            delegate = sidebar.table.itemDelegate()
+            delegate.commitData.emit(editor)
+            delegate.closeEditor.emit(editor)
+
+        def close(sidebar, editor):
+            sidebar.set_interactive(False)
+            finish(sidebar, editor)
+
+        def reload(sidebar, _editor):
+            sidebar.load_layers(layers)
+
+        for name, end in (("close", close), ("reload", reload)):
+            for typed, lost in (("New", 1), ("Old", 0), ("  ", 0)):
+                with self.subTest(name, typed=typed):
+                    sidebar = BidLayersSidebar(None)
+                    self.addCleanup(delete, sidebar)
+                    reported, renamed = [], []
+                    sidebar.typed_name_lost.connect(lambda r=reported: r.append(1))
+                    sidebar.layer_renamed.connect(lambda *args, r=renamed: r.append(1))
+                    sidebar.load_layers(layers)
+                    sidebar._start_edit(0)
+                    editor = sidebar.table.itemWidget(sidebar.table.currentItem(), 1)
+                    editor.setText(typed)
+                    end(sidebar, editor)
+                    self.assertEqual((len(reported), renamed), (lost, []))
+                    self.assertEqual(sidebar.table.topLevelItem(0).text(1), "Old")
+
+    def test_a_new_layer_row_removed_by_closing_or_reloading_is_reported_lost(self):
+        layers = [self._layer("1", "Old", 1)]
+        for name, end, lost in (
+            ("close", lambda sidebar: sidebar.set_interactive(False), 1),
+            ("reload", lambda sidebar: sidebar.load_layers(layers), 1),
+            ("stay open", lambda sidebar: sidebar.set_interactive(True), 0),
+            ("user leaves", lambda sidebar: sidebar._on_editor_closed(), 0),
+        ):
+            with self.subTest(name):
+                sidebar = BidLayersSidebar(None)
+                self.addCleanup(delete, sidebar)
+                reported = []
+                sidebar.typed_name_lost.connect(lambda r=reported: r.append(1))
+                sidebar.load_layers(layers)
+                sidebar.set_interactive(True)
+                sidebar._on_add_clicked()
+                end(sidebar)
+                self.assertEqual(len(reported), lost)
 
     def test_layers_sidebar_access_loss_cancels_pending_new_layer_editor(self):
         sidebar = BidLayersSidebar(None)

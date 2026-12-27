@@ -20,6 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.texts import (
+    AREA_COMBO_LABEL_AREAS_NOT_READ,
     SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
     SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
     SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
@@ -368,6 +369,173 @@ class SettingsBarScaleDisplayTests(unittest.TestCase):
                     self.bar.scale_combo.itemText(self.bar.scale_combo.count() - 1),
                     SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
                 )
+
+
+class SettingsBarControlStateTests(unittest.TestCase):
+    def setUp(self):
+        self.app = _master_data_support__app()
+        self.stored = [BidArea("area-1", "bid-1", "", "Area 1", 0)]
+        self.bar = _master_data_support_MasterSettingsBar(
+            _master_data_support_FakeIconProvider(),
+            event_bus=EventBus(),
+            refresh_areas_fn=lambda *_args: [],
+            ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
+            get_page_fn=lambda _uid: None,
+            area_callbacks=_area_callbacks(load=lambda *_args: self.stored),
+        )
+        self.addCleanup(self.bar.deleteLater)
+        self.bid_ref = BidRef("db.mdb", "bid-1")
+
+    def _usable(self):
+        bar = self.bar
+        return tuple(
+            control.isEnabled()
+            for control in (bar.scale_combo, bar.area_combo, bar.area_browse_btn)
+        )
+
+    def _bold(self):
+        return {uid for uid, item in self._items().items() if item.font().bold()}
+
+    def _items(self):
+        return self.bar.area_combo._area_items
+
+    def test_the_controls_can_be_used_only_on_an_editable_page(self):
+        bar = self.bar
+        self.assertEqual(self._usable(), (False, False, False))
+        self.assertEqual(bar.scale_combo.currentIndex(), -1)
+        bar.set_interactive(True)
+        self.assertEqual(self._usable(), (False, False, False))
+        bar.load_page("page", 1.0, 1.0, None)
+        self.assertEqual(self._usable(), (True, True, False))
+        bar.load_bid_areas(self.bid_ref)
+        self.assertEqual(self._usable(), (True, True, True))
+        bar.set_interactive(False)
+        self.assertEqual(self._usable(), (False, False, False))
+        bar.load_page("page", 1.0, 1.0, None)
+        bar.load_bid_areas(self.bid_ref)
+        self.assertEqual(self._usable(), (False, False, False))
+        bar.set_interactive(True)
+        self.assertEqual(self._usable(), (True, True, True))
+        bar.clear_page()
+        bar.load_bid_areas(self.bid_ref)
+        self.assertEqual(self._usable(), (False, False, False))
+
+    def test_areas_that_cannot_be_read_are_named_and_cannot_be_chosen(self):
+        bar = self.bar
+        bar.set_interactive(True)
+        bar.load_bid_areas(self.bid_ref)
+        bar.load_page("page", 1.0, 1.0, "area-1")
+        stored, self.stored = self.stored, None
+        bar.load_bid_areas(self.bid_ref)
+        self.assertEqual(bar.area_combo.currentText(), AREA_COMBO_LABEL_AREAS_NOT_READ)
+        self.assertTrue(bar.is_unread)
+        self.assertEqual(self._usable(), (True, False, False))
+        bar.load_page("page", 1.0, 1.0, "area-1")
+        self.assertEqual(self._usable(), (True, False, False))
+        self.stored = stored
+        bar.load_bid_areas(self.bid_ref, selected_uid="area-1")
+        self.assertEqual(bar.area_combo.currentText(), "Area 1")
+        self.assertFalse(bar.is_unread)
+        self.assertEqual(self._usable(), (True, True, True))
+        self.stored = None
+        bar.load_bid_areas(self.bid_ref)
+        bar.clear_bid()
+        self.assertFalse(bar.is_unread)
+        self.assertEqual(self._items(), {})
+        self.stored = stored
+        bar.load_bid_areas(self.bid_ref)
+        self.assertIn("area-1", self._items())
+        bar.clear_bid()
+        self.assertEqual(self._items(), {})
+
+    def test_areas_with_takeoffs_are_bold(self):
+        bar = self.bar
+        self.stored.append(BidArea("area-2", "bid-1", "", "Area 2", 1))
+        bar.load_bid_areas(self.bid_ref, areas_with_takeoff={"area-1"})
+        self.assertEqual(self._bold(), {"area-1"})
+        bar.load_page("page", 1.0, 1.0, None, areas_with_takeoff={"area-2"})
+        self.assertEqual(self._bold(), {"area-2"})
+        bar.update_area_usage({"area-1", "area-2"})
+        self.assertEqual(self._bold(), {"area-2"})
+        bar.update_area_usage(None, {"area-1"})
+        self.assertEqual(self._bold(), {"area-1"})
+        bar.clear_page()
+        self.assertEqual(self._bold(), set())
+
+    def test_every_new_state_is_announced(self):
+        bar = self.bar
+        announced = Mock()
+        bar.presentation_state_changed.connect(announced)
+
+        def unread():
+            self.stored = None
+            bar.load_bid_areas(self.bid_ref)
+
+        for name, change in (
+            ("areas", lambda: bar.load_bid_areas(self.bid_ref)),
+            ("page", lambda: bar.load_page("page", 1.0, 1.0, None)),
+            ("use", lambda: bar.update_bold_states({"area-1"})),
+            ("interactive", lambda: bar.set_interactive(True)),
+            ("no page", bar.clear_page),
+            ("no bid", bar.clear_bid),
+            ("unread", unread),
+        ):
+            with self.subTest(change=name):
+                announced.reset_mock()
+                change()
+                announced.assert_called_once_with()
+
+    def test_the_popup_sizes_are_restored_per_list_and_announced(self):
+        bar = self.bar
+        sizes = {"main_scale": [410, 420], "main_area": [430, 440]}
+        bar.set_dropdown_popup_sizes(sizes)
+        self.assertEqual(bar.get_dropdown_popup_sizes(), sizes)
+        bar.set_dropdown_popup_sizes({})
+        self.assertEqual(bar.get_dropdown_popup_sizes(), sizes)
+        for combo in (bar.scale_combo, bar.area_combo):
+            announced = Mock()
+            bar.dropdown_size_changed.connect(announced)
+            combo.popup_size_changed.emit()
+            announced.assert_called_once_with()
+            bar.dropdown_size_changed.disconnect(announced)
+
+    def test_a_vertical_bar_stacks_narrower_controls(self):
+        bar = self.bar
+        controls = (bar.scale_combo, bar.area_combo, bar.area_browse_btn)
+        for orientation, vertical in (
+            (QtCore.Qt.Orientation.Horizontal, False),
+            (QtCore.Qt.Orientation.Vertical, True),
+            (QtCore.Qt.Orientation.Horizontal, False),
+        ):
+            with self.subTest(orientation=orientation):
+                bar.set_orientation(orientation)
+                bar.resize(bar.sizeHint())
+                bar.layout().activate()
+                places = [control.geometry().topLeft() for control in controls]
+                order = [place.y() if vertical else place.x() for place in places]
+                self.assertEqual(order, sorted(set(order)))
+                for combo in controls[:2]:
+                    self.assertEqual(combo.width(), 80 if vertical else 120)
+
+    def test_the_custom_entry_returns_to_the_scale_chosen_last(self):
+        bar = self.bar
+        bar.load_bid_areas(self.bid_ref)
+        bar.load_page("page", 1.0, 1.0, None)
+        bar.set_interactive(True)
+        combo = bar.scale_combo
+        chosen = combo.findText('1/8" = 1\' 0"')
+        for index in (chosen, combo.count() - 1):
+            combo.setCurrentIndex(index)
+            combo.activated.emit(index)
+        self.assertEqual(combo.currentIndex(), chosen)
+
+    def test_new_takeoffs_go_to_no_area_when_all_areas_are_shown(self):
+        bar = self.bar
+        bar.load_bid_areas(self.bid_ref)
+        for chosen, takeoff_area in (("", "0"), ("area-1", "area-1")):
+            bar.load_page("page", 1.0, 1.0, chosen)
+            self.assertEqual(bar.get_selected_area_uid(), chosen)
+            self.assertEqual(bar.get_current_area_uid(), takeoff_area)
 
 
 class MasterDataDialogButtonModeTests(unittest.TestCase):
@@ -1429,6 +1597,53 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         self.assertTrue(items["area-2"].font().bold())
         self.assertEqual(changes, [])
         self.assertEqual(bar.get_selected_area_uid(), "area-1")
+
+    def test_the_area_window_does_not_open_without_a_page_a_list_or_a_save(self):
+        area = BidArea("area-1", "bid-1", "", "Area 1", 1)
+        for missing in ("nothing", "page", "list", "save"):
+            with self.subTest(missing=missing):
+                bar = self._bar(
+                    BidRef("database", "bid-1"),
+                    area_callbacks=SettingsBarAreaCallbacks(
+                        load_areas_fn=lambda *_args: [area],
+                        load_areas_to_edit_fn=lambda *_args, missing=missing: (
+                            None if missing == "list" else [area]
+                        ),
+                        save_areas_fn=(
+                            None if missing == "save" else lambda *_args: None
+                        ),
+                    ),
+                    refresh_areas_fn=lambda *_args: [],
+                )
+                if missing == "page":
+                    bar._get_page_fn = lambda _uid: None
+                opened = Mock(return_value=QtWidgets.QDialog.DialogCode.Rejected)
+                with patch(f"{SettingsBar.__module__}.exec_with_ost_blocking", opened):
+                    bar.area_browse_btn.click()
+                self.assertEqual(opened.call_count, int(missing == "nothing"))
+
+    def test_a_save_answer_reaches_the_area_window_and_a_failed_one_reads_nothing(self):
+        for answer, reads in (({"new_0": "area-2"}, 1), (False, 0)):
+            with self.subTest(answer=answer):
+                refresh = Mock(return_value=[])
+                bar = self._bar(
+                    BidRef("db.mdb", "bid-1"),
+                    area_callbacks=_area_callbacks(
+                        load=lambda *_args: [],
+                        save_areas_fn=lambda *_args, answer=answer, **_options: answer,
+                    ),
+                    refresh_areas_fn=refresh,
+                )
+                answers = []
+
+                def exec_picker(_picker, _event_bus, answers=answers):
+                    save = _AreaPickerStub.captured["save_fn"]
+                    answers.append(save(SimpleNamespace(deleted_uids=[])))
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                self._browse(bar, exec_picker)
+                self.assertEqual(answers, [answer])
+                self.assertEqual(refresh.call_count, reads)
 
     def test_the_area_window_does_not_open_without_the_right_to_edit_pages(self):
         for allowed in (True, False):

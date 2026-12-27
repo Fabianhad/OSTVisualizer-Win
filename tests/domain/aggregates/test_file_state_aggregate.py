@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
 from ost_visualizer.domain.entities.file_state import FileEntry, FileState
-from tests.helpers import skips
 
 
 def _disk_unavailable() -> OSError:
@@ -156,7 +155,6 @@ class FileStateLoadAndReloadTests(unittest.TestCase):
         self.assertEqual(aggregate.file_entries, [first])
         aggregate.reload()
         self.assertEqual(aggregate.file_entries, [second])
-        self.assertFalse(aggregate.contains_path("C:/projects/a.mdb"))
 
     def test_reload_after_a_value_error_keeps_the_previous_entries_and_logs(self):
         original = FileEntry("C:/projects/a.mdb")
@@ -231,23 +229,7 @@ class FileStateSavingStepsTests(unittest.TestCase):
                 self.assertFalse(aggregate.has_unsaved_changes)
 
 
-class FileStateContainsPathAndSaveTests(unittest.TestCase):
-    def test_contains_path_is_true_only_for_the_known_path(self):
-        entry = FileEntry("C:/projects/Active.mdb")
-        aggregate = FileStateAggregate(
-            _ScriptedRepository(FileState(file_entries=[entry]))
-        )
-        self.assertIs(aggregate.contains_path("C:/projects/Active.mdb"), True)
-        self.assertIs(aggregate.contains_path("C:/projects/other.mdb"), False)
-
-    @skips.requires_windows
-    def test_contains_path_ignores_case_separators_and_dot_segments_on_windows(self):
-        entry = FileEntry("C:/projects/Active.mdb")
-        aggregate = FileStateAggregate(
-            _ScriptedRepository(FileState(file_entries=[entry]))
-        )
-        self.assertIs(aggregate.contains_path(r"c:\projects\.\ACTIVE.MDB"), True)
-
+class FileStateSaveTests(unittest.TestCase):
     def test_update_deduplicates_before_saving_and_retains_the_saved_state(self):
         repository = _ScriptedRepository(FileState())
         aggregate = FileStateAggregate(repository)

@@ -23,6 +23,7 @@ class OstSerializerRelationshipTests(unittest.TestCase):
         self.assertEqual(serialize_value(True), "1")
         self.assertEqual(serialize_value(False), "0")
         self.assertEqual(serialize_value(7), "7")
+        self.assertEqual(serialize_value("Sheet 1"), "Sheet 1")
         self.assertEqual(serialize_value(decimal.Decimal("12.500")), "12.5")
         self.assertEqual(serialize_value(decimal.Decimal("12.000")), "12")
         self.assertEqual(
@@ -33,18 +34,20 @@ class OstSerializerRelationshipTests(unittest.TestCase):
 
     def test_row_serialization_selects_text_encoding_per_table_and_column(self):
         description = [("Name", bytes), ("Notes", bytes)]
-        latin1_name = b"caf\xe9"
+        annotation_name = b"caf\xe9 \x80\x00"
         utf8_notes = "café".encode()
         annotation_row = serialize_row(
-            (latin1_name, utf8_notes), description, table="BidTexts"
+            (annotation_name, utf8_notes), description, table="BidTexts"
         )
-        self.assertEqual(annotation_row, {"Name": "café", "Notes": "café"})
+        self.assertEqual(annotation_row, {"Name": "café €", "Notes": "café"})
         other_row = serialize_row(
             (utf8_notes, utf8_notes), description, table="BidConditions"
         )
         self.assertEqual(other_row, {"Name": "café", "Notes": "café"})
         with self.assertRaises(UnicodeDecodeError):
-            serialize_row((latin1_name, utf8_notes), description, table="BidConditions")
+            serialize_row(
+                (annotation_name, utf8_notes), description, table="BidConditions"
+            )
 
 
 class RawTextEncodingFailureTests(unittest.TestCase):
@@ -56,13 +59,13 @@ class RawTextEncodingFailureTests(unittest.TestCase):
 
 
 class AnnotationTableNameEncodingTests(unittest.TestCase):
-    def test_every_annotation_text_table_reads_its_name_column_as_latin1(self):
+    def test_every_annotation_text_table_reads_its_name_column_as_windows_1252(self):
         description = [("Name", bytes)]
         for table in ("BidTexts", "BidCallOuts"):
             with self.subTest(table=table):
                 self.assertEqual(
-                    serialize_row((b"caf\xe9",), description, table=table),
-                    {"Name": "caf\u00e9"},
+                    serialize_row((b"\x93caf\xe9\x94\x81",), description, table=table),
+                    {"Name": "“café”\x81"},
                 )
         for table in ("BidComments", "BidHighlights", ""):
             with (

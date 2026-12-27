@@ -8,6 +8,7 @@ import time
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
+from sql_server.python.ostv_sql_admin import common
 from tests.paths import REPO_ROOT
 
 if TYPE_CHECKING:
@@ -101,6 +102,38 @@ def _environment_text(state_root: Path) -> str:
         "OSTV_SQL_CONTAINER_ADDRESS": "172.29.240.10",
     }
     return "".join(f"{key}={value}\n" for key, value in values.items())
+
+
+ADMINISTRATOR_LOGIN_IS_SA = (
+    "The administrator login OSTV_SQL_ADMIN_LOGIN must not be sa, because setup "
+    "disables sa when it finishes. Set it to a separate login name."
+)
+
+
+@contextlib.contextmanager
+def private_state_with_login_sa(folder: Path):
+    """A valid private state whose administrator login is sa; yields a file listing.
+    Only the POSIX owner and mode checks are replaced.
+    """
+    state_root = folder / "state"
+    credentials = state_root / "secrets" / "container"
+    credentials.mkdir(parents=True)
+    text = _environment_text(state_root).replace("OSTV_PROVISIONER", "sa")
+    (state_root / ".env").write_text(text, encoding="utf-8")
+    (credentials / "client.json").write_text("{}", encoding="utf-8")
+
+    def files():
+        return {
+            str(path.relative_to(folder)): path.read_bytes() if path.is_file() else None
+            for path in folder.rglob("*")
+        }
+
+    with (
+        patch.object(common, "PRIVATE_STATE_ROOT", state_root),
+        patch.object(common, "_require_private_root"),
+        patch.object(common, "require_private_file"),
+    ):
+        yield files
 
 
 def windows_safe_replace() -> patch:

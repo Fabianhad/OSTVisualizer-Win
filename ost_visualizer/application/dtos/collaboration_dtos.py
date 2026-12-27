@@ -1064,6 +1064,7 @@ class HydratedDatabaseChangeBatch:
     )
     settings_defaults: dict | None = None
     damaged_rows_by_bid: dict[int, DamagedRow] = field(default_factory=dict)
+    damaged_shared_rows: tuple[DamagedRow, ...] = ()
     reread_bid_uid: int | None = None
 
 

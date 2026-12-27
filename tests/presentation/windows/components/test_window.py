@@ -43,6 +43,9 @@ from ost_visualizer.application.dtos.detached_view_navigation import (
 from ost_visualizer.application.dtos.hotlink_dto import HotlinkDto
 from ost_visualizer.application.dtos.page_view_dto import PageViewDto
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.domain.entities.annotation import (
     ANNOTATION_TYPE_NAMED_VIEW,
     BidAnnotation,
@@ -14859,3 +14862,147 @@ class DetachedWindowPreparationFailureTests(_DetachedPageViewManagerLifecycleFix
                 self._assert_nothing_is_left(window, plan_view, queued, undo)
                 self.assertIs(window._geometry_edit_lease_handle, handle)
                 self.assertEqual(queued.ended_edit_leases, [])
+
+
+class DetachedWindowUncertainSaveTests(_DetachedPageViewManagerLifecycleFixture):
+    """A failed commit in the window is told as uncertain once and reloaded."""
+
+    STEPS = DetachedWindowRefusedAccessHistoryTests.STEPS
+    _session = DetachedWindowRefusedAccessHistoryTests._session
+    MESSAGE = (
+        "It is not certain that your change was saved, because the database failed at "
+        "the last step of saving. Check the change before you continue."
+    )
+    CLEARED = MESSAGE.replace("Check", "The Undo history was cleared. Check")
+
+    def _fail_every_commit(self, window):
+        def fail(*_args, **_options):
+            fail_with(DatabaseCommitError("HY000"))
+
+        for service in (window._ann_write_svc, window._project_write_svc):
+            for name in dir(service):
+                if name.startswith(("insert_", "save_", "delete_", "execute_")):
+                    setattr(service, name, fail)
+
+    def _assert_told(self, window, undo, project_write, act, message):
+        told = []
+        window._show_unsaved_change = told.append
+        with self.assertLogs("ost_visualizer", "INFO") as logs:
+            act()
+        self.assertEqual(told, [message])
+        self.assertEqual(project_write.reloads, ["bid.mdb"])
+        self.assertEqual(len(logs.output), 1, logs.output)
+        self.assertIn("HY000", logs.output[0])
+        self.assertFalse(undo.can_undo() or undo.can_redo())
+
+    def test_an_edit_with_a_failed_commit_is_told_once_and_reloads(self):
+        for name, _moves, step in self.STEPS:
+            with self.subTest(name):
+                window, undo, project_write = self._session()
+                self._fail_every_commit(window)
+                self._assert_told(
+                    window,
+                    undo,
+                    project_write,
+                    lambda w=window, s=step: s(w, 7.0),
+                    self.MESSAGE,
+                )
+
+    def test_an_undo_or_redo_with_a_failed_commit_clears_the_history(self):
+        for name, _moves, step in self.STEPS:
+            for redo in (False, True):
+                with self.subTest(name, redo=redo):
+                    window, undo, project_write = self._session()
+                    step(window, 7.0)
+                    self.assertIs(undo.can_undo(), True)
+                    if redo:
+                        undo.undo()
+                    self._fail_every_commit(window)
+                    self._assert_told(
+                        window,
+                        undo,
+                        project_write,
+                        undo.redo if redo else undo.undo,
+                        self.CLEARED,
+                    )
+
+    def test_a_text_edit_goes_back_only_when_the_reload_fails(self):
+        changes = [("a1", "rect", {"Text": "Old"}, {"Text": "New"})]
+        for reloaded in (True, False):
+            with self.subTest(reloaded=reloaded):
+                window, _undo, project_write = self._session()
+                self._fail_every_commit(window)
+                project_write.reload_and_notify = lambda _path, r=reloaded: r
+                window._show_unsaved_change = lambda _message: None
+                window._on_annotation_text_properties_flushed(changes)
+                self.assertEqual(
+                    window.plan_view.restored_text_properties,
+                    [] if reloaded else [changes],
+                )
+
+    def test_a_closing_window_leaves_the_notice_to_the_main_window(self):
+        window, _undo, _project_write = self._session()
+        published = []
+        window.event_bus = SimpleNamespace(
+            publish=lambda event, **values: published.append((event, values))
+        )
+        window._is_closing = True
+        window._tell_uncertain_save(self.MESSAGE)
+        self.assertEqual(
+            published,
+            [
+                (
+                    AppEvents.STATUS_NOTICE,
+                    {"message": self.MESSAGE, "unsaved_change": True},
+                )
+            ],
+        )
+
+
+class DetachedWindowUnstorableTextTests(_DetachedPageViewManagerLifecycleFixture):
+    """Text with a character the database lacks is refused at once and named."""
+
+    MESSAGE = (
+        "The annotation text was not saved because this database cannot store the "
+        'character "\N{GREEK CAPITAL LETTER OMEGA}" (U+03A9). Remove or replace that '
+        "character, then try again."
+    )
+    TEXT = "5 \N{GREEK CAPITAL LETTER OMEGA}"
+
+    def _refused(self, sql, act):
+        queued = FakeQueuedProjectWriteService() if sql else None
+        note = BidAnnotation(uid="a1", annotation_type="text", page_uid="p1")
+        window, view, write = self._make_annotation_clipboard_window(
+            [note], project_write_service=queued, undo_service=FakeUndoService()
+        )
+        with patch(
+            "ost_visualizer.presentation.utils.annotation_text_refusal.show_warning"
+        ) as warning:
+            act(window)
+        warning.assert_called_once_with(window, "Annotation Text", self.MESSAGE)
+        self.assertEqual((write.insert_calls, write.text_property_calls), ([], []))
+        if sql:
+            self.assertEqual((queued.paste_calls, queued.property_calls), ([], []))
+        return view
+
+    def test_an_edited_text_is_refused_and_restored(self):
+        changes = [("a1", "text", {"Text": "Old"}, {"Text": self.TEXT})]
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                view = self._refused(
+                    sql,
+                    lambda window: window._on_annotation_text_properties_flushed(
+                        changes
+                    ),
+                )
+                self.assertEqual(view.restored_text_properties, [changes])
+
+    def test_a_new_text_is_refused(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                self._refused(
+                    sql,
+                    lambda window: window._on_text_annotation_created(
+                        [7.0, 8.0, 12.0, 12.0], "p1", {"Text": self.TEXT}
+                    ),
+                )

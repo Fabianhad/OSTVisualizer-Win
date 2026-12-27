@@ -1,7 +1,10 @@
 from collections.abc import Iterable
 from typing import Any
 
-from ....domain.services.annotation_text_storage import ANNOTATION_TEXT_ENCODING
+from ....domain.services.annotation_text_storage import (
+    annotation_text_from_bytes,
+    annotation_text_to_bytes,
+)
 from ....domain.utils.position import parse_position
 from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 
@@ -71,7 +74,7 @@ def decode_text_blob(value: Any) -> str:
 
 def encode_annotation_text(value: Any) -> Any:
     if isinstance(value, str):
-        return value.encode(ANNOTATION_TEXT_ENCODING)
+        return annotation_text_to_bytes(value)
     return value
 
 
@@ -79,7 +82,7 @@ def decode_annotation_text(value: Any) -> str:
     if not value:
         return ""
     if isinstance(value, (bytes, bytearray)):
-        value = bytes(value).decode(ANNOTATION_TEXT_ENCODING, errors="replace")
+        value = annotation_text_from_bytes(bytes(value))
     return str(value).replace("\x00", "").replace("\r\n", "\n")
 
 

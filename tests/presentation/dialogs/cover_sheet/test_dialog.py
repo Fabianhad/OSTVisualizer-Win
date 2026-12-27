@@ -7959,6 +7959,30 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
         ),
     )
 
+    def test_a_deleted_entry_nobody_chose_is_not_told(self):
+        for (_button, combo, _window), family, deleted, _stored, _message in self.GONE:
+            with self.subTest(combo):
+                bus = EventBus()
+                data = _editable_stored_bid()
+                data.job_status_uid = data.estimator_uid = ""
+                left = [row for row in data.job_statuses if row.name != deleted]
+                people = [row for row in data.employees if row.first_name != deleted]
+                dialog = self._open(
+                    data,
+                    event_bus=bus,
+                    database_id="db",
+                    reload_job_statuses_fn=lambda left=left: left,
+                    reload_employees_fn=lambda people=people: (people, []),
+                )
+                field = getattr(dialog, combo)
+                before = field.count()
+                with patch(self.MODULE + "show_warning") as warning:
+                    self._publish(bus, family)
+                    self.app.processEvents()
+                self.assertEqual(field.count(), before - 1)
+                self.assertEqual(field.currentText(), "")
+                warning.assert_not_called()
+
     def _open_and_choose(self, combo, chosen):
         bus = EventBus()
         data = _editable_stored_bid()

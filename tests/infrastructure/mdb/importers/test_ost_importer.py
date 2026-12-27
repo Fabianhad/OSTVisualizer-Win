@@ -1957,6 +1957,20 @@ class OstImporterParsingAndRemapContractTests(unittest.TestCase):
             {"7": "6"},
         )
 
+    def test_a_user_value_follows_its_condition_to_the_new_number(self):
+        raw = self._parse(
+            '<XML_ROOT><Bid UID="1"><BidConditions><BidCondition UID="5" BidUID="1" '
+            'Name="Wall" Type="1"/></BidConditions><BidConditionUser>'
+            '<BidConditionUser UID="9" BidUID="1" ConditionUID="5" VALUE="kept"/>'
+            "</BidConditionUser></Bid></XML_ROOT>"
+        )
+        transformed = OstImporter(None)._transform(raw, 100, {}, {}, {}, {})
+        (condition,) = transformed.bid_tables["BidConditions"]
+        (value,) = transformed.bid_tables["BidConditionUser"]
+        self.assertNotEqual(condition["UID"], "5")
+        self.assertEqual(value["ConditionUID"], condition["UID"])
+        self.assertEqual(value["VALUE"], "kept")
+
     def test_page_uid_map_ignores_pages_without_a_mapped_uid(self):
         importer = OstImporter(None)
         raw_data = RawBidData(

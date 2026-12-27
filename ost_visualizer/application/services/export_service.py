@@ -16,6 +16,11 @@ from ...shared.texts import (
 )
 from ..dtos.export_dialog_dto import ExportDialogDto
 from ..dtos.export_dto import ExportErrorCode, ExportRequestDto, ExportResultDto
+from ..dtos.unread_tables import (
+    HTML_TABLES,
+    MODEL_3D_TABLES,
+    unread_when_opened_message,
+)
 from ..interfaces.i_visualization_provider import IVisualizationProvider
 from .page_visualization_metadata_service import PageVisualizationMetadataService
 
@@ -110,6 +115,18 @@ class ExportService:
                     error_code=ExportErrorCode.UNKNOWN_FORMAT,
                 )
             format_name = strategy.name
+            unread_tables = self.project_data.get_unread_tables() & (
+                HTML_TABLES if strategy.extension == HTML_EXTENSION else MODEL_3D_TABLES
+            )
+            if unread_tables:
+                return ExportResultDto(
+                    success=False,
+                    format_name=format_name,
+                    error_message=unread_when_opened_message(
+                        format_name, unread_tables
+                    ),
+                    error_code=ExportErrorCode.UNEXPECTED,
+                )
             result = self._collect_takeoffs_for_strategy(request.page_uids, strategy)
             if result.is_empty():
                 return ExportResultDto(

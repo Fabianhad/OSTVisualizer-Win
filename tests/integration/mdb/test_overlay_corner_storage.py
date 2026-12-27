@@ -295,6 +295,20 @@ class OverlayCornerStorageTests(unittest.TestCase):
                 )
                 self.assert_rect(self.stored(), stored)
 
+    def test_the_settings_of_an_angled_overlay_follow_the_turn_of_the_page(self):
+        self.add_overlay()
+        rect = (100.0, 50.0, 2000.0, 1000.0)
+        for shown in ((90, False, False), (180, False, False), (0, True, False)):
+            with self.subTest(shown=shown):
+                self.turn(*shown)
+                self.assertTrue(
+                    self.writer.save_page_overlay_placement(
+                        self.path, self.page_uid, rect, 0.3, True, 0.1
+                    )
+                )
+                settings = self.writer.read_page_settings(self.path, (self.page_uid,))
+                self.assert_rect(settings[self.page_uid]["overlay_rect"], rect)
+
     def test_the_cover_sheet_replaces_the_overlay_of_a_turned_or_mirrored_page(self):
         self.add_overlay()
         for number, shown in enumerate(

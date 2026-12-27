@@ -872,9 +872,34 @@ class DeferredPersistenceManagerHeldFileTests(_DeferredPersistenceManagerFixture
         self.assertEqual(failures, [None])
         self.assertFalse(self.manager.has_held_settings("a.mdb"))
         self.assertTrue(self.manager.has_held_settings("b.mdb"))
-        self.assertEqual(self.manager.held_count("a.mdb"), 1)
+        self.assertEqual(self.manager.held_count("a.mdb"), 0)
         self.manager.give_up_held_saves("a.mdb")
         self.assertEqual(failures, [None])
+
+    def test_the_settings_of_a_file_being_unloaded_are_held_and_named(self):
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.schedule_page_bitonal("b.mdb", "p1", True)
+        self.manager.hold_until_unloaded("a.mdb")
+        self.assertEqual(self.manager.databases_with_held_settings(), ("a.mdb",))
+        self.assertTrue(self.manager.flush_for_file("a.mdb"))
+        self.assertTrue(self.manager.flush())
+        self.assertEqual(self.service.calls, [("page_bitonal", "b.mdb", "p1", True)])
+        self.assertEqual(self.manager.waiting_settings("a.mdb"), 1)
+
+    def test_a_failed_unload_starts_the_timer_only_for_waiting_saves(self):
+        self.manager.keep_after_failed_unload("a.mdb")
+        self.manager.hold_until_unloaded("a.mdb")
+        self.manager.keep_after_failed_unload("a.mdb")
+        self.assertFalse(self.manager._timer.isActive())
+        self.manager.schedule_page_bitonal("a.mdb", "p1", True)
+        self.manager.hold_file("a.mdb")
+        self.manager.hold_until_unloaded("a.mdb")
+        self.assertTrue(self.manager.flush())
+        self.manager._timer.stop()
+        self.manager.keep_after_failed_unload("a.mdb")
+        self.assertFalse(self.manager._timer.isActive())
+        self.manager.release_file("a.mdb")
+        self.assertTrue(self.manager._timer.isActive())
 
     def test_giving_up_every_setting_of_a_database_needs_no_hold(self):
         shown = {}
@@ -7421,6 +7446,44 @@ class DeferredPersistenceManagerShutdownBoundaryTests(
             )
         with self.assertNoLogs(self.logger, "WARNING"):
             self.assertTrue(manager.prepare_shutdown())
+
+    def test_a_blocked_page_view_is_not_counted_as_a_lost_setting(self):
+        self.service.expected_deferred_write_blocked = True
+        manager = self.make()
+        manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.assertTrue(manager.flush())
+        self.assertEqual((manager.pending_count, manager.lost_settings()), (0, 0))
+
+    def test_the_settings_of_one_file_are_counted_without_its_page_view(self):
+        manager = self.make()
+        manager.schedule_page_invert("a.mdb", "p1", True)
+        manager.schedule_page_bitonal("a.mdb", "p1", True)
+        manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        manager.schedule_page_invert("b.mdb", "p1", True)
+        self.assertEqual(manager.waiting_settings("a.mdb"), 2)
+        self.assertEqual(manager.waiting_settings("c.mdb"), 0)
+        self.assertEqual(manager.waiting_settings(), 3)
+
+    def test_given_up_settings_of_all_files_show_the_stored_values_again(self):
+        manager = self.make()
+        shown, failures = [], []
+        manager.save_failed.connect(failures.append)
+        for db_path in ("a.mdb", "b.mdb"):
+            manager.schedule_page_invert(
+                db_path,
+                "p1",
+                True,
+                restore_authoritative=lambda db_path=db_path: shown.append(db_path),
+            )
+        manager.schedule_page_view_state("a.mdb", "b1", "p1", 1.0, 2.0, 3.0)
+        self.logger.disabled = False
+        with self.assertLogs(self.logger, "WARNING") as logged:
+            manager.give_up_all_saves()
+        self.assertEqual(shown, ["a.mdb", "b.mdb"])
+        self.assertEqual(len(failures), 2)
+        self.assertEqual(len(logged.records), 2)
+        self.assertEqual((manager.pending_count, manager.lost_settings()), (1, 2))
+        self.assertTrue(manager.schedule_page_invert("a.mdb", "p1", True))
 
     def test_a_setting_the_sql_queue_refuses_is_told_as_lost_when_closing(self):
         manager = self.make()

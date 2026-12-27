@@ -147,7 +147,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
                 )
             except pyodbc.Error as exc:
                 if commit_started:
-                    raise DatabaseCommitError(str(exc)) from exc
+                    raise DatabaseCommitError(exc.args[0] if exc.args else "") from None
                 raise DatabaseWriteError(str(exc)) from exc
             return DatabaseMutationResult(
                 operation_id=request.operation_id,

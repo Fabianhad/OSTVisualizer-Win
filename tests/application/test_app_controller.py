@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import tempfile
 import threading
@@ -18,17 +19,21 @@ from ost_visualizer.application.service_container import ServiceContainer
 from ost_visualizer.application.services.navigation_load_service import (
     NavigationLoadService,
 )
+from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
 from ost_visualizer.domain.entities.config import Config
 from ost_visualizer.domain.entities.database_descriptor import (
     DatabaseBackend,
     DatabaseDescriptor,
     SqlServerDatabaseLocation,
 )
-from ost_visualizer.domain.entities.file_state import FileEntry
+from ost_visualizer.domain.entities.file_state import FileEntry, FileState
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.events.event_bus import EventBus
+from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
+    JsonFileStateRepository,
+)
 
 
 def _hook_failed() -> RuntimeError:
@@ -244,11 +249,8 @@ class AppControllerLifecycleTests(unittest.TestCase):
             def __init__(self):
                 self.file_entries = []
 
-            def contains_path(self, _path):
-                return False
-
-            def update_entries(self, entries):
-                self.file_entries = list(entries)
+            def add_entry(self, entry):
+                self.file_entries.append(entry)
 
         state = _FileState()
         registry = DatabaseDescriptorRegistry()
@@ -276,11 +278,9 @@ class AppControllerLifecycleTests(unittest.TestCase):
 
     def test_create_database_forwards_request_without_duplicating_existing_entry(self):
         entry = FileEntry(str(Path("C:/jobs/existing.mdb")), is_checked=True)
-        state = SimpleNamespace(
-            file_entries=[entry],
-            contains_path=Mock(return_value=True),
-            update_entries=Mock(),
-        )
+        repository = Mock(saving_alone=contextlib.nullcontext)
+        repository.load.return_value = FileState([entry])
+        state = FileStateAggregate(repository)
         creator = SimpleNamespace(
             create_database=Mock(return_value=Path(entry.file_path))
         )
@@ -298,16 +298,14 @@ class AppControllerLifecycleTests(unittest.TestCase):
         creator.create_database.assert_called_once_with(
             "Existing", progress_callback=progress
         )
-        state.update_entries.assert_not_called()
+        repository.save.assert_not_called()
         self.assertEqual(state.file_entries, [entry])
         self.assertEqual(registry.resolve(entry.database_id), entry.descriptor)
 
     def test_failed_database_creation_does_not_register_or_update_file_state(self):
         for failure in (None, RuntimeError("creation failed")):
             with self.subTest(failure=failure):
-                state = SimpleNamespace(
-                    file_entries=[], contains_path=Mock(), update_entries=Mock()
-                )
+                state = SimpleNamespace(file_entries=[], add_entry=Mock())
                 create = Mock(return_value=None, side_effect=failure)
                 registry = Mock(spec=DatabaseDescriptorRegistry)
                 controller = _make_controller(
@@ -320,8 +318,7 @@ class AppControllerLifecycleTests(unittest.TestCase):
                 else:
                     with self.assertLogs(controller.logger, level="ERROR"):
                         self.assertIsNone(controller.create_new_database())
-                state.contains_path.assert_not_called()
-                state.update_entries.assert_not_called()
+                state.add_entry.assert_not_called()
                 registry.register.assert_not_called()
 
     def test_app_controller_cleanup_releases_application_graph_references(self):
@@ -927,23 +924,33 @@ class AppControllerFileListTests(unittest.TestCase):
             FileEntry("C:/jobs/second.mdb", is_checked=False),
         ]
         created = Path("C:/jobs/new.mdb")
-        state = SimpleNamespace(
-            file_entries=list(listed),
-            contains_path=Mock(return_value=False),
-            update_entries=Mock(),
-        )
-        controller = _make_controller(
-            working_directory_service=SimpleNamespace(
-                create_database=Mock(return_value=created)
-            ),
-            file_state_model=state,
-        )
-        self.assertEqual(controller.create_new_database(), str(created))
-        state.contains_path.assert_called_once_with(str(created))
-        ((entries,), _options) = state.update_entries.call_args
-        self.assertEqual(entries[:2], listed)
-        self.assertEqual(
-            [(entry.file_path, entry.is_checked) for entry in entries[2:]],
-            [(FileEntry(str(created)).file_path, True)],
-        )
-        self.assertEqual(state.file_entries, listed)
+        with tempfile.TemporaryDirectory() as folder:
+            repository = JsonFileStateRepository(Path(folder) / "file_state.json")
+            repository.save(FileState(listed))
+            controller = _make_controller(
+                working_directory_service=SimpleNamespace(
+                    create_database=Mock(return_value=created)
+                ),
+                file_state_model=FileStateAggregate(repository),
+            )
+            self.assertEqual(controller.create_new_database(), str(created))
+            self.assertEqual(
+                repository.load().file_entries, [*listed, FileEntry(str(created))]
+            )
+
+    def test_a_database_created_where_the_other_copy_removed_one_is_listed(self):
+        kept = FileEntry("C:/jobs/kept.mdb")
+        removed = FileEntry(str(Path("C:/jobs/new.mdb")))
+        with tempfile.TemporaryDirectory() as folder:
+            repository = JsonFileStateRepository(Path(folder) / "file_state.json")
+            repository.save(FileState([kept, removed]))
+            model = FileStateAggregate(repository)
+            repository.save(FileState([kept]))
+            controller = _make_controller(
+                working_directory_service=SimpleNamespace(
+                    create_database=Mock(return_value=Path(removed.file_path))
+                ),
+                file_state_model=model,
+            )
+            self.assertIsNotNone(controller.create_new_database())
+            self.assertEqual(repository.load().file_entries, [kept, removed])

@@ -4,8 +4,8 @@ import weakref
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from functools import partial
-from typing import TYPE_CHECKING, TypedDict, Unpack
+from functools import partial, wraps
+from typing import TYPE_CHECKING, TypedDict, TypeVar, Unpack
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid
@@ -50,9 +50,6 @@ from ...domain.entities.area import normalize_area_uid
 from ...domain.entities.identity_refs import BidRef
 from ...domain.entities.named_view import build_named_view_from_annotation
 from ...domain.entities.takeoff import Takeoff
-from ...domain.services.annotation_text_storage import (
-    first_unstorable_character_in_annotations,
-)
 from ...domain.services.overlay_alignment import (
     initial_page_overlay_placement,
     overlay_is_at_initial_placement,
@@ -99,10 +96,8 @@ from ..texts import (
     PLAN_VIEW_ACTION_HANDLER_LOG_SQL_TAKEOFF_PLACEMENT_RETURNED_IDENTITIES_FOR,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_ONE_TAKEOFF_WAS_NOT_PLACED,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_TAKEOFFS_WERE_NOT_PLACED,
-    PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED,
     PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_HOTLINK_WAS_NOT_PLACED,
-    PLAN_VIEW_ACTION_HANDLER_TITLE_ANNOTATION_TEXT,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DATABASE_WRITE,
     PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW,
     PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE,
@@ -118,6 +113,7 @@ from ..utils.annotation_paste import (
     offset_paste_anchor,
     translate_annotation_position,
 )
+from ..utils.annotation_text_refusal import refuse_unstorable_annotation_text
 from ..utils.font_catalog import resolve_font_definition
 from ..utils.keyword_options import reject_unknown_options
 from ..utils.lock_refusal import (
@@ -153,6 +149,7 @@ from ..utils.plan_edit_saves import (
     usable_page_scale,
 )
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.uncertain_save import recover_uncertain_save, save_or_reload
 
 _BOLD_FONT_WEIGHT = 700
 _LINE_POSITION_LENGTH = 4
@@ -162,6 +159,7 @@ _POINT_COORDINATE_COUNT = 2
 
 if TYPE_CHECKING:
     from ..components.plan_view.view import TakeoffPlanView
+T = TypeVar("T")
 logger = logging.getLogger(__name__)
 _LABEL_STYLE_COLUMNS = {
     f"{label}_font_{style}": f"{prefix}Font{style.title()}"
@@ -244,6 +242,25 @@ class SqlPropertyCompletionOptions(TypedDict, total=False):
     committed_updates: Callable | None
     preserve_selection: bool
     owner_is_current: Callable[[], bool] | None
+
+
+def _reloads_after_a_failed_commit(
+    restore: Callable[..., None] | None = None,
+) -> Callable[[Callable], Callable]:
+    def decorate(edit: Callable) -> Callable:
+        @wraps(edit)
+        def run(handler: "PlanViewActionHandler", *changes) -> None:
+            handler.save_or_reload(
+                handler._data_svc.get_current_bid_file_path(),
+                lambda: edit(handler, *changes),
+                restore=None
+                if restore is None
+                else partial(restore, handler, *changes),
+            )
+
+        return run
+
+    return decorate
 
 
 class PlanViewActionHandler:
@@ -737,6 +754,41 @@ class PlanViewActionHandler:
     def _tell_refused_local_delete(self, bid_ref: BidRef, uids: Iterable[str]) -> None:
         self._notify_lost_edit(local_refusal_result(self._write_svc, bid_ref), uids)
 
+    def save_or_reload(
+        self,
+        database_id: str,
+        save: Callable[[], T],
+        *,
+        restore: Callable[[], None] | None = None,
+        uncertain: T | None = None,
+    ) -> T | None:
+        return save_or_reload(
+            save,
+            lambda: self.recover_uncertain_save(database_id, restore=restore),
+            uncertain,
+        )
+
+    def recover_uncertain_save(
+        self,
+        database_id: str,
+        *,
+        restore: Callable[[], None] | None = None,
+        show: Callable[[str], None] | None = None,
+    ) -> None:
+        recover_uncertain_save(
+            database_id,
+            data_service=self._data_svc,
+            undo_service=self._undo_svc,
+            write_service=self._write_svc,
+            show=show or self._tell_uncertain_save,
+            restore=restore,
+        )
+
+    def _tell_uncertain_save(self, message: str) -> None:
+        self._event_bus.publish(
+            AppEvents.STATUS_NOTICE, message=message, unsaved_change=True
+        )
+
     def _push_local_history(
         self,
         bid_ref: BidRef,
@@ -755,9 +807,14 @@ class PlanViewActionHandler:
             pages = map(self._data_svc.get_page, sorted(page_uids))
             return local_refusal_result(self._write_svc, bid_ref, pages)
 
+        def settled(replay: Callable[[], bool]) -> Callable[[], bool]:
+            return lambda: self.save_or_reload(
+                bid_ref.file_path, replay, uncertain=True
+            )
+
         self._undo_svc.push_local(
-            LocalHistoryAction(undo, refusal),
-            LocalHistoryAction(redo, refusal),
+            LocalHistoryAction(settled(undo), refusal),
+            LocalHistoryAction(settled(redo), refusal),
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
             dependencies=dependencies,
@@ -1300,15 +1357,20 @@ class PlanViewActionHandler:
             callback=complete,
         )
         if queued is None:
-            result = self._write_svc.save_page_overlay_placement_result(
+            result = self.save_or_reload(
                 bid_ref.file_path,
-                page_uid,
-                rect,
-                rotation,
-                resized,
-                deskew,
-                publish_database_refreshed_after_write=False,
+                lambda: self._write_svc.save_page_overlay_placement_result(
+                    bid_ref.file_path,
+                    page_uid,
+                    rect,
+                    rotation,
+                    resized,
+                    deskew,
+                    publish_database_refreshed_after_write=False,
+                ),
             )
+            if result is None:
+                return
             committed = bool(result.write_success)
             complete(self._local_history_result(bid_ref, committed))
         elif not queued:
@@ -1353,6 +1415,11 @@ class PlanViewActionHandler:
             annotations = []
         return items, annotations
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, changes: handler._plan_view.restore_condition_text_properties(
+            changes
+        )
+    )
     def on_condition_text_properties_flushed(self, changes: list) -> None:
         if not changes:
             return
@@ -1492,19 +1559,6 @@ class PlanViewActionHandler:
         self, db_path: str, positions: list[tuple]
     ) -> bool:
         return self._annotation_writes.save_positions(db_path, positions)
-
-    def _refuse_unstorable_annotation_text(self, items) -> bool:
-        character = first_unstorable_character_in_annotations(items)
-        if character is None:
-            return False
-        show_warning(
-            self._plan_view,
-            PLAN_VIEW_ACTION_HANDLER_TITLE_ANNOTATION_TEXT,
-            PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED.format(
-                character=character, code_point=f"U+{ord(character):04X}"
-            ),
-        )
-        return True
 
     def _save_annotation_text_properties_fast(
         self, db_path: str, updates: list[tuple]
@@ -2958,6 +3012,7 @@ class PlanViewActionHandler:
                 return False
         return True
 
+    @_reloads_after_a_failed_commit()
     def on_assign_to_area(self, uids: list) -> None:
         if not self._is_allowed(Feature.ASSIGN_AREA):
             return
@@ -3024,6 +3079,7 @@ class PlanViewActionHandler:
                 bid_ref, "takeoff_area", old_updates, new_updates, dependencies
             )
 
+    @_reloads_after_a_failed_commit()
     def on_reassign_condition(self, uids: list, condition_uid: str) -> None:
         if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
             return
@@ -3128,6 +3184,7 @@ class PlanViewActionHandler:
                 bid_ref, "takeoff_condition", old_updates, new_updates, dependencies
             )
 
+    @_reloads_after_a_failed_commit()
     def on_set_negative(self, uids: list, is_negative: bool) -> None:
         if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
             return
@@ -3175,6 +3232,7 @@ class PlanViewActionHandler:
                 bid_ref, "takeoff_negative", old_updates, new_updates, ()
             )
 
+    @_reloads_after_a_failed_commit()
     def on_set_curved(self, uids: list, make_curved: bool) -> None:
         if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
             return
@@ -3236,6 +3294,11 @@ class PlanViewActionHandler:
             bid_ref, "takeoff_curve", old_updates, new_updates, ()
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, takeoff_changes, ann_changes: handler._restore_geometry_preview(
+            takeoff_changes, ann_changes, []
+        )
+    )
     def on_positions_flushed(self, takeoff_changes: list, ann_changes: list) -> None:
         if (takeoff_changes or ann_changes) and not self._is_allowed(
             Feature.EDIT_PLAN_ITEMS
@@ -3316,6 +3379,11 @@ class PlanViewActionHandler:
             annotation_targets=tuple(annotation_targets.values()),
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, changes: handler._plan_view.restore_annotation_text_properties(
+            changes
+        )
+    )
     def on_annotation_text_properties_flushed(self, changes: list) -> None:
         if not self._is_allowed(Feature.EDIT_ANNOTATION_TEXT):
             if changes:
@@ -3332,6 +3400,15 @@ class PlanViewActionHandler:
             (uid, ann_type, dict(new_props))
             for uid, ann_type, _old_props, new_props in changes
         ]
+        if refuse_unstorable_annotation_text(
+            self._plan_view,
+            (
+                (annotation_type, properties)
+                for _uid, annotation_type, properties in new_updates
+            ),
+        ):
+            self._plan_view.restore_annotation_text_properties(changes)
+            return
         bid_ref = self._ui_state.get_selected_bid_ref()
         if bid_ref and self._uses_sql_mutation_queue(db_path):
             identities = {
@@ -3368,12 +3445,6 @@ class PlanViewActionHandler:
                 ),
             )
             return
-        if self._refuse_unstorable_annotation_text(
-            (annotation_type, properties)
-            for _uid, annotation_type, properties in new_updates
-        ):
-            self._plan_view.restore_annotation_text_properties(changes)
-            return
         success = self._save_annotation_text_properties_fast(db_path, new_updates)
         if not success:
             self._plan_view.restore_annotation_text_properties(changes)
@@ -3406,6 +3477,9 @@ class PlanViewActionHandler:
             annotation_targets=tuple(targets.values()),
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, changes: handler._plan_view.restore_annotation_styles(changes)
+    )
     def on_annotation_styles_flushed(self, changes: list) -> None:
         if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
             if changes:
@@ -3486,6 +3560,9 @@ class PlanViewActionHandler:
             annotation_targets=tuple(targets.values()),
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, changes: handler._restore_geometry_preview([], [], changes)
+    )
     def on_rotations_flushed(self, rotation_changes: list) -> None:
         if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
             if rotation_changes:
@@ -3538,6 +3615,9 @@ class PlanViewActionHandler:
             takeoff_targets=tuple(takeoff_targets.values()),
         )
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, *changes: handler._restore_geometry_preview(*changes)
+    )
     def on_group_rotation_flushed(
         self, takeoff_changes: list, ann_changes: list, rotation_changes: list
     ) -> None:
@@ -3634,6 +3714,7 @@ class PlanViewActionHandler:
                 annotation_targets=tuple(annotation_targets.values()),
             )
 
+    @_reloads_after_a_failed_commit()
     def on_takeoff_created(
         self, condition_uid: str, position: list, page_uid: str
     ) -> None:
@@ -4253,6 +4334,7 @@ class PlanViewActionHandler:
     def _takeoff_spec_page_uids(specs: list[InsertTakeoffSpec]) -> list[str]:
         return list(dict.fromkeys(str(spec.page_uid) for spec in specs))
 
+    @_reloads_after_a_failed_commit()
     def on_annotation_created(
         self, annotation_type: str, position: list, page_uid: str
     ) -> None:
@@ -4269,6 +4351,7 @@ class PlanViewActionHandler:
             return
         self._insert_annotations_with_undo(bid_ref, [spec])
 
+    @_reloads_after_a_failed_commit()
     def on_text_annotation_created(
         self, position: list, page_uid: str, properties: dict
     ) -> None:
@@ -4299,6 +4382,7 @@ class PlanViewActionHandler:
         if new_uids:
             self._plan_view.activate_annotation_placement(ANNOTATION_TYPE_TEXT)
 
+    @_reloads_after_a_failed_commit()
     def on_named_view_created(
         self, position: list, page_uid: str, properties: dict
     ) -> None:
@@ -4332,6 +4416,7 @@ class PlanViewActionHandler:
         if new_uids:
             self._plan_view.activate_annotation_placement(ANNOTATION_TYPE_NAMED_VIEW)
 
+    @_reloads_after_a_failed_commit()
     def on_hotlink_placement_requested(self, position: list, page_uid: str) -> None:
         bid_ref = self._ui_state.get_selected_bid_ref()
         if (
@@ -4436,6 +4521,7 @@ class PlanViewActionHandler:
             )
         return choices
 
+    @_reloads_after_a_failed_commit()
     def on_hole_created(
         self, condition_uid: str, position: list, page_uid: str, parent_uid: str
     ) -> None:
@@ -4466,6 +4552,11 @@ class PlanViewActionHandler:
         specs: list[InsertAnnotationSpec],
         after_success=None,
     ) -> None:
+        if refuse_unstorable_annotation_text(
+            self._plan_view,
+            ((spec.annotation_type, spec.properties or {}) for spec in specs),
+        ):
+            return
         with self.sql_edit_preparation(bid_ref.file_path) as preparation:
             specs = list(self._drawn_specs_at_project_scale(specs))
             self._annotation_writes.apply_default_annotation_layer(bid_ref, specs)
@@ -4670,10 +4761,9 @@ class PlanViewActionHandler:
         specs: list[InsertAnnotationSpec],
         ref_remap: PasteRefRemap | None = None,
     ) -> list[str]:
-        if not self._uses_sql_mutation_queue(
-            bid_ref.file_path
-        ) and self._refuse_unstorable_annotation_text(
-            (spec.annotation_type, spec.properties or {}) for spec in specs
+        if refuse_unstorable_annotation_text(
+            self._plan_view,
+            ((spec.annotation_type, spec.properties or {}) for spec in specs),
         ):
             return []
         new_uids = self._annotation_writes.insert_annotations(
@@ -4725,6 +4815,7 @@ class PlanViewActionHandler:
                 seen.add(value)
         return result
 
+    @_reloads_after_a_failed_commit()
     def on_paste_backouts_placed(self, placements: list, source_bid_uid) -> None:
         if not self._is_allowed(Feature.PLACE_PLAN_ITEMS):
             return
@@ -4986,6 +5077,9 @@ class PlanViewActionHandler:
         takeoff.name_font_italic = bool(extras.get("NameFontItalic", False))
         takeoff.name_font_underline = bool(extras.get("NameFontUnderline", False))
 
+    @_reloads_after_a_failed_commit(
+        lambda handler, uids: handler._plan_view.set_selected_uids(set(uids))
+    )
     def on_elements_deleted(self, uids: list) -> None:
         if not self._is_allowed(Feature.EDIT_PLAN_ITEMS):
             return
@@ -5911,6 +6005,7 @@ class PlanViewActionHandler:
             )
             self._plan_view.clipboard_changed.emit()
 
+    @_reloads_after_a_failed_commit()
     def on_paste_requested(self) -> None:
         bid_ref = self._ui_state.get_selected_bid_ref()
         if not bid_ref:

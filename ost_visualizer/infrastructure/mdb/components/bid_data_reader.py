@@ -1,4 +1,4 @@
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pyodbc
 
@@ -23,6 +23,7 @@ from ....domain.entities.takeoff import (
 )
 from ....domain.services.uom_service import normalize_condition_uoms_for_system
 from ....shared.texts import (
+    BID_DATA_READER_LOG_CONDITION_FOLDERS_THAT_CONTAIN_EACH_OTHER,
     BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE,
     BID_DATA_READER_MESSAGE_A_TAKEOFF_AND_ITS_PARENT_MUST,
     PROJECT_DATA_SERVICE_LABEL_UNKNOWN,
@@ -44,12 +45,16 @@ from ...parsers.utils.parser import decode_value, parse_float
 from ..bid_settings_contract import fetch_optional_bid_settings_row
 from ..schema_compatibility import column_read_errors_raised, note_unread_table
 from .constants import PAGE_DELETE_CONFIRMATION_TABLES
+from .hierarchy_reader import readable_rows
 from .overlay_rect import (
     EMPTY_OVERLAY_RECT,
     StoredOverlayPage,
     parse_overlay_rect_storage,
 )
 from .serialization import decode_text_blob, parse_position_storage
+
+if TYPE_CHECKING:
+    from ....application.dtos.collaboration_dtos import DamagedRow
 
 BidConditions = dict[str, Condition]
 BidTakeoffs = list[Takeoff]
@@ -154,6 +159,17 @@ def _is_stored_flag_set(value: Any) -> bool:
     if isinstance(value, (str, bytes)):
         return decode_value(value).strip().casefold() in _FLAG_TEXTS
     return value in (-1, True)
+
+
+def _is_metric_bid(connection, bid_uid: str, schema: IDatabaseSchemaInspector) -> bool:
+    with column_read_errors_raised():
+        has_measure_base = schema.column_exists("Bids", "MeasureBase")
+    if not has_measure_base:
+        return False
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT [MeasureBase] FROM [Bids] WHERE [UID] = ?", bid_uid)
+        row = cursor.fetchone()
+    return bool(row and int(row[0] or 0) == 1)
 
 
 class BidDataReaderMixin:
@@ -686,7 +702,12 @@ class BidDataReaderMixin:
         with self._connection(file_path) as connection, column_read_errors_raised():
             return self._parse_bid_layers_for_sidebar(connection, bid_uid)
 
-    def _parse_bid_layers_for_sidebar(self, connection, bid_uid: str) -> list[BidLayer]:
+    def _parse_bid_layers_for_sidebar(
+        self,
+        connection,
+        bid_uid: str,
+        damaged_default_layers: "list[DamagedRow] | None" = None,
+    ) -> list[BidLayer]:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidLayers"):
             return []
@@ -716,7 +737,12 @@ class BidDataReaderMixin:
                 ),
                 bid_uid,
             )
-            rows = cursor.fetchall()
+            rows = [
+                row
+                for row in cursor.fetchall()
+                if str(row.BidUID) == bid_uid
+                or readable_rows([row], "BidLayers", damaged_default_layers)
+            ]
             require_valid_unique_bid_owned_uids((row.UID for row in rows), "BidLayers")
             return [self._bid_layer_from_row(row) for row in rows]
 
@@ -724,7 +750,9 @@ class BidDataReaderMixin:
         with self._connection(file_path) as connection, column_read_errors_raised():
             return self._parse_default_layers(connection)
 
-    def _parse_default_layers(self, connection) -> list[BidLayer]:
+    def _parse_default_layers(
+        self, connection, damaged_rows: "list[DamagedRow] | None" = None
+    ) -> list[BidLayer]:
         schema = self._schema(connection)
         if schema.optional_table_missing("BidLayers"):
             return []
@@ -752,8 +780,7 @@ class BidDataReaderMixin:
                     layer_select=layer_select, order_expr=order_expr
                 )
             )
-            rows = cursor.fetchall()
-            require_valid_unique_bid_owned_uids((row.UID for row in rows), "BidLayers")
+            rows = readable_rows(cursor.fetchall(), "BidLayers", damaged_rows)
             return [self._bid_layer_from_row(row) for row in rows]
 
     @staticmethod
@@ -892,14 +919,7 @@ class BidDataReaderMixin:
         schema: IDatabaseSchemaInspector,
     ) -> BidConditions:
         bid_conditions: BidConditions = {}
-        metric = False
-        if schema.column_exists("Bids", "MeasureBase"):
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT [MeasureBase] FROM [Bids] WHERE [UID] = ?", bid_uid
-                )
-                measure_base_row = cursor.fetchone()
-            metric = bool(measure_base_row and int(measure_base_row[0] or 0) == 1)
+        metric = _is_metric_bid(connection, bid_uid, schema)
         condition_select = ", ".join(
             [
                 "[UID]",
@@ -1128,13 +1148,17 @@ class BidDataReaderMixin:
                         bid_uid=bid_uid,
                         parent_uid=parent_uid,
                     )
-                require_acyclic_bid_owned_parent_graph(
-                    {
-                        folder_uid: folder.parent_uid
-                        for folder_uid, folder in folders.items()
-                    },
-                    "BidConditionFolders",
+                ring = find_takeoff_parent_cycle_uids(
+                    {uid: folder.parent_uid for uid, folder in folders.items()}
                 )
+                for uid in ring:
+                    folders[uid].parent_uid = ""
+                if ring:
+                    self.logger.warning(
+                        BID_DATA_READER_LOG_CONDITION_FOLDERS_THAT_CONTAIN_EACH_OTHER.format(
+                            count=len(ring)
+                        )
+                    )
         except pyodbc.Error as exc:
             if require_complete or self._record_caught_read_error(exc):
                 raise

@@ -79,6 +79,10 @@ from ost_visualizer.application.dtos.waiting_sql_change_dtos import (
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+    DatabaseWriteError,
+)
 from ost_visualizer.application.interfaces.i_mdb_connection_manager import (
     DatabaseConnectionUnavailableError,
 )
@@ -24989,10 +24993,6 @@ class PositionsAtTheStoredScaleTests(unittest.TestCase):
                 self.curve,
                 PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PROPERTY_UPDATE,
             ),
-            (
-                self.place,
-                PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
-            ),
             (self.paste, PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_PASTE),
             (
                 self.overlay,
@@ -25002,8 +25002,33 @@ class PositionsAtTheStoredScaleTests(unittest.TestCase):
             with self.subTest(sentence):
                 self.assertEqual(self.refusal(write), sentence)
         self.assertEqual(self.service._set_takeoff_curve.calls, [])
-        self.assertEqual(self.service._insert_takeoffs.calls, [])
         self.assertEqual(self.service._save_page_overlay_rect.calls, [])
+
+    def test_a_move_or_placement_at_an_unusable_stored_scale_answers_not_saved(self):
+        self.stored["p1"] = (0.0, 0.0)
+        self.service.logger = logging.getLogger("stored-scale-refusal")
+        self.service._insert_takeoffs = _SequenceUseCase(["n1", "n2"])
+        with self.assertLogs(self.service.logger, "WARNING") as logs:
+            self.assertIs(
+                self.service.save_takeoff_positions(
+                    self.DATABASE, [("t1", [98765.0, 2.0])]
+                ),
+                False,
+            )
+            placed = self.service.insert_takeoffs_result(
+                self.DATABASE, "7", [InsertTakeoffSpec("c1", "p1", "0", [98765.0, 2.0])]
+            )
+            self.assertEqual(self.place(), [])
+        self.assertIs(placed.write_success, False)
+        self.assertEqual(
+            placed.failure_reason,
+            PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+        )
+        self.assertEqual(len(logs.output), 3)
+        self.assertIn("takeoff t1", logs.output[0])
+        self.assertNotIn("98765", "".join(logs.output))
+        self.assertEqual(self.service._save_takeoff_positions.calls, [])
+        self.assertEqual(self.service._insert_takeoffs.calls, [])
 
     def test_a_position_that_leaves_the_number_range_is_refused(self):
         self.assertEqual(
@@ -25224,3 +25249,42 @@ class QueuedPositionScaleTests(unittest.TestCase):
                         harness.provider.requests[0][0].payload.page_scales,
                         (("20", 1.0, 48.0, ()),),
                     )
+
+
+class RefusedBooleanEditTests(unittest.TestCase):
+    """A page or takeoff write Access refused answers False; a failed commit does not."""
+
+    EDITS = (
+        lambda s, d: s.save_page_scale(d, "20", 1.0, 2.0),
+        lambda s, d: s.save_page_name(d, "20", "Name"),
+        lambda s, d: s.save_page_overlay_image(d, "20", "C:/o.png").write_success,
+        lambda s, d: (
+            s.save_page_image_adjustments(
+                d, ["20"], 90, False, False, False, False
+            ).write_success
+        ),
+        lambda s, d: s.delete_takeoffs(d, ["30"]),
+    )
+
+    def test_a_refused_write_answers_false_and_logs_no_driver_text(self):
+        for index, edit in enumerate(self.EDITS):
+            harness = _Harness(sql=False)
+            refused = DatabaseWriteError("held by RowHolder")
+            refused.__cause__ = OSError("HY000", "held by RowHolder")
+            harness.executor.execute = Mock(side_effect=refused)
+            with (
+                self.subTest(edit=index),
+                self.assertLogs("test.project_write_harness", level="WARNING") as logs,
+            ):
+                self.assertIs(edit(harness.service, harness.DATABASE), False)
+            self.assertIn("HY000", logs.output[0])
+            self.assertNotIn("RowHolder", "\n".join(logs.output))
+            self.assertEqual(harness.reloads, [])
+
+    def test_a_failed_commit_is_not_answered_as_not_saved(self):
+        for index, edit in enumerate(self.EDITS):
+            harness = _Harness(sql=False)
+            failed = DatabaseCommitError("commit")
+            harness.executor.execute = Mock(side_effect=failed)
+            with self.subTest(edit=index), self.assertRaises(DatabaseCommitError):
+                edit(harness.service, harness.DATABASE)

@@ -21,6 +21,10 @@ from tests.integration.rendering.test_overlay_zoom_painting import (
 )
 from tests.presentation.handlers import test_plan_view_action_handler
 
+_STORED_SIZE = (_WIDTH_PTS, _HEIGHT_PTS)
+_LARGER_SIZE = (_WIDTH_PTS + 72.0, _HEIGHT_PTS + 54.0)
+_SMALLER_SIZE = (_WIDTH_PTS - 72.0, _HEIGHT_PTS - 54.0)
+_TALLER_SIZE = (_WIDTH_PTS, _HEIGHT_PTS + 100.0)
 _FRAME = (300.0, 200.0, 400.0, 500.0)
 _MARK_PTS = 60.0
 _MARKS = ((300.0, 250.0), (1400.0, 350.0), (500.0, 1000.0))
@@ -35,10 +39,8 @@ _FLIPPED_Y = (False, True)
 _INK_LIMIT = 150
 
 
-def _marked_image():
-    image = QtGui.QImage(
-        int(_WIDTH_PTS), int(_HEIGHT_PTS), QtGui.QImage.Format.Format_RGB32
-    )
+def _marked_image(size=_STORED_SIZE):
+    image = QtGui.QImage(*map(int, size), QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor(255, 255, 255))
     painter = QtGui.QPainter(image)
     for x, y in _MARKS:
@@ -52,12 +54,12 @@ def _marked_image():
     return image
 
 
-def _write_marked_pdf(path):
+def _write_marked_pdf(path, size=_STORED_SIZE):
     writer = QtGui.QPdfWriter(str(path))
     writer.setResolution(72)
     writer.setPageSize(
         QtGui.QPageSize(
-            QtCore.QSizeF(_WIDTH_PTS, _HEIGHT_PTS),
+            QtCore.QSizeF(*size),
             QtGui.QPageSize.Unit.Point,
             "",
             QtGui.QPageSize.SizeMatchPolicy.ExactMatch,
@@ -83,16 +85,17 @@ def _overlay_mark_on_the_page(mark, rect=_RECT, angle=_ROTATION + _DESKEW):
     )
 
 
-def _shown_with_the_page(point, rotation, flips):
+def _shown_with_the_page(point, rotation, flips, size=_STORED_SIZE):
+    width, height = size
     x, y = point
-    x = _WIDTH_PTS - x if flips[0] else x
-    y = _HEIGHT_PTS - y if flips[1] else y
-    offset = (_WIDTH_PTS - _HEIGHT_PTS) / 2
+    x = width - x if flips[0] else x
+    y = height - y if flips[1] else y
+    offset = (width - height) / 2
     return {
         0: (x, y),
-        90: (y + offset, _WIDTH_PTS - x - offset),
-        180: (_WIDTH_PTS - x, _HEIGHT_PTS - y),
-        270: (_HEIGHT_PTS - y + offset, x - offset),
+        90: (y + offset, width - x - offset),
+        180: (width - x, height - y),
+        270: (height - y + offset, x - offset),
     }[rotation]
 
 
@@ -141,17 +144,27 @@ class TurnedPagePictureTests(_PlanViewHarness):
 
 
 class _OverlayPictureHarness(_PlanViewHarness):
+    base = "base.pdf"
+    drawing_size = _STORED_SIZE
+
     def setUp(self):
         super().setUp()
-        for name in ("base", "overlay"):
-            _write_marked_pdf(self.folder / f"{name}.pdf")
-        self.assertTrue(_marked_image().save(str(self.folder / "overlay.tif")))
+        _write_marked_pdf(self.folder / "base.pdf", self.drawing_size)
+        _write_marked_pdf(self.folder / "overlay.pdf")
+        for name, size in (("base", self.drawing_size), ("overlay", _STORED_SIZE)):
+            self.assertTrue(_marked_image(size).save(str(self.folder / f"{name}.tif")))
+
+    def place(self, point, shown):
+        return _shown_with_the_page(point, *shown, self.drawing_size)
+
+    def place_alone(self, point, shown):
+        return self.place(point, shown)
 
     def page(self, rotation, flips, show_mode, overlay="overlay.pdf"):
         return Page(
             uid="p1",
             name="A1",
-            image_path=str(self.folder / "base.pdf"),
+            image_path=str(self.folder / self.base),
             overlay_image_path=str(self.folder / overlay),
             width_pts=_WIDTH_PTS,
             height_pts=_HEIGHT_PTS,
@@ -208,9 +221,7 @@ class _OverlayPictureHarness(_PlanViewHarness):
                     mark[1] / _HEIGHT_PTS * pixmap.height(),
                 )
             )
-            x, y = _shown_with_the_page(
-                _overlay_mark_on_the_page(mark, rect, angle), *shown
-            )
+            x, y = self.place(_overlay_mark_on_the_page(mark, rect, angle), shown)
             self.assertAlmostEqual(drawn.x() / view._scene_scale, x, delta=0.5)
             self.assertAlmostEqual(drawn.y() / view._scene_scale, y, delta=0.5)
 
@@ -228,7 +239,7 @@ class TurnedPageOverlayTests(_OverlayPictureHarness):
                 with self.subTest(overlay=overlay, shown=shown):
                     self.shown(view, self.page(*shown, _SHOW_OVERLAY, overlay))
                     points = [
-                        _shown_with_the_page(_overlay_mark_on_the_page(mark), *shown)
+                        self.place_alone(_overlay_mark_on_the_page(mark), shown)
                         for mark in _MARKS
                     ]
                     for point in points:
@@ -276,6 +287,9 @@ class TurnedPageOverlayTests(_OverlayPictureHarness):
                         view._current_page.overlay_rect, moved, strict=True
                     ):
                         self.assertAlmostEqual(value, expected, places=6)
+                    for mark in _MARKS:
+                        point = _overlay_mark_on_the_page(mark, moved, angle)
+                        self.assert_mark_at(view, self.place(point, shown), _MARK_PTS)
 
     def test_aligning_with_clicks_puts_the_marks_on_the_drawing(self):
         for overlay, cases in self.overlays.items():
@@ -294,17 +308,14 @@ class TurnedPageOverlayTests(_OverlayPictureHarness):
                             mark[0] / _WIDTH_PTS, mark[1] / _HEIGHT_PTS
                         )
                         for point in (on_page, mark):
-                            scene = (
-                                QtCore.QPointF(*_shown_with_the_page(point, *shown))
-                                * scale
-                            )
+                            scene = QtCore.QPointF(*self.place(point, shown)) * scale
                             view._handle_overlay_align_press(view.mapFromScene(scene))
                         self.assertEqual(view._overlay_align_message, "")
                         self.assertEqual(len(view._overlay_align_pairs), number)
                         for item, point in zip(
                             view._overlay_align_marker_items[-1:], (mark,), strict=True
                         ):
-                            x, y = _shown_with_the_page(point, *shown)
+                            x, y = self.place(point, shown)
                             self.assertAlmostEqual(item.pos().x() / scale, x, delta=4.0)
                             self.assertAlmostEqual(item.pos().y() / scale, y, delta=4.0)
                     self.assertTrue(view.apply_overlay_alignment())
@@ -335,7 +346,7 @@ class ResetOverlayPictureTests(_OverlayPictureHarness):
                 handler._plan_view = view
                 self.shown(view, page)
                 moved = [
-                    _shown_with_the_page(_overlay_mark_on_the_page(mark), *shown)
+                    self.place(_overlay_mark_on_the_page(mark), shown)
                     for mark in _MARKS
                 ]
                 for point in moved:
@@ -344,7 +355,7 @@ class ResetOverlayPictureTests(_OverlayPictureHarness):
                 self.settle(view)
                 for point in moved:
                     self.assertFalse(self.has_ink(view, point))
-                places = [_shown_with_the_page(mark, *shown) for mark in _MARKS]
+                places = [self.place(mark, shown) for mark in _MARKS]
                 for place in places:
                     self.assert_mark_at(view, place, _MARK_PTS)
                 view.set_zoom_percent(300.0)
@@ -371,6 +382,68 @@ class FlippedPageOverlayTests(TurnedPageOverlayTests):
         ),
         "overlay.tif": ((0, _FLIPPED_X), (180, (True, True))),
     }
+
+
+class LargerDrawingOverlayTests(TurnedPageOverlayTests):
+    drawing_size = _LARGER_SIZE
+    overlays: ClassVar = {
+        "overlay.pdf": (
+            (0, _NOT_FLIPPED),
+            (90, _NOT_FLIPPED),
+            (180, _NOT_FLIPPED),
+            (270, _FLIPPED_Y),
+        ),
+        "overlay.tif": ((0, _FLIPPED_X),),
+    }
+
+    def test_both_drawings_keep_the_overlay_in_place_at_every_zoom(self):
+        for overlay, cases in self.overlays.items():
+            view = self.view(_SHOW_BOTH, base=self.base, overlay=overlay)
+            for shown in cases:
+                with self.subTest(overlay=overlay, shown=shown):
+                    self.shown(view, self.page(*shown, _SHOW_BOTH, overlay))
+                    points = [
+                        self.place(_overlay_mark_on_the_page(mark), shown)
+                        for mark in _MARKS
+                    ]
+                    for point in points:
+                        self.assert_mark_at(view, point, _MARK_PTS)
+                    for point in points[1:]:
+                        view._clear_visible_frame()
+                        view.set_zoom_percent(150.0)
+                        view.centerOn(QtCore.QPointF(*point) * view._scene_scale)
+                        self.assertIsNone(view._visible_frame_item)
+                        self.assert_mark_at(view, point, _MARK_PTS)
+                        self.settle(view)
+                        self.assertEqual(
+                            view._visible_frame_item is not None,
+                            self.base == "base.pdf",
+                        )
+                        self.assert_mark_at(view, point, _MARK_PTS)
+
+
+class SmallerDrawingOverlayTests(LargerDrawingOverlayTests):
+    drawing_size = _SMALLER_SIZE
+    overlays: ClassVar = {
+        "overlay.pdf": ((0, _FLIPPED_Y), (270, _NOT_FLIPPED)),
+        "overlay.tif": ((90, _FLIPPED_X),),
+    }
+
+
+class TallerScanOverlayTests(LargerDrawingOverlayTests):
+    base = "base.tif"
+    drawing_size = _TALLER_SIZE
+    overlays: ClassVar = {
+        "overlay.pdf": ((0, _NOT_FLIPPED), (90, _NOT_FLIPPED)),
+        "overlay.tif": ((0, _FLIPPED_Y),),
+    }
+
+    def place_alone(self, point, shown):
+        return _shown_with_the_page(point, *shown)
+
+
+class ResetOverlayOnALargerDrawingTests(ResetOverlayPictureTests):
+    drawing_size = _LARGER_SIZE
 
 
 if __name__ == "__main__":

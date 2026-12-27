@@ -2,6 +2,7 @@ import ast
 import contextlib
 import inspect
 import logging
+import traceback
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -29,16 +30,22 @@ from ost_visualizer.application.services import (
     annotation_write_service,
     project_write_service,
 )
+from ost_visualizer.domain.entities.identity_refs import BidRef
+from ost_visualizer.infrastructure.database.connection_wrapper import ConnectionWrapper
 from ost_visualizer.infrastructure.database.descriptor_registry import (
     DatabaseDescriptorRegistry,
 )
 from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
+from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
+from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
+from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
 from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.handlers import (
     condition_action_handler,
     plan_view_action_handler,
 )
+from tests.helpers.mdb.schema_support import _connect_mdb
 from tests.integration.navigation import test_bid_switch_last_page
 
 _DRIVER_TEXT = "held by user RowHolder on machine RowMachine"
@@ -48,6 +55,13 @@ def _refusal():
     return pyodbc.Error("HY000", f"[HY000] {_DRIVER_TEXT}")
 
 
+_UNCERTAIN = (
+    "It is not certain that your change was saved, because the database failed at the "
+    "last step of saving. The Undo history was cleared. Check the change before you "
+    "continue."
+)
+_UNCERTAIN_WITHOUT_HISTORY = _UNCERTAIN.replace(" The Undo history was cleared.", "")
+_BID_TAKEOFFS, _BID_ANNOTATIONS = 1, 6
 _OLD = [0.0, 0.0, 10.0, 0.0]
 _NEW = [5.0, 5.0, 15.0, 5.0]
 
@@ -118,16 +132,10 @@ class DriverRefusalTests(unittest.TestCase):
         return names
 
     @contextlib.contextmanager
-    def refused(self, told):
+    def told_in(self, told):
         def box(_parent, _title, text, *_args, **_kwargs):
             told.append(text)
             return QtWidgets.QMessageBox.StandardButton.Ok
-
-        @contextlib.contextmanager
-        def refusing(_writer, _path):
-            self.reached += 1
-            raise _refusal()
-            yield
 
         boxes = QtWidgets.QMessageBox
         yes = boxes.StandardButton.Yes
@@ -149,6 +157,19 @@ class DriverRefusalTests(unittest.TestCase):
             mock.patch.object(
                 plan_view_action_handler, "resolve_font_definition", lambda font: font
             ),
+        ):
+            yield
+
+    @contextlib.contextmanager
+    def refused(self, told):
+        @contextlib.contextmanager
+        def refusing(_writer, _path):
+            self.reached += 1
+            raise _refusal()
+            yield
+
+        with (
+            self.told_in(told),
             mock.patch.object(MdbWriter, "_connection", refusing),
         ):
             yield
@@ -329,6 +350,522 @@ class DriverRefusalTests(unittest.TestCase):
                     self.assertEqual((told, self.shown(ui)), ([], before))
 
 
+class UncertainSaveTests(unittest.TestCase):
+    """A failed commit is told as uncertain, a refused page scale as not saved, and the
+    window shows what the file holds."""
+
+    window = DriverRefusalTests.window
+    setUp = DriverRefusalTests.setUp
+    pump = DriverRefusalTests.pump
+    open_two_bids = DriverRefusalTests.open_two_bids
+    start = DriverRefusalTests.start
+    select = DriverRefusalTests.select
+    seed = DriverRefusalTests.seed
+    told_in = DriverRefusalTests.told_in
+
+    @contextlib.contextmanager
+    def failing_commit(self, *, stored):
+        real_commit = ConnectionWrapper.commit
+
+        def commit(connection):
+            self.commits += 1
+            if stored:
+                real_commit(connection)
+            raise _refusal()
+
+        with mock.patch.object(ConnectionWrapper, "commit", commit):
+            yield
+
+    @staticmethod
+    def values(takeoffs, annotations):
+        return (
+            {
+                str(item.uid): (
+                    list(item.position),
+                    item.rotation,
+                    bool(item.is_negative),
+                    str(item.condition_uid),
+                )
+                for item in takeoffs
+            },
+            {
+                (item.annotation_type, str(item.uid)): (
+                    list(item.position),
+                    item.properties.get("Text"),
+                )
+                for item in annotations
+            },
+        )
+
+    def in_the_file(self):
+        connections = MdbConnectionManager()
+        try:
+            bid = MdbReader(connections).get_bid_data(self.path, self.a_uid)
+        finally:
+            connections.close()
+        return self.values(bid[_BID_TAKEOFFS], bid[_BID_ANNOTATIONS])
+
+    def in_the_window(self, ui):
+        data, view = ui.project_data, ui.plan_view
+        model = self.values(data.get_all_takeoffs(), data.get_all_annotations())
+        plan = self.values(
+            view._current_takeoffs.values(), view._current_annotations.values()
+        )
+        self.assertEqual(plan, model)
+        return model
+
+    def place(self, win, ui):
+        plan, page, view = win._plan_view_handler, self.a_pages[0], ui.plan_view
+        takeoffs, notes = set(view._current_takeoffs), set(view._current_annotations)
+        plan.on_text_annotation_created([1.0, 1.0, 5.0, 5.0], page, {"Text": "Note"})
+        plan.on_takeoff_created(self.slab, list(_OLD), page)
+        self.pump(5)
+        (self.takeoff,) = set(view._current_takeoffs) - takeoffs
+        (self.note,) = set(view._current_annotations) - notes
+
+    def move(self, win, ui):
+        ui.plan_view.get_takeoff(self.takeoff).position = list(_NEW)
+        win._plan_view_handler.on_positions_flushed(
+            [(self.takeoff, list(_OLD), list(_NEW))], []
+        )
+
+    def edits(self, win, ui):
+        plan, page, view = win._plan_view_handler, self.a_pages[0], ui.plan_view
+
+        def text():
+            item = view.get_annotation(self.note)
+            old, new = {"Text": "Note"}, {"Text": "New note"}
+            item.properties.update(new)
+            plan.on_annotation_text_properties_flushed([(item.uid, "text", old, new)])
+
+        def paste():
+            plan.on_copy_requested([self.takeoff])
+            plan.on_paste_requested()
+
+        return {
+            "move": lambda: self.move(win, ui),
+            "rotate": lambda: plan.on_rotations_flushed([(self.takeoff, 0.0, 30.0)]),
+            "negative": lambda: plan.on_set_negative([self.takeoff], True),
+            "reassign": lambda: plan.on_reassign_condition([self.takeoff], self.wall),
+            "place": lambda: plan.on_takeoff_created(self.slab, list(_NEW), page),
+            "paste": paste,
+            "delete": lambda: plan.on_elements_deleted([self.takeoff]),
+            "delete a note": lambda: plan.on_elements_deleted([self.note]),
+            "delete both": lambda: plan.on_elements_deleted([self.takeoff, self.note]),
+            "new note": lambda: plan.on_annotation_created(
+                "rect", [1.0, 1.0, 5.0, 5.0], page
+            ),
+            "text": text,
+            "undo": win._undo_service.undo,
+            "redo": win._undo_service.redo,
+        }
+
+    def assert_told_and_shown_as_the_file_holds_it(self, *, stored):
+        if self.skip_body:
+            return
+        self.open_two_bids()
+        kept = _KeptLog()
+        root = logging.getLogger()
+        root.addHandler(kept)
+        self.addCleanup(root.removeHandler, kept)
+        with self.window(self.a_uid) as (win, _controller):
+            ui = self.start(win)
+            self.select(ui, "A")
+            self.seed(ui)
+            undo, view, told = win._undo_service, ui.plan_view, []
+            for name, act in self.edits(win, ui).items():
+                with self.subTest(change=name), self.told_in(told):
+                    self.place(win, ui)
+                    if name in {"undo", "redo"}:
+                        self.move(win, ui)
+                    if name == "redo":
+                        undo.undo()
+                    before = self.in_the_file()
+                    self.assertEqual(self.in_the_window(ui), before)
+                    told.clear()
+                    kept.lines.clear()
+                    self.commits = 0
+                    with self.failing_commit(stored=stored):
+                        act()
+                        self.pump(5)
+                    self.assertGreater(self.commits, 0)
+                    self.assertEqual(told, [_UNCERTAIN])
+                    log = "\n".join(kept.lines)
+                    self.assertNotIn(_DRIVER_TEXT, log)
+                    self.assertNotIn("ERROR", log)
+                    held = self.in_the_file()
+                    self.assertEqual(held != before, stored)
+                    self.assertEqual(self.in_the_window(ui), held)
+                    self.assertFalse(undo.can_undo() or undo.can_redo())
+                    self.assertLessEqual(
+                        set(view.get_selected_uids()),
+                        {*view._current_takeoffs, *view._current_annotations},
+                    )
+
+    def test_a_change_that_was_stored_is_shown_after_the_failed_commit(self):
+        self.assert_told_and_shown_as_the_file_holds_it(stored=True)
+
+    def test_a_change_that_was_not_stored_is_gone_after_the_failed_commit(self):
+        self.assert_told_and_shown_as_the_file_holds_it(stored=False)
+
+    def test_an_edit_at_a_page_scale_that_cannot_be_used_goes_back_and_is_told(self):
+        if self.skip_body:
+            return
+        self.open_two_bids()
+        with self.window(self.a_uid) as (win, _controller):
+            ui = self.start(win)
+            self.select(ui, "A")
+            self.seed(ui)
+            told = []
+            with self.told_in(told):
+                self.place(win, ui)
+            plan, page, view = win._plan_view_handler, self.a_pages[0], ui.plan_view
+            moved = (self.takeoff, list(_OLD), list(_NEW))
+            corner = [2.0, 2.0, 6.0, 6.0]
+            text = view.get_annotation(self.note)
+            note = (text.uid, "text", [1.0, 1.0, 5.0, 5.0], corner)
+
+            def move(takeoffs, notes):
+                for uid, _old, new in takeoffs:
+                    view.get_takeoff(uid).position = list(new)
+                for *_note, new in notes:
+                    text.position = list(new)
+                plan.on_positions_flushed(takeoffs, notes)
+
+            before = self.in_the_window(ui)
+            with contextlib.closing(_connect_mdb(self.path)) as connection:
+                connection.cursor().execute("UPDATE [BidPages] SET [ScaleFactor2]=0")
+                connection.commit()
+            for name, act in {
+                "move": lambda: move([moved], []),
+                "move a note": lambda: move([], [note]),
+                "move both": lambda: move([moved], [note]),
+                "place": lambda: plan.on_takeoff_created(self.slab, list(_NEW), page),
+            }.items():
+                with self.subTest(change=name), self.told_in(told):
+                    told.clear()
+                    act()
+                    self.pump(5)
+                    self.assertEqual(len(told), 1, told)
+                    self.assertEqual(self.in_the_window(ui), before)
+
+
+class UncertainSaveOfOtherChangesTests(unittest.TestCase):
+    """Pages, layers, conditions, bids and the annotation window answer a failed commit
+    as a plan edit does: told once, and the window shows what the file holds."""
+
+    window = DriverRefusalTests.window
+    setUp = DriverRefusalTests.setUp
+    pump = DriverRefusalTests.pump
+    open_two_bids = DriverRefusalTests.open_two_bids
+    start = DriverRefusalTests.start
+    select = DriverRefusalTests.select
+    seed = DriverRefusalTests.seed
+    told_in = DriverRefusalTests.told_in
+    failing_commit = UncertainSaveTests.failing_commit
+
+    @staticmethod
+    def values(conditions, folders, pages, layers, entry, notes):
+        def named(items):
+            return sorted((str(item.uid), item.name) for item in items)
+
+        return {
+            "conditions": sorted(
+                (
+                    str(item.uid),
+                    item.name,
+                    item.folder_uid,
+                    item.layer_uid,
+                    item.cdn_type_uid,
+                )
+                for item in conditions
+            ),
+            "folders": named(folders),
+            "pages": sorted(
+                (
+                    str(uid),
+                    item.scale_factor1,
+                    item.scale_factor2,
+                    item.rotation,
+                    item.overlay_image_path or "",
+                )
+                for uid, item in pages.items()
+            ),
+            "layers": named(layers),
+            "projects": sorted(
+                (
+                    str(uid),
+                    project.name,
+                    sorted((str(bid.uid), bid.status_uid) for bid in project.bids),
+                )
+                for uid, project in entry.bid_projects.items()
+            ),
+            "bids without a project": sorted(
+                (str(bid.uid), bid.status_uid) for bid in entry.orphan_bids
+            ),
+            "notes": sorted(
+                (
+                    item.annotation_type,
+                    str(item.uid),
+                    list(item.position),
+                    item.properties.get("Text"),
+                )
+                for item in notes
+            ),
+        }
+
+    def in_the_file(self, ui):
+        connections = MdbConnectionManager()
+        try:
+            reader = MdbReader(connections)
+            bid = reader.get_bid_data(self.path, self.a_uid)
+            hierarchy = reader.parse_file(self.path)[0]
+        finally:
+            connections.close()
+        return self.values(
+            bid[0].values(),
+            bid[7].values(),
+            bid[3],
+            ui._project_read_service.read_bid_layers(self.path, self.a_uid),
+            hierarchy,
+            bid[_BID_ANNOTATIONS],
+        )
+
+    def in_the_window(self, ui):
+        data = ui.project_data
+        (entry,) = data.get_hierarchy().loaded_files
+        return self.values(
+            data.get_bid_conditions().values(),
+            data.get_bid_condition_folders().values(),
+            {page.uid: page for page in data.get_all_pages()},
+            ui._sidebar.bid_layers_sidebar._layers,
+            entry,
+            data.get_all_annotations(),
+        )
+
+    def assert_each_is_told_and_reloaded(
+        self, kinds, *, stored, message=_UNCERTAIN, keeps_the_history=False
+    ):
+        if self.skip_body:
+            return
+        self.open_two_bids()
+        kept = _KeptLog()
+        root = logging.getLogger()
+        root.addHandler(kept)
+        self.addCleanup(root.removeHandler, kept)
+        with self.window(self.a_uid) as (win, _controller):
+            ui = self.start(win)
+            self.select(ui, "A")
+            self.seed(ui)
+            undo, told = win._undo_service, []
+            with self.told_in(told):
+                for name, act in kinds(win, ui, told).items():
+                    with self.subTest(change=name):
+                        win._plan_view_handler.on_takeoff_created(
+                            self.slab, list(_NEW), ui.plan_view.current_page_uid
+                        )
+                        self.pump(5)
+                        self.assertIs(undo.can_undo(), True)
+                        before = self.in_the_file(ui)
+                        self.assertEqual(self.in_the_window(ui), before)
+                        told.clear()
+                        kept.lines.clear()
+                        self.commits = 0
+                        with self.failing_commit(stored=stored):
+                            act()
+                            self.pump(5)
+                        self.assertGreater(self.commits, 0)
+                        self.assertEqual(told, [message])
+                        log = "\n".join(kept.lines)
+                        self.assertNotIn(_DRIVER_TEXT, log)
+                        self.assertNotIn("ERROR", log)
+                        held = self.in_the_file(ui)
+                        self.assertEqual(held != before, stored)
+                        self.assertEqual(self.in_the_window(ui), held)
+                        self.assertIs(undo.can_undo(), keeps_the_history)
+
+    def pages_and_layers(self, _win, ui, _told):
+        page = self.a_pages[0]
+        bar = ui._sidebar.bid_layers_sidebar
+
+        def added(name):
+            ui._on_layer_added(name, 1)
+            self.pump(5)
+            (uid,) = [layer.uid for layer in bar._layers if layer.name == name]
+            return uid
+
+        rename, delete, both = added("Rename"), added("Delete"), added("Both")
+        return {
+            "page scale": lambda: ui._on_page_scale_changed(
+                self.path, page, 0.25, 12.0
+            ),
+            "rotate": ui.rotate_image_right,
+            "overlay": lambda: ui._save_page_overlay_image(self.path, page, "C:/o.png"),
+            "add a layer": lambda: ui._on_layer_added("New", 1),
+            "rename a layer": lambda: ui._on_layer_renamed(rename, "Other"),
+            "delete a layer": lambda: ui._on_layer_deleted(delete),
+            "delete layers": lambda: ui._on_layers_deleted([both]),
+            "delete a page": ui.delete_current_page,
+        }
+
+    def condition_changes(self, _win, ui, _told):
+        handler = ui._condition_handler
+        both = [self.slab, self.wall]
+        layer = ui._sidebar.bid_layers_sidebar._layers[-1].uid
+        spare = ui._project_write_service.create_condition_folder_result(
+            self.path, self.a_uid, "Spare"
+        )
+        self.pump(5)
+        into_folder = {"kind": "folder", "folder_uid": self.folder}
+        return {
+            "rename": lambda: handler.on_condition_renamed(self.slab, "New"),
+            "into a folder": lambda: handler.on_move_condition_to_folder(
+                self.slab, self.folder
+            ),
+            "layer": lambda: handler.on_condition_layer_change_requested(both, layer),
+            "copy and paste": lambda: handler.on_paste_requested(both, into_folder),
+            "duplicate": lambda: handler.on_duplicate_requested([self.wall]),
+            "create a folder": lambda: handler.on_create_folder_requested(""),
+            "rename a folder": lambda: handler.on_folder_renamed(self.folder, "Other"),
+            "delete a condition": lambda: handler.on_delete_requested([self.wall]),
+            "delete a folder": lambda: handler.on_folder_delete_requested(
+                [str(spare.value)]
+            ),
+        }
+
+    def bid_and_project_changes(self, win, ui, _told):
+        def run_worker(dialog):
+            dialog._start()
+            self.assertIs(dialog._thread.wait(60_000), True)
+            self.pump(5)
+
+        self.enterContext(mock.patch.object(ProgressDialog, "exec", run_worker))
+        handler, other = win.handlers.delete, self.refs["B"]
+        write = ui._project_write_service
+        project, empty = (
+            str(write.create_project(self.path, name)) for name in ("First", "Empty")
+        )
+        self.pump(5)
+        spare = BidRef(self.path, write.duplicate_bid(self.path, other.bid_uid))
+        handler.delete_bids([spare])
+        self.pump(5)
+        names = [{"uid": name, "name": name} for name in ("Open", "Won")]
+        status = write.save_job_statuses(self.path, {"new": names}).value["Won"]
+        self.pump(5)
+        return {
+            "rename a project": lambda: handler.rename_project(
+                project, "Other", self.path
+            ),
+            "job status": lambda: handler.update_bid_job_status(other, status),
+            "move a bid": lambda: handler.move_bids([other], project),
+            "duplicate a bid": lambda: handler.duplicate_bid(other),
+            "delete a project": lambda: handler.delete_projects(self.path, [empty]),
+            "paste a bid": lambda: handler.paste_bids([other], project, False),
+            "delete a bid": lambda: handler.delete_bids([other]),
+            "delete a bid for good": lambda: handler.delete_bids([spare]),
+        }
+
+    def annotation_window_changes(self, win, ui, told):
+        page = self.a_pages[0]
+        win._plan_view_handler.on_text_annotation_created(
+            [1.0, 1.0, 5.0, 5.0], page, {"Text": "Note"}
+        )
+        self.pump()
+        win.set_annotation_window_visible(
+            visible=True,
+            navigation_source=DetachedViewNavigationSource.WINDOW_TOGGLE,
+        )
+        self.pump()
+        window = win._annotation_view_manager.get_window()
+        window._show_unsaved_change = told.append
+        (note,) = ui.project_data.get_page_annotations(page)
+        old, new = {"Text": "Note"}, {"Text": "New"}
+        return {
+            "text in the window": lambda: window._on_annotation_text_properties_flushed(
+                [(note.uid, "text", old, new)]
+            ),
+            "place in the window": lambda: window._on_annotation_created(
+                "rect", [1.0, 1.0, 5.0, 5.0], page
+            ),
+        }
+
+    def condition_window_changes(self, _win, ui, _told):
+        handler = ui._condition_handler
+
+        def in_dialog(open_dialog, act):
+            def drive(dialog, _event_bus):
+                self.assertFalse(act(dialog))
+
+            def run():
+                with mock.patch.object(
+                    condition_action_handler, "exec_with_ost_blocking", drive
+                ):
+                    open_dialog()
+
+            return run
+
+        def save(name):
+            def act(dialog):
+                dialog._name_edit.setText(name)
+                return dialog._apply_changes()
+
+            return act
+
+        def edit():
+            handler.on_edit_requested([self.slab])
+
+        return {
+            "new condition": in_dialog(handler.on_create_requested, save("Roof")),
+            "edit condition": in_dialog(edit, save("Floor")),
+        }
+
+    def test_condition_window_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.condition_window_changes, stored=True
+        )
+
+    def test_condition_window_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.condition_window_changes, stored=False
+        )
+
+    def test_page_and_layer_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.pages_and_layers, stored=True)
+
+    def test_page_and_layer_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(self.pages_and_layers, stored=False)
+
+    def test_condition_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.condition_changes, stored=True)
+
+    def test_condition_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(self.condition_changes, stored=False)
+
+    def test_bid_and_project_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.bid_and_project_changes, stored=True)
+
+    def test_bid_and_project_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.bid_and_project_changes, stored=False
+        )
+
+    def test_annotation_window_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.annotation_window_changes,
+            stored=True,
+            message=_UNCERTAIN_WITHOUT_HISTORY,
+            keeps_the_history=True,
+        )
+
+    def test_annotation_window_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.annotation_window_changes,
+            stored=False,
+            message=_UNCERTAIN_WITHOUT_HISTORY,
+            keeps_the_history=True,
+        )
+
+
 _RAISING = {"_execute_database_mutation", "_execute_boolean_resource_mutation"}
 # These raise what the driver reported; the dialog, handler or queue that calls
 # them shows its own message for it.
@@ -387,8 +924,12 @@ class FailedCommitTests(unittest.TestCase):
             self.writer.execute(request, operation)
         connection.rollback.assert_called_once_with()
         self.assertEqual(connection.commit.call_count, int(commit_fails))
-        self.assertIsInstance(raised.exception.__cause__, pyodbc.Error)
-        return type(raised.exception)
+        error = raised.exception
+        self.assertEqual(isinstance(error.__cause__, pyodbc.Error), not commit_fails)
+        if commit_fails:
+            self.assertEqual(str(error), "HY000")
+            self.assertNotIn(_DRIVER_TEXT, "".join(traceback.format_exception(error)))
+        return type(error)
 
     def refuse(self, _recorder):
         raise _refusal()

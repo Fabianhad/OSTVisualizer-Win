@@ -3,16 +3,22 @@ import copy
 import io
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 from unittest.mock import patch
 
+from ost_visualizer.application.dtos.application_info import APPLICATION_VERSION
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
     PROJECT_IMPORT_EXTENSION_OST,
 )
 from ost_visualizer.infrastructure.windows.file_associations import ASSOCIATIONS
+from tests.helpers import skips
+from tests.helpers.child_environment import isolated_child_environment
 from tests.helpers.msi_authoring import (
     WIX,
     enter_execute,
@@ -25,6 +31,7 @@ from tests.helpers.msi_authoring import (
 )
 from tests.paths import REPO_ROOT
 from tools import build_msi
+from tools.executables import powershell_executable
 
 PROGRAM_FILES = "C:\\Program Files\\"
 LOCAL_APP_DATA = "C:\\Users\\someone\\AppData\\Local\\"
@@ -35,6 +42,28 @@ STAGED_FILES = (
     "ostv-mcp.exe",
     "PySide6/Qt6Core.dll",
     "ost_visualizer/resources/icon.ico",
+)
+GENERATOR_FILES = (
+    "build-msi.ps1",
+    "installer/License.rtf",
+    "ost_visualizer/application/dtos/application_info.py",
+    "tools/build_msi.py",
+    "tools/console.py",
+    "tools/errors.py",
+    "tools/executables.py",
+)
+WIX_STAND_IN = """@echo off
+echo package.wxs(1) : warning WIX1008
+:next
+if "%~1"=="-out" goto write
+shift
+goto next
+:write
+type nul > "%~2"
+"""
+RUN_BUILD_SCRIPT = (
+    "$Before = [Console]::OutputEncoding.CodePage; .\\build-msi.ps1; "
+    "if ([Console]::OutputEncoding.CodePage -ne $Before) { exit 9 }"
 )
 FEATURE_TREE_DIALOGS = ("CustomizeDlg", "FeaturesDlg", "SetupTypeDlg")
 
@@ -823,6 +852,199 @@ class GeneratorOutputTests(unittest.TestCase):
         )
         self.assertEqual(Path(license_value).name, "License.rtf")
         self.assertEqual(Path(license_value).parent.name, "installer")
+
+
+class BuildCommandTests(unittest.TestCase):
+    def _folder(self) -> Path:
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
+    def test_the_version_in_the_file_name_is_the_version_in_the_package(self):
+        folder = self._folder()
+        output = build_msi.build(
+            _stage(folder), folder / "out", version="9.8.7", source_only=True
+        )
+        source = (folder / "out" / "ost3dvisualizer.wxs").read_text(encoding="utf-8")
+        package = parse_source(source).find(f"{WIX}Package")
+        self.assertEqual(package.get("Version"), "9.8.7")
+        self.assertIn("-v9.8.7-", output.name)
+
+    def test_without_a_version_the_file_and_the_package_take_the_config_version(self):
+        folder = self._folder()
+        version = build_msi.load_config()["version"]
+        output = build_msi.build(_stage(folder), folder / "out", source_only=True)
+        source = (folder / "out" / "ost3dvisualizer.wxs").read_text(encoding="utf-8")
+        package = parse_source(source).find(f"{WIX}Package")
+        self.assertEqual(package.get("Version"), version)
+        self.assertEqual(output.name, f"OSTVisualizer-v{version}-windows-x64.msi")
+
+    def test_the_script_runs_by_its_path_and_prints_the_package_path(self):
+        folder = self._folder()
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                build_msi.__file__,
+                "--staging",
+                str(_stage(folder)),
+                "--output-dir",
+                str(folder / "out"),
+                "--version",
+                "1.2.3",
+                "--source-only",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=folder,
+            env=isolated_child_environment(self),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [str(folder / "out" / "OSTVisualizer-v1.2.3-windows-x64.msi")],
+        )
+
+    def test_a_failed_wix_run_is_not_reported_as_a_built_package(self):
+        folder = self._folder()
+
+        def run(arguments, *, check=False, **_options):
+            if check:
+                raise subprocess.CalledProcessError(1, arguments)
+            return subprocess.CompletedProcess(arguments, 1)
+
+        with (
+            patch.object(build_msi.subprocess, "run", run),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            build_msi.build(_stage(folder), folder / "out", wix="wix.exe")
+
+    def test_the_command_line_runs_the_wix_on_path_and_prints_the_package_last(self):
+        folder = self._folder()
+        stdout = io.StringIO()
+        with (
+            patch.object(build_msi, "wix_executable", return_value="found-wix.exe"),
+            patch.object(build_msi.subprocess, "run") as run,
+            contextlib.redirect_stdout(stdout),
+        ):
+            for _again in range(2):
+                build_msi.main(
+                    [
+                        "--staging",
+                        str(_stage(folder)),
+                        "--output-dir",
+                        str(folder / "build" / "msi"),
+                        "--version",
+                        "1.2.3",
+                    ]
+                )
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0][0], "found-wix.exe")
+        self.assertEqual(
+            Path(stdout.getvalue().splitlines()[-1]).name,
+            "OSTVisualizer-v1.2.3-windows-x64.msi",
+        )
+
+    def test_the_command_line_reads_the_given_config_with_its_own_letters(self):
+        folder = self._folder()
+        config = {**build_msi.load_config(), "product_name": "Pl\u00e4ne 3D"}
+        path = folder / "other.json"
+        path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+        shutil.copy(build_msi.DEFAULT_CONFIG.parent / config["license_file"], folder)
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            build_msi.main(
+                [
+                    "--config",
+                    str(path),
+                    "--staging",
+                    str(_stage(folder)),
+                    "--output-dir",
+                    str(folder / "out"),
+                    "--version",
+                    "1.2.3",
+                    "--source-only",
+                ]
+            )
+        self.assertEqual(
+            Path(stdout.getvalue().strip()).name, "Pl\u00e4ne3D-v1.2.3-windows-x64.msi"
+        )
+        source = (folder / "out" / "ost3dvisualizer.wxs").read_bytes().decode("utf-8")
+        self.assertEqual(
+            parse_source(source).find(f"{WIX}Package").get("Name"), "Pl\u00e4ne 3D"
+        )
+
+    def test_a_relative_output_folder_is_the_one_of_the_caller(self):
+        folder = self._folder()
+        with (
+            contextlib.chdir(folder),
+            patch.object(build_msi.subprocess, "run") as run,
+        ):
+            output = build_msi.build(
+                _stage(folder), Path("build") / "msi", version="1.2.3", wix="wix.exe"
+            )
+        arguments = run.call_args.args[0]
+        started_in = folder / run.call_args.kwargs["cwd"]
+        target = folder / "build" / "msi"
+        self.assertEqual(
+            [
+                started_in / arguments[arguments.index("-out") + 1],
+                started_in / arguments[arguments.index("-loc") + 1],
+                started_in / arguments[-1],
+            ],
+            [
+                target / "OSTVisualizer-v1.2.3-windows-x64.msi",
+                target / "ost3dvisualizer.en-US.wxl",
+                target / "ost3dvisualizer.wxs",
+            ],
+        )
+        self.assertEqual(output, target / "OSTVisualizer-v1.2.3-windows-x64.msi")
+
+    @skips.unless(sys.platform == "win32", skips.POWERSHELL)
+    def test_the_build_script_finds_a_package_named_with_other_letters(self):
+        folder = self._folder()
+        for relative in GENERATOR_FILES:
+            target = folder / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO_ROOT / relative, target)
+        config = {**build_msi.load_config(), "product_name": "Pl\u00e4ne 3D"}
+        (folder / "installer" / "ostvisualizer.json").write_text(
+            json.dumps(config, ensure_ascii=False), encoding="utf-8"
+        )
+        (folder / "dist_visualizer").mkdir()
+        _stage(folder).rename(folder / "dist_visualizer" / "Visualizer.dist")
+        venv.create(folder / "venv")
+        programs = folder / "programs"
+        programs.mkdir()
+        (programs / "wix.cmd").write_text(WIX_STAND_IN, encoding="ascii")
+        environment = isolated_child_environment(
+            self, remove=("PYTHONIOENCODING", "PYTHONUTF8")
+        )
+        environment["PATH"] = str(programs)
+        result = subprocess.run(
+            [
+                powershell_executable(),
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                RUN_BUILD_SCRIPT,
+            ],
+            check=False,
+            capture_output=True,
+            input=b"\n",
+            cwd=folder,
+            env=environment,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        shown = (result.stdout + result.stderr).decode("utf-8", "replace")
+        self.assertEqual(result.returncode, 0, shown)
+        self.assertEqual(
+            [path.name for path in folder.glob("*.msi")],
+            [f"Pl\u00e4ne3D-v{APPLICATION_VERSION}-windows-x64.msi"],
+            shown,
+        )
 
 
 if __name__ == "__main__":

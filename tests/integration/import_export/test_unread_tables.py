@@ -36,7 +36,10 @@ from ost_visualizer.infrastructure.mdb.components.serialization import encode_po
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
-from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbSchemaInspector
+from ost_visualizer.infrastructure.mdb.schema_compatibility import (
+    MdbSchemaInspector,
+    note_unread_table,
+)
 from ost_visualizer.infrastructure.mdb.schema_contract import (
     PAGE_SECTIONS,
     RAW_BID_TABLES,
@@ -486,6 +489,21 @@ class OpenBidExportTests(UnreadTableTestCase):
     def test_condition_folders_that_were_not_read_stop_the_csv_only(self):
         self.open_bid(unreadable="BidConditionFolders")
         self.assert_stopped(self.export_csv(), "Summary CSV", "condition folders")
+        self.assertEqual(self.target.read_text(), OLDER_FILE)
+        self.assert_exported(self.export_pdf())
+        self.open_bid()
+        self.assert_exported(self.export_csv())
+
+    def test_bid_details_that_were_not_read_stop_the_csv_only(self):
+        read = self.reader.get_bid_data
+
+        def read_without_bid_details(*args):
+            note_unread_table("Bids")
+            return read(*args)
+
+        with patch.object(self.reader, "get_bid_data", read_without_bid_details):
+            self.open_bid()
+        self.assert_stopped(self.export_csv(), "Summary CSV", "bid details")
         self.assertEqual(self.target.read_text(), OLDER_FILE)
         self.assert_exported(self.export_pdf())
         self.open_bid()

@@ -35,7 +35,6 @@ from ..texts import (
     FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_RECONNECTING,
     FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_RECONNECTING,
-    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_LOAD,
     FILE_OPERATION_HANDLER_MESSAGE_FAILED_TO_UNLOAD,
     FILE_OPERATION_HANDLER_MESSAGE_OPEN_FILES_STATE_NOT_SAVED_DATABASE_NOT_UNLOADED,
@@ -103,6 +102,7 @@ class FileOperationHandlerServices:
     ui_access_manager: object
     sql_collaboration_coordinator: object
     ui_state_manager: object = None
+    close_guard: object = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +142,7 @@ class FileOperationHandler:
         self._deferred_persistence = services.deferred_persistence_manager
         self._ui_access_manager = services.ui_access_manager
         self._sql_collaboration = services.sql_collaboration_coordinator
+        self._close_guard = services.close_guard
         self._database_catalog = database_services.database_catalog
         self._credential_store = database_services.credential_store
         self._database_descriptor_registry = (
@@ -464,10 +465,8 @@ class FileOperationHandler:
         failures: dict[str, str] = {}
         pending = set(sql_unloads)
         for database_id, entry in sql_unloads.items():
-            if not self._submit_delayed_saves(entry.runtime_locator):
-                failures[database_id] = (
-                    FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD
-                )
+            if not self._saves_settled_before_unload(entry):
+                failures[database_id] = ""
                 pending.discard(database_id)
         applied = False
         operation_token = None
@@ -600,14 +599,14 @@ class FileOperationHandler:
         raw = original_entry.runtime_locator
         is_sql = original_entry.backend == DatabaseBackend.SQL_SERVER
         if database_id in sql_drain_failures:
+            self._deferred_persistence.keep_after_failed_unload(raw)
             self._restore_entry(final_entries, original_entry)
-            show_warning(
-                self.window,
-                FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
-                sql_drain_failures[database_id],
-            )
+            if message := sql_drain_failures[database_id]:
+                show_warning(
+                    self.window, FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, message
+                )
             return True
-        if not is_sql and not self._deferred_persistence.flush_for_file(raw):
+        if not is_sql and not self._saves_settled_before_unload(original_entry):
             self._restore_entry(final_entries, original_entry)
             return True
         if is_sql and not self._file_loading_service.is_loaded(raw):
@@ -621,6 +620,7 @@ class FileOperationHandler:
                 self._database_capability_service.mark_disconnected(database_id)
             return False
         if not self._unload_file_fn(raw):
+            self._deferred_persistence.keep_after_failed_unload(raw)
             self._restore_entry(final_entries, original_entry)
             show_warning(
                 self.window,
@@ -861,6 +861,19 @@ class FileOperationHandler:
                 ),
             )
 
+    def _saves_settled_before_unload(self, entry: FileEntry) -> bool:
+        locator = entry.runtime_locator
+        if self._submit_delayed_saves(locator):
+            return True
+        if not self._close_guard.confirm_unload_without_settings(
+            self.window,
+            entry.descriptor.display_name,
+            self._deferred_persistence.waiting_settings(locator),
+        ):
+            return False
+        self._deferred_persistence.hold_until_unloaded(locator)
+        return True
+
     def _submit_delayed_saves(self, locator: str) -> bool:
         if not self._deferred_persistence.flush_for_file(locator):
             return False
@@ -1017,13 +1030,9 @@ class FileOperationHandler:
             if is_sql and not self._file_loading_service.is_loaded(file_path):
                 self._complete_file_unload(file_path, selected_entry, original_entries)
                 return
-            if not self._submit_delayed_saves(file_path):
-                if is_sql:
-                    show_warning(
-                        self.window,
-                        FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
-                        FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD,
-                    )
+            if not self._saves_settled_before_unload(
+                selected_entry or FileEntry(file_path)
+            ):
                 return
             if is_sql:
                 operation_token = self._begin_pending_file_operation()
@@ -1065,6 +1074,7 @@ class FileOperationHandler:
         if not self._finish_pending_file_operation(operation_token):
             return
         if not success:
+            self._deferred_persistence.keep_after_failed_unload(file_path)
             shown = (
                 message
                 or FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SAVED_BEFORE_UNLOAD
@@ -1102,6 +1112,7 @@ class FileOperationHandler:
             try:
                 self._file_state_model.update_entries(entries)
             except OSError as exc:
+                self._deferred_persistence.keep_after_failed_unload(file_path)
                 show_warning(
                     self.window,
                     FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE,
@@ -1123,6 +1134,7 @@ class FileOperationHandler:
         success = self._unload_file_fn(file_path)
         if not success:
             if file_path:
+                self._deferred_persistence.keep_after_failed_unload(file_path)
                 try:
                     self._file_state_model.update_entries(original_entries)
                 except OSError as exc:

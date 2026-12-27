@@ -6,7 +6,11 @@ from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyPageInfo,
 )
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    DamagedBidRowError,
+)
 from ost_visualizer.infrastructure.mdb.components.hierarchy_reader import (
+    DamagedRows,
     HierarchyReaderMixin,
 )
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
@@ -215,6 +219,59 @@ class HierarchyReaderTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"^Bids contains {message}"):
                     _SqliteHierarchyReader(connection)._parse_hierarchy(
                         _SqliteConnection(connection), "malformed.mdb"
+                    )
+
+    def test_a_damaged_page_stops_the_tree_unless_the_caller_collects_it(self):
+        connection = self._hierarchy_connection(
+            (), ((1, None, "Damaged"), (2, None, "Good"))
+        )
+        self.addCleanup(connection.close)
+        # The columns have no type and the reader asks with a text UID.
+        connection.executemany(
+            "INSERT INTO BidPages VALUES (?, ?, ?)",
+            ((5, "1", "A"), (5, "1", "B"), (6, "2", "C")),
+        )
+        reader = _SqliteHierarchyReader(connection)
+        wrapped = _SqliteConnection(connection)
+        with self.assertRaises(DamagedBidRowError):
+            reader._parse_hierarchy(wrapped, "a.mdb")
+        damaged = DamagedRows()
+        reader._parse_hierarchy(wrapped, "a.mdb", damaged)
+        self.assertEqual(list(damaged.by_bid), [1])
+        self.assertEqual(damaged.of_no_bid, [])
+
+    def test_damaged_projects_and_bids_are_left_out_when_the_caller_collects_them(self):
+        connection = self._hierarchy_connection(
+            ((0, "Damaged"), (None, "No number"), (3, "Good")),
+            ((-1, 3, "Damaged"), (4, 0, "Project unreadable"), (5, 3, "Good")),
+        )
+        self.addCleanup(connection.close)
+        damaged = DamagedRows()
+        entry = _SqliteHierarchyReader(connection)._parse_hierarchy(
+            _SqliteConnection(connection), "a.mdb", damaged
+        )
+        self.assertEqual(list(entry.bid_projects), ["3"])
+        self.assertEqual([bid.uid for bid in entry.bid_projects["3"].bids], ["5"])
+        self.assertEqual([bid.uid for bid in entry.orphan_bids], ["4"])
+        self.assertEqual(
+            {(row.table, row.uid) for row in damaged.of_no_bid},
+            {("BidProjects", "0"), ("BidProjects", ""), ("Bids", "-1")},
+        )
+        self.assertEqual(damaged.by_bid, {})
+
+    def test_a_repeated_project_or_bid_number_stops_the_tree_also_when_collecting(self):
+        for projects, bids, table in (
+            (((7, "A"), (7, "B")), (), "BidProjects"),
+            ((), ((7, 0, "A"), (7, 0, "B")), "Bids"),
+        ):
+            with self.subTest(table=table):
+                connection = self._hierarchy_connection(projects, bids)
+                self.addCleanup(connection.close)
+                with self.assertRaisesRegex(
+                    DamagedBidRowError, f"^{table} contains duplicate UID 7"
+                ):
+                    _SqliteHierarchyReader(connection)._parse_hierarchy(
+                        _SqliteConnection(connection), "a.mdb", DamagedRows()
                     )
 
     def test_orphaned_page_folder_is_recovered_as_a_root(self):

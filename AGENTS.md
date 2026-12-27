@@ -1521,10 +1521,17 @@ infrastructure ----------|
   Everything that draws, moves, aligns or snaps to the overlay works on
   `Page.overlay_frame()`, the unturned and unmirrored page, and the plan view turns
   and mirrors the finished result with the page. The PDF export uses an overlay file
-  directly only when it covers the page and has the page's proportions; otherwise it
-  is placed by its rect. An overlay shown alone that cannot be read or placed (page
+  directly only when it covers the exported page, which has the size of the drawing
+  file and not the stored size, and has its proportions; otherwise it is placed by
+  its rect. When the drawing file has another size than the stored page, the overlay
+  keeps its stored place and size in points: `CompositeRenderer._drawing_size_pts`
+  gives the drawing's size, and `PageLoaderMixin._overlay_scene_transform` turns
+  about the shown page (`_page_scene_size`), like the takeoffs.
+  An overlay shown alone that cannot be read or placed (page
   without a valid scale, angle without a stored size) stops the export with a
-  message (`_overlay_is_unusable`), never a blank page. The overlay turns with the page;
+  message (`_overlay_is_unusable`). An overlay shown alone that can be placed but lies
+  completely outside the page gives a blank PDF page without a message, as the plan
+  shows it: keep this. The overlay turns with the page;
   On-Screen Takeoff draws it upright and stretched, and unflipped on a flipped
   page, which is deliberately not
   copied. Page view state
@@ -2937,7 +2944,9 @@ says something else, these win.
   is refused because the bid was locked shows "Your change was not saved. The bid
   is locked." once as a not saved notice, in the window that made it
   (`is_bid_locked_refusal`, `utils/lock_refusal.py`). No dialog; the log names no
-  value. Condition writes stay silent for a locked bid.
+  value. Condition, folder and layer writes and a name that was being typed
+  (`typed_name_lost`) are told as well; resolve the bid lock before rebuilding
+  these lists.
 - Waiting changes file in use: `WaitingSqlChangeKeeper` treats an `OSError` from
   the journal as in use and only a `ValueError` as damaged (kept aside as
   `.unreadable-`). A file in use is never moved, written or deleted; changes stay
@@ -3032,7 +3041,11 @@ check (state in `tests/quality_review.json`).
   show the message.
 - The writer router raises `DatabaseWriteError` only for a write that ended before
   its commit (rolled back). A failed commit is `DatabaseCommitError` and must not
-  be called "not saved". Page writes catch `DatabaseWriteError` in
+  be called "not saved": slots answer it with `save_or_reload` or
+  `_reloads_after_a_failed_commit`, callbacks of a data window with
+  `save_for_dialog` (`presentation/utils/uncertain_save.py`). Not done yet: new bid,
+  new project, Cover Sheet, page scale of a detached window and delayed settings.
+  Page writes catch `DatabaseWriteError` in
   `ProjectWriteService` and answer False.
 - Refused page changes and refused Access layer changes are told through
   `UIEventCoordinator._tell_if_not_queued_by_bid_lock` and
@@ -3071,7 +3084,12 @@ check (state in `tests/quality_review.json`).
 - A row damaged outside the app is confined to its bid: the reader notes it in
   `damaged_rows_by_bid`, the reconciliation keeps the last good picture until a
   full re-read of that bid is sound, and the connection stays healthy with the
-  damage text as its message.
+  damage text as its message. Damaged rows of Bids, BidProjects and the default
+  layers are left out and named through
+  `HydratedDatabaseChangeBatch.damaged_shared_rows`. Without a `DamagedRows`
+  collector the readers refuse such rows.
+- The reader shows condition folders that contain each other at the top level;
+  code behind it can rely on a folder graph without rings.
 - Closing: a page or layer setting held for a reload counts in the close question
   like one held for a reconnect. `prepare_shutdown()` returns False when a setting
   was lost or is still held and blocked; page views never stop the close.
@@ -3132,9 +3150,43 @@ check (state in `tests/quality_review.json`).
   file with a byte order mark like any other. `test_ruff_guard.py` also rejects `#
   flake8: noqa` and an `extend` key in `ruff.toml`.
 - Tests and probes never write at a drive root or outside the working folder of
-  the review. `osp_importer` itself falls back to `<drive>:\OSTVTemp` when the
-  temp path is too long, so a probe of the real import must patch
-  `_extract_temp_parent_candidates`.
+  the review. `osp_importer` unpacks only below `tempfile.gettempdir()`: a used member
+  whose path would reach 240 characters gets a short digest name there, and a
+  temporary folder that is too long even for that is refused with a message.
+- `BaseExporter` groups by condition and color: a condition used inside and
+  outside the selected area gets a second material or layer `<name>_Inactive`,
+  unique without regard to case and at most 255 characters.
+- Unloading a file whose setting is refused or held asks Cancel or Unload
+  Anyway. Unload Anyway only holds the settings (`hold_until_unloaded`);
+  `cancel_for_file()` after the unload drops them, and every path on which the
+  unload does not go ahead must call `keep_after_failed_unload()`.
+- Close Anyway for a refused setting uses `give_up_all_saves()` and ends the
+  called-off close first (`_resume_shutdown_deferred_callbacks`).
+  `drop_waiting_saves()` is only for a close that can no longer be called off.
+- A collaboration worker that ended for good (`end_reason`) keeps nothing
+  waiting: `_enqueue_mutation` refuses every new write, the waiting writes are
+  cancelled with one notice, and `KEPT_WRITES_EXPIRED` is published last, so
+  waiting page and layer settings are dropped at once.
+- The list of files remembers entries that went missing from the stored list
+  during a save (`_removed_elsewhere`) until `reload()`. A new database is added
+  with `FileStateAggregate.add_entry()`, which reloads first.
+- While the content of the license file is unknown, a refused or released key
+  goes to `license_refusal.json` as a digest (`remember_refused_key`); an
+  acceptance of that key removes it, a stored license removes the whole record.
+  `cancel_refusal` never reads the license file.
+- Employees, Job Statuses and Payroll Classes tell a failed refresh once per
+  window visit (`_warn_not_refreshed_once`).
+- Tests of an Access workflow of the app use `DatabaseProjectReader` and
+  `DatabaseProjectWriter`, not `MdbReader` and `MdbWriter`: the app goes through
+  the routers. `_DropBase.setUp` in `test_network_drop` closes its own model; a
+  test that calls `setUp()` again must not leave patches or threads behind.
+- Check tools: a stale entry of any allowlist or baseline of `check_ui_texts`
+  fails the check, `tools/error_dialog_allowlist.json` included. A test that
+  calls `main()`, `get_hwid_provider` or `HWIDGenerator` without an identity
+  path or repository must replace them in the same function
+  (`test_app_composition_isolation.py`). `lint.select` and `lint.ignore` of
+  `ruff.toml` are pinned in `KNOWN_RULES` of `test_ruff_guard.py`; change both
+  together.
 
 ## MCP Guardrails
 
@@ -3455,12 +3507,13 @@ when its local history generation has been invalidated. Detached forward complet
 must check its original history token before recording history. Geometry replay
 uses the shared Page-scale conversion on MDB and SQL, retaining rotation values.
 BidTexts Position preserves float precision, and text decoding preserves significant
-whitespace. Legacy Latin-1 text encoding must fail rather than substitute characters.
+whitespace. Annotation text is stored as Windows-1252, as On-Screen Takeoff does;
+encoding must fail rather than substitute characters.
 `ANNOTATION_TEXT_ENCODING` lives in `domain/services/annotation_text_storage.py`;
-the plan view handler refuses text and callout text that it cannot hold before an
-Access insert or text edit ("Annotation Text", a sentence that names the character
-and its code point). SQL databases are not checked. The encoding is not switched.
-Raw OST export/import uses the same Latin-1 Name mapping for BidTexts and
+the plan view handler and the detached window refuse text and callout text that it
+cannot hold before an insert or text edit, on Access and SQL ("Annotation Text", a
+sentence that names the character and its code point).
+Raw OST export/import uses the same Windows-1252 Name mapping for BidTexts and
 BidCallOuts on MDB and SQL. Other text blobs retain UTF-8. Raw serialization
 receives table/column identity and rejects unsupported binary text encoding
 instead of dropping bytes; it must not guess an encoding from byte validity.

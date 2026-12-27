@@ -42,6 +42,7 @@ class BidLayersSidebar(ReadablePanel):
     layers_show_all = Signal(bool)
     layer_moved = Signal(str, int)
     layer_renamed = Signal(str, str)
+    typed_name_lost = Signal()
 
     def __init__(self, parent: QtWidgets.QWidget):
         super().__init__(parent, LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ)
@@ -195,6 +196,7 @@ class BidLayersSidebar(ReadablePanel):
         self._interactive = enabled
         if not enabled and self._pending_new_item is not None:
             self._remove_pending_new_layer()
+            self.typed_name_lost.emit()
         for checkbox in self._checkboxes:
             checkbox.setEnabled(enabled)
         self._sync_top_buttons()
@@ -211,6 +213,8 @@ class BidLayersSidebar(ReadablePanel):
     def load_layers(
         self, layers: list[BidLayer], used_uids: set[str] | None = None
     ) -> None:
+        if self._pending_new_item is not None or self._is_new_name_typed():
+            self.typed_name_lost.emit()
         self.set_unread(False)
         self._used_uids = used_uids or set()
         pending_new_prev_uid = self._pending_new_prev_uid
@@ -254,6 +258,13 @@ class BidLayersSidebar(ReadablePanel):
             v_scroll.setValue(v_pos)
         self._sync_top_buttons()
         self._refresh_selection_buttons()
+
+    def _is_new_name_typed(self) -> bool:
+        item = self._table.currentItem()
+        editor = self._table.itemWidget(item, 1) if item else None
+        return isinstance(
+            editor, QtWidgets.QLineEdit
+        ) and editor.text().strip() not in ("", item.text(1))
 
     def _top_visible_layer_key(self) -> tuple[str, str] | None:
         top_item = self._table.itemAt(1, 1)
@@ -351,12 +362,14 @@ class BidLayersSidebar(ReadablePanel):
         layer = self._layers[row]
         if layer.is_template or layer.is_locked:
             return
+        new_name = item.text(1).strip()
         if not self._interactive:
             self._block_item_changed = True
             item.setText(1, layer.name)
             self._block_item_changed = False
+            if new_name not in ("", layer.name):
+                self.typed_name_lost.emit()
             return
-        new_name = item.text(1).strip()
         if not new_name:
             self._block_item_changed = True
             item.setText(1, layer.name)

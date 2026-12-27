@@ -139,10 +139,6 @@ class FileState:
                 unreadable.append(f"entry {number}")
         return cls(deduplicate_entries(entries)), tuple(unreadable)
 
-    def contains_path(self, file_path: str) -> bool:
-        norm = normalize_path(file_path)
-        return any(e.normalized_path == norm for e in self.file_entries)
-
 
 def _require_supported_version(data: dict) -> None:
     if data.get("version") != _DATABASE_ENTRIES_VERSION:

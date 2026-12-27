@@ -10,11 +10,11 @@ from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
 class CrossSystemRawTextWorkflowTests(unittest.TestCase):
     def test_raw_export_import_mapping_uses_storage_encoding_on_both_backends(self):
         for table, column, content, encoding in (
-            ("BidTexts", "Name", "café / Ã©\n  end ", "latin-1"),
-            ("BidCallOuts", "Name", "Entrée", "latin-1"),
-            # Bytes 0x93/0x94 are C1 controls in latin-1 (curly quotes only in
-            # cp1252), so this pins the exact single-byte codec.
-            ("BidTexts", "Name", "q\x93x\x94", "latin-1"),
+            ("BidTexts", "Name", "café / Ã©\n  end ", "cp1252"),
+            ("BidCallOuts", "Name", "Entrée €", "cp1252"),
+            # Curly quotes are bytes 0x93/0x94 in cp1252 and do not exist in
+            # latin-1, so this pins the exact single-byte codec.
+            ("BidTexts", "Name", "q“x”", "cp1252"),
             ("BidConditions", "Notes", "Résumé / 東京", "utf-8"),
         ):
             with self.subTest(table=table):

@@ -1271,6 +1271,57 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(renamed, [])
         self.assertEqual(item.text(0), "Original")
 
+    def test_a_name_typed_when_the_list_closes_or_reloads_is_reported_lost(self):
+        def load(sidebar):
+            sidebar.load_conditions(
+                {"c1": Condition(uid="c1", name="Old", ref_no=1)},
+                {"f1": BidConditionFolder(uid="f1", name="Old")},
+                "Project",
+            )
+
+        def close(sidebar, editor):
+            sidebar.set_edit_enabled(False)
+            sidebar.set_create_folder_enabled(False)
+            delegate = sidebar.tree.itemDelegate()
+            delegate.commitData.emit(editor)
+            delegate.closeEditor.emit(editor)
+
+        def reload(sidebar, _editor):
+            load(sidebar)
+
+        for kind, column in (("condition", 1), ("folder", 0)):
+            for name, end in (("close", close), ("reload", reload)):
+                for typed, lost in (("New", 1), ("Old", 0), ("  ", 0)):
+                    with self.subTest(kind, end=name, typed=typed):
+                        sidebar = ConditionsSidebar(None)
+                        self.addCleanup(delete, sidebar)
+                        reported, renamed = [], []
+                        sidebar.typed_name_lost.connect(lambda r=reported: r.append(1))
+                        for signal in (
+                            sidebar.condition_renamed,
+                            sidebar.folder_renamed,
+                        ):
+                            signal.connect(lambda *_args, r=renamed: r.append(1))
+                        load(sidebar)
+                        sidebar.set_edit_enabled(True)
+                        sidebar.set_create_folder_enabled(True)
+                        items = {
+                            "condition": sidebar._condition_items["c1"],
+                            "folder": sidebar._folder_items["f1"],
+                        }
+                        sidebar.tree.setCurrentItem(items[kind])
+                        sidebar._sync_button_states()
+                        if kind == "folder":
+                            sidebar.start_folder_edit("f1")
+                        else:
+                            sidebar._on_item_double_clicked(items[kind], column)
+                        editor = sidebar.tree.itemWidget(items[kind], column)
+                        editor.setText(typed)
+                        end(sidebar, editor)
+                        self.assertEqual((len(reported), renamed), (lost, []))
+                        self.assertEqual(sidebar._condition_items["c1"].text(1), "Old")
+                        self.assertEqual(sidebar._folder_items["f1"].text(0), "Old")
+
     def test_pending_condition_folder_edit_does_not_open_after_access_loss(self):
         sidebar = ConditionsSidebar(None)
         self.addCleanup(delete, sidebar)

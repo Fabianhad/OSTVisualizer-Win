@@ -8,7 +8,122 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
+from tests.helpers.check_script import script_exit_code, write_files
 from tools import check_ui_texts as guard
+
+_FIRST_ARGUMENT_SINKS = (
+    "AmbiguousComboIdentityError",
+    "DatabaseCatalogError",
+    "DatabaseMutationResult",
+    "EditLeaseResult",
+    "MutationExecutionResult",
+    "ProgressDialog",
+    "QAction",
+    "QCheckBox",
+    "QCommandLinkButton",
+    "QGroupBox",
+    "QLabel",
+    "QListWidgetItem",
+    "QMenu",
+    "QProgressDialog",
+    "QPushButton",
+    "QRadioButton",
+    "QStandardItem",
+    "QTableWidgetItem",
+    "QToolButton",
+    "QTreeWidgetItem",
+    "QueuedMutationResult",
+    "UpdateConditionResultDto",
+    "ValidationResult",
+    "WriteReloadResult",
+    "action_spec",
+    "addAction",
+    "addButton",
+    "addItem",
+    "addItems",
+    "addMenu",
+    "addRow",
+    "addTab",
+    "insertItem",
+    "insertTab",
+    "setAccessibleDescription",
+    "setAccessibleName",
+    "setButtonText",
+    "setCancelButtonText",
+    "setDetailedText",
+    "setEditText",
+    "setHeaderLabels",
+    "setHorizontalHeaderLabels",
+    "setInformativeText",
+    "setItemText",
+    "setLabelText",
+    "setOkButtonText",
+    "setPlaceholderText",
+    "setPrefix",
+    "setSpecialValueText",
+    "setStatusTip",
+    "setSuffix",
+    "setTabText",
+    "setTabToolTip",
+    "setText",
+    "setTitle",
+    "setToolTip",
+    "setVerticalHeaderLabels",
+    "setWhatsThis",
+    "setWindowTitle",
+    "showMessage",
+)
+_SECOND_ARGUMENT_SINKS = (
+    "confirm",
+    "confirm_delete_conditions",
+    "confirm_delete_page_with_contents",
+    "confirm_multi_delete",
+    "confirm_not_found",
+    "confirm_save_discard_cancel",
+    "confirm_save_with_warnings",
+    "getDouble",
+    "getExistingDirectory",
+    "getInt",
+    "getItem",
+    "getOpenFileName",
+    "getOpenFileNames",
+    "getSaveFileName",
+    "getText",
+    "show_error",
+    "show_info",
+    "show_warning",
+)
+_TEXT_POSITIONS = {
+    "context_command_state": 2,
+    "ApplyOutcome": 2,
+    "error_result": 1,
+    "report": 2,
+    "on_progress": 2,
+    "_report": 2,
+    "progress": 0,
+    "progress_callback": 0,
+}
+_LOWER_TEXT_POSITIONS = {
+    "on_progress": 2,
+    "_report_progress": 1,
+    "_report": 2,
+    "progress": 0,
+    "progress_callback": 0,
+}
+_FIRST_HELPER = """
+class First:
+    def _show(self, uid, message):
+        show_error(self, TITLE, message)
+    def run(self):
+        self._show(1, "The first text.")
+"""
+_SECOND_HELPER = """
+class Second:
+    def _show(self, current, total, text):
+        label.setText(text)
+    def run(self):
+        self._show(1, 2, "The second text.")
+"""
 
 
 class RepositoryUserTextGuardTests(unittest.TestCase):
@@ -27,7 +142,8 @@ class RepositoryUserTextGuardTests(unittest.TestCase):
     def test_the_command_line_check_reports_success(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(guard.main([]), 0)
+            status = guard.main([])
+        self.assertEqual(status, 0, output.getvalue())
         self.assertIn("No user-facing text outside texts.py", output.getvalue())
 
 
@@ -380,6 +496,92 @@ class UserTextDetectionTests(unittest.TestCase):
         for label, (source, expected) in cases.items():
             with self.subTest(label):
                 self.assertEqual(self.found(source), expected)
+
+    def test_two_helpers_of_one_name_keep_their_own_text_positions(self):
+        for source in (_FIRST_HELPER + _SECOND_HELPER, _SECOND_HELPER + _FIRST_HELPER):
+            with self.subTest(source=source[:14]):
+                self.assertEqual(
+                    set(self.found(source)), {"The first text.", "The second text."}
+                )
+
+    def test_a_helper_of_a_taken_name_passes_its_text_on(self):
+        source = """
+        def _tell(uid, text):
+            self._show(1, 2, text)
+        _tell(1, "The passed text.")
+        """
+        for helpers in (_FIRST_HELPER + _SECOND_HELPER, _SECOND_HELPER + _FIRST_HELPER):
+            with self.subTest(helpers=helpers[:14]):
+                self.assertIn(
+                    "The passed text.", self.found(helpers + textwrap.dedent(source))
+                )
+
+    def test_a_text_given_to_the_constructor_of_the_base_class_is_caught(self):
+        base = """
+        class Notice:
+            def __init__(self, parent, message):
+                label.setText(message)
+        class Quiet:
+            def __init__(self, parent, key):
+                self.key = key
+        """
+        for bases, arguments, found in (
+            ("QLabel", '"Open", parent', ["Open"]),
+            ("QtWidgets.QLabel", '"Open", parent', ["Open"]),
+            ("Mixin, QLabel", '"Open", parent', ["Open"]),
+            ("Notice", 'parent, "Open"', ["Open"]),
+            ("Unknown", 'parent, "Open"', ["Open"]),
+            ("First, Second", 'parent, "Open"', ["Open"]),
+            ("", 'parent, "Open"', ["Open"]),
+            ("Quiet", 'parent, "Open"', []),
+            ("ValueError", '"Bid not open", "Open"', []),
+            ("ApplyException", '"Bid not open", "Open"', []),
+        ):
+            with self.subTest(bases=bases):
+                source = (
+                    f"{textwrap.dedent(base)}class Shown({bases}):\n"
+                    f"    def __init__(self):\n        super().__init__({arguments})\n"
+                )
+                self.assertEqual(self.found(source), found)
+
+    def test_only_the_constructor_of_the_base_class_is_read_as_such(self):
+        for call in (
+            'note("Open")',
+            'self.note("Open")',
+            'super().note("Open")',
+            'Other.__init__(self, "Open")',
+            'make().__init__("Open")',
+        ):
+            with self.subTest(call=call):
+                source = (
+                    f"class Shown(QLabel):\n    def __init__(self):\n        {call}\n"
+                )
+                self.assertEqual(self.found(source), [])
+
+    def test_each_shape_of_a_helper_passes_its_text_on(self):
+        for source in (
+            'def tell(text=None):\n    label.setText(text)\ntell("Open")\n',
+            (
+                "class A:\n    @classmethod\n    def tell(cls, text):\n"
+                '        label.setText(text)\nA.tell("Open")\n'
+            ),
+            'def tell():\n    label.setText("Open")\ntell()\n',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.found(source), ["Open"])
+
+    def test_a_static_message_box_and_a_result_keyword_show_their_text(self):
+        sources = [
+            f"QMessageBox.{name}({arguments})\n"
+            for name in ("about", "critical", "information", "question", "warning")
+            for arguments in ('p, "open", m', 'p, t, "open"')
+        ] + [
+            f'ValidationResult({keyword}="open")\n'
+            for keyword in ("error", "message", "reason", "user_message")
+        ]
+        for source in sources:
+            with self.subTest(source=source):
+                self.assertEqual(self.found(source), ["open"])
 
     def test_indirect_names_that_hold_no_literal_text_are_not_flagged(self):
         source = """
@@ -748,6 +950,30 @@ class ErrorDialogGuardTests(unittest.TestCase):
             guard.error_dialog_violations(findings, {("a.py", "QMessageBox.warning")}),
             [("b.py", 9, "QMessageBox.critical")],
         )
+
+    def test_the_command_line_check_names_a_stale_allowlist_entry(self):
+        kept, gone = ("a.py", "QMessageBox.warning"), ("b.py", "QMessageBox.critical")
+        output = io.StringIO()
+        with (
+            patch.object(guard, "scan", return_value=[]),
+            patch.object(guard, "scan_lower", return_value=[]),
+            patch.object(guard, "scan_duplicate_texts", return_value=[]),
+            patch.object(guard, "scan_log_texts", return_value=[]),
+            patch.object(guard, "load_allowlist", return_value=set()),
+            patch.object(
+                guard, "scan_error_dialogs", return_value=[(kept[0], 4, kept[1])]
+            ),
+            patch.object(
+                guard, "load_error_dialog_allowlist", return_value={kept, gone}
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(guard.main([]), 1)
+        self.assertIn(
+            "b.py: allowlisted text no longer present: 'QMessageBox.critical'",
+            output.getvalue(),
+        )
+        self.assertNotIn("a.py", output.getvalue())
 
     def test_the_command_line_check_fails_on_a_direct_error_box(self):
         output = io.StringIO()
@@ -1533,6 +1759,174 @@ class CrossModuleDuplicateTests(unittest.TestCase):
 
     def test_the_repository_copies_no_shared_text_into_presentation(self):
         self.assertEqual(guard.scan_cross_module_duplicates(), [])
+
+
+class CheckPartsTests(unittest.TestCase):
+    """Every part of the check reaches the result, with every name of its tables."""
+
+    def assertSeen(self, source, path="ost_visualizer/presentation/a.py"):
+        with self.subTest(source=source):
+            find = (
+                guard.find_user_text
+                if "presentation" in path
+                else guard.find_lower_user_text
+            )
+            self.assertEqual(len(find(source, path)), 1)
+
+    def outcome(self, returns):
+        output = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for name, value in returns.items():
+                stack.enter_context(patch.object(guard, name, return_value=value))
+            stack.enter_context(contextlib.redirect_stdout(output))
+            return guard.main([]), output.getvalue()
+
+    def test_each_place_that_shows_a_text_is_read(self):
+        text = '"Open the file"'
+        for name in _FIRST_ARGUMENT_SINKS:
+            self.assertSeen(f"x.{name}({text})\n")
+        for name in _SECOND_ARGUMENT_SINKS:
+            self.assertSeen(f"x.{name}(parent, {text})\n")
+        for name, position in _TEXT_POSITIONS.items():
+            self.assertSeen(f"{name}({'x, ' * position}{text})\n")
+        for source in (
+            'QLabel(text="Open")\n',
+            'QMenu(title="Open")\n',
+            'd = {"text": "Open"}\n',
+            'd = {"tooltip": "Open"}\n',
+            'confirm(p, message="Open")\n',
+        ):
+            self.assertSeen(source)
+
+    def test_each_place_below_presentation_is_read(self):
+        path = "ost_visualizer/domain/a.py"
+        for name, position in _LOWER_TEXT_POSITIONS.items():
+            self.assertSeen(f"{name}({'x, ' * position}'loading')\n", path)
+        for source in (
+            'raise XError("Bid not open.")\n',
+            'TagWarning(1, 2, "two words")\n',
+            'R(error=x or "Not available")\n',
+        ):
+            self.assertSeen(source, path)
+
+    def test_the_scans_follow_texts_between_files_and_read_every_layer(self):
+        error = 'raise XError("The bid is not open.")\n'
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(
+                repo / "ost_visualizer",
+                {
+                    "presentation/a.py": (
+                        "class Row(QLabel): ...\ndef show(text): label.setText(text)\n"
+                    ),
+                    "presentation/b.py": (
+                        'Row("Open the file")\nshow("Close the file")\n'
+                    ),
+                    "domain/a.py": error,
+                    "application/a.py": error,
+                    "infrastructure/a.py": error,
+                    "shared/texts.py": 'A = "The bid is locked"\n',
+                    "presentation/texts.py": "",
+                    "domain/b.py": 'x = "The bid is locked"\n',
+                },
+            )
+            shown = guard.scan(repo / "ost_visualizer" / "presentation", repo)
+            lower = guard.scan_lower(repo)
+            copied = guard.scan_duplicate_texts(repo)
+        self.assertEqual(
+            [text for *_place, text in shown], ["Open the file", "Close the file"]
+        )
+        self.assertEqual(
+            {path.split("/")[1] for path, *_rest in lower},
+            {"domain", "application", "infrastructure"},
+        )
+        self.assertEqual(
+            [path for path, *_rest in copied], ["ost_visualizer/domain/b.py"]
+        )
+
+    def test_each_log_method_is_read(self):
+        for name in (
+            "debug",
+            "info",
+            "warning",
+            "warn",
+            "error",
+            "exception",
+            "critical",
+        ):
+            source = f'logger.{name}("The reload failed; old data stays")\n'
+            with self.subTest(name=name):
+                self.assertEqual(len(guard.find_log_texts(source, "a.py")), 1)
+        source = 'logger.log(10, "The reload failed; old data stays")\n'
+        self.assertEqual(len(guard.find_log_texts(source, "a.py")), 1)
+
+    def test_each_part_fails_the_command_line_check(self):
+        parts = {
+            "scan": [("a.py", 7, "planted")],
+            "scan_lower": [("a.py", 7, "planted")],
+            "scan_duplicate_texts": [("a.py", 7, "planted", "NAME")],
+            "scan_log_texts": [("a.py", 7, "planted")],
+            "scan_error_dialogs": [("a.py", 7, "planted")],
+            "scan_cross_module_duplicates": [(7, "planted", "A", "B")],
+        }
+        clean = {**{part: [] for part in parts}, "load_allowlist": set()}
+        self.assertEqual(self.outcome(clean)[0], 0)
+        for part, findings in parts.items():
+            with self.subTest(part=part):
+                status, output = self.outcome({**clean, part: findings})
+                self.assertEqual(status, 1)
+                self.assertIn("planted", output)
+
+    def test_a_stale_entry_of_each_list_fails_the_command_line_check(self):
+        gone = {("a.py", "planted")}
+        lists = {
+            "ui_text": {"load_allowlist": [gone, set()]},
+            "duplicate_text": {"load_allowlist": [set(), gone]},
+            "log_text": {"load_log_text_baseline": [gone]},
+            "error_dialog": {"load_error_dialog_allowlist": [gone]},
+        }
+        clean = {
+            "load_allowlist": [set(), set()],
+            "load_log_text_baseline": [set()],
+            "load_error_dialog_allowlist": [set()],
+        }
+        for name, returned in lists.items():
+            output = io.StringIO()
+            with self.subTest(list=name), contextlib.ExitStack() as stack:
+                for scan in (
+                    "scan",
+                    "scan_lower",
+                    "scan_duplicate_texts",
+                    "scan_log_texts",
+                    "scan_error_dialogs",
+                    "scan_cross_module_duplicates",
+                ):
+                    stack.enter_context(patch.object(guard, scan, return_value=[]))
+                for loader, values in {**clean, **returned}.items():
+                    stack.enter_context(patch.object(guard, loader, side_effect=values))
+                stack.enter_context(contextlib.redirect_stdout(output))
+                self.assertEqual(guard.main([]), 1)
+                self.assertIn(
+                    "a.py: allowlisted text no longer present: 'planted'",
+                    output.getvalue(),
+                )
+
+    def test_a_finding_ends_the_script_with_a_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(
+                repo,
+                {
+                    "ost_visualizer/presentation/a.py": "w.setText('Open the file')\n",
+                    "ost_visualizer/presentation/texts.py": "",
+                    "ost_visualizer/shared/texts.py": "",
+                    "tools/ui_text_allowlist.json": "[]",
+                    "tools/duplicate_text_allowlist.json": "[]",
+                    "tools/error_dialog_allowlist.json": "[]",
+                    "tools/log_text_baseline.json": "[]",
+                },
+            )
+            self.assertEqual(script_exit_code(repo, "check_ui_texts"), 1)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import hashlib
 import os
 import tempfile
 import unittest
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -19,6 +19,7 @@ from ost_visualizer.infrastructure.mdb.xml_documents import (
 )
 from ost_visualizer.shared.texts import (
     OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED,
+    OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER,
 )
 from tests.helpers import skips
 from tests.helpers.hostile_xml import hostile_documents
@@ -34,7 +35,9 @@ from tests.helpers.import_workflow import (
 _FAILING_COPY_CALL = 2
 
 
-_SYSTEM_DRIVE_VARIABLE = "SystemDrive"
+_LONG_PICTURE_NAME = "a" * 100 + ".pdf"
+_WINDOWS_PATH_LIMIT = 240
+_LONGEST_FOLDER_NAME = 60
 
 
 def _cab_listing_unreadable() -> OSError:
@@ -53,12 +56,8 @@ def _disk_full() -> OSError:
     return OSError("disk full")
 
 
-def _parent_unusable() -> OSError:
-    return OSError("parent unusable")
-
-
-def _not_an_os_error() -> ValueError:
-    return ValueError("not an os error")
+def _folder_outside_the_test(path) -> AssertionError:
+    return AssertionError(f"folder outside the test: {path}")
 
 
 class _StagedOstRecorder(_import_workflow_FakeImporter):
@@ -121,67 +120,6 @@ class OspImporterHelperTests(unittest.TestCase):
             self.assertFalse(safe(root, (member + "m", "short")))
         with patch.object(osp_importer_module.os, "name", "posix"):
             self.assertTrue(safe(root, (member + "m" * 500,)))
-
-    def test_temp_parent_candidates_add_a_short_root_on_the_same_drive(self):
-        candidates = osp_importer_module._extract_temp_parent_candidates
-
-        def parents(temp, name="nt", environment=None):
-            with (
-                patch.object(osp_importer_module.os, "name", name),
-                patch.object(
-                    osp_importer_module.tempfile, "gettempdir", return_value=temp
-                ),
-                patch.dict(os.environ, environment or {}),
-            ):
-                return candidates()
-
-        self.assertEqual(
-            parents("D:\\Users\\me\\Temp"),
-            [Path("D:\\Users\\me\\Temp"), Path("D:\\OSTVTemp")],
-        )
-        self.assertEqual(parents("D:\\OSTVTemp"), [Path("D:\\OSTVTemp")])
-        self.assertEqual(
-            parents("relative\\temp", environment={"SystemDrive": "E:"}),
-            [Path("relative\\temp"), Path("E:\\OSTVTemp")],
-        )
-
-    def test_an_unsafe_default_temp_root_is_removed_before_the_short_root_is_used(self):
-        create = osp_importer_module._create_extract_temp_dir
-        with tempfile.TemporaryDirectory() as folder:
-            default = Path(folder, "deep", "er", "default")
-            short = Path(folder, "short")
-
-            def candidates():
-                return [default, short]
-
-            with patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", candidates
-            ):
-                with patch.object(
-                    osp_importer_module, "_is_safe_extract_root", lambda *_a: False
-                ):
-                    created = create(("plan.ost",))
-                self.assertEqual(created.parent, short)
-                self.assertEqual(list(default.iterdir()), [])
-                with patch.object(
-                    osp_importer_module, "_is_safe_extract_root", lambda *_a: True
-                ):
-                    kept = create(("plan.ost",))
-                self.assertEqual(kept.parent, default)
-                self.assertEqual(len(list(short.iterdir())), 1)
-
-    def test_a_temp_parent_that_cannot_be_created_is_skipped(self):
-        with tempfile.TemporaryDirectory() as folder:
-            blocked = Path(folder, "blocked")
-            blocked.write_bytes(b"a file, not a folder")
-            short = Path(folder, "short")
-            with patch.object(
-                osp_importer_module,
-                "_extract_temp_parent_candidates",
-                lambda: [blocked, short],
-            ):
-                created = osp_importer_module._create_extract_temp_dir(("plan.ost",))
-            self.assertEqual(created.parent, short)
 
     def test_image_references_match_the_deepest_member_suffix(self):
         members = _image_members(
@@ -605,38 +543,6 @@ class OspImporterImageAndPackageTests(unittest.TestCase):
         )
         self.assertEqual(len(importer.calls), 1)
         self.assertEqual(importer.calls[0][0], "ost")
-
-    @skips.requires_windows
-    def test_osp_import_uses_short_temp_root_for_long_archive_paths(self):
-        base_dir = Path(tempfile.mkdtemp(prefix="ostv_test_osp_"))
-        long_parent = base_dir / ("long_parent_" * 10)
-        short_parent = base_dir / "s"
-        long_member = "TempImages!.tmp\\" + "a" * 180 + ".pdf"
-        fake_cab = _import_workflow_FakeOspCab(names=["Project.ost", long_member])
-        importer = _import_workflow_FakeImporter()
-        original_cab = osp_importer_module.ost_cab
-        original_candidates = osp_importer_module._extract_temp_parent_candidates
-        try:
-            osp_importer_module.ost_cab = fake_cab
-            osp_importer_module._extract_temp_parent_candidates = lambda: [
-                long_parent,
-                short_parent,
-            ]
-            self.assertIs(
-                OspImporter(importer).import_osp(
-                    "source.osp", "target.mdb", "project-1"
-                ),
-                True,
-            )
-            resolved_short_parent = short_parent.resolve()
-        finally:
-            osp_importer_module.ost_cab = original_cab
-            osp_importer_module._extract_temp_parent_candidates = original_candidates
-            if base_dir.exists():
-                osp_importer_module.shutil.rmtree(base_dir)
-        self.assertEqual(len(importer.calls), 1)
-        # The fake extractor reports the resolved folder, so compare resolved.
-        self.assertEqual(fake_cab.root.parent, resolved_short_parent)
 
     def test_osp_import_accepts_nested_legacy_visualizer_layout(self):
         nested_member = "TempImages!.tmp\\generated-folder\\sheet.pdf"
@@ -1295,15 +1201,8 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         self,
     ):
         folder = self._folder()
-        # A deeply nested temp folder (the sandbox runner's) would be unsafe for
-        # long members and trigger the short-root fallback tested elsewhere.
-        with (
-            patch.object(
-                osp_importer_module.tempfile, "gettempdir", return_value=str(folder)
-            ),
-            patch.object(
-                osp_importer_module, "_is_safe_extract_root", lambda *_a: True
-            ),
+        with patch.object(
+            osp_importer_module.tempfile, "gettempdir", return_value=str(folder)
         ):
             created = osp_importer_module._create_extract_temp_dir(("plan.ost",))
         self.addCleanup(osp_importer_module._remove_temp_tree, created)
@@ -1311,83 +1210,6 @@ class OspImporterFailureAndRollbackTests(unittest.TestCase):
         self.assertEqual(created.parent, folder)
         self.assertRegex(created.name, r"^ostv_osp_[a-z0-9_]{8}$")
         self.assertEqual(list(created.iterdir()), [])
-
-    def test_extraction_directory_falls_back_to_the_system_default_location(self):
-        folder = self._folder()
-        real_mkdtemp = osp_importer_module.tempfile.mkdtemp
-        seen = []
-
-        def mkdtemp(prefix=None, **location):
-            parent = location.get("dir")
-            seen.append(parent)
-            if parent is not None:
-                raise _parent_unusable()
-            return real_mkdtemp(prefix=prefix, dir=str(folder))
-
-        with (
-            patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", lambda: [folder]
-            ),
-            patch.object(osp_importer_module.tempfile, "mkdtemp", mkdtemp),
-        ):
-            created = osp_importer_module._create_extract_temp_dir(("plan.ost",))
-        self.addCleanup(osp_importer_module._remove_temp_tree, created)
-        self.assertEqual(seen, [str(folder), None])
-        self.assertEqual(created.parent, folder)
-        self.assertRegex(created.name, r"^ostv_osp_[a-z0-9_]{8}$")
-
-    def test_extraction_directory_failures_raise_the_first_parent_error(self):
-        folder = self._folder()
-        errors = [OSError("parent unusable"), OSError("default unusable")]
-        with (
-            patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", lambda: [folder]
-            ),
-            patch.object(osp_importer_module.tempfile, "mkdtemp", side_effect=errors),
-            self.assertRaises(OSError) as caught,
-        ):
-            osp_importer_module._create_extract_temp_dir(("plan.ost",))
-        self.assertIs(caught.exception, errors[0])
-
-    def test_extraction_directory_failure_without_a_parent_error_reraises_it(self):
-        folder = self._folder()
-        real_mkdtemp = osp_importer_module.tempfile.mkdtemp
-        final_error = OSError("default unusable")
-
-        def mkdtemp(prefix=None, **location):
-            parent = location.get("dir")
-            if parent is None:
-                raise final_error
-            return real_mkdtemp(prefix=prefix, dir=parent)
-
-        with (
-            patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", lambda: [folder]
-            ),
-            patch.object(
-                osp_importer_module, "_is_safe_extract_root", lambda *_a: False
-            ),
-            patch.object(osp_importer_module.tempfile, "mkdtemp", mkdtemp),
-            self.assertRaises(OSError) as caught,
-        ):
-            osp_importer_module._create_extract_temp_dir(("plan.ost",))
-        self.assertIs(caught.exception, final_error)
-        self.assertEqual(list(folder.iterdir()), [])
-
-    def test_posix_hosts_use_only_the_system_temp_without_a_short_root(self):
-        # A POSIX path class stands in for pathlib.Path so the branch can run on
-        # any host operating system.
-        with (
-            patch.object(osp_importer_module.os, "name", "posix"),
-            patch.object(osp_importer_module, "Path", PurePosixPath),
-            patch.object(
-                osp_importer_module.tempfile, "gettempdir", return_value="/srv/scratch"
-            ),
-        ):
-            self.assertEqual(
-                osp_importer_module._extract_temp_parent_candidates(),
-                [PurePosixPath("/srv/scratch")],
-            )
 
     def test_package_inspection_normalizes_member_names_and_indexes_images(self):
         package = osp_importer_module._inspect_package(
@@ -1709,31 +1531,12 @@ class OspImporterSecondPassTests(unittest.TestCase):
         osp_importer_module.ost_cab = fake_cab
         self.addCleanup(setattr, osp_importer_module, "ost_cab", original)
 
-    def test_the_short_root_falls_back_to_drive_c_without_a_system_drive(self):
-        with (
-            patch.object(osp_importer_module.os, "name", "nt"),
-            patch.object(
-                osp_importer_module.tempfile,
-                "gettempdir",
-                return_value="relative\\temp",
-            ),
-            patch.dict(os.environ),
-        ):
-            os.environ.pop("SystemDrive", None)
-            candidates = osp_importer_module._extract_temp_parent_candidates()
-        self.assertEqual(candidates, [Path("relative\\temp"), Path("C:\\OSTVTemp")])
-
     def test_the_extraction_folder_is_a_fresh_prefixed_folder_in_the_chosen_parent(
         self,
     ):
-        parent = self._folder() / "parent"
-        with (
-            patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", lambda: [parent]
-            ),
-            patch.object(
-                osp_importer_module, "_is_safe_extract_root", lambda *_a: True
-            ),
+        parent = self._folder() / "missing" / "parent"
+        with patch.object(
+            osp_importer_module.tempfile, "gettempdir", return_value=str(parent)
         ):
             first = osp_importer_module._create_extract_temp_dir(("plan.ost",))
             second = osp_importer_module._create_extract_temp_dir(("plan.ost",))
@@ -1769,46 +1572,6 @@ class OspImporterSecondPassTests(unittest.TestCase):
         supported = osp_importer_module._is_supported_image_path
         self.assertIs(supported("C:\\plans\\a.pdfX/"), False)
         self.assertIs(supported("C:\\plans\\a.pdf/"), True)
-
-    def test_a_non_oserror_while_creating_the_extraction_folder_propagates(self):
-        folder = self._folder()
-        real_mkdtemp = osp_importer_module.tempfile.mkdtemp
-
-        def mkdtemp(prefix=None, **location):
-            parent = location.get("dir")
-            if parent is not None:
-                raise _not_an_os_error()
-            return real_mkdtemp(prefix=prefix, dir=str(folder))
-
-        with (
-            patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", lambda: [folder]
-            ),
-            patch.object(osp_importer_module.tempfile, "mkdtemp", mkdtemp),
-            self.assertRaisesRegex(ValueError, "^not an os error$"),
-        ):
-            osp_importer_module._create_extract_temp_dir(("plan.ost",))
-
-    def test_a_non_oserror_from_the_default_location_is_not_replaced_by_the_parent_error(
-        self,
-    ):
-        folder = self._folder()
-        parent_error = OSError("parent unusable")
-        default_error = ValueError("default broken")
-
-        def mkdtemp(prefix=None, **location):
-            parent = location.get("dir")
-            raise parent_error if parent is not None else default_error
-
-        with (
-            patch.object(
-                osp_importer_module, "_extract_temp_parent_candidates", lambda: [folder]
-            ),
-            patch.object(osp_importer_module.tempfile, "mkdtemp", mkdtemp),
-            self.assertRaises(ValueError) as caught,
-        ):
-            osp_importer_module._create_extract_temp_dir(("plan.ost",))
-        self.assertIs(caught.exception, default_error)
 
     def test_interrupts_are_never_swallowed_by_cleanup_or_import(self):
         folder = self._folder()
@@ -2032,22 +1795,6 @@ class OspImporterSecondPassContractTests(unittest.TestCase):
         )
         self.assertIs(type(refs), list)
         self.assertEqual(len(refs), 1)
-
-    def test_the_short_root_lookup_does_not_consume_the_system_drive_variable(self):
-        with (
-            patch.object(osp_importer_module.os, "name", "nt"),
-            patch.object(
-                osp_importer_module.tempfile,
-                "gettempdir",
-                return_value="relative\\temp",
-            ),
-            patch.dict(os.environ, {"SystemDrive": "E:"}),
-        ):
-            first = osp_importer_module._extract_temp_parent_candidates()
-            second = osp_importer_module._extract_temp_parent_candidates()
-            self.assertEqual(os.environ.get(_SYSTEM_DRIVE_VARIABLE), "E:")
-        expected = [Path("relative\\temp"), Path("E:\\OSTVTemp")]
-        self.assertEqual((first, second), (expected, expected))
 
     def test_casefold_semantics_are_used_for_member_matching_and_staging_keys(self):
         inspect = osp_importer_module._inspect_package
@@ -2826,6 +2573,189 @@ class OspImportResultTests(unittest.TestCase):
         self._use_cab(_import_workflow_FakeOspCab())
         result = self._import(RaisingImporter())
         self.assertEqual((result.status, result.message), (ImportStatus.UNEXPECTED, ""))
+
+
+@skips.requires_windows
+class OspImporterLongPathTests(unittest.TestCase):
+    """Long picture names stay in the normal temporary folder; every folder the
+    importer asks for outside the test folder is refused before it is made."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.working = self.root / "w"
+        real_mkdir = Path.mkdir
+
+        def guarded_mkdir(path, *args, **kwargs):
+            plain = Path(str(path).removeprefix("\\\\?\\"))
+            if not plain.is_relative_to(self.root):
+                raise _folder_outside_the_test(plain)
+            return real_mkdir(path, *args, **kwargs)
+
+        for patcher in (
+            patch.object(Path, "mkdir", guarded_mkdir),
+            patch.object(
+                osp_importer_module,
+                "get_default_working_dir",
+                return_value=self.working,
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _temp_folder(self, length):
+        folder = self.root / "t"
+        while length - len(str(folder)) > _LONGEST_FOLDER_NAME:
+            folder /= "t" * _LONGEST_FOLDER_NAME
+        folder = folder.with_name(folder.name + "t" * (length - len(str(folder))))
+        self.assertEqual(len(str(folder)), length)
+        Path(f"\\\\?\\{folder}").mkdir(parents=True)
+        patcher = patch.object(
+            osp_importer_module.tempfile, "gettempdir", return_value=str(folder)
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return folder
+
+    def _use_cab(self, names, ost_xml="<XML_ROOT />"):
+        fake_cab = _import_workflow_FakeOspCab(names=names, ost_xml=ost_xml)
+        patcher = patch.object(osp_importer_module, "ost_cab", fake_cab)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake_cab
+
+    def _import_two_long_pictures(self, ost_name):
+        pictures = ["1" + _LONG_PICTURE_NAME, "2" + _LONG_PICTURE_NAME]
+        temp = self._temp_folder(_WINDOWS_PATH_LIMIT - len(_LONG_PICTURE_NAME))
+        pages = "".join(f'<BidPage ImagePath="Q:\\{name}" />' for name in pictures)
+        fake_cab = self._use_cab(
+            [ost_name, *(f"TempImages!.tmp\\{name}" for name in pictures)],
+            f"<XML_ROOT>{pages}</XML_ROOT>",
+        )
+        importer = _StagedOstRecorder()
+        self.assertIs(
+            OspImporter(importer).import_osp("source.osp", "target.mdb", "project-1"),
+            True,
+        )
+        self.assertEqual(fake_cab.root.parent, temp)
+        self.assertEqual(list(temp.iterdir()), [])
+        return importer.staged[0], pictures
+
+    def test_long_picture_names_stay_in_the_temp_folder_and_keep_their_names(self):
+        (_path, existed, text), pictures = self._import_two_long_pictures("Project.ost")
+        self.assertTrue(existed)
+        copied = [self.working / "Project" / name for name in pictures]
+        self.assertEqual(
+            [page.get("ImagePath") for page in parse_xml_text(text).iter("BidPage")],
+            [str(path) for path in copied],
+        )
+        self.assertEqual(sorted((self.working / "Project").iterdir()), copied)
+        for path in copied:
+            self.assertEqual(path.read_bytes(), b"packaged")
+
+    def test_a_long_ost_name_is_read_from_a_short_path_and_names_the_folder(self):
+        bid_name = "b" * 100
+        (path, existed, _text), pictures = self._import_two_long_pictures(
+            f"{bid_name}.ost"
+        )
+        self.assertTrue(existed)
+        self.assertLess(len(str(path)), _WINDOWS_PATH_LIMIT)
+        self.assertEqual(path.suffix, ".ost")
+        self.assertEqual([p.name for p in self.working.iterdir()], [bid_name])
+        self.assertEqual(
+            sorted(p.name for p in (self.working / bid_name).iterdir()), pictures
+        )
+
+    def test_only_members_with_a_long_path_are_renamed(self):
+        root = self._temp_folder(_WINDOWS_PATH_LIMIT - len(_LONG_PICTURE_NAME))
+        long_member = f"TempImages!.tmp\\{_LONG_PICTURE_NAME}"
+        short_member = "TempImages!.tmp\\a.pdf"
+        for member in (long_member, short_member):
+            osp_importer_module._create_cab_member_parent_dir(root, member)
+            osp_importer_module._cab_member_path(root, member).write_bytes(
+                member.encode()
+            )
+        members = (long_member, short_member, "TempImages!.tmp\\missing.pdf")
+        osp_importer_module._shorten_long_member_paths(root, members)
+        self.assertEqual(
+            osp_importer_module._unpacked_member_path(root, short_member),
+            root / "TempImages!.tmp" / "a.pdf",
+        )
+        shortened = osp_importer_module._unpacked_member_path(root, long_member)
+        self.assertEqual((shortened.parent, shortened.suffix), (root, ".pdf"))
+        for member in (long_member, short_member):
+            self.assertEqual(
+                osp_importer_module._unpacked_member_path(root, member).read_bytes(),
+                member.encode(),
+            )
+
+    def test_a_long_picture_that_was_not_extracted_is_a_damaged_package(self):
+        self._temp_folder(_WINDOWS_PATH_LIMIT - len(_LONG_PICTURE_NAME))
+        fake_cab = self._use_cab(
+            ["Project.ost", f"TempImages!.tmp\\{_LONG_PICTURE_NAME}"],
+            f'<XML_ROOT><BidPage ImagePath="Q:\\{_LONG_PICTURE_NAME}" /></XML_ROOT>',
+        )
+        real_extract = fake_cab.extract_cab
+
+        def extract_without_the_picture(source_path, output_dir):
+            fake_cab.names = fake_cab.names[:1]
+            return real_extract(source_path, output_dir)
+
+        importer = _import_workflow_FakeImporter()
+        with (
+            patch.object(fake_cab, "extract_cab", extract_without_the_picture),
+            self.assertLogs(osp_importer_module.logger, level="ERROR"),
+        ):
+            result = OspImporter(importer).import_osp("source.osp", "target.mdb")
+        self.assertIs(result.status, ImportStatus.DAMAGED)
+        self.assertEqual(importer.calls, [])
+
+    def test_a_temp_folder_that_is_too_long_refuses_with_a_message(self):
+        temp = self._temp_folder(_WINDOWS_PATH_LIMIT - 20)
+        fake_cab = self._use_cab(["Project.ost"])
+        importer = _import_workflow_FakeImporter()
+        osp_importer = OspImporter(importer)
+        with self.assertLogs(osp_importer_module.logger, level="ERROR") as logs:
+            result = osp_importer.import_osp("source.osp", "target.mdb", "project-1")
+        self.assertFalse(result)
+        self.assertEqual(
+            result.message,
+            OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER,
+        )
+        with (
+            self.assertLogs(osp_importer_module.logger, level="ERROR"),
+            self.assertRaises(ValueError) as caught,
+        ):
+            osp_importer.import_osp_mutation(
+                "source.osp", "target.sql", "project-1", object()
+            )
+        self.assertEqual(
+            str(caught.exception),
+            OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER,
+        )
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                (
+                    "Cannot import OSP source.osp: the path of the temporary folder "
+                    "is too long"
+                )
+            ],
+        )
+        self.assertEqual((fake_cab.extract_calls, importer.calls), ([], []))
+        self.assertEqual(os.listdir(f"\\\\?\\{temp}"), [])
+
+    def test_the_temp_folder_is_accepted_up_to_the_exact_limit(self):
+        name = "plan.ost"
+        longest = _WINDOWS_PATH_LIMIT - 1 - len(f"\\ostv_osp_12345678\\{name}")
+        create = osp_importer_module._create_extract_temp_dir
+        temp = self._temp_folder(longest)
+        created = create((name,))
+        self.assertEqual(created.parent, temp)
+        self.assertEqual(len(str(created / name)), _WINDOWS_PATH_LIMIT - 1)
+        with self.assertRaises(osp_importer_module._TempFolderTooLongError):
+            create((name + "x",))
 
 
 class OspImporterHostileXmlTests(unittest.TestCase):

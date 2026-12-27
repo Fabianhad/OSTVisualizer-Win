@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from itertools import count
 from typing import TYPE_CHECKING
 
 from ....application.interfaces.i_color_service import IColorService
@@ -15,6 +16,8 @@ from ..meshing.mesh_factory import MeshFactory
 if TYPE_CHECKING:
     from ....domain.dtos.mesh_metadata_dto import MeshMetadata
 
+_INACTIVE_NAME_SUFFIX = "_Inactive"
+_MAX_MATERIAL_NAME_LENGTH = 255
 _CONTROL_CHARACTERS = dict.fromkeys((*range(0x20), 0x7F), "_")
 
 
@@ -123,8 +126,7 @@ class BaseExporter(ABC):
         *,
         inactive_object_color: str,
     ) -> tuple[dict, dict]:
-        takeoffs_by_condition = {}
-        materials_info = {}
+        colored_by_condition: dict[str, list[tuple[Takeoff, str]]] = {}
         for takeoff in exportable_takeoffs:
             condition_uid = takeoff.condition_uid
             condition = bid_conditions[condition_uid]
@@ -136,22 +138,77 @@ class BaseExporter(ABC):
                 page_area_selections,
                 inactive_object_color=inactive_object_color,
             )
-            hex_color = color_entry.hex
-            condition_name = condition.name or f"Condition_{condition_uid}"
-            cdn_type = condition.cdn_type_name or "Unknown"
-            material_name = self._sanitize_material_name(
-                f"{cdn_type}_{condition_name}_{condition_uid[:8]}"
+            colored_by_condition.setdefault(condition_uid, []).append(
+                (takeoff, color_entry.hex)
             )
-            if condition_uid not in materials_info:
-                materials_info[condition_uid] = (
+        material_names = {
+            uid: self._material_name(uid, bid_conditions[uid])
+            for uid in colored_by_condition
+        }
+        used_names = {name.casefold() for name in material_names.values()}
+        takeoffs_by_group = {}
+        materials_info = {}
+        for uid, colored_takeoffs in colored_by_condition.items():
+            condition = bid_conditions[uid]
+            takeoffs_by_color = self._takeoffs_by_color(colored_takeoffs)
+            for hex_color, takeoffs in takeoffs_by_color.items():
+                material_name = material_names[uid]
+                if len(takeoffs_by_color) > 1 and hex_color == inactive_object_color:
+                    material_name = self._inactive_material_name(
+                        material_name, used_names
+                    )
+                    used_names.add(material_name.casefold())
+                group_key = (uid, hex_color)
+                materials_info[group_key] = (
                     material_name,
-                    condition_name,
+                    self._condition_label(uid, condition),
                     hex_color,
                 )
-            takeoffs_by_condition.setdefault(condition_uid, []).append(
-                (takeoff, condition)
-            )
-        return takeoffs_by_condition, materials_info
+                takeoffs_by_group[group_key] = [
+                    (takeoff, condition) for takeoff in takeoffs
+                ]
+        return takeoffs_by_group, materials_info
+
+    @staticmethod
+    def _takeoffs_by_color(
+        colored_takeoffs: list[tuple[Takeoff, str]],
+    ) -> dict[str, list[Takeoff]]:
+        first_written_color = next(
+            (
+                hex_color
+                for takeoff, hex_color in colored_takeoffs
+                if not takeoff.is_negative
+            ),
+            None,
+        )
+        takeoffs_by_color: dict[str, list[Takeoff]] = {}
+        for takeoff, hex_color in colored_takeoffs:
+            written_color = first_written_color if takeoff.is_negative else hex_color
+            takeoffs_by_color.setdefault(written_color or hex_color, []).append(takeoff)
+        return takeoffs_by_color
+
+    @staticmethod
+    def _condition_label(condition_uid: str, condition: Condition) -> str:
+        return condition.name or f"Condition_{condition_uid}"
+
+    def _material_name(self, condition_uid: str, condition: Condition) -> str:
+        cdn_type = condition.cdn_type_name or "Unknown"
+        label = self._condition_label(condition_uid, condition)
+        return self._sanitize_material_name(f"{cdn_type}_{label}_{condition_uid[:8]}")
+
+    @staticmethod
+    def _inactive_material_name(material_name: str, used_names: set[str]) -> str:
+        suffixes = (
+            _INACTIVE_NAME_SUFFIX
+            if number == 1
+            else f"{_INACTIVE_NAME_SUFFIX}_{number}"
+            for number in count(1)
+        )
+        candidates = (
+            material_name[: _MAX_MATERIAL_NAME_LENGTH - len(suffix)] + suffix
+            for suffix in suffixes
+        )
+        return next(name for name in candidates if name.casefold() not in used_names)
 
     def _apply_boolean_operations(self, takeoffs_by_group: dict) -> None:
         meshes_with_metadata: list[tuple[MeshData, MeshMetadata]] = []

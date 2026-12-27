@@ -64,8 +64,8 @@ class LicenseSignatureVerifier:
                 exc,
             )
             return False
-        canonical = self._canonical_payload(payload)
         try:
+            canonical = self._canonical_payload(payload)
             modulus, exponent = self._public_key
             if self._verify_rsa_pss_sha256(
                 modulus, exponent, canonical, signature_bytes

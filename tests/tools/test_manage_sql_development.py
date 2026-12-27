@@ -3,11 +3,15 @@ import dataclasses
 import io
 import json
 import os
+import re
+import runpy
 import socket
+import sqlite3
 import sys
 import tempfile
 import unittest
 import uuid
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -457,12 +461,14 @@ class SqlDevelopmentSetupTests(unittest.TestCase):
             (
                 sql_development.ENVIRONMENT_MARKER_PROPERTY,
                 sql_development.DATABASE_MARKER_PROPERTY,
+                sql_development.DISPOSABLE_MARKER_PROPERTY,
                 sql_development.INTEGRATION_LOGIN,
                 DEPLOYMENT_KIND_PROPERTY,
             ),
             (
                 "OSTVisualizerSqlDevelopmentEnvironment",
                 "OSTVisualizerSqlDevelopmentDatabase",
+                "OSTVisualizerDisposableTestRun",
                 "OSTV_IT_EXECUTOR",
                 "OSTVisualizerDeploymentKind",
             ),
@@ -634,7 +640,13 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         sql_development._drop_verified_owned_database(connection, name, marker)
 
     def test_drop_refuses_databases_outside_the_owned_scope(self):
-        for name in ("master", "msdb", "Customer", "ostv_it_lowercase"):
+        for name in (
+            "master",
+            "msdb",
+            "Customer",
+            "ostv_it_lowercase",
+            "Customer_OSTV_IT_1",
+        ):
             with self.subTest(name=name):
                 connection = FakeConnection(self.database_handler({name: MARKER}))
                 with self.assertRaisesRegex(RuntimeError, "outside the owned scope"):
@@ -881,6 +893,78 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
             "DROP USER [OSTV_IT_EXECUTOR]; "
             "DROP PROCEDURE IF EXISTS [ostv_it].[CreateDatabase];",
             batch,
+        )
+
+    def test_markers_are_read_and_written_as_properties_of_the_whole_database(self):
+        connection = FakeConnection(self.database_handler({"db": MARKER}))
+        sql_development._database_marker(connection, "db")
+        self.assertEqual(
+            connection.statements()[-1],
+            "SELECT CONVERT(nvarchar(128), value) FROM "
+            "[db].sys.extended_properties WHERE class=0 AND name=?",
+        )
+        connection = FakeConnection()
+        sql_development._server_property(connection, "Property")
+        sql_development._set_server_property(connection, "Property", MARKER)
+        self.assertEqual(
+            connection.statements(),
+            [
+                (
+                    "SELECT CONVERT(nvarchar(4000), value) FROM "
+                    "sys.extended_properties WHERE class=0 AND name=?"
+                ),
+                (
+                    "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class=0 "
+                    "AND name=?) EXEC sys.sp_updateextendedproperty @name=?, @value=? "
+                    "ELSE EXEC sys.sp_addextendedproperty @name=?, @value=?"
+                ),
+            ],
+        )
+
+    def test_the_client_login_is_created_only_when_it_is_missing(self):
+        connection = FakeConnection()
+        sql_development._set_login_password(connection, _FIXTURE_PREVIOUS)
+        [batch] = connection.statements()
+        self.assertIn(
+            f"IF SUSER_ID(N'{CLIENT_LOGIN}') IS NULL SET @statement=N'CREATE LOGIN ",
+            batch,
+        )
+        self.assertIn("; ELSE SET @statement=N'ALTER LOGIN ", batch)
+
+    def test_the_master_objects_go_in_an_order_the_server_accepts(self):
+        connection = FakeConnection()
+        sql_development._remove_owned_master_objects(connection)
+        names, batch, *markers = connection.statements()
+        self.assertEqual(
+            names,
+            "SELECT [name] FROM sys.server_principals WHERE [name] COLLATE "
+            "Latin1_General_100_BIN2 LIKE N'OSTV[_]IT[_]TMP[_]%'",
+        )
+        self.assertEqual(
+            re.findall(r"DROP (.+?)(?:;|$)", batch),
+            [
+                "LOGIN [OSTV_CLIENT_TEST_USER]",
+                "USER [OSTV_IT_EXECUTOR]",
+                "PROCEDURE IF EXISTS [ostv_it].[CreateDatabase]",
+                "PROCEDURE IF EXISTS [ostv_it].[DropDatabase]",
+                "PROCEDURE IF EXISTS [ostv_it].[RestoreDatabase]",
+                "PROCEDURE IF EXISTS [ostv_it].[ValidateRestoredDatabase]",
+                "TABLE IF EXISTS [ostv_it].[PendingRestores]",
+                "LOGIN [OSTV_IT_ProvisioningCertificateLogin]",
+                "CERTIFICATE [OSTV_IT_ProvisioningCertificate]",
+                "LOGIN [OSTV_IT_EXECUTOR]",
+                "SCHEMA [ostv_it]",
+            ],
+        )
+        self.assertEqual(
+            markers,
+            [
+                (
+                    "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE class=0 "
+                    "AND name=?) EXEC sys.sp_dropextendedproperty @name=?"
+                )
+            ]
+            * 3,
         )
 
     def test_the_client_login_statements_quote_the_password(self):
@@ -1216,6 +1300,231 @@ class SqlDevelopmentFakeServerTests(unittest.TestCase):
         self.assertEqual(closed, [0])
 
 
+_INSERT_ROW_SQL = "INSERT INTO {table} VALUES ({marks})"
+
+
+def _tsql_like(pattern, value):
+    r"""T-SQL LIKE with % and _ and [x] classes, blind to case like the server."""
+    if value is None:
+        return None
+    parts = re.findall(r"\[[^]]*\]|%|_|[^%_\[]+", pattern)
+    wildcards = {"%": ".*", "_": "."}
+    expression = "".join(
+        wildcards.get(part) or (part if part[0] == "[" else re.escape(part))
+        for part in parts
+    )
+    return re.fullmatch(expression, value, re.IGNORECASE | re.DOTALL) is not None
+
+
+class CatalogServer:
+    """The catalog queries of the tool run for real, on SQLite tables of the same names."""
+
+    OWN_SESSION = 51
+
+    def __init__(self, test):
+        self.database = sqlite3.connect(":memory:")
+        test.addCleanup(self.database.close)
+        self.database.create_function("LIKE", 2, _tsql_like)
+        self.database.create_function("SPID", 0, lambda: self.OWN_SESSION)
+        self.database.create_function("ORIGINAL_LOGIN", 0, lambda: "CORP\\me")
+        self.database.create_function("DATABASE_PRINCIPAL_ID", 1, self.principal_id)
+        self.database.create_function("IS_ROLEMEMBER", 2, self.is_member)
+        self.database.executescript(
+            """
+            ATTACH ':memory:' AS sys;
+            ATTACH ':memory:' AS ostv_it;
+            CREATE TABLE sys.databases (database_id, name);
+            CREATE TABLE sys.server_principals (name, type, is_fixed_role);
+            CREATE TABLE sys.dm_exec_sessions (session_id, login_name, database_id);
+            CREATE TABLE ostv_it.PendingRestores (name);
+            CREATE TABLE sys.schemas (schema_id, name);
+            CREATE TABLE sys.tables (object_id, schema_id, name);
+            CREATE TABLE sys.database_permissions (
+                class_desc, major_id, grantee_principal_id, permission_name, state
+            );
+            INSERT INTO sys.databases
+            VALUES (1, 'master'), (2, 'tempdb'), (3, 'model'), (4, 'msdb');
+            """
+        )
+        self.roles = set()
+
+    def principal_id(self, name):
+        return 7 if name == CLIENT_LOGIN else None
+
+    def is_member(self, role, login):
+        return int((role, login) in self.roles)
+
+    def add(self, table, *rows):
+        for row in rows:
+            marks = ", ".join("?" for _ in row)
+            self.database.execute(_INSERT_ROW_SQL.format(table=table, marks=marks), row)
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, *parameters):
+        text = re.sub(r"\bN'", "'", sql).replace("@@SPID", "SPID()")
+        self.rows = self.database.execute(
+            text.replace("ISNULL(", "IFNULL("), parameters
+        )
+
+    def fetchone(self):
+        return self.rows.fetchone()
+
+    def fetchall(self):
+        return self.rows.fetchall()
+
+    def close(self):
+        pass
+
+
+class SqlDevelopmentCatalogQueryTests(unittest.TestCase):
+    def setUp(self):
+        forbid_real_registry(self)
+        self.server = CatalogServer(self)
+
+    def inventory(self, markers=None):
+        markers = markers or {}
+        with (
+            patch.object(sql_development, "_registry_value", return_value=""),
+            patch.object(
+                sql_development,
+                "_database_marker",
+                side_effect=lambda _connection, name, _property: markers.get(name, ""),
+            ),
+        ):
+            return sql_development._collect_teardown_inventory(self.server, MARKER)
+
+    def test_the_databases_of_the_server_itself_are_not_part_of_the_inventory(self):
+        self.assertEqual(self.inventory(), TeardownInventory((), (), (), 0, 0))
+        self.server.add(
+            "sys.databases",
+            (5, "Customer"),
+            (6, "Customer_OSTV_IT_1"),
+            (7, "OSTV_IT_1"),
+        )
+        inventory = self.inventory({"Customer_OSTV_IT_1": "run", "OSTV_IT_1": "run"})
+        self.assertEqual(inventory.owned_databases, ("OSTV_IT_1",))
+        self.assertEqual(
+            inventory.unowned_databases, ("Customer", "Customer_OSTV_IT_1")
+        )
+
+    def test_every_kind_of_login_that_is_not_built_in_blocks_the_teardown(self):
+        built_in = (
+            ("sa", "S", 0),
+            ("##MS_PolicyEventProcessingLogin##", "S", 0),
+            ("##MS_SQLResourceSigningCertificate##", "C", 0),
+            ("sysadmin", "R", 1),
+            ("public", "R", 0),
+        )
+        self.server.add("sys.server_principals", *built_in)
+        self.assertEqual(self.inventory().unexpected_logins, ())
+        foreign = (
+            ("CORP\\group", "G", 0),
+            ("CORP\\person", "U", 0),
+            ("a certificate", "C", 0),
+            ("an SQL login", "S", 0),
+            ("not_OSTV_IT_TMP_1", "S", 0),
+        )
+        self.server.add("sys.server_principals", *foreign)
+        self.assertEqual(
+            self.inventory().unexpected_logins, tuple(name for name, *_ in foreign)
+        )
+
+    def test_only_sessions_of_others_that_use_the_environment_are_active(self):
+        self.server.add("sys.databases", (5, CLIENT_DATABASE))
+        self.server.add(
+            "sys.dm_exec_sessions",
+            (CatalogServer.OWN_SESSION, "CORP\\me", 5),
+            (52, "CORP\\person", 1),
+            (53, "not_OSTV_IT_TMP_1", 1),
+        )
+        self.assertEqual(self.inventory().active_sessions, 0)
+        for session in (
+            (60, "CORP\\person", 5),
+            (61, CLIENT_LOGIN, 1),
+            (62, sql_development.INTEGRATION_LOGIN, 1),
+            (63, "OSTV_IT_TMP_1", 1),
+        ):
+            with self.subTest(session=session):
+                self.server.add("sys.dm_exec_sessions", session)
+                self.assertEqual(self.inventory().active_sessions, 1)
+                self.server.database.execute(
+                    "DELETE FROM sys.dm_exec_sessions WHERE session_id>=60"
+                )
+
+    def test_every_pending_restore_is_counted(self):
+        self.server.add("ostv_it.PendingRestores", ("one",), ("two",))
+        self.assertEqual(self.inventory().pending_restores, 2)
+
+    def grant_client_permissions(self):
+        self.server.roles = {
+            (role, CLIENT_LOGIN) for role in sql_development.SQL_CLIENT_DATABASE_ROLES
+        }
+        self.server.add("sys.schemas", (1, "dbo"), (2, "ostv"))
+        for schema_id in (1, 2):
+            self.server.add(
+                "sys.database_permissions",
+                ("SCHEMA", schema_id, 7, "VIEW DEFINITION", "G"),
+            )
+        for table_id, table in enumerate(SQL_CLIENT_PROTECTED_OSTV_TABLES, 100):
+            self.server.add("sys.tables", (table_id, 2, table))
+            for right in ("INSERT", "UPDATE", "DELETE"):
+                self.server.add(
+                    "sys.database_permissions",
+                    ("OBJECT_OR_COLUMN", table_id, 7, right, "D"),
+                )
+
+    def test_the_client_permissions_are_accepted_only_when_all_are_in_place(self):
+        self.grant_client_permissions()
+        self.assertIsNone(sql_development._verify_client_permissions(self.server))
+        damages = {
+            "a write right that is granted": (
+                "UPDATE sys.database_permissions SET state='G' "
+                "WHERE permission_name='{right}' AND major_id=100"
+            ),
+            "a write right of another user": (
+                "UPDATE sys.database_permissions SET grantee_principal_id=8 "
+                "WHERE permission_name='{right}' AND major_id=100"
+            ),
+        }
+        whole = {
+            "protected tables of another schema": (
+                "UPDATE sys.tables SET schema_id=1 WHERE object_id=100"
+            ),
+            "no view of a schema": (
+                "UPDATE sys.database_permissions SET permission_name='SELECT' "
+                "WHERE class_desc='SCHEMA' AND major_id=2"
+            ),
+            "a denied view of a schema": (
+                "UPDATE sys.database_permissions SET state='D' "
+                "WHERE class_desc='SCHEMA' AND major_id=2"
+            ),
+        }
+        for label, statement in damages.items():
+            for right in ("INSERT", "UPDATE", "DELETE"):
+                whole[f"{label}: {right}"] = statement.format(right=right)
+        for label, statement in whole.items():
+            with self.subTest(label):
+                self.server.database.commit()
+                changed = self.server.database.execute(statement)
+                self.assertEqual(changed.rowcount, 1)
+                with self.assertRaisesRegex(RuntimeError, "roles were not applied"):
+                    sql_development._verify_client_permissions(self.server)
+                self.server.database.rollback()
+        self.assertIsNone(sql_development._verify_client_permissions(self.server))
+
+    def test_a_login_or_database_exists_when_the_server_has_an_id_for_it(self):
+        for function, exists in (
+            ("SUSER_ID", sql_development._login_exists),
+            ("DB_ID", sql_development._database_exists),
+        ):
+            with self.subTest(function=function):
+                self.server.database.create_function(function, 1, {"present": 5}.get)
+                self.assertIs(exists(self.server, "present"), True)
+                self.assertIs(exists(self.server, "absent"), False)
+
+
 class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
     """Provision/teardown orchestration with every external effect replaced."""
 
@@ -1369,6 +1678,27 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
         environment.assert_called_once_with()
         self.assertFalse(self.secrets_path.exists())
 
+    def test_a_teardown_that_fails_keeps_the_secrets_file_for_the_next_attempt(self):
+        stored = _secrets("runtime-only-test-value")
+        write_secrets_atomic(self.secrets_path, stored)
+        for failing in ("credential", "environment"):
+            error = OSError(f"{failing} is locked")
+            self.store.delete_password.side_effect = (
+                error if failing == "credential" else None
+            )
+            with (
+                self.subTest(failing=failing),
+                patch.object(
+                    sql_development, "_required_owned_secrets", return_value=stored
+                ),
+                patch.object(
+                    sql_development, "_remove_user_environment", side_effect=error
+                ),
+                self.assertRaisesRegex(OSError, f"{failing} is locked"),
+            ):
+                sql_development._complete_teardown(self.secrets_path)
+            self.assertEqual(read_secrets(self.secrets_path), stored)
+
     def test_required_owned_secrets_demand_a_file_and_an_agreeing_registry_marker(self):
         with self.assertRaisesRegex(RuntimeError, "secrets file is missing"):
             sql_development._required_owned_secrets(self.secrets_path)
@@ -1501,6 +1831,16 @@ class SqlDevelopmentWorkflowGuardTests(unittest.TestCase):
                 ["--provision", "--rotate-client-password", "--repo-root", str(repo)]
             )
         route.assert_called_once_with(secrets_path, True)
+
+    def test_the_module_runs_as_a_command(self):
+        with (
+            patch.object(sys, "argv", ["manage_sql_development.py"]),
+            contextlib.redirect_stderr(io.StringIO()),
+            warnings.catch_warnings(action="ignore", category=RuntimeWarning),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            runpy.run_module("tools.manage_sql_development", run_name="__main__")
+        self.assertEqual(raised.exception.code, 2)
 
     def test_main_requires_exactly_one_action_and_a_valid_repo_root(self):
         repo = Path(self.tmp.name) / "repo"

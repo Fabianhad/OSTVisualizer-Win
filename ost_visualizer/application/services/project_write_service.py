@@ -229,6 +229,7 @@ from ..errors import (
 )
 from ..events.app_events import AppEvents
 from ..interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
     DatabaseWriteError,
     IMutationRecorder,
 )
@@ -446,6 +447,10 @@ def _kept_positions_have_unknown_scale(
     )
 
 
+class _StoredScaleRefusedError(RuntimeError):
+    """The page scale stored in the database cannot take the drawn positions."""
+
+
 class _BatchMemberRefused(Exception):
     """A batch member was refused, so the whole batch transaction rolls back."""
 
@@ -655,14 +660,14 @@ class _StoredPositionScales:
         if not all(
             math.isfinite(value) for value in converted if isinstance(value, float)
         ):
-            raise RuntimeError(self.refusal)
+            raise _StoredScaleRefusedError(self.refusal)
         return converted
 
     def _page_of(self, item: str) -> str:
         if not self.pages_by_item:
             return next(iter(self.changes), "")
         if item not in self.pages_by_item:
-            raise RuntimeError(self.refusal)
+            raise _StoredScaleRefusedError(self.refusal)
         return self.pages_by_item[item]
 
     def takeoff(self, uid: str, position) -> list:
@@ -1030,7 +1035,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             return _StoredPositionScales(refusal, {}, {})
         page_uids = tuple(page_uid for page_uid, *_scale in page_scales)
         if not all(page_uids):
-            raise RuntimeError(refusal)
+            raise _StoredScaleRefusedError(refusal)
         stored = self._stored_setting_readers[CollaborationResourceType.PAGE.value](
             database_id, page_uids
         )
@@ -1041,7 +1046,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             shown = (first, second)
             settings = stored.get(page_uid)
             if settings is None:
-                raise RuntimeError(refusal)
+                raise _StoredScaleRefusedError(refusal)
             target = tuple(settings[name] for name in _SCALE_SETTINGS)
             if target == shown:
                 changes[page_uid] = None
@@ -1050,7 +1055,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 overlay_units_per_sheet_inch(*shown),
                 overlay_units_per_sheet_inch(*target),
             ):
-                raise RuntimeError(refusal)
+                raise _StoredScaleRefusedError(refusal)
             changes[page_uid] = (shown, target)
         return _StoredPositionScales(refusal, changes, pages_by_item)
 
@@ -1114,6 +1119,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
         except DatabaseWriteError as error:
             self._log_refused_write(resources, error)
             return False
+        except _StoredScaleRefusedError as error:
+            self._log_refused_scale(resources, error)
+            return False
+
+    def _log_refused_scale(
+        self, resources: tuple[ResourceRef, ...], error: _StoredScaleRefusedError
+    ) -> None:
+        self.logger.warning(
+            "The stored page scale refused a change of %s: %s",
+            ", ".join(f"{item.resource_type} {item.resource_id}" for item in resources),
+            error,
+        )
 
     def locked_bid_refusal(
         self, db_path: str, bid_uid: str | None = None
@@ -1227,6 +1244,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     block_bid_active_editors=True,
                 ),
             )
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception(
                 "Failed to delete projects %s in %s", project_uids, db_path
@@ -1287,6 +1306,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 lambda: self._rename_project.execute(db_path, project_uid, new_name),
                 ("name",),
             )
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception(
                 "Failed to rename project %s in %s", project_uid, db_path
@@ -1347,6 +1368,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
             success = self._execute_boolean_resource_mutation(
                 db_path, resources, ChangeOperation.MOVE, move, ("project_uid",)
             )
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception("Failed to move bids %s in %s", bid_uids, db_path)
             return WriteReloadResult(failure_reason=str(exc))
@@ -1461,6 +1484,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             mutation = self._execute_database_mutation(db_path, (collection,), delete)
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception(
                 "Failed to delete conditions %s in %s", condition_uids, db_path
@@ -1823,6 +1848,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
         except ConditionNumberOverflowError as exc:
             return WriteReloadResult([], failure_reason=str(exc), user_message=str(exc))
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             return WriteReloadResult([], failure_reason=str(exc))
         new_uids = (
@@ -2495,12 +2522,18 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 write_success=True,
                 reload_success=True,
             )
-        mutation = self._insert_takeoffs_mutation(
-            db_path,
-            bid_uid,
-            takeoff_specs,
-            consistency_resources=consistency_resources,
-        )
+        try:
+            mutation = self._insert_takeoffs_mutation(
+                db_path,
+                bid_uid,
+                takeoff_specs,
+                consistency_resources=consistency_resources,
+            )
+        except _StoredScaleRefusedError as error:
+            self._log_refused_scale(
+                (ResourceRef("takeoffs_collection", bid_uid, int(bid_uid)),), error
+            )
+            return WriteReloadResult([], failure_reason=str(error))
         if mutation.outcome_status != MutationOutcomeStatus.COMMITTED:
             return WriteReloadResult(
                 [],
@@ -8827,6 +8860,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
     ) -> WriteReloadResult:
         try:
             return self.save_bid_job_status_result(db_path, bid_uid, job_status_uid)
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception(
                 "Failed to update the job status of bid %s in %s", bid_uid, db_path

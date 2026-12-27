@@ -3107,6 +3107,20 @@ class ProjectWriteHandlerSecondPassDuplicateAndPasteTests(unittest.TestCase):
         )
         self.assertIs(harness.critical.call_args.args[3], error)
 
+    def test_a_duplicate_that_could_not_read_the_bid_names_what_was_not_read(self):
+        harness = _SecondPassHierarchy(sql=False)
+        unread = DatabaseWriteError(unread_records_message("BidTakeoffs"))
+        harness.script["worker_error"] = unread
+        with harness.patched():
+            harness.handler.duplicate_bid(BidRef(harness.DB, "7"))
+        harness.critical.assert_called_once_with(
+            "window",
+            PROJECT_WRITE_HANDLER_TITLE_DUPLICATE_ERROR,
+            f"Failed to duplicate bid. {unread}",
+            unread,
+            context=f"Bid duplication worker raised: {unread}",
+        )
+
     def test_the_busy_flag_disables_the_action_and_the_toolbar_refresh_ends_it(self):
         harness = _SecondPassHierarchy(sql=False)
         enabled = []
@@ -4988,6 +5002,37 @@ class ProjectWriteHandlerSavedWithoutRefreshTests(unittest.TestCase):
                 )
                 harness.warning.assert_not_called()
                 harness.confirm.assert_called_once()
+
+    def test_a_purge_that_could_not_read_the_bid_names_what_was_not_read(self):
+        unread = DatabaseWriteError(unread_records_message("BidTakeoffs"))
+        for outcomes, reloaded, text in (
+            ([unread], True, f"Failed to delete bids. {unread}"),
+            (
+                [True, unread],
+                True,
+                "Bids deleted: 2 of 3. The other bids were not deleted. " + str(unread),
+            ),
+            (
+                [True, unread],
+                False,
+                (
+                    "Bids deleted: 2 of 3. The other bids were not deleted and the "
+                    "project tree could not be refreshed. Reopen the database to see "
+                    f"the change.\n\n{unread}"
+                ),
+            ),
+        ):
+            with self.subTest(text=text):
+                harness, refs = self._harness_of_two_databases("1")
+                harness.script["delete_bids"] = list(outcomes)
+                harness.script["reload_database"] = reloaded
+                with harness.patched():
+                    harness.handler.delete_bids(refs)
+                harness.critical.assert_called_once()
+                self.assertEqual(
+                    harness.critical.call_args.args,
+                    ("window", "Delete Error", text, unread),
+                )
 
     def test_a_failed_refresh_does_not_stop_the_removal_in_the_next_database(self):
         for project, name, _title, _verb in self._removals():

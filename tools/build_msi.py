@@ -727,7 +727,7 @@ def build(
     source, localization = generate_package(
         config, staging, license_file=license_file, version=version
     )
-    output_dir = Path(output_dir)
+    output_dir = Path(output_dir).absolute()
     output_dir.mkdir(parents=True, exist_ok=True)
     source_path = output_dir / f"{config['name_base']}.wxs"
     localization_path = output_dir / f"{config['name_base']}.{CULTURE}.wxl"

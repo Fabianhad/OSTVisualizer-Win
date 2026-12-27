@@ -9,6 +9,7 @@ from ost_visualizer.infrastructure.mdb.schema_compatibility import (
     MdbReadError,
     MdbSchemaInspector,
     UnsupportedMdbSchemaError,
+    naming_the_unread_table,
 )
 from tests.helpers.mdb.schema_support import (
     _FakeConnection as _schema_support__FakeConnection,
@@ -234,6 +235,23 @@ class SchemaCompatibilityCompatibilityTests(unittest.TestCase):
 
     def test_unsupported_schema_error_is_a_runtime_error_subclass(self):
         self.assertTrue(issubclass(UnsupportedMdbSchemaError, RuntimeError))
+
+
+class NamingTheUnreadTableTests(unittest.TestCase):
+    def test_only_the_error_of_the_failed_read_names_its_table(self):
+        failed = pyodbc.Error("HY000", "takeoffs refused")
+        connection = SimpleNamespace(failed_read=(failed, "BidTakeoffs"))
+        named = naming_the_unread_table(failed, connection)
+        self.assertIsInstance(named, MdbReadError)
+        self.assertEqual(named.table, "BidTakeoffs")
+        later = pyodbc.Error("HY000", "takeoffs refused")
+        self.assertIs(naming_the_unread_table(later, connection), later)
+
+    def test_an_error_without_a_failed_read_is_kept(self):
+        error = pyodbc.Error("08001", "not opened")
+        self.assertIs(
+            naming_the_unread_table(error, SimpleNamespace(failed_read=None)), error
+        )
 
 
 class _RecordingCursor:

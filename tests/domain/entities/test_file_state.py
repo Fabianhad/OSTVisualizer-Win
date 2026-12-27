@@ -225,19 +225,7 @@ class SavedFileStateTests(unittest.TestCase):
         self.assertEqual(_readable(data), state)
 
 
-class FileStateContainsAndDeduplicateTests(unittest.TestCase):
-    def test_contains_path_matches_normalized_spelling_for_access_entries_only(self):
-        state = FileState(
-            file_entries=[
-                FileEntry("C:/jobs/Plan.mdb"),
-                FileEntry.for_descriptor(_sql_descriptor()),
-            ]
-        )
-        self.assertIs(state.contains_path("C:/jobs/Plan.mdb"), True)
-        self.assertIs(state.contains_path("c:\\jobs\\.\\PLAN.MDB"), True)
-        self.assertIs(state.contains_path("C:/jobs/other.mdb"), False)
-        self.assertIs(FileState().contains_path("C:/jobs/Plan.mdb"), False)
-
+class FileStateDeduplicateTests(unittest.TestCase):
     def test_normalize_path_collapses_segments_and_case(self):
 
         self.assertEqual(

@@ -1193,12 +1193,6 @@ PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATIONS_COULD_NOT_BE_SAVED = (
     "The annotations could not be saved. Reload the bid and verify its page and layer "
     "settings before trying again."
 )
-PLAN_VIEW_ACTION_HANDLER_TITLE_ANNOTATION_TEXT = "Annotation Text"
-PLAN_VIEW_ACTION_HANDLER_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
-    "The annotation text was not saved because this database cannot store the "
-    'character "{character}" ({code_point}). Remove or replace that character, '
-    "then try again."
-)
 PLAN_VIEW_ACTION_HANDLER_TITLE_PASTE = "Paste"
 PLAN_VIEW_ACTION_HANDLER_TITLE_DELETE_NAMED_VIEW = "Delete Named View"
 # Handlers, module handlers.project_write_handler
@@ -1844,10 +1838,22 @@ WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_COULD_NOT_BE_SAVED = (
     "\n\nCancel keeps OST Visualizer open. Close Anyway closes now and the settings "
     "are not saved."
 )
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_ONE_SETTING_OF_NAME_COULD_NOT = (
+    "1 setting of {name} could not be saved. The file or database may not be available."
+    "\n\nCancel keeps it open. Unload Anyway unloads it now and the setting is not "
+    "saved."
+)
+WAITING_CHANGES_CLOSE_GUARD_MESSAGE_SETTINGS_OF_NAME_COULD_NOT = (
+    "{count} settings of {name} could not be saved. The file or database may not be "
+    "available."
+    "\n\nCancel keeps it open. Unload Anyway unloads it now and the settings are not "
+    "saved."
+)
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_WAIT = "Wait"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_RELOAD = "Reload"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_CANCEL = "Cancel"
 WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY = "Close Anyway"
+WAITING_CHANGES_CLOSE_GUARD_BUTTON_UNLOAD_ANYWAY = "Unload Anyway"
 WAITING_CHANGES_CLOSE_GUARD_LOG_CLOSING_WITH_CHANGES_NOT_SAVED = (
     "Closing with %d changes not saved: the connection to the database was lost"
 )
@@ -1968,6 +1974,17 @@ LOCK_REFUSAL_MESSAGE_THE_PAGE_SCALE_CANNOT_BE_USED = "The page scale cannot be u
 LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED = (
     "The newest changes had not arrived when this editor opened, so some values "
     "may be out of date."
+)
+# Utils, module utils.annotation_text_refusal
+ANNOTATION_TEXT_REFUSAL_TITLE_ANNOTATION_TEXT = "Annotation Text"
+ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
+    "The annotation text was not saved because this database cannot store the "
+    'character "{character}" ({code_point}). Remove or replace that character, '
+    "then try again."
+)
+# Utils, module utils.uncertain_save
+UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED = (
+    "The commit of a change failed ({error}), so it may be stored"
 )
 # Services, module services.modal_edit_lease_session
 
@@ -2115,6 +2132,9 @@ PROJECT_TREE_VIEW_ACTION_RESTORE_BIDS = "Restore {bid_count} Bids"
 # Components, module components.status_panel
 STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_WAS_NOT_SAVED = (
     "{message} At least one other change was also not saved."
+)
+STATUS_PANEL_MESSAGE_AT_LEAST_ONE_OTHER_CHANGE_IS_UNCERTAIN = (
+    "{message} At least one other change was not saved or is uncertain."
 )
 STATUS_PANEL_STATUS_NOT_ACTIVATED = "NOT ACTIVATED"
 STATUS_PANEL_STATUS_ACTIVATED = "ACTIVATED"
@@ -2794,9 +2814,6 @@ CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_CONDITION = "Failed to save cond
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_COULD_NOT_COMPLETE = (
     "Opening could not complete."
 )
-FILE_OPERATION_HANDLER_MESSAGE_DATABASE_SETTING_NOT_SUBMITTED_BEFORE_UNLOAD = (
-    "A critical database setting could not be submitted before unload."
-)
 FILE_OPERATION_HANDLER_MESSAGE_OPENING_HAS_NOT_COMPLETED_WITHIN_THE = (
     "Opening has not completed within the waiting period."
 )
@@ -2894,6 +2911,10 @@ PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING = (
 PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE = (
     "The drawing for page {page_name} has no visible page area. Check the page's "
     "drawing file, then try again."
+)
+PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE = (
+    "Page {page_name} has no valid size. Leave the page out of the export, then try "
+    "again."
 )
 PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED = (
     "The overlay drawing for page {page_name} is missing or cannot be opened. Check "

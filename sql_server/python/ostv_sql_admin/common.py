@@ -17,6 +17,7 @@ import pyodbc
 
 from .console import echo
 from .errors import (
+    configured_administrator_login_is_sa,
     configured_client_login_is_an_administrator,
     configured_container_name_is_invalid,
     configured_docker_network_name_is_invalid,
@@ -435,8 +436,11 @@ def _require_valid_environment_names(values: dict[str, str]) -> None:
     for key in ("OSTV_SQL_DATABASE", "OSTV_SQL_ADMIN_LOGIN", "OSTV_SQL_CLIENT_LOGIN"):
         if not SAFE_SQL_IDENTIFIER.fullmatch(values[key]):
             raise configured_sql_identifier_is_invalid(key)
+    admin_login = values["OSTV_SQL_ADMIN_LOGIN"].casefold()
+    if admin_login == "sa":
+        raise configured_administrator_login_is_sa()
     client_login = values["OSTV_SQL_CLIENT_LOGIN"]
-    if client_login.casefold() in {"sa", values["OSTV_SQL_ADMIN_LOGIN"].casefold()}:
+    if client_login.casefold() in {"sa", admin_login}:
         raise configured_client_login_is_an_administrator(client_login)
     if not SAFE_CONTAINER_NAME.fullmatch(values["OSTV_CONTAINER_NAME"]):
         raise configured_container_name_is_invalid()

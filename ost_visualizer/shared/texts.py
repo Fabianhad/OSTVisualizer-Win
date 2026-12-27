@@ -1371,6 +1371,10 @@ OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED = (
 OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED = (
     "The OSP file is damaged or uses an unsupported format, so it cannot be imported."
 )
+OSP_IMPORTER_MESSAGE_THE_PATH_OF_THE_WINDOWS_TEMPORARY_FOLDER = (
+    "The path of the Windows temporary folder is too long, so the OSP file cannot be "
+    "unpacked. Set a shorter temporary folder and import the file again."
+)
 # Infrastructure, module infrastructure.mdb.mdb_writer
 MDB_WRITER_MESSAGE_THIS_OST_DATABASE_IS_MISSING_COLUMNS = (
     "This OST database is missing columns this version needs, so the change was "
@@ -1883,6 +1887,10 @@ REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_BID_IS_NO_LONGER_UPDATED = (
     "good version stays on the screen. Changes that are waiting are still saved. Have "
     "the row repaired, then click the SQL status to reload."
 )
+REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_DAMAGED_IN_THE_DATABASE_AND_NOT = (
+    "Damaged in the database and not shown until repaired: {rows}. Everything else "
+    "works as before, and changes that are waiting are still saved."
+)
 REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_ROW_OF_THE_TABLE = (
     "row {uid} of the table {table}"
 )
@@ -2246,6 +2254,10 @@ BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_EDITING_IS = (
 BASE_WRITE_SERVICE_LOG_DATABASE_MUTATION_REJECTED_BECAUSE_ITS_RESOURCE = (
     "Database mutation rejected because its resource is unavailable."
 )
+BID_DATA_READER_LOG_CONDITION_FOLDERS_THAT_CONTAIN_EACH_OTHER = (
+    "Condition folders that contain each other: {count}. They are shown at the top "
+    "level."
+)
 BID_DATA_READER_LOG_COULD_NOT_READ_THE_SAVED_PAGE = (
     "Could not read the saved page for bid {bid_uid}; treating the bid as having "
     "no saved page: {exc}"
@@ -2486,6 +2498,16 @@ SAVED_FILES_SERVICE_MESSAGE_THE_WINDOW_LAYOUT_COULD_NOT_BE_READ = (
 SAVED_FILES_SERVICE_MESSAGE_THE_WINDOW_LAYOUT_IS_DAMAGED = (
     "The window layout is damaged and no copy of it can be made. Changes to it may be "
     "lost when you close the program."
+)
+# Uncertain save, module utils.uncertain_save
+UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE = (
+    "It is not certain that your change was saved, because the database failed at the "
+    "last step of saving. Check the change before you continue."
+)
+UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED = (
+    "It is not certain that your change was saved, because the database failed at the "
+    "last step of saving. The Undo history was cleared. Check the change before you "
+    "continue."
 )
 # Workspace state
 WORKSPACE_STATE_LOG_REPLACED = (

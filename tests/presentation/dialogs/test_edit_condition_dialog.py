@@ -2133,6 +2133,15 @@ class EditConditionUnsavedChangesTests(unittest.TestCase):
                     self.assertEqual(edited.saved, saved)
                     self.assertEqual(edited.dialog._name_edit.text(), "Typed")
 
+    def test_another_key_does_not_close_the_window(self):
+        edited = self._edited()
+        QTest.keyClick(edited.dialog, QtCore.Qt.Key.Key_F2)
+        edited.question.assert_not_called()
+        self.assertTrue(edited.dialog.isVisible())
+        QTest.keyClick(edited.dialog, QtCore.Qt.Key.Key_Return)
+        self.assertEqual(edited.saved, [("c1", {"name": "Typed"})])
+        self.assertFalse(edited.dialog.isVisible())
+
     def test_escape_in_a_text_field_asks_too(self):
         for field in ("_name_edit", "_notes_edit", "_style_combo"):
             with self.subTest(field=field):

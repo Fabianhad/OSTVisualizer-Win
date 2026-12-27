@@ -248,6 +248,9 @@ class RecordingDeferredPersistence:
         self.shutdown_calls = 0
         self.flush_result = True
 
+    def keep_after_failed_unload(self, _db_path):
+        pass
+
     def schedule_layer_show(self, db_path, layer_uid, show, **callbacks):
         self.layer_calls.append((db_path, layer_uid, show))
         self.layer_callbacks.append(callbacks)

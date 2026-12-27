@@ -694,7 +694,7 @@ class RemoteChangeReaderCollaborationTests(unittest.TestCase):
             def _parse_bid_areas_for_bid(self, _connection, bid_uid, schema):
                 return {"6": area}
 
-            def _parse_bid_layers_for_sidebar(self, connection, bid_uid):
+            def _parse_bid_layers_for_sidebar(self, connection, bid_uid, _damaged=None):
                 reader_connections.append(connection)
                 return [layer]
 
@@ -1091,7 +1091,7 @@ class _PlanSpy:
         self._record("page_area_selections", bid_uid)
         return {}
 
-    def _parse_bid_layers_for_sidebar(self, connection, bid_uid):
+    def _parse_bid_layers_for_sidebar(self, connection, bid_uid, _damaged=None):
         self._record("sidebar_layers", bid_uid)
         return []
 
@@ -1103,7 +1103,7 @@ class _PlanSpy:
         self._record("settings_defaults")
         return {}
 
-    def _parse_default_layers(self, connection):
+    def _parse_default_layers(self, connection, _damaged=None):
         self._record("default_layers")
         return []
 
@@ -1187,7 +1187,7 @@ class _FilledReader(_PlanSqlSpy):
     def _parse_settings_defaults(self, connection):
         return {"units": "feet"}
 
-    def _parse_default_layers(self, connection):
+    def _parse_default_layers(self, connection, _damaged=None):
         return ["default layer"]
 
     def _parse_job_statuses(self, connection):
@@ -1231,7 +1231,7 @@ class _FilledReader(_PlanSqlSpy):
     def _parse_page_area_selections_for_bid(self, connection, bid_uid, pages, schema):
         return {"20": f"selection {bid_uid} {pages['20'].name}"}
 
-    def _parse_bid_layers_for_sidebar(self, connection, bid_uid):
+    def _parse_bid_layers_for_sidebar(self, connection, bid_uid, _damaged=None):
         return [f"layer {bid_uid}"]
 
 

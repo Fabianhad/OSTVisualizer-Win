@@ -92,7 +92,9 @@ class License:
             "signed_expiry_date",
         )
         missing_fields = [
-            field for field in required_fields if not str(data.get(field) or "").strip()
+            field
+            for field in required_fields
+            if not isinstance(data.get(field), str) or not data[field].strip()
         ]
         if missing_fields:
             raise ValueError(

@@ -617,7 +617,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             UID=31,
             BidPageUID=3,
             BidLayerUID=50,
-            Name="Line one\r\nL\u00ednea dos\x00".encode("latin-1"),
+            Name=b"Line one\r\nL\xednea \x93dos\x94\x00",
             FontName=None,
             FontColor=0x0000FF,
             FontSize=None,
@@ -662,7 +662,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self.assertEqual(
             loaded_text.properties,
             {
-                "Text": "Line one\nL\u00ednea dos",
+                "Text": "Line one\nL\u00ednea \u201cdos\u201d",
                 "FontColor": 0x0000FF,
                 "FontName": "Arial",
                 "FontSize": 12,

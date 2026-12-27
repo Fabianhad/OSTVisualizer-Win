@@ -1,11 +1,12 @@
 import datetime as dt
 import decimal
+from collections.abc import Callable
 from typing import Any
 
+from ...domain.services.annotation_text_storage import annotation_text_from_bytes
 from ...domain.services.ost_text_values import format_ost_datetime, format_ost_decimal
 from ..mdb.components.serialization import (
     ANNOTATION_TEXT_BLOB_TABLES,
-    ANNOTATION_TEXT_ENCODING,
     TEXT_BLOB_ENCODING,
 )
 
@@ -18,16 +19,22 @@ def _format_float(value: float) -> str:
     return f"{value:.15f}".rstrip("0").rstrip(".")
 
 
+def _decode_text_blob(value: bytes) -> str:
+    return value.decode(TEXT_BLOB_ENCODING)
+
+
 def serialize_value(
-    value: Any, col_type: type | None = None, *, encoding: str = TEXT_BLOB_ENCODING
+    value: Any,
+    col_type: type | None = None,
+    *,
+    decode: Callable[[bytes], str] = _decode_text_blob,
 ) -> str:
     if value is None:
         return "NULL"
     if isinstance(value, dt.datetime):
         return format_ost_datetime(value)
     if isinstance(value, bytes):
-        decoded = value.decode(encoding)
-        return decoded.replace("\x00", "")
+        return decode(value).replace("\x00", "")
     if isinstance(value, bool):
         return "1" if value else "0"
     if isinstance(value, float):
@@ -45,10 +52,10 @@ def serialize_row(
         col_name = col_info[0]
         col_type = col_info[1]
         value = row[i]
-        encoding = (
-            ANNOTATION_TEXT_ENCODING
+        decode = (
+            annotation_text_from_bytes
             if table in ANNOTATION_TEXT_BLOB_TABLES and col_name == "Name"
-            else TEXT_BLOB_ENCODING
+            else _decode_text_blob
         )
-        result[col_name] = serialize_value(value, col_type, encoding=encoding)
+        result[col_name] = serialize_value(value, col_type, decode=decode)
     return result

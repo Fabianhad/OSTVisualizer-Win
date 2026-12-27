@@ -329,12 +329,15 @@ class PageLoaderMixin:
     def _uses_dynamic_tile_coverage(self) -> bool:
         return self._can_zoom_rerender or self._uses_overlay_pdf_tiles()
 
-    def _overlay_scene_transform(self, page: Page, view_scale: float) -> QTransform:
-        frame = page.overlay_frame()
-        return self._get_page_transform(
-            frame.effective_width_pts * view_scale,
-            frame.effective_height_pts * view_scale,
+    def _page_scene_size(self, view_scale: float) -> tuple[float, float]:
+        width, height = self._rendered_pdf_page_dimensions()
+        return self._get_page_rect_dimensions() or (
+            width * view_scale,
+            height * view_scale,
         )
+
+    def _overlay_scene_transform(self, view_scale: float) -> QTransform:
+        return self._get_page_transform(*self._page_scene_size(view_scale))
 
     def _active_tile_raster_dimensions(self) -> tuple[float, float]:
         if self._primary_tiles_use_overlay_pdf():
@@ -368,7 +371,7 @@ class PageLoaderMixin:
         if total_rotation != 0:
             transform.rotate(math.degrees(total_rotation))
         transform.scale(rect_w / source_w, rect_h / source_h)
-        return transform * self._overlay_scene_transform(page, self._scene_scale)
+        return transform * self._overlay_scene_transform(self._scene_scale)
 
     def _logical_page_scene_dimensions(
         self, data: dict, result: RenderResult
@@ -558,7 +561,7 @@ class PageLoaderMixin:
         if total_rotation != 0:
             transform.rotate(math.degrees(total_rotation))
         transform.scale(rect_w / overlay_width, rect_h / overlay_height)
-        return transform * self._overlay_scene_transform(page, view_scale)
+        return transform * self._overlay_scene_transform(view_scale)
 
     def _compute_frame_scale(self, view_m11: float) -> float:
         display_scale = self._scene_scale * view_m11 * self._device_pixel_ratio()

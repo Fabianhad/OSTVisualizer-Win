@@ -2,6 +2,7 @@ import logging
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, fields as dataclass_fields, replace
+from functools import wraps
 from types import SimpleNamespace
 
 from PySide6.QtCore import QSignalBlocker
@@ -120,6 +121,7 @@ from ..utils.messagebox import (
 from ..utils.ost_blocking import exec_with_ost_blocking
 from ..utils.plan_edit_preparation import PlanEditPreparation
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.uncertain_save import raise_uncertain_save, save_or_reload
 
 logger = logging.getLogger(__name__)
 _SKIPPED_DUPLICATE = SimpleNamespace(
@@ -205,6 +207,15 @@ class _DuplicateReassignment:
     finish_is_current: Callable[[], bool] = _always_current
 
 
+def _reloads_after_a_failed_commit(edit: Callable) -> Callable:
+    @wraps(edit)
+    def run(handler: "ConditionActionHandler", *args, **options) -> None:
+        bid_ref = handler._ui_state.get_selected_bid_ref()
+        handler._save_or_reload(bid_ref, lambda: edit(handler, *args, **options))
+
+    return run
+
+
 class ConditionActionHandler:
     def __init__(
         self,
@@ -231,6 +242,27 @@ class ConditionActionHandler:
 
     def _flush_deferred_for_bid(self, bid_ref) -> bool:
         return self._coordinator.flush_deferred_for_file(bid_ref.file_path)
+
+    def _save_or_reload(
+        self,
+        bid_ref,
+        save: Callable[[], object],
+        show: Callable[[str], None] | None = None,
+    ) -> object | None:
+        return save_or_reload(
+            save,
+            lambda: self._coordinator.recover_uncertain_save(bid_ref.file_path, show),
+        )
+
+    def _save_for_dialog(self, bid_ref, save: Callable[[], object]) -> object:
+        return self._save_or_reload(bid_ref, save, raise_uncertain_save)
+
+    def _save_condition_for_dialog(self, bid_ref, save: Callable[[], object]) -> object:
+        uncertain = []
+        result = self._save_or_reload(bid_ref, save, uncertain.append)
+        if result is None:
+            return UpdateConditionResultDto(success=False, error=uncertain[0])
+        return result
 
     def _is_metric(self) -> bool:
         bid = self._project_data.get_current_bid()
@@ -420,20 +452,23 @@ class ConditionActionHandler:
                     bid_ref, write_service, name, after_sequence
                 )
             ),
-            "layer_delete_many_fn": lambda layer_uids: write_service.delete_layers(
-                bid_ref.file_path, layer_uids
+            "layer_delete_many_fn": lambda layer_uids: self._save_for_dialog(
+                bid_ref,
+                lambda: write_service.delete_layers(bid_ref.file_path, layer_uids),
             ),
             "layer_update_show_fn": update_layer_visibility_deferred,
             "layer_update_all_show_fn": update_all_layers_visibility_deferred,
-            "layer_update_name_fn": lambda layer_uid, name: (
-                write_service.update_layer_name_result(
+            "layer_update_name_fn": lambda layer_uid, name: self._save_for_dialog(
+                bid_ref,
+                lambda: write_service.update_layer_name_result(
                     bid_ref.file_path, layer_uid, name
-                )
+                ),
             ),
-            "layer_move_fn": lambda layer_uid, neighbor_uid: (
-                write_service.swap_layer_sequence_result(
+            "layer_move_fn": lambda layer_uid, neighbor_uid: self._save_for_dialog(
+                bid_ref,
+                lambda: write_service.swap_layer_sequence_result(
                     bid_ref.file_path, layer_uid, neighbor_uid
-                )
+                ),
             ),
         }
         if uses_sql_queue:
@@ -532,8 +567,11 @@ class ConditionActionHandler:
     def _insert_layer_from_dialog(
         self, bid_ref, write_service, name: str, after_sequence: int
     ) -> str | None:
-        result = write_service.insert_layer_result(
-            bid_ref.file_path, bid_ref.bid_uid, name, after_sequence
+        result = self._save_for_dialog(
+            bid_ref,
+            lambda: write_service.insert_layer_result(
+                bid_ref.file_path, bid_ref.bid_uid, name, after_sequence
+            ),
         )
         if not result.write_success or not result.value:
             return None
@@ -556,7 +594,12 @@ class ConditionActionHandler:
     def _save_condition_types_from_dialog(self, bid_ref, write_service, changes):
         if not self._flush_deferred_for_bid(bid_ref):
             return None
-        result = write_service.save_condition_types_result(bid_ref.file_path, changes)
+        result = self._save_for_dialog(
+            bid_ref,
+            lambda: write_service.save_condition_types_result(
+                bid_ref.file_path, changes
+            ),
+        )
         if not result.write_success:
             return None
         if result.refresh_failed:
@@ -612,8 +655,11 @@ class ConditionActionHandler:
     ):
         if not self._flush_deferred_for_bid(bid_ref):
             return None
-        result = write_service.delete_condition_types_result(
-            bid_ref.file_path, condition_type_uids
+        result = self._save_for_dialog(
+            bid_ref,
+            lambda: write_service.delete_condition_types_result(
+                bid_ref.file_path, condition_type_uids
+            ),
         )
         if result.refresh_failed:
             self._warn_condition_type_refresh_failed()
@@ -940,9 +986,14 @@ class ConditionActionHandler:
             )
         spec = self._build_create_condition_spec(state, dto)
         with QSignalBlocker(state.sidebar):
-            result = state.write_service.create_condition_result(
-                bid_ref.file_path, bid_ref.bid_uid, spec
+            result = self._save_condition_for_dialog(
+                bid_ref,
+                lambda: state.write_service.create_condition_result(
+                    bid_ref.file_path, bid_ref.bid_uid, spec
+                ),
             )
+        if isinstance(result, UpdateConditionResultDto):
+            return result
         if result.write_success and result.value:
             state.created_owner_valid = self._advance_create_owner_after_save(
                 state, result.projection
@@ -1047,6 +1098,7 @@ class ConditionActionHandler:
         ):
             self._coordinator.highlight_sidebar({state.created_uid})
 
+    @_reloads_after_a_failed_commit
     def on_duplicate_requested(
         self,
         condition_uids: list,
@@ -1317,6 +1369,7 @@ class ConditionActionHandler:
         elif result is not _SKIPPED_DUPLICATE:
             self._report_duplicate_failure(sidebar, condition_uids)
 
+    @_reloads_after_a_failed_commit
     def on_paste_requested(self, condition_uids: list, target: object) -> None:
         if not condition_uids or not isinstance(target, dict):
             return
@@ -1634,6 +1687,7 @@ class ConditionActionHandler:
         if sidebar:
             self._coordinator.highlight_sidebar(set(new_uids), reveal=False)
 
+    @_reloads_after_a_failed_commit
     def on_delete_requested(self, condition_uids: list) -> None:
         if not condition_uids:
             return
@@ -1751,6 +1805,7 @@ class ConditionActionHandler:
             and self._project_data.get_bid_conditions()
         )
 
+    @_reloads_after_a_failed_commit
     def on_renumber_requested(self) -> None:
         if not self.can_renumber_conditions():
             return
@@ -1821,6 +1876,7 @@ class ConditionActionHandler:
             ),
         )
 
+    @_reloads_after_a_failed_commit
     def on_create_folder_requested(self, parent_uid: str) -> None:
         if not self._coordinator.ui_access_manager.is_allowed(
             Feature.EDIT_CONDITION_STRUCTURE
@@ -1888,6 +1944,7 @@ class ConditionActionHandler:
         if created:
             sidebar.set_pending_folder_edit(str(created[0]))
 
+    @_reloads_after_a_failed_commit
     def on_folder_renamed(self, folder_uid: str, new_name: str) -> None:
         if not self._coordinator.ui_access_manager.is_allowed(
             Feature.EDIT_CONDITION_STRUCTURE
@@ -1930,6 +1987,7 @@ class ConditionActionHandler:
                 CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDER_WAS_RENAMED_BUT_THE
             )
 
+    @_reloads_after_a_failed_commit
     def on_condition_renamed(self, condition_uid: str, new_name: str) -> None:
         if not self._coordinator.ui_access_manager.is_allowed(Feature.EDIT_CONDITION):
             return
@@ -1988,6 +2046,7 @@ class ConditionActionHandler:
         if sidebar:
             self._coordinator.highlight_sidebar({condition_uid})
 
+    @_reloads_after_a_failed_commit
     def on_folder_delete_requested(self, folder_uids: list) -> None:
         if not folder_uids:
             return
@@ -2072,6 +2131,7 @@ class ConditionActionHandler:
                 else CONDITION_ACTION_HANDLER_MESSAGE_THE_FOLDERS_WERE_DELETED_BUT_THE
             )
 
+    @_reloads_after_a_failed_commit
     def on_move_condition_to_folder(self, condition_uid: str, folder_uid: str) -> None:
         if not self._coordinator.ui_access_manager.is_allowed(
             Feature.EDIT_CONDITION_STRUCTURE
@@ -2115,11 +2175,13 @@ class ConditionActionHandler:
             )
             self._tell_lost_condition_change(bid_ref, [condition_uid])
 
+    @_reloads_after_a_failed_commit
     def on_condition_layer_change_requested(
         self, condition_uids: list, layer_uid: str
     ) -> None:
         self._update_conditions_field(condition_uids, "layer_uid", layer_uid or None)
 
+    @_reloads_after_a_failed_commit
     def on_condition_type_change_requested(
         self, condition_uids: list, cdn_type_uid: str
     ) -> None:
@@ -2430,11 +2492,14 @@ class ConditionActionHandler:
                 error=CONDITION_ACTION_HANDLER_MESSAGE_FAILED_TO_SAVE_PENDING_VISUAL_STATE,
             )
         with QSignalBlocker(state.sidebar):
-            result = state.write_service.update_condition(
-                bid_ref.file_path,
-                bid_ref.bid_uid,
-                cond_uid,
-                dto,
+            result = self._save_condition_for_dialog(
+                bid_ref,
+                lambda: state.write_service.update_condition(
+                    bid_ref.file_path,
+                    bid_ref.bid_uid,
+                    cond_uid,
+                    dto,
+                ),
             )
             if result.success and self._advance_edit_owners_after_save(state, cond_uid):
                 state.dialog.refresh_condition_data(

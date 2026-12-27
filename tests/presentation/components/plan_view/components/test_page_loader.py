@@ -203,6 +203,9 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_rotation = 0
         view._current_flip_x = False
         view._current_flip_y = False
+        view._background_item = view._white_canvas_item = None
+        view._pdf_width_pts = 100.0
+        view._pdf_height_pts = 100.0
         page = Page(
             uid="page-1",
             name="Page 1",
@@ -228,12 +231,46 @@ class PageLoaderPreferenceTests(unittest.TestCase):
             QtCore.Qt.TransformationMode.SmoothTransformation,
         )
 
+    def test_the_overlay_turns_about_the_drawing_not_its_stored_size(self):
+        for canvas, corner in (
+            (None, (240.0, 280.0)),
+            (QtWidgets.QGraphicsRectItem(0.0, 0.0, 240.0, 300.0), (240.0, 300.0)),
+        ):
+            with self.subTest(corner=corner):
+                view = TakeoffPlanView.__new__(TakeoffPlanView)
+                view._current_rotation = 180
+                view._current_flip_x = view._current_flip_y = False
+                view._background_item = None
+                view._white_canvas_item = canvas
+                view._pdf_width_pts = 120.0
+                view._pdf_height_pts = 140.0
+                page = Page(
+                    uid="page-1",
+                    name="Page 1",
+                    overlay_image_path="overlay.pdf",
+                    width_pts=100.0,
+                    height_pts=100.0,
+                    scale_factor1=0.1875,
+                    scale_factor2=12.0,
+                    overlay_rect=(0.0, 0.0, 100.0 / 72.0 * 64.0, 100.0 / 72.0 * 64.0),
+                )
+                transform = view._overlay_graphics_transform(page, 200, 200, 2.0)
+                first = transform.map(QtCore.QPointF(0.0, 0.0))
+                last = transform.map(QtCore.QPointF(200.0, 200.0))
+                self.assertAlmostEqual(first.x(), corner[0])
+                self.assertAlmostEqual(first.y(), corner[1])
+                self.assertAlmostEqual(last.x(), corner[0] - 200.0)
+                self.assertAlmostEqual(last.y(), corner[1] - 200.0)
+
     def test_overlay_item_uses_page_calibrated_coordinates(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
         view._current_rotation = 0
         view._current_flip_x = False
         view._current_flip_y = False
+        view._background_item = view._white_canvas_item = None
+        view._pdf_width_pts = 42.0 * 72.0
+        view._pdf_height_pts = 30.0 * 72.0
         page = Page(
             uid="6420",
             name="S3.0.pdf",
@@ -264,6 +301,9 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_rotation = 0
         view._current_flip_x = False
         view._current_flip_y = False
+        view._background_item = view._white_canvas_item = None
+        view._pdf_width_pts = 42.0 * 72.0
+        view._pdf_height_pts = 30.0 * 72.0
         view._scene_scale = 3.0
         view._overlay_pdf_width_pts = 42.0 * 72.0
         view._overlay_pdf_height_pts = 30.0 * 72.0
@@ -290,6 +330,9 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view._current_rotation = 0
         view._current_flip_x = False
         view._current_flip_y = False
+        view._background_item = view._white_canvas_item = None
+        view._pdf_width_pts = 100.0
+        view._pdf_height_pts = 100.0
         page = Page(
             uid="page-1",
             name="Page 1",

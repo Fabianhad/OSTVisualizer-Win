@@ -1539,14 +1539,17 @@ class SqlCollaborationCoordinator:
             if queued:
                 with runtime.lock:
                     kept_for_reconnect = runtime.drop_started_at is not None
-                    waiting_for_reconnect = kept_for_reconnect or (
-                        runtime.session is None and not runtime.stop_event.is_set()
+                    waiting_for_reconnect = (
+                        kept_for_reconnect
+                        or runtime.end_reason is not None
+                        or (runtime.session is None and not runtime.stop_event.is_set())
                     )
                     queued = (
                         (
                             (runtime.session is not None and runtime.established)
                             or kept_for_reconnect
                         )
+                        and runtime.end_reason is None
                         and not runtime.recovery_requested
                         and not runtime.stop_event.is_set()
                     )
@@ -1983,7 +1986,7 @@ class SqlCollaborationCoordinator:
                     error_type=type(exc).__name__
                 )
             )
-            runtime.end_reason = _WorkerEndReason.INTERNAL_ERROR
+            self._note_worker_end(runtime, _WorkerEndReason.INTERNAL_ERROR)
             try:
                 self._handle_worker_failure(
                     runtime,
@@ -2000,6 +2003,10 @@ class SqlCollaborationCoordinator:
             except Exception:
                 runtime.cleanup_errors.append(
                     SQL_COLLABORATION_COORDINATOR_MESSAGE_WORKER_COULD_NOT_COMPLETE_SESSION_CLEANUP
+                )
+            if runtime.end_reason is not None:
+                self._dispatcher.dispatch(
+                    self._publish_kept_writes_expired, runtime.database_id
                 )
 
     def _run_worker(self, runtime: _DatabaseRuntime) -> None:
@@ -2177,7 +2184,7 @@ class SqlCollaborationCoordinator:
                 SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_EDIT_PERMISSIONS_OR_SCHEMA_TRUST,
                 SynchronizationState.READ_ONLY,
             )
-            runtime.end_reason = _WorkerEndReason.READ_ONLY_REQUIRED
+            self._note_worker_end(runtime, _WorkerEndReason.READ_ONLY_REQUIRED)
             return False
         with runtime.lock:
             runtime.established = True
@@ -2229,7 +2236,7 @@ class SqlCollaborationCoordinator:
         if not exc.retryable or (
             failed_before_establishment and not runtime.retry_initial_failure
         ):
-            runtime.end_reason = self._catalog_end_reason(runtime, exc)
+            self._note_worker_end(runtime, self._catalog_end_reason(runtime, exc))
             return False
         self._wait_before_reconnect(runtime, loop)
         return True
@@ -2248,7 +2255,7 @@ class SqlCollaborationCoordinator:
         )
         self._handle_worker_failure(runtime, _os_error_message(exc), keep_queued=True)
         if failed_before_establishment and not runtime.retry_initial_failure:
-            runtime.end_reason = _WorkerEndReason.TRANSIENT_OPEN_FAILURE
+            self._note_worker_end(runtime, _WorkerEndReason.TRANSIENT_OPEN_FAILURE)
             return False
         self._wait_before_reconnect(runtime, loop)
         return True
@@ -3207,7 +3214,13 @@ class SqlCollaborationCoordinator:
     @staticmethod
     def _waiting_for_reconnect(runtime: _DatabaseRuntime) -> bool:
         with runtime.lock:
-            return runtime.drop_started_at is not None
+            return runtime.drop_started_at is not None and runtime.end_reason is None
+
+    def _note_worker_end(
+        self, runtime: _DatabaseRuntime, reason: _WorkerEndReason
+    ) -> None:
+        with self._lock:
+            runtime.end_reason = reason
 
     def _keep_queued_writes(self, runtime: _DatabaseRuntime) -> None:
         with runtime.lock:

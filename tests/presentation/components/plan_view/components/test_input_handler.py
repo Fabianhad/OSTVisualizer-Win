@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import math
 import os
@@ -16221,6 +16222,22 @@ class _LoadedPlanViewFixture(unittest.TestCase):
     def setUpClass(cls):
         cls.app = _app()
 
+    def __init__(self, method_name="runTest"):
+        super().__init__(method_name)
+        self._views = []
+
+    @contextlib.contextmanager
+    def subTest(self, *args, **params):
+        """Deletes the views of a subtest at its end; some tests make thousands."""
+        views_before = len(self._views)
+        with super().subTest(*args, **params):
+            yield
+        self._delete_views(views_before)
+
+    def _delete_views(self, kept=0):
+        while len(self._views) > kept:
+            delete(self._views.pop())
+
     def _page(self, uid="p1"):
         return Page(
             uid=uid,
@@ -16257,7 +16274,9 @@ class _LoadedPlanViewFixture(unittest.TestCase):
             AnnotationItemRenderer(coordinates),
             LinearGeometry(),
         )
-        self.addCleanup(delete, view)
+        if not self._views:
+            self.addCleanup(self._delete_views)
+        self._views.append(view)
         view.set_editing_enabled(True)
         view.set_selection_enabled(True)
         view.resize(900, 700)

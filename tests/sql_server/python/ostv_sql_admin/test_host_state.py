@@ -16,7 +16,9 @@ from unittest.mock import call, patch
 from sql_server.python.ostv_sql_admin import common, host_state
 from tests.helpers import skips
 from tests.sql_server.python.ostv_sql_admin.environment_support import (
+    ADMINISTRATOR_LOGIN_IS_SA,
     _environment_text as _environment_support__environment_text,
+    private_state_with_login_sa,
     windows_safe_replace,
 )
 
@@ -1280,6 +1282,32 @@ class SqlAdminHostStateCommandTests(unittest.TestCase):
                     self.assertEqual(host_state.main([command]), 0)
                 target.assert_called_once_with()
                 self.assertEqual(json.loads(out.getvalue()), {"status": command})
+
+    def test_every_command_refuses_the_administrator_login_sa_before_its_first_step(
+        self,
+    ):
+        peer = ["create-wireguard-peer", "laptop", "10.250.240.2", "a.key", "b.key"]
+        for argv in [[command] for command in self.COMMANDS] + [peer]:
+            err = io.StringIO()
+            with (
+                self.subTest(command=argv[0]),
+                tempfile.TemporaryDirectory() as folder,
+                private_state_with_login_sa(Path(folder)) as files,
+                patch.object(
+                    host_state, "PRIVATE_STATE_ROOT", common.PRIVATE_STATE_ROOT
+                ),
+                patch.object(host_state.subprocess, "run") as run,
+                patch.object(host_state.socket, "getaddrinfo") as lookup,
+                contextlib.redirect_stderr(err),
+            ):
+                before = files()
+                self.assertEqual(host_state.main(argv), 1)
+                self.assertEqual(
+                    err.getvalue(), f"Host-state error: {ADMINISTRATOR_LOGIN_IS_SA}\n"
+                )
+                run.assert_not_called()
+                lookup.assert_not_called()
+                self.assertEqual(files(), before)
 
     def test_a_command_is_required(self):
         with (

@@ -78,6 +78,9 @@ from ost_visualizer.presentation.managers.ui_access_manager import (
     Feature,
     UIAccessManager,
 )
+from ost_visualizer.presentation.managers.waiting_changes_close_guard import (
+    WaitingChangesCloseGuard,
+)
 from ost_visualizer.presentation.texts import (
     FILE_OPERATION_HANDLER_MESSAGE_COMPACT_AND_REPAIR_THE_SELECTED_DATABASE,
     FILE_OPERATION_HANDLER_MESSAGE_SQL_SERVER_SUPPORT_IS_UNAVAILABLE_IN,
@@ -254,6 +257,8 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
     def test_project_unload_stops_when_deferred_flush_fails(self):
         deferred = RecordingDeferredPersistence()
         deferred.flush_result = False
+        deferred.waiting_settings = lambda _path: 1
+        asked = []
         unload_calls = []
         updates = []
         handler = WorkspaceFileOperationHandler(
@@ -273,12 +278,18 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
                 ui_access_manager=SimpleNamespace(is_allowed=lambda _feature: True),
                 sql_collaboration_coordinator=SimpleNamespace(),
                 ui_state_manager=SimpleNamespace(selected_file_path="a.mdb"),
+                close_guard=SimpleNamespace(
+                    confirm_unload_without_settings=lambda *question: asked.append(
+                        question
+                    )
+                ),
             ),
         )
         with patch(
             "ost_visualizer.presentation.handlers.file_operation_handler.show_warning"
         ) as warning:
             handler.unload_file()
+        self.assertEqual(asked, [(None, "a", 1)])
         self.assertEqual(deferred.flush_calls, ["a.mdb"])
         self.assertEqual(unload_calls, [])
         self.assertEqual(updates, [])
@@ -1918,7 +1929,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 "flush failure",
                 False,
                 drain_must_not_run,
-                "A critical database setting could not be submitted before unload.",
+                None,
             ),
             ("drain reports failure", True, drain_reports_failure, "writes pending"),
             (
@@ -1976,8 +1987,13 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                         ),
                         deferred_persistence_manager=SimpleNamespace(
                             has_held_settings=lambda _locator: False,
+                            keep_after_failed_unload=lambda _locator: None,
                             flush_for_file=lambda _locator, result=flush_result: result,
+                            waiting_settings=lambda _locator: 1,
                             cancel_for_file=cancelled.append,
+                        ),
+                        close_guard=SimpleNamespace(
+                            confirm_unload_without_settings=lambda *_question: False
                         ),
                         ui_access_manager=SimpleNamespace(
                             is_allowed=lambda _feature: True
@@ -2003,8 +2019,15 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 self.assertEqual(cancelled, [])
                 self.assertEqual(handler._file_state_model.file_entries, [original])
                 self.assertTrue(handler._file_state_model.file_entries[0].is_checked)
-                warning.assert_called_once_with(
-                    None, FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, expected_message
+                self.assertEqual(
+                    warning.call_args_list,
+                    [
+                        mock.call(
+                            None, FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, message
+                        )
+                        for message in (expected_message,)
+                        if message is not None
+                    ],
                 )
                 self.assertFalse(handler._file_operation_pending)
 
@@ -2167,6 +2190,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 unload_file_fn=lambda locator: unloaded.append(locator) or True,
                 deferred_persistence_manager=SimpleNamespace(
                     has_held_settings=lambda _locator: False,
+                    keep_after_failed_unload=lambda _locator: None,
                     flush_for_file=lambda locator: flushed.append(locator) or True,
                     cancel_for_file=cancelled.append,
                 ),
@@ -2233,6 +2257,7 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
                 unload_file_fn=lambda _locator: False,
                 deferred_persistence_manager=SimpleNamespace(
                     has_held_settings=lambda _locator: False,
+                    keep_after_failed_unload=lambda _locator: None,
                     flush_for_file=lambda locator: flushed.append(locator) or True,
                     cancel_for_file=cancelled.append,
                 ),
@@ -3691,6 +3716,9 @@ class _FlowFixture(unittest.TestCase):
         self.window = _deleted_afterwards(self, QtWidgets.QWidget())
         self.deferred = _shared_autospec(DeferredPersistenceManager)
         self.deferred.has_held_settings.return_value = False
+        self.deferred.waiting_settings.return_value = 1
+        self.guard = _shared_autospec(WaitingChangesCloseGuard)
+        self.guard.confirm_unload_without_settings.return_value = False
         self.deferred.flush_for_file.side_effect = lambda locator: (
             self.log.append(("flush", locator)) or True
         )
@@ -3761,6 +3789,7 @@ class _FlowFixture(unittest.TestCase):
                 self.unloads.append(locator) or self.unload_ok
             ),
             "deferred_persistence_manager": self.deferred,
+            "close_guard": self.guard,
             "ui_access_manager": self.access,
             "sql_collaboration_coordinator": self.collab,
             "workspace_state_model": make_workspace_state_model(),
@@ -4669,7 +4698,6 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
         )
 
     def test_held_changes_keep_a_sql_database_open_while_the_drop_may_end(self):
-        message = "A critical database setting could not be submitted before unload."
         for name in ("direct", "open files"):
             with self.subTest(name):
                 self.setUp()
@@ -4683,10 +4711,12 @@ class FileOperationHandlerSqlRestartRemovalAndUnloadTests(_FlowFixture):
                         [entry],
                         set(),
                     )
-                self.assertEqual(
-                    self.warnings, [(FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, message)]
+                self.guard.confirm_unload_without_settings.assert_called_once_with(
+                    self.window, "LOADED", 1
                 )
+                self.assertEqual(self.warnings, [])
                 self.assertEqual((self.unloads, self.drains, self.stops), ([], [], []))
+                self.deferred.give_up_saves.assert_not_called()
                 self.deferred.cancel_for_file.assert_not_called()
                 self.deferred.give_up_held_saves.assert_not_called()
 
@@ -5624,13 +5654,8 @@ class FileOperationHandlerEveryEntryIsProcessedTests(_FlowFixture):
             self.open_files(handler, _flow_dialog([entry.with_checked(False)]))
         apply.assert_called_once()
         # No stray placeholder key: only the entry whose flush failed.
-        self.assertEqual(
-            apply.call_args.args[4],
-            {
-                entry.database_id: "A critical database setting could not be "
-                "submitted before unload."
-            },
-        )
+        self.assertEqual(apply.call_args.args[4], {entry.database_id: ""})
+        self.assertEqual(self.warnings, [])
         self.assertEqual(self.drains, [])
         self.assertFalse(handler._file_operation_pending)
 

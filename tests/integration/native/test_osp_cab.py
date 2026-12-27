@@ -17,6 +17,7 @@ from tests.helpers.import_workflow import (
 )
 
 _LONG_PATH_LENGTH = 300
+_LONG_TEMP_FOLDER_LENGTH = 180
 
 
 _REAL_MKDIR = Path.mkdir
@@ -30,7 +31,7 @@ def _plain(path):
 
 
 class OspNativeCabImportTests(unittest.TestCase):
-    def _import_unicode_package(self, tmp_path, temp_parents):
+    def _import_unicode_package(self, tmp_path, temp_parent):
         project_name = "26-061 412 \u2013 Corporate Lot K, KS"
         ost_member = f"{project_name}.ost"
         image_member = (
@@ -66,9 +67,9 @@ class OspNativeCabImportTests(unittest.TestCase):
                 osp_importer_module, "get_default_working_dir", return_value=working_dir
             ),
             patch.object(
-                osp_importer_module,
-                "_extract_temp_parent_candidates",
-                return_value=list(temp_parents),
+                osp_importer_module.tempfile,
+                "gettempdir",
+                return_value=str(temp_parent),
             ),
             patch.object(
                 osp_importer_module.tempfile, "mkdtemp", side_effect=recording_mkdtemp
@@ -98,7 +99,7 @@ class OspNativeCabImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             mdb_importer, sql_importer, created = self._import_unicode_package(
-                tmp_path, [tmp_path / "temp", tmp_path / "fallback"]
+                tmp_path, tmp_path / "temp"
             )
             self.assertTrue(created)
             for path in created:
@@ -112,28 +113,29 @@ class OspNativeCabImportTests(unittest.TestCase):
             self.assertEqual(mdb_importer.calls[0][0], "ost")
             self.assertEqual(sql_importer.calls[0][0], "ost_mutation")
 
-    def test_the_long_path_fallback_never_creates_the_drive_root_folder(self):
-        drive_fallback = Path(Path(tempfile.gettempdir()).anchor) / "OSTVTemp"
-        self.assertIn(
-            drive_fallback, osp_importer_module._extract_temp_parent_candidates()
-        )
+    @skips.requires_windows
+    def test_long_member_paths_are_read_from_the_normal_temp_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            deep = tmp_path / ("deep_" * 40)
-            fallback = tmp_path / "f"
-            _, _, created = self._import_unicode_package(tmp_path, [deep, fallback])
+            tmp_path = Path(tmp).resolve()
+            temp_parent = tmp_path / (
+                "t" * (_LONG_TEMP_FOLDER_LENGTH - len(str(tmp_path)))
+            )
+            mdb_importer, sql_importer, created = self._import_unicode_package(
+                tmp_path, temp_parent
+            )
             extraction_dirs = [
                 path for path in created if path.name.startswith("ostv_osp_")
             ]
-            self.assertTrue(any(path.parent == fallback for path in extraction_dirs))
+            self.assertTrue(extraction_dirs)
             for path in extraction_dirs:
-                self.assertIn(path.parent, (deep, fallback))
+                self.assertEqual(path.parent, temp_parent)
             for path in created:
-                self.assertFalse(
-                    path == drive_fallback or path.is_relative_to(drive_fallback), path
+                self.assertTrue(path.is_relative_to(tmp_path), path)
+            self.assertEqual(list(temp_parent.iterdir()), [])
+            for importer in (mdb_importer, sql_importer):
+                self.assertEqual(
+                    importer.imported_image_contents, [b"%PDF-1.4 fixture"]
                 )
-                self.assertTrue(path.resolve().is_relative_to(tmp_path.resolve()), path)
-            self.assertEqual(list(fallback.iterdir()), [])
 
     def test_invalid_osp_stops_before_mdb_or_sql_import_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:

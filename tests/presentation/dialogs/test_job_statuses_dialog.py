@@ -518,6 +518,16 @@ class JobStatusesUnsavedChangesTests(unittest.TestCase):
                     self.assertEqual(dialog.isVisible(), visible)
                     self.assertEqual(dialog.tree.topLevelItem(0).text(1), "Opened")
 
+    def test_another_key_does_not_close_the_window(self):
+        dialog = self._dialog()
+        self._rename(dialog)
+        QTest.keyClick(dialog, QtCore.Qt.Key.Key_F2)
+        self.question.assert_not_called()
+        self.assertTrue(dialog.isVisible())
+        QTest.keyClick(dialog, QtCore.Qt.Key.Key_Return)
+        self.assertEqual(self.saves, [["Opened", "Bid"]])
+        self.assertFalse(dialog.isVisible())
+
     def test_every_kind_of_change_is_asked_about(self):
         self.question.return_value = None
         for name, change in (

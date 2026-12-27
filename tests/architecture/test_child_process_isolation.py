@@ -156,6 +156,8 @@ def uses_worker_pool(source):
             alias.name.split(".")[0] in _WORKER_POOL_NAMES for alias in node.names
         ):
             return True
+        if isinstance(node, ast.Attribute) and node.attr in _WORKER_POOL_NAMES:
+            return True
         if isinstance(node, ast.ImportFrom) and (
             (node.module or "").split(".")[0] in _WORKER_POOL_NAMES
             or any(alias.name in _WORKER_POOL_NAMES for alias in node.names)
@@ -269,6 +271,14 @@ def borrowed(self):
                 self.assertEqual(violations_in(source), [f"<source>:2: {finding}"])
                 self.assertRegex(source, _SPAWN_MARKERS)
 
+    def test_an_async_function_does_not_borrow_the_environment_of_another(self):
+        source = (
+            "import subprocess\n"
+            f"def f(self):\n    env = {HELPER}(self)\n"
+            'async def g():\n    subprocess.run(["x"], env=env)\n'
+        )
+        self.assertEqual(len(violations_in(source)), 1)
+
     def test_an_annotated_variable_is_isolated_only_when_the_helper_made_it(self):
         for call, found in ((f"{HELPER}(self)", 0), ("dict(os.environ)", 1)):
             with self.subTest(call=call):
@@ -286,12 +296,26 @@ def borrowed(self):
             ("from multiprocessing import Pool\n", True),
             ("from multiprocessing.pool import ThreadPool\n", True),
             ("from concurrent.futures import ProcessPoolExecutor\n", True),
+            (
+                "import concurrent.futures\nconcurrent.futures.ProcessPoolExecutor()\n",
+                True,
+            ),
+            (
+                "from concurrent import futures\nfutures.ProcessPoolExecutor()\n",
+                True,
+            ),
+            (
+                "import concurrent.futures\nconcurrent.futures.ThreadPoolExecutor()\n",
+                False,
+            ),
             ("from concurrent.futures import ThreadPoolExecutor\n", False),
             ("from . import support\n", False),
             ("import os\n", False),
         ):
             with self.subTest(source=source):
                 self.assertIs(uses_worker_pool(source), expected)
+                if expected:
+                    self.assertRegex(source, _SPAWN_MARKERS)
 
     def test_a_child_started_under_another_name_may_be_isolated(self):
         self.assertEqual(

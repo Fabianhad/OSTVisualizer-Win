@@ -13,7 +13,7 @@ from pathlib import Path
 
 from tests.helpers import skips
 from tests.helpers.child_environment import isolated_child_environment, real_profile
-from tests.helpers.msi_authoring import read_table, word_count
+from tests.helpers.msi_authoring import evaluate, read_table, word_count
 from tests.paths import REPO_ROOT
 from tools import build_msi
 
@@ -271,6 +271,267 @@ class BuiltPackageTests(unittest.TestCase):
         self.assertIn("OstvRefuseBothScopes", interface)
         self.assertNotIn("OstvRefusePerUserBesideMachine", interface)
         self.assertNotIn("OstvDefaultUserFolder", interface)
+
+    def test_the_package_keeps_its_name_version_maker_and_upgrade_code(self):
+        properties = dict(self.rows("SELECT `Property`, `Value` FROM `Property`"))
+        self.assertEqual(
+            {
+                name: properties.get(name)
+                for name in (
+                    "ProductName",
+                    "ProductVersion",
+                    "Manufacturer",
+                    "ProductLanguage",
+                    "UpgradeCode",
+                    "ARPPRODUCTICON",
+                    "DefaultUIFont",
+                )
+            },
+            {
+                "ProductName": "OST Visualizer",
+                "ProductVersion": "9.8.7",
+                "Manufacturer": "Fabian J",
+                "ProductLanguage": "1033",
+                "UpgradeCode": "{8434E789-7060-45BA-B9F5-3981CF97EA0A}",
+                "ARPPRODUCTICON": "addremoveicon.ico",
+                "DefaultUIFont": "WixUI_Font_Normal",
+            },
+        )
+        self.assertEqual(
+            self.rows("SELECT `Name` FROM `Icon`"), [("addremoveicon.ico",)]
+        )
+
+    def test_the_scope_page_has_its_texts_and_its_three_buttons(self):
+        texts = self.config["texts"]
+        controls = {
+            row[0]: row[1:]
+            for row in self.rows(
+                "SELECT `Control`, `Type`, `Property`, `Text` FROM `Control` "
+                "WHERE `Dialog_` = 'OstvInstallScopeDlg'"
+            )
+        }
+        self.assertEqual(
+            controls,
+            {
+                "BothScopes": ("RadioButtonGroup", "WixAppFolder", ""),
+                "Back": ("PushButton", "", "&Back"),
+                "Next": ("PushButton", "", "&Next"),
+                "Cancel": ("PushButton", "", "Cancel"),
+                "BannerBitmap": ("Bitmap", "", "WixUI_Bmp_Banner"),
+                "BannerLine": ("Line", "", ""),
+                "BottomLine": ("Line", "", ""),
+                "Title": ("Text", "", "{\\WixUI_Font_Title}Installation Scope"),
+                "Description": (
+                    "Text",
+                    "",
+                    "Choose the installation scope and folder",
+                ),
+                "PerUserDescription": ("Text", "", texts["per_user_description"]),
+                "PerMachineDescription": (
+                    "Text",
+                    "",
+                    texts["per_machine_description"],
+                ),
+            },
+        )
+        self.assertEqual(
+            self.rows(
+                "SELECT `Width`, `Height`, `Attributes`, `Title`, `Control_First`, "
+                "`Control_Default`, `Control_Cancel` FROM `Dialog` "
+                "WHERE `Dialog` = 'OstvInstallScopeDlg'"
+            ),
+            [
+                (
+                    "370",
+                    "270",
+                    "23",
+                    "[ProductName] Setup",
+                    "BothScopes",
+                    "Next",
+                    "Cancel",
+                )
+            ],
+        )
+
+    def test_every_page_font_is_in_the_package(self):
+        self.assertEqual(
+            sorted(
+                self.rows(
+                    "SELECT `TextStyle`, `FaceName`, `Size`, `StyleBits` FROM `TextStyle`"
+                )
+            ),
+            [
+                ("WixUI_Font_Bigger", "Tahoma", "12", ""),
+                ("WixUI_Font_Emphasized", "Tahoma", "8", "1"),
+                ("WixUI_Font_Normal", "Tahoma", "8", ""),
+                ("WixUI_Font_Title", "Tahoma", "9", "1"),
+            ],
+        )
+
+    def test_the_buttons_do_their_steps_in_order(self):
+        steps = {}
+        for dialog, control, event, argument, condition, order in self.rows(
+            "SELECT `Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, "
+            "`Ordering` FROM `ControlEvent`"
+        ):
+            steps.setdefault((dialog, control), []).append(
+                (int(order), event, argument, condition)
+            )
+        folder = "[WIXUI_INSTALLDIR]"
+        for button, expected in (
+            (("ExitDialog", "Finish"), [(999, "EndDialog", "Return", "1")]),
+            ((SCOPE_DIALOG, "Cancel"), [(1, "SpawnDialog", "CancelDlg", "1")]),
+            (
+                ("InstallDirDlg", "Next"),
+                [
+                    (1, "CheckTargetPath", folder, "1"),
+                    (3, "SetTargetPath", folder, "1"),
+                    (4, "NewDialog", "VerifyReadyDlg", "1"),
+                ],
+            ),
+            (
+                ("InstallDirDlg", "ChangeFolder"),
+                [
+                    (1, "[_BrowseProperty]", folder, "1"),
+                    (2, "SpawnDialog", "BrowseDlg", "1"),
+                ],
+            ),
+            (
+                ("BrowseDlg", "OK"),
+                [
+                    (1, "CheckTargetPath", folder, "1"),
+                    (3, "SetTargetPath", "[_BrowseProperty]", "1"),
+                    (4, "EndDialog", "Return", "1"),
+                ],
+            ),
+        ):
+            with self.subTest(button=button):
+                self.assertEqual(sorted(steps[button]), expected)
+        self.assertEqual(
+            [step[0] for step in sorted(steps[(SCOPE_DIALOG, "Next")])],
+            [1, 2, 3, 4, 5, 6],
+        )
+        after_license = [
+            step
+            for step in sorted(steps[("LicenseAgreementDlg", "Next")])
+            if step[1] != "SpawnWaitDialog"
+        ]
+        self.assertEqual([step[0] for step in after_license], list(range(1, 10)))
+        self.assertEqual(after_license[6][1:3], ("SetTargetPath", folder))
+        patching = "Installed AND PATCH"
+        self.assertIn(
+            (1, "NewDialog", "VerifyReadyDlg", patching), steps[("WelcomeDlg", "Next")]
+        )
+        self.assertIn(
+            (2, "NewDialog", "WelcomeDlg", patching), steps[("VerifyReadyDlg", "Back")]
+        )
+
+    def test_the_refusals_leave_an_installed_copy_alone(self):
+        conditions = dict(
+            self.rows("SELECT `Action`, `Condition` FROM `InstallExecuteSequence`")
+        )
+        machine_folder = {"OSTV_MACHINE_INSTALLDIR": "M"}
+        machine_classes = {"OSTV_MACHINE_CLASSES": "C"}
+        user = {"OSTV_USER_INSTALLDIR": "U"}
+        per_user = {"OstvPerUser": "1"}
+        for action, applies, others in (
+            (
+                "OstvRefuseBothScopes",
+                (user | machine_folder, user | machine_classes),
+                (user, machine_folder, machine_classes),
+            ),
+            (
+                "OstvRefusePerUserBesideMachine",
+                (per_user | machine_folder, per_user | machine_classes),
+                (per_user, per_user | user, machine_folder, machine_classes),
+            ),
+            (
+                "OstvRefusePerMachineBesideUser",
+                (user,),
+                (user | per_user, machine_folder, {}),
+            ),
+            (
+                "OstvKeepMachineFolder",
+                (machine_folder,),
+                (machine_folder | per_user, machine_folder | {"INSTALLDIR": "D"}, {}),
+            ),
+        ):
+            for state in applies:
+                with self.subTest(action=action, applies=state):
+                    self.assertTrue(evaluate(conditions[action], state))
+                    self.assertFalse(
+                        evaluate(conditions[action], state | {"Installed": "1"})
+                    )
+            for state in others:
+                with self.subTest(action=action, does_not_apply=state):
+                    self.assertFalse(evaluate(conditions[action], state))
+
+    def test_an_upgrade_looks_for_the_remembered_folder(self):
+        self.assertEqual(
+            sorted(self.rows("SELECT `Root`, `Key`, `Name` FROM `RegLocator`")),
+            [
+                ("1", "Software\\OST Visualizer", "InstallDir"),
+                (
+                    "2",
+                    "Software\\Classes\\OSTVisualizer.ost\\shell\\open\\command",
+                    "",
+                ),
+                ("2", "Software\\OST Visualizer", "InstallDir"),
+            ],
+        )
+
+    def test_every_file_lands_in_the_subfolder_it_was_staged_in(self):
+        folders = {
+            row[0]: row[1:]
+            for row in self.rows(
+                "SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`"
+            )
+        }
+        homes = dict(self.rows("SELECT `Component`, `Directory_` FROM `Component`"))
+        placed = set()
+        for name, component in self.rows("SELECT `FileName`, `Component_` FROM `File`"):
+            parts, folder = [name.split("|")[-1]], homes[component]
+            while folder != "INSTALLDIR":
+                folder, own = folders[folder]
+                parts.insert(0, own.split("|")[-1])
+            placed.add("/".join(parts))
+        self.assertEqual(placed, {*STAGED, "ost_visualizer/resources/icon.ico"})
+
+    def test_back_from_the_last_page_of_a_repair_never_opens_the_license(self):
+        [condition] = [
+            row[1]
+            for row in self.rows(
+                "SELECT `Argument`, `Condition` FROM `ControlEvent` "
+                "WHERE `Dialog_` = 'VerifyReadyDlg' AND `Control_` = 'Back'"
+            )
+            if row[0] == "LicenseAgreementDlg"
+        ]
+        for found in (
+            "OSTV_MACHINE_INSTALLDIR",
+            "OSTV_MACHINE_CLASSES",
+            "OSTV_USER_INSTALLDIR",
+        ):
+            with self.subTest(found=found):
+                self.assertTrue(evaluate(condition, {found: "X"}))
+                self.assertFalse(evaluate(condition, {found: "X", "Installed": "1"}))
+
+    def test_the_pages_windows_installer_opens_by_itself_are_in_the_package(self):
+        dialogs = {row[0] for row in self.rows("SELECT `Dialog` FROM `Dialog`")}
+        self.assertLessEqual(
+            {
+                "ErrorDlg",
+                "FatalError",
+                "FilesInUse",
+                "MsiRMFilesInUse",
+                "PrepareDlg",
+                "ProgressDlg",
+                "ResumeDlg",
+                "UserExit",
+                "ExitDialog",
+                "MaintenanceWelcomeDlg",
+            },
+            dialogs,
+        )
 
 
 if __name__ == "__main__":

@@ -15,14 +15,17 @@ from ost_visualizer.application.dtos.collaboration_dtos import DatabaseMutationR
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     DatabaseWriteError,
 )
+from ost_visualizer.application.services.project_operations_service import (
+    bid_open_failure_message,
+)
 from ost_visualizer.domain.services import uom_service
 from ost_visualizer.infrastructure.database.connection_wrapper import CursorLease
+from ost_visualizer.infrastructure.database.reader_router import DatabaseProjectReader
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.database.writer_router import DatabaseProjectWriter
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.exporters.ost_exporter import OstExporter
 from ost_visualizer.infrastructure.mdb.importers.ost_importer import OstImporter
-from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
 from ost_visualizer.infrastructure.mdb.schema_compatibility import MdbReadError
 from ost_visualizer.infrastructure.mdb.schema_contract import (
@@ -178,12 +181,10 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
         self.default_layers = self.stored()["BidLayers"]
         self.uids = _seed(self.path)
         self.bid = str(self.uids["Bids"])
-        self.reader = MdbReader(self.manager)
+        descriptors = SimpleNamespace(resolve=lambda _locator: None)
+        self.reader = DatabaseProjectReader(self.manager, descriptors, object())
         self.writer = DatabaseProjectWriter(
-            self.manager,
-            SimpleNamespace(resolve=lambda _locator: None),
-            object(),
-            object(),
+            self.manager, descriptors, object(), object()
         )
 
     def stored(self):
@@ -403,9 +404,9 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                     with self.assertRaises(MdbReadError) as unread:
                         repository.load_bid(self.bid, self.database)
                     self.assertTrue(hits)
-                    self.assertEqual(
-                        str(unread.exception), f"The {kind} could not be read. {_CLOSE}"
-                    )
+                    text = f"The {kind} could not be read. {_CLOSE}"
+                    self.assertEqual(str(unread.exception), text)
+                    self.assertIn(text, bid_open_failure_message(unread.exception))
         for table in ("BidAreas", "BidSettings"):
             for mode in ("columns", "rows"):
                 with (
@@ -419,6 +420,76 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                         "BidAreas" in bid.unread_tables, table == "BidAreas"
                     )
         self.assertEqual(len(repository.load_bid(self.bid, self.database).bid_areas), 1)
+
+    def test_a_metric_bid_never_opens_with_imperial_units(self):
+        self.manager.close()
+        connection = access._connect_mdb(self.path)
+        connection.execute("UPDATE Bids SET MeasureBase=1")
+        connection.execute(
+            "UPDATE BidConditions SET UOM1=?, UOM2=?, UOM3=?",
+            *[uom_service.UOM_M] * 3,
+        )
+        connection.commit()
+        connection.close()
+        repository = FileProjectRepository(MdbFileParser(parser=self.reader))
+        self.assertTrue(repository.load_file(self.database).success)
+        reads = (
+            lambda: repository.load_bid(self.bid, self.database).bid_conditions,
+            lambda: self.reader.get_condition_family(self.database, self.bid)[0],
+        )
+        before = [[condition.uom1 for condition in read().values()] for read in reads]
+        self.assertEqual(before, [[uom_service.UOM_M]] * 2)
+        for read in reads:
+            for mode in ("columns", "rows"):
+                with self.subTest(read=reads.index(read), mode=mode):
+                    with (
+                        _unreadable(mode, "Bids") as hits,
+                        self.assertRaises(MdbReadError) as unread,
+                    ):
+                        read()
+                    self.assertTrue(hits)
+                    self.assertEqual(
+                        str(unread.exception),
+                        f"The bid details could not be read. {_CLOSE}",
+                    )
+        self.assertEqual(
+            [[condition.uom1 for condition in read().values()] for read in reads],
+            before,
+        )
+
+    def test_condition_folders_in_a_ring_keep_their_conditions_reachable(self):
+        self.manager.close()
+        folder = self.uids["BidConditionFolders"]
+        connection = access._connect_mdb(self.path)
+        connection.execute(
+            "INSERT INTO BidConditionFolders (UID, BidUID, Name, ParentUID) "
+            "VALUES (?, ?, 'Other', ?)",
+            folder + 900,
+            int(self.bid),
+            folder,
+        )
+        connection.execute(
+            "UPDATE BidConditionFolders SET ParentUID=? WHERE UID=?",
+            folder + 900,
+            folder,
+        )
+        connection.execute("UPDATE BidConditions SET BidConditionFolderUID=?", folder)
+        connection.commit()
+        connection.close()
+        before = self.stored()
+        repository = FileProjectRepository(MdbFileParser(parser=self.reader))
+        self.assertTrue(repository.load_file(self.database).success)
+        with self.assertLogs(self.reader.logger, "WARNING"):
+            bid = repository.load_bid(self.bid, self.database)
+        self.assertEqual(
+            {uid: item.parent_uid for uid, item in bid.bid_condition_folders.items()},
+            {str(folder): "", str(folder + 900): ""},
+        )
+        self.assertEqual(
+            [condition.folder_uid for condition in bid.bid_conditions.values()],
+            [str(folder)],
+        )
+        self.assertEqual(self.stored(), before)
 
 
 if __name__ == "__main__":

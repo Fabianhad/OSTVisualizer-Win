@@ -13,6 +13,7 @@ from ...domain.entities.takeoff import (
 from ...shared.texts import (
     REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_A_ROW_WITHOUT_A_NUMBER,
     REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_ROW_OF_THE_TABLE,
+    REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_DAMAGED_IN_THE_DATABASE_AND_NOT,
     REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_BID_IS_NO_LONGER_UPDATED,
     REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_ITEM_CHANGED_IN_ANOTHER_SESSION,
 )
@@ -167,15 +168,28 @@ def _without_the_rows_of_bid(
     )
 
 
-def _damage_message(row: DamagedRow) -> str:
+def _row_name(row: DamagedRow) -> str:
     label = (
         REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_ROW_OF_THE_TABLE
         if row.uid
         else REMOTE_CHANGE_RECONCILIATION_SERVICE_LABEL_A_ROW_WITHOUT_A_NUMBER
     )
+    return label.format(uid=row.uid, table=row.table)
+
+
+def _damage_message(row: DamagedRow) -> str:
     return REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_THIS_BID_IS_NO_LONGER_UPDATED.format(
-        row=label.format(uid=row.uid, table=row.table)
+        row=_row_name(row)
     )
+
+
+def _tables_read_whole(hydrated: HydratedDatabaseChangeBatch) -> set[str]:
+    tables: set[str] = set()
+    if hydrated.hierarchy_file is not None:
+        tables |= {"BidProjects", "Bids"}
+    if hydrated.default_layers is not None:
+        tables.add("BidLayers")
+    return tables
 
 
 _CONDITION_TYPE_RESOURCE_TYPES = frozenset(
@@ -302,6 +316,7 @@ class RemoteChangeReconciliationService:
         self._drafts = drafts
         self._conflict_resolution = conflict_resolution
         self._damaged_bid: tuple[str, Bid | None, DamagedBid] | None = None
+        self._named_shared_rows: dict[str, set[DamagedRow]] = {}
 
     def capture_navigation_owner(self, database_id: str) -> Bid | None:
         active_ref = self._project_data.get_current_bid_ref()
@@ -341,6 +356,23 @@ class RemoteChangeReconciliationService:
             )
             self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
         return _without_the_rows_of_bid(hydrated, bid_uid)
+
+    def _name_damaged_shared_rows(self, hydrated: HydratedDatabaseChangeBatch) -> None:
+        database_id = hydrated.batch.database_id
+        named = self._named_shared_rows.get(database_id, set())
+        found = hydrated.damaged_shared_rows
+        read = _tables_read_whole(hydrated)
+        self._named_shared_rows[database_id] = {
+            row for row in named if row.table not in read
+        }.union(found)
+        new = [row for row in found if row not in named]
+        if new:
+            self._event_bus.publish(
+                AppEvents.STATUS_NOTICE,
+                message=REMOTE_CHANGE_RECONCILIATION_SERVICE_MESSAGE_DAMAGED_IN_THE_DATABASE_AND_NOT.format(
+                    rows=", ".join(_row_name(row) for row in new)
+                ),
+            )
 
     def _keep_pages_of_damaged_bids(
         self, hydrated: HydratedDatabaseChangeBatch
@@ -403,6 +435,7 @@ class RemoteChangeReconciliationService:
                 failure_kind=ReconciliationFailureKind.MALFORMED_PAYLOAD,
             )
         self._replace_database_snapshots(hydrated)
+        self._name_damaged_shared_rows(hydrated)
         self._keep_pages_of_damaged_bids(hydrated)
         if active_ref is None or active_ref.file_path != batch.database_id:
             return self._apply_without_active_bid(

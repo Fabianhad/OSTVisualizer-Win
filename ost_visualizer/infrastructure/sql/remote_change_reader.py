@@ -44,6 +44,7 @@ from ...shared.texts import (
     REMOTE_CHANGE_READER_MESSAGE_THE_SQL_TAKEOFF_HYDRATION_BATCH_RETURNED,
 )
 from ..database.bid_owned_identity import DamagedBidRowError
+from ..mdb.components.hierarchy_reader import DamagedRows
 from .connection_manager import SqlConnectionManager, begin_snapshot_transaction
 from .descriptor_connection import SqlDescriptorConnectionFactory
 from .reader import SqlProjectReader
@@ -308,18 +309,21 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
                     connection,
                     tuple(sorted(needs.takeoff_bids)),
                 )
-        damaged: dict[int, DamagedRow] = {}
+        damaged_rows = DamagedRows()
+        damaged = damaged_rows.by_bid
         hierarchy_file = None
         hierarchy_cdn_types = {}
         default_layers = None
         settings_defaults = None
         if needs.needs_hierarchy:
             hierarchy_file, hierarchy_cdn_types = self._reader.parse_file_connection(
-                batch.database_id, connection, damaged
+                batch.database_id, connection, damaged_rows
             )
             settings_defaults = self._reader._parse_settings_defaults(connection)
         if needs.needs_default_layers:
-            default_layers = tuple(self._reader._parse_default_layers(connection))
+            default_layers = tuple(
+                self._reader._parse_default_layers(connection, damaged_rows.of_no_bid)
+            )
         master_data = self._hydrate_master_data(connection, needs.master_resource_types)
         cover_sheet_by_bid = {}
         for bid_uid in sorted(needs.cover_sheet_bids):
@@ -344,7 +348,7 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             )
         )
         bid_data_by_bid = self._hydrate_bid_data(
-            connection, hydration_changes, needs.bid_data_bids, damaged
+            connection, hydration_changes, needs.bid_data_bids, damaged_rows
         )
         _note_damaged_takeoffs(damaged, bid_data_by_bid, conditions_by_bid)
         return HydratedDatabaseChangeBatch(
@@ -365,6 +369,7 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             page_delete_content_uids_by_bid=page_delete_content_uids_by_bid,
             settings_defaults=settings_defaults,
             damaged_rows_by_bid=damaged,
+            damaged_shared_rows=tuple(dict.fromkeys(damaged_rows.of_no_bid)),
         )
 
     @staticmethod
@@ -528,7 +533,7 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
         connection,
         hydration_changes,
         bid_data_bids: set,
-        damaged: dict[int, DamagedRow],
+        damaged_rows: DamagedRows,
     ):
         families_by_bid = {
             bid_uid: replaced_bid_content_families(
@@ -543,14 +548,23 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             return bid_data_by_bid
         schema = self._reader._schema(connection)
         for bid_uid in sorted(bid_data_bids):
-            with _damage_noted(damaged, bid_uid):
+            with _damage_noted(damaged_rows.by_bid, bid_uid):
                 bid_data_by_bid[bid_uid] = self._hydrate_bid_data_for_bid(
-                    connection, str(bid_uid), families_by_bid[bid_uid], schema
+                    connection,
+                    str(bid_uid),
+                    families_by_bid[bid_uid],
+                    schema,
+                    damaged_rows.of_no_bid,
                 )
         return bid_data_by_bid
 
     def _hydrate_bid_data_for_bid(
-        self, connection, bid_key: str, families: set, schema
+        self,
+        connection,
+        bid_key: str,
+        families: set,
+        schema,
+        damaged_rows_of_no_bid: list[DamagedRow] | None = None,
     ) -> BidLoadResult:
         needs_page_graph = bool(
             families
@@ -595,7 +609,9 @@ class SqlRemoteChangeReader(IRemoteChangeReader):
             else {}
         )
         layers = (
-            self._reader._parse_bid_layers_for_sidebar(connection, bid_key)
+            self._reader._parse_bid_layers_for_sidebar(
+                connection, bid_key, damaged_rows_of_no_bid
+            )
             if CollaborationResourceFamily.LAYERS.value in families
             else []
         )

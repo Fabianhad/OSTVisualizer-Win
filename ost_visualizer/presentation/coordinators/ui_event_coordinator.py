@@ -252,6 +252,7 @@ from ..utils.overlay_context_menu import (
 )
 from ..utils.qt_callback_bridge import QtVoidCallback
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.uncertain_save import raise_uncertain_save, save_or_reload
 from ..utils.view_context_menu import build_selected_takeoff_context_state
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
 from ..visualization.utils.source_signature import invalidate_source_files
@@ -744,6 +745,7 @@ class UIEventCoordinator:
                 self._condition_handler.on_create_folder_requested
             )
             sidebar.folder_renamed.connect(self._condition_handler.on_folder_renamed)
+            sidebar.typed_name_lost.connect(self._tell_change_stopped_by_bid_lock)
             sidebar.read_again_requested.connect(self._read_condition_folders_again)
             sidebar.folder_delete_requested.connect(
                 self._condition_handler.on_folder_delete_requested
@@ -911,6 +913,7 @@ class UIEventCoordinator:
             sidebar.layers_show_all.connect(self._on_layers_show_all)
             sidebar.layer_moved.connect(self._on_layer_moved)
             sidebar.layer_renamed.connect(self._on_layer_renamed)
+            sidebar.typed_name_lost.connect(self._tell_change_stopped_by_bid_lock)
             sidebar.read_again_requested.connect(self._read_layers_panel_again)
 
     def _refresh_layer_usage_for_delete(self, sidebar) -> None:
@@ -1463,8 +1466,12 @@ class UIEventCoordinator:
     def _page_edit_allowed_or_lock_told(self, bid_ref: BidRef | None = None) -> bool:
         if self.ui_access_manager.is_allowed(Feature.EDIT_PAGE_SETTINGS):
             return True
+        self._tell_change_stopped_by_bid_lock(bid_ref)
+        return False
+
+    def _tell_change_stopped_by_bid_lock(self, bid_ref: BidRef | None = None) -> None:
         if not self.ui_access_manager.is_bid_locked():
-            return False
+            return
         selected = self.ui_state_manager.get_selected_bid_ref()
         if (
             selected
@@ -1474,7 +1481,6 @@ class UIEventCoordinator:
             )
         ):
             self.tell_bid_locked_before_the_save()
-        return False
 
     def _tell_if_refused_by_bid_lock(self, result: QueuedMutationResult) -> bool:
         if result.rejection_reason != MutationRejectionReason.BID_LOCKED:
@@ -2693,11 +2699,14 @@ class UIEventCoordinator:
     def _save_bid_areas_from_dialog(self, bid_ref, changes):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_PAGE_SETTINGS):
             return locked_bid_save_result(self.ui_access_manager)
-        result = self._project_write_service.save_bid_areas_result(
+        result = self.save_for_dialog(
             bid_ref.file_path,
-            bid_ref.bid_uid,
-            changes,
-            publish_database_refreshed_after_write=False,
+            lambda: self._project_write_service.save_bid_areas_result(
+                bid_ref.file_path,
+                bid_ref.bid_uid,
+                changes,
+                publish_database_refreshed_after_write=False,
+            ),
         )
         if not result.write_success:
             return result
@@ -2799,6 +2808,7 @@ class UIEventCoordinator:
         if values is None:
             return
         employees, pay_classes = values
+        told = []
         resources = (
             ResourceRef(
                 CollaborationResourceType.EMPLOYEES_COLLECTION.value, "database"
@@ -2845,7 +2855,7 @@ class UIEventCoordinator:
                         else self._project_read_service
                     ).get_master_data_uids_in_use(file_path, "pay_classes"),
                     save_fn=lambda changes: self._save_master_employees_result(
-                        file_path, changes
+                        file_path, changes, told
                     ),
                     save_async_fn=(
                         lambda changes, completed: lease_session.submit_mutation(
@@ -2866,7 +2876,7 @@ class UIEventCoordinator:
                     if uses_sql_queue
                     else None,
                     pay_classes_save_fn=lambda changes: self._save_master_pay_classes(
-                        file_path, changes
+                        file_path, changes, told
                     ),
                     pay_classes_save_async_fn=(
                         lambda changes, completed: lease_session.submit_mutation(
@@ -2916,6 +2926,7 @@ class UIEventCoordinator:
         job_statuses = read_job_statuses()
         if job_statuses is None:
             return
+        told = []
         resources = (
             ResourceRef(
                 CollaborationResourceType.JOB_STATUSES_COLLECTION.value,
@@ -2950,7 +2961,7 @@ class UIEventCoordinator:
                         else self._project_read_service
                     ).get_master_data_uids_in_use(file_path, "job_statuses"),
                     save_fn=lambda changes: self._save_master_job_statuses(
-                        file_path, changes
+                        file_path, changes, told
                     ),
                     save_async_fn=(
                         lambda changes, completed: lease_session.submit_mutation(
@@ -3106,6 +3117,7 @@ class UIEventCoordinator:
         pay_classes = read_pay_classes()
         if pay_classes is None:
             return
+        told = []
         resources = (
             ResourceRef(
                 CollaborationResourceType.PAY_CLASSES_COLLECTION.value,
@@ -3143,7 +3155,7 @@ class UIEventCoordinator:
                         else self._project_read_service
                     ).get_master_data_uids_in_use(file_path, "pay_classes"),
                     save_fn=lambda changes: self._save_master_pay_classes(
-                        file_path, changes
+                        file_path, changes, told
                     ),
                     save_async_fn=(
                         lambda changes, completed: lease_session.submit_mutation(
@@ -3480,47 +3492,63 @@ class UIEventCoordinator:
             completed,
         )
 
-    def _save_master_employees_result(self, file_path: str, changes):
+    def _warn_not_refreshed_once(self, message: str, told: list[str]) -> None:
+        if message in told:
+            return
+        told.append(message)
+        show_warning(
+            self.main_window, UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR, message
+        )
+
+    def _save_master_employees_result(self, file_path: str, changes, told: list[str]):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        result = self._project_write_service.save_employees_result(file_path, changes)
+        result = self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.save_employees_result(
+                file_path, changes
+            ),
+        )
         if result.refresh_failed:
-            show_warning(
-                self.main_window,
-                UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT,
+            self._warn_not_refreshed_once(
+                UI_EVENT_COORDINATOR_MESSAGE_THE_EMPLOYEE_CHANGES_WERE_SAVED_BUT, told
             )
         return result
 
-    def _save_master_job_statuses(self, file_path: str, changes):
+    def _save_master_job_statuses(self, file_path: str, changes, told: list[str]):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        result = self._project_write_service.save_job_statuses(file_path, changes)
+        result = self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.save_job_statuses(file_path, changes),
+        )
         if save_result_refresh_failed(result):
-            show_warning(
-                self.main_window,
-                UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED,
+            self._warn_not_refreshed_once(
+                UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED, told
             )
         return result
 
-    def _save_master_pay_classes(self, file_path: str, changes):
+    def _save_master_pay_classes(self, file_path: str, changes, told: list[str]):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        result = self._project_write_service.save_pay_classes(file_path, changes)
+        result = self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.save_pay_classes(file_path, changes),
+        )
         if save_result_refresh_failed(result):
-            show_warning(
-                self.main_window,
-                UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED,
+            self._warn_not_refreshed_once(
+                UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED, told
             )
         return result
 
     def _save_master_condition_types(self, file_path: str, changes) -> dict | None:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
-        result = self._project_write_service.save_condition_types_result(
-            file_path, changes
+        result = self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.save_condition_types_result(
+                file_path, changes
+            ),
         )
         if not result.write_success:
             return None
@@ -3593,8 +3621,11 @@ class UIEventCoordinator:
     def _delete_master_condition_types(self, file_path: str, uids: list):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
-        result = self._project_write_service.delete_condition_types_result(
-            file_path, uids
+        result = self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.delete_condition_types_result(
+                file_path, uids
+            ),
         )
         if result.refresh_failed:
             show_warning(
@@ -3609,8 +3640,11 @@ class UIEventCoordinator:
     ) -> str | None:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
-        result = self._project_write_service.insert_default_layer_result(
-            file_path, name, after_sequence
+        result = self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.insert_default_layer_result(
+                file_path, name, after_sequence
+            ),
         )
         if not result.write_success or result.value is None:
             return None
@@ -3625,15 +3659,23 @@ class UIEventCoordinator:
     def _delete_default_layers_from_dialog(self, file_path: str, layer_uids: list):
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return None
-        return self._project_write_service.delete_default_layers(file_path, layer_uids)
+        return self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.delete_default_layers(
+                file_path, layer_uids
+            ),
+        )
 
     def _update_default_layer_show_from_dialog(
         self, file_path: str, layer_uid: str, show: bool
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        return self._project_write_service.update_default_layer_show(
-            file_path, layer_uid, show
+        return self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.update_default_layer_show(
+                file_path, layer_uid, show
+            ),
         )
 
     def _update_all_default_layers_show_from_dialog(
@@ -3641,8 +3683,11 @@ class UIEventCoordinator:
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        return self._project_write_service.update_all_default_layers_show(
-            file_path, show
+        return self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.update_all_default_layers_show(
+                file_path, show
+            ),
         )
 
     def _update_default_layer_name_from_dialog(
@@ -3650,8 +3695,11 @@ class UIEventCoordinator:
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        return self._project_write_service.update_default_layer_name(
-            file_path, layer_uid, name
+        return self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.update_default_layer_name(
+                file_path, layer_uid, name
+            ),
         )
 
     def _move_default_layer_from_dialog(
@@ -3659,8 +3707,11 @@ class UIEventCoordinator:
     ) -> bool:
         if not self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA):
             return False
-        return self._project_write_service.swap_default_layer_sequence(
-            file_path, layer_uid, neighbor_uid
+        return self.save_for_dialog(
+            file_path,
+            lambda: self._project_write_service.swap_default_layer_sequence(
+                file_path, layer_uid, neighbor_uid
+            ),
         )
 
     def _resolve_master_data_file_path(self) -> str | None:
@@ -4799,6 +4850,13 @@ class UIEventCoordinator:
         selected_database_id = self.ui_state_manager.selected_file_path
         selected_node_before = self.main_window.project_view.get_selected_node_state()
         self._do_file_refresh()
+        active_bid_is_loaded = (
+            active_bid is not None
+            and active_bid.file_path == database_id
+            and self.project_data.get_bid(active_bid) is not None
+        )
+        if active_bid_is_loaded:
+            self._resolve_bid_lock_state(active_bid)
         if (
             not condition_family_projected
             and self.project_data.get_current_file_path()
@@ -4845,8 +4903,7 @@ class UIEventCoordinator:
             return
         if active_bid.file_path != database_id:
             return
-        if self.project_data.get_bid(active_bid) is not None:
-            self._resolve_bid_lock_state(active_bid)
+        if active_bid_is_loaded:
             self.ui_access_manager.refresh()
             self._update_menu_state()
             self.main_window.project_view.restore_bid_selection(active_bid)
@@ -5944,6 +6001,36 @@ class UIEventCoordinator:
             return True
         return bool(self._deferred_persistence.flush_for_file(file_path))
 
+    def save_or_reload(
+        self,
+        file_path: str,
+        save: Callable[[], object],
+        *,
+        show: Callable[[str], None] | None = None,
+        uncertain: object | None = None,
+    ) -> object | None:
+        return save_or_reload(
+            save, lambda: self.recover_uncertain_save(file_path, show), uncertain
+        )
+
+    def recover_uncertain_save(
+        self, file_path: str, show: Callable[[str], None] | None = None
+    ) -> None:
+        self._plan_view_handler.recover_uncertain_save(file_path, show=show)
+
+    def save_for_dialog(self, file_path: str, save: Callable[[], object]) -> object:
+        return self.save_or_reload(file_path, save, show=raise_uncertain_save)
+
+    def _save_page_dialog(
+        self, file_path: str, title: str, save: Callable[[], object]
+    ) -> object:
+        return self.save_or_reload(
+            file_path,
+            save,
+            show=lambda message: show_warning(self.main_window, title, message),
+            uncertain=True,
+        )
+
     def _flush_or_tell_lost_change(self, file_path: str) -> bool:
         if self._flush_deferred_for_file(file_path):
             return True
@@ -6158,7 +6245,9 @@ class UIEventCoordinator:
                 MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
             }:
                 return
-            self._tell_if_refused_by_bid_lock(result)
+            self._on_queued_page_change_complete(
+                result, UI_EVENT_COORDINATOR_TITLE_SET_SCALE
+            )
             bid_ref = self.ui_state_manager.get_selected_bid_ref()
             if (
                 bid_ref is not None
@@ -6181,7 +6270,13 @@ class UIEventCoordinator:
             return
         success = False
         try:
-            success = bool(write_svc.save_page_scale(file_path, page_uid, sf1, sf2))
+            success = self.save_or_reload(
+                file_path,
+                lambda: bool(write_svc.save_page_scale(file_path, page_uid, sf1, sf2)),
+            )
+            if success is None:
+                self._update_settings_bar(page_uid)
+                return
         except Exception as exc:
             show_warning(
                 self.main_window,
@@ -6261,19 +6356,25 @@ class UIEventCoordinator:
             page_uid,
             "image_adjustments",
             [rotation, flip_x, flip_y, page.invert, page.bitonal],
-            callback=self._tell_if_refused_by_bid_lock,
+            callback=lambda result: self._on_queued_page_change_complete(
+                result, UI_EVENT_COORDINATOR_TITLE_ADJUST_IMAGES
+            ),
         )
         if queued is None:
-            result = self._project_write_service.save_page_image_adjustments(
+            result = self.save_or_reload(
                 bid_ref.file_path,
-                [page_uid],
-                rotation,
-                flip_x,
-                flip_y,
-                page.invert,
-                page.bitonal,
+                lambda: self._project_write_service.save_page_image_adjustments(
+                    bid_ref.file_path,
+                    [page_uid],
+                    rotation,
+                    flip_x,
+                    flip_y,
+                    page.invert,
+                    page.bitonal,
+                ),
             )
-            self._tell_if_page_change_failed(result, page_uid)
+            if result is not None:
+                self._tell_if_page_change_failed(result, page_uid)
         elif not queued:
             self._tell_if_not_queued_by_bid_lock(bid_ref.file_path)
 
@@ -6519,15 +6620,21 @@ class UIEventCoordinator:
             except ActiveBidLockedError:
                 logger.warning("Image adjustments blocked: the active bid is locked")
                 return False
-        result = self._project_write_service.save_page_image_adjustments(
+        result = self._save_page_dialog(
             bid_ref.file_path,
-            page_uids,
-            settings.rotation,
-            settings.flip_x,
-            settings.flip_y,
-            settings.invert,
-            settings.bitonal,
+            UI_EVENT_COORDINATOR_TITLE_ADJUST_IMAGES,
+            lambda: self._project_write_service.save_page_image_adjustments(
+                bid_ref.file_path,
+                page_uids,
+                settings.rotation,
+                settings.flip_x,
+                settings.flip_y,
+                settings.invert,
+                settings.bitonal,
+            ),
         )
+        if result is True:
+            return True
         if result.refresh_failed:
             self._warn_page_not_refreshed()
         return result.write_success
@@ -6701,17 +6808,25 @@ class UIEventCoordinator:
                 logger.warning("Page scale blocked: the active bid is locked")
                 return False
         if len(page_uids) == 1:
-            return self._project_write_service.save_page_scale(
+            return self._save_page_dialog(
                 bid_ref.file_path,
-                page_uids[0],
+                UI_EVENT_COORDINATOR_TITLE_SET_SCALE,
+                lambda: self._project_write_service.save_page_scale(
+                    bid_ref.file_path,
+                    page_uids[0],
+                    settings.scale_factor1,
+                    settings.scale_factor2,
+                ),
+            )
+        return self._save_page_dialog(
+            bid_ref.file_path,
+            UI_EVENT_COORDINATOR_TITLE_SET_SCALE,
+            lambda: self._project_write_service.save_page_scales(
+                bid_ref.file_path,
+                page_uids,
                 settings.scale_factor1,
                 settings.scale_factor2,
-            )
-        return self._project_write_service.save_page_scales(
-            bid_ref.file_path,
-            page_uids,
-            settings.scale_factor1,
-            settings.scale_factor2,
+            ),
         )
 
     def _save_scale_settings_async(
@@ -6907,8 +7022,12 @@ class UIEventCoordinator:
         )
         if queued is not None:
             return queued
-        return self._project_write_service.save_page_name(
-            bid_ref.file_path, page_uid, new_name
+        return self._save_page_dialog(
+            bid_ref.file_path,
+            UI_EVENT_COORDINATOR_TITLE_RENAME_PAGE,
+            lambda: self._project_write_service.save_page_name(
+                bid_ref.file_path, page_uid, new_name
+            ),
         )
 
     def _save_page_name_async(
@@ -7038,9 +7157,15 @@ class UIEventCoordinator:
         if uses_sql_queue:
             self._queue_sql_page_delete(bid_ref, page_uid)
             return
-        result = self._project_write_service.delete_pages_result(
-            bid_ref.file_path, [page_uid]
+        result = self.save_or_reload(
+            bid_ref.file_path,
+            lambda: self._project_write_service.delete_pages_result(
+                bid_ref.file_path, [page_uid]
+            ),
         )
+        if result is None:
+            self._clear_staged_takeoff_restore()
+            return
         if result.success:
             return
         self._clear_staged_takeoff_restore()
@@ -7225,22 +7350,26 @@ class UIEventCoordinator:
             page_uid,
             "overlay_image",
             [overlay_image_path],
-            callback=lambda result: self._on_queued_page_image_complete(result, title),
+            callback=lambda result: self._on_queued_page_change_complete(result, title),
         )
         if queued is None:
-            result = self._project_write_service.save_page_overlay_image(
-                file_path, page_uid, overlay_image_path
+            result = self.save_or_reload(
+                file_path,
+                lambda: self._project_write_service.save_page_overlay_image(
+                    file_path, page_uid, overlay_image_path
+                ),
             )
-            self._tell_if_page_change_failed(result, page_uid)
+            if result is not None:
+                self._tell_if_page_change_failed(result, page_uid)
         elif not queued:
             self._tell_if_not_queued_by_bid_lock(file_path)
 
-    def _on_queued_page_image_complete(
+    def _on_queued_page_change_complete(
         self, result: QueuedMutationResult, title: str
     ) -> None:
-        if (
-            result.outcome_status == MutationOutcomeStatus.COMMITTED
-            or result.conflict is not None
+        if result.outcome_status == MutationOutcomeStatus.COMMITTED or (
+            result.conflict is not None
+            and result.conflict.kind != SynchronizationConflictKind.LEASE
         ):
             return
         self.present_queued_mutation_error(result.database_id, title, result)
@@ -7707,14 +7836,18 @@ class UIEventCoordinator:
                 )
             return
         try:
-            result = self._project_write_service.insert_layer_result(
-                bid_ref.file_path, bid_ref.bid_uid, name, after_sequence
+            result = self.save_or_reload(
+                bid_ref.file_path,
+                lambda: self._project_write_service.insert_layer_result(
+                    bid_ref.file_path, bid_ref.bid_uid, name, after_sequence
+                ),
             )
-            if not result.write_success or not result.value:
+            if result is None or not result.write_success or not result.value:
                 self._sidebar.load_bid_layers_sidebar()
-                self._tell_refused_access_save(
-                    bid_ref, ("layers_collection", bid_ref.bid_uid)
-                )
+                if result is not None:
+                    self._tell_refused_access_save(
+                        bid_ref, ("layers_collection", bid_ref.bid_uid)
+                    )
                 return
             if result.refresh_failed:
                 show_warning(
@@ -7788,7 +7921,13 @@ class UIEventCoordinator:
             db_locked_hint=DB_LOCKED_HINT
         )
         try:
-            result = write_svc.delete_layer_result(bid_ref.file_path, layer_uid)
+            result = self.save_or_reload(
+                bid_ref.file_path,
+                lambda: write_svc.delete_layer_result(bid_ref.file_path, layer_uid),
+            )
+            if result is None:
+                self._sidebar.load_bid_layers_sidebar()
+                return
         except Exception as exc:
             logger.warning("Failed to delete layer", exc_info=True)
             message = user_error_message(exc, message)
@@ -7831,7 +7970,13 @@ class UIEventCoordinator:
             return
         failure = None
         try:
-            result = write_svc.delete_layers(bid_ref.file_path, list(layer_uids))
+            result = self.save_or_reload(
+                bid_ref.file_path,
+                lambda: write_svc.delete_layers(bid_ref.file_path, list(layer_uids)),
+            )
+            if result is None:
+                self._sidebar.load_bid_layers_sidebar()
+                return
         except Exception as exc:
             failure = exc
             result = None
@@ -8119,9 +8264,15 @@ class UIEventCoordinator:
                 )
             return
         try:
-            result = self._project_write_service.swap_layer_sequence_result(
-                bid_ref.file_path, layer_uid, neighbor_uid
+            result = self.save_or_reload(
+                bid_ref.file_path,
+                lambda: self._project_write_service.swap_layer_sequence_result(
+                    bid_ref.file_path, layer_uid, neighbor_uid
+                ),
             )
+            if result is None:
+                self._sidebar.load_bid_layers_sidebar()
+                return
         except Exception as exc:
             show_warning(
                 self.main_window,
@@ -8168,9 +8319,15 @@ class UIEventCoordinator:
                 self._refuse_locked_layer_write(LAYERS_DIALOG_TITLE_RENAME_LAYER)
             return
         try:
-            result = write_svc.update_layer_name_result(
-                bid_ref.file_path, layer_uid, new_name
+            result = self.save_or_reload(
+                bid_ref.file_path,
+                lambda: write_svc.update_layer_name_result(
+                    bid_ref.file_path, layer_uid, new_name
+                ),
             )
+            if result is None:
+                self._sidebar.load_bid_layers_sidebar()
+                return
             success = bool(result)
             if result.refresh_failed:
                 show_warning(

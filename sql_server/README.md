@@ -454,8 +454,9 @@ or protected schema-ledger writes.
 
 The client password is changed only for a login that this deployment created;
 any other login needs the same confirmation as in the migration. The client
-login must not be the administrator login or `sa`: every script stops while it
-reads such a configuration.
+login must not be the administrator login or `sa`, and the administrator login
+must not be `sa` in any spelling, because setup disables `sa` when it finishes:
+every script stops while it reads such a configuration.
 
 Administrator recovery is independent and requires the exact administrator
 name opt-in:

@@ -227,6 +227,9 @@ class SharedPageData(FakeProjectData):
     def get_current_bid_ref(self):
         return PresentationUiState().get_selected_bid_ref()
 
+    def get_current_bid_file_path(self):
+        return self.get_current_bid_ref().file_path
+
     def get_all_takeoffs(self):
         return []
 
@@ -1051,6 +1054,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.addCleanup(persistence.cleanup)
         self.coordinator._deferred_persistence = persistence
         self.coordinator._project_write_service = service
+        told = self.coordinator.present_queued_mutation_error = Mock()
         self.coordinator.plan_view = self.main_plan
         self.coordinator.opengl_viewer = None
         self.coordinator._mesh_window = None
@@ -1077,10 +1081,11 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             self.addCleanup(
                 self.bus.unsubscribe, AppEvents.REMOTE_BID_CONTENT_CHANGED, handler
             )
+        committed = MutationOutcomeStatus.COMMITTED
         for kind in ("scale", "area"):
             for replacement in (False, True):
                 for outcome in (
-                    MutationOutcomeStatus.COMMITTED,
+                    committed,
                     MutationOutcomeStatus.REJECTED,
                 ):
                     with self.subTest(
@@ -1144,6 +1149,11 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                                     surface._current_page_area_selections,
                                     {page.uid: None},
                                 )
+                        self.assertEqual(
+                            told.call_count,
+                            kind == "scale" and outcome is not committed,
+                        )
+                        told.reset_mock()
 
     def test_same_path_file_replacement_repaints_both_open_plan_surfaces(self):
         self._assert_same_path_replacement(preserve_timestamp=False)
@@ -5438,6 +5448,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
         self.addCleanup(persistence.cleanup)
         self.coordinator._deferred_persistence = persistence
         self.coordinator._project_write_service = service
+        told = self.coordinator.present_queued_mutation_error = Mock()
         self.bar.scale_change_requested.connect(self.coordinator._on_page_scale_changed)
         page = self.data.page
         for outcome, expected in (
@@ -5469,6 +5480,10 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                 # The authoritative page was never rewritten by the picker.
                 self.assertEqual((page.scale_factor1, page.scale_factor2), (1.0, 120.0))
                 self.assertEqual(self.detached._scale_combo.currentData(), (1.0, 120.0))
+                self.assertEqual(
+                    told.call_count, outcome is MutationOutcomeStatus.REJECTED
+                )
+                told.reset_mock()
 
     def test_sql_area_rejection_restores_main_picker_and_both_plan_surfaces(self):
         service = FakeProjectWriteService()

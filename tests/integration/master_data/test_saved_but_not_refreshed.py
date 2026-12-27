@@ -18,10 +18,13 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.domain.entities.cover_sheet import JobStatus
+from ost_visualizer.domain.entities.employee import Employee, PayClass
 from ost_visualizer.presentation.coordinators import ui_event_coordinator
 from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
     UIEventCoordinator,
 )
+from ost_visualizer.presentation.dialogs import employees_dialog
 from ost_visualizer.presentation.dialogs.employee_detail_dialog import (
     EmployeeDetailDialog,
 )
@@ -30,6 +33,7 @@ from ost_visualizer.presentation.dialogs.job_statuses_dialog import JobStatusesD
 from ost_visualizer.presentation.dialogs.payroll_class_dialog import (
     PayrollClassListDialog,
 )
+from ost_visualizer.presentation.utils import dialog as picker_dialog
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.integration.ai_takeoff import access_app_support as support
 from tests.integration.cover_sheet.test_save_projection import (
@@ -291,6 +295,106 @@ class SavedButNotRefreshedTests(_AccessCoverSheetFixture):
                 self.assertEqual(shown, [message])
 
 
+class MenuWindowVisitTests(unittest.TestCase):
+    """One visit of a window that saves more than once tells a failed refresh once."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _visit(self, opener, steps):
+        def save(_path, changes):
+            saves.append(changes)
+            created = {str(record.uid): "9" for record in changes["new"]}
+            return WriteReloadResult(created, write_success=True, reload_success=False)
+
+        saves = []
+        writes = Mock()
+        writes.uses_sql_collaboration_mutations.return_value = False
+        for name in ("save_employees_result", "save_job_statuses", "save_pay_classes"):
+            getattr(writes, name).side_effect = save
+        reads = Mock()
+        reads.get_master_data_uids_in_use.return_value = set()
+        reads.get_job_statuses.return_value = [
+            JobStatus("1", "First"),
+            JobStatus("2", "Second"),
+        ]
+        reads.get_employees_and_pay_classes.return_value = (
+            [Employee("1", first_name="First"), Employee("2", first_name="Second")],
+            [PayClass("1", "First"), PayClass("2", "Second")],
+        )
+        coordinator = _menu(
+            SimpleNamespace(
+                event_bus=Mock(),
+                window=None,
+                data=SimpleNamespace(
+                    get_hierarchy=lambda: SimpleNamespace(loaded_files=[])
+                ),
+                read=reads,
+                service=writes,
+                path="a.mdb",
+            )
+        )
+        warned = []
+
+        def confirm(_parent, _title, pairs, *_args, **_options):
+            return pairs
+
+        with (
+            patch.object(picker_dialog, "confirm_multi_delete", confirm),
+            patch.object(employees_dialog, "confirm_multi_delete", confirm),
+            patch.object(EmployeeDetailDialog, "exec", _name_new_employee),
+            patch.object(
+                ui_event_coordinator,
+                "exec_with_ost_blocking",
+                lambda dialog, _bus: steps(dialog),
+            ),
+            patch.object(
+                ui_event_coordinator,
+                "show_warning",
+                lambda _parent, *message: warned.append(message),
+            ),
+        ):
+            getattr(coordinator, opener)()
+        return len(saves), warned
+
+    @staticmethod
+    def _delete_and_accept(dialog):
+        dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+        dialog.btn_delete.click()
+        dialog.done(QtWidgets.QDialog.DialogCode.Accepted)
+
+    def test_a_deleted_row_and_ok_tell_the_failed_refresh_once(self):
+        for opener, message in (
+            ("open_employees_dialog", _EMPLOYEES_SAVED),
+            ("open_job_statuses_dialog", _STATUSES_SAVED),
+            ("open_payroll_classes_dialog", _CLASSES_SAVED),
+        ):
+            with self.subTest(opener):
+                self.assertEqual(
+                    self._visit(opener, self._delete_and_accept), (2, [message])
+                )
+
+    def test_a_new_employee_and_ok_tell_the_failed_refresh_once(self):
+        def add_and_accept(dialog):
+            dialog.btn_new.click()
+            dialog.done(QtWidgets.QDialog.DialogCode.Accepted)
+
+        self.assertEqual(
+            self._visit("open_employees_dialog", add_and_accept),
+            (2, [_EMPLOYEES_SAVED]),
+        )
+
+    def test_every_visit_tells_its_failed_refresh(self):
+        def accept(dialog):
+            dialog.done(QtWidgets.QDialog.DialogCode.Accepted)
+
+        for _visit in range(2):
+            self.assertEqual(
+                self._visit("open_employees_dialog", accept), (1, [_EMPLOYEES_SAVED])
+            )
+
+
 class MenuSaveResultTests(unittest.TestCase):
     def test_only_a_failed_reload_after_the_save_is_told(self):
         for save, write, message in (
@@ -311,7 +415,9 @@ class MenuSaveResultTests(unittest.TestCase):
                     service_save = getattr(coordinator._project_write_service, write)
                     service_save.return_value = result
                     with patch.object(ui_event_coordinator, "show_warning") as warning:
-                        self.assertIs(getattr(coordinator, save)("a.mdb", "x"), result)
+                        self.assertIs(
+                            getattr(coordinator, save)("a.mdb", "x", []), result
+                        )
                     service_save.assert_called_once_with("a.mdb", "x")
                     self.assertEqual(
                         [call.args for call in warning.call_args_list],

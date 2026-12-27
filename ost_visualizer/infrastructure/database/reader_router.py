@@ -38,7 +38,7 @@ class DatabaseProjectReader(SqlProjectReader):
             credential_store,
             logger=logger,
         )
-        self._access_connections = access_connections
+        self._conn_manager = access_connections
         self._descriptor_registry = descriptor_registry
         self._active_backend = contextvars.ContextVar(
             "database_reader_backend", default=None
@@ -95,9 +95,7 @@ class DatabaseProjectReader(SqlProjectReader):
                 with SqlProjectReader._connection(self, locator) as connection:
                     yield connection
                 return
-            with self._access_connections.connection(
-                locator, autocommit=True
-            ) as connection:
+            with MdbReader._connection(self, locator) as connection:
                 yield connection
         finally:
             if token is not None:
@@ -126,10 +124,10 @@ class DatabaseProjectReader(SqlProjectReader):
 
     def close_connection(self, locator: str | None = None) -> None:
         if locator is None:
-            self._access_connections.close()
+            self._conn_manager.close()
         elif not self._is_sql(locator):
-            self._access_connections.close_database(locator)
+            self._conn_manager.close_database(locator)
 
     def refresh_connection(self, locator: str) -> None:
         if not self._is_sql(locator):
-            self._access_connections.close_database(locator)
+            self._conn_manager.close_database(locator)

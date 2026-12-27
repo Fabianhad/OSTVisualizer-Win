@@ -362,6 +362,13 @@ def required_is_missing(label, path_name) -> RuntimeError:
     return RuntimeError(f"Required {label} is missing: {path_name}")
 
 
+def configured_administrator_login_is_sa() -> RuntimeError:
+    return RuntimeError(
+        "The administrator login OSTV_SQL_ADMIN_LOGIN must not be sa, because setup "
+        "disables sa when it finishes. Set it to a separate login name.",
+    )
+
+
 def configured_client_login_is_an_administrator(login) -> RuntimeError:
     return RuntimeError(
         f"The configured client login {login} is the administrator login or sa. "

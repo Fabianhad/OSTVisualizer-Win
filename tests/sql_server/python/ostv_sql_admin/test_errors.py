@@ -107,6 +107,16 @@ EXPECTED = {
         (),
         Raised(RuntimeError, "The configured SQL certificate name is invalid."),
     ),
+    "configured_administrator_login_is_sa": (
+        (),
+        Raised(
+            RuntimeError,
+            (
+                "The administrator login OSTV_SQL_ADMIN_LOGIN must not be sa, because "
+                "setup disables sa when it finishes. Set it to a separate login name."
+            ),
+        ),
+    ),
     "configured_client_login_is_an_administrator": (
         ("<login>",),
         Raised(

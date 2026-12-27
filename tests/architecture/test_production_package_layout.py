@@ -1,11 +1,13 @@
 import contextlib
 import importlib.util
 import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.helpers.check_script import script_exit_code, write_files
 from tests.paths import REPO_ROOT
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -14,6 +16,8 @@ _SPEC = importlib.util.spec_from_file_location(
 )
 check_architecture = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(check_architecture)
+_FORBIDDEN_IMPORT = "from ..infrastructure.b import x\n"
+_LOGGER = 'logging.getLogger("a")'
 
 
 class ProductionPackageLayoutTests(unittest.TestCase):
@@ -383,6 +387,132 @@ class CheckerRuleTests(unittest.TestCase):
                 ("domain/a.py", 'builtins.getattr(a, "b")\n', 1),
             ),
         )
+
+    def test_a_file_a_rule_leaves_out_does_not_end_the_scan(self):
+        for files, found in (
+            (
+                {"config/a.py": _FORBIDDEN_IMPORT, "domain/a.py": _FORBIDDEN_IMPORT},
+                ("layer", "domain/a.py", 1),
+            ),
+            (
+                {"main.py": "", "domain/a.py": _FORBIDDEN_IMPORT},
+                ("layer", "domain/a.py", 1),
+            ),
+            (
+                {"main.py": "", "application/a.py": "import ost_pdf\n"},
+                ("cpp", "application/a.py", 1),
+            ),
+            (
+                {
+                    "application/logger_factory.py": "",
+                    "domain/a.py": f"def f(): {_LOGGER}\n",
+                },
+                ("logging", "domain/a.py", 1),
+            ),
+            (
+                {
+                    "infrastructure/a.py": "",
+                    "infrastructure/transaction_monitor.py": "event_bus.publish(1)\n",
+                },
+                ("eventbus", "infrastructure/transaction_monitor.py", 1),
+            ),
+        ):
+            with self.subTest(files=sorted(files)):
+                self.assertEqual(self.scan(files), [found])
+
+    def test_only_the_about_dialog_reads_the_update_check_service(self):
+        source = "from ...application.services.update_check_service import X\n"
+        self.assertEqual(
+            self.scan({"presentation/dialogs/about_dialog.py": source}), []
+        )
+        path = "presentation/utils/window_configurator.py"
+        self.assertEachReportedOnce("layer", ((path, source, 1),))
+
+    def test_the_thread_hosting_files_are_known(self):
+        self.assertEqual(
+            check_architecture.THREAD_TARGET_FILES,
+            {
+                "license_validation_scheduler.py",
+                "pdf_rendering_service.py",
+                "transaction_monitor.py",
+            },
+        )
+
+    def test_every_line_after_the_constructor_is_read_for_loggers(self):
+        head = "class A:\n    def __init__(self):\n        pass\n\n    def f(self):\n"
+        self.assertEachReportedOnce(
+            "logging",
+            (
+                ("domain/a.py", f"{head}        {_LOGGER}\n        return 1\n", 6),
+                (
+                    "domain/a.py",
+                    f"{head}        if self:\n            {_LOGGER}\n",
+                    7,
+                ),
+            ),
+        )
+
+    def test_the_changed_only_scan_reads_exactly_the_changed_files(self):
+        def changed():
+            return {(check_architecture.OST_ROOT / "domain" / "a.py").resolve()}
+
+        with (
+            mock.patch.object(check_architecture, "CHANGED_ONLY", True),
+            mock.patch.object(check_architecture, "_changed_py_files_once", changed),
+        ):
+            self.assertEqual(
+                self.scan(
+                    {"domain/a.py": _FORBIDDEN_IMPORT, "domain/b.py": _FORBIDDEN_IMPORT}
+                ),
+                [("layer", "domain/a.py", 1)],
+            )
+
+    def test_the_changed_files_are_the_staged_and_the_modified_python_files(self):
+        asked = []
+
+        def run(command, **options):
+            asked.append((command, options["cwd"]))
+            staged = "--cached" in command
+            names = "domain/a.py\nnote.md\n" if staged else "domain/b.py\n"
+            return subprocess.CompletedProcess(command, 0, stdout=names)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(check_architecture, "REPO_ROOT", Path(directory)),
+            mock.patch.object(check_architecture.subprocess, "run", run),
+        ):
+            repo = Path(directory)
+            self.assertEqual(
+                check_architecture._get_changed_py_files(),
+                {(repo / name).resolve() for name in ("domain/a.py", "domain/b.py")},
+            )
+        names = ["--name-only", "--diff-filter=ACMR"]
+        self.assertEqual(
+            asked,
+            [
+                (["git", "diff", "--cached", *names], repo),
+                (["git", "diff", *names], repo),
+            ],
+        )
+
+    def test_the_output_names_each_finding(self):
+        output = io.StringIO()
+        with mock.patch.object(
+            check_architecture, "echo", lambda text="": output.write(f"{text}\n")
+        ):
+            self.scan({"domain/a.py": _FORBIDDEN_IMPORT})
+        self.assertIn(
+            "[layer] ost_visualizer/domain/a.py:1: domain must not import "
+            "infrastructure",
+            output.getvalue(),
+        )
+        self.assertIn("Layer boundaries: FAIL (1)", output.getvalue())
+
+    def test_a_finding_ends_the_script_with_a_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            write_files(repo, {"ost_visualizer/domain/a.py": _FORBIDDEN_IMPORT})
+            self.assertEqual(script_exit_code(repo, "check_architecture"), 1)
 
 
 if __name__ == "__main__":

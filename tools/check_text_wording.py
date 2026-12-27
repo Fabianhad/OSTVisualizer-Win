@@ -113,6 +113,10 @@ PROGRESS_PROBLEM = (
 NO_SPACE_AFTER = re.compile(
     r"(?<![A-Za-z.])[a-z]{2,}[.!?][A-Z][a-z]|[A-Za-z][,;:][A-Za-z]"
 )
+SPACE_BEFORE_PUNCTUATION = re.compile(
+    r"\s[?!,;]|(?<![\d}])\s:|\s:(?!\s[\d{])"
+    r"|\s\.(?!\.\.|\{\w+\}|[a-z][a-z0-9]{1,3}\b)"
+)
 PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 INPUT_SYNTAX_TOKENS = frozenset({"host,port"})
 SINGLE_QUOTED = re.compile(r"(?<![A-Za-z])'[A-Za-z][^'\n]*'(?![A-Za-z])")
@@ -255,9 +259,10 @@ _TOKEN = re.compile(
 )
 UNITS = frozenset({"px", "pt", "in", "ft", "mm", "cm", "m"})
 ITEM_LIST_HELPERS = {
-    "confirm_multi_delete": (2, 3, 4),
+    "confirm_multi_delete": (2, 3),
     "confirm_delete_conditions": (1,),
 }
+ITEM_LIST_KEYWORDS = {"confirm_multi_delete": frozenset({"used_by"})}
 TITLE_KEYWORDS = frozenset({"title", "window_title", "dialog_title"})
 
 
@@ -277,7 +282,12 @@ def load_texts(path=TEXTS):
 
 def _kind_of_call(call, index):
     name, owner = ui_texts._call_name(call)
-    if index in ITEM_LIST_HELPERS.get(name, ()):
+    keyword = (
+        call.keywords[index - len(call.args)].arg if index >= len(call.args) else None
+    )
+    if index in ITEM_LIST_HELPERS.get(name, ()) or keyword in ITEM_LIST_KEYWORDS.get(
+        name, ()
+    ):
         return "item"
     if name in ui_texts.MESSAGE_HELPERS or (
         owner == "QMessageBox" and name in ui_texts.QMESSAGEBOX_STATICS
@@ -348,19 +358,10 @@ def _argument_kind(call, index):
 
 
 def _helper_parameter_slots(call, text_params):
-    name = ui_texts._call_name(call)[0]
-    if name not in text_params:
-        return []
-    positions, hits = text_params[name]
-    slots = [
-        (argument, positions[index])
-        for index, argument in enumerate(call.args)
-        if index < len(positions) and positions[index] in hits
-    ]
-    return [(name, parameter, argument) for argument, parameter in slots] + [
-        (name, keyword.arg, keyword.value)
-        for keyword in call.keywords
-        if keyword.arg in hits
+    name = ui_texts.helper_name(call, text_params)
+    return [
+        (name, parameter, argument)
+        for parameter, argument in ui_texts.helper_parameter_slots(call, text_params)
     ]
 
 
@@ -410,7 +411,7 @@ def parameter_kinds(trees, text_params):
 def usage_kinds(root=PRESENTATION, texts_path=TEXTS):
     kinds = defaultdict(set)
     trees = [
-        ast.parse(path.read_text(encoding="utf-8-sig"))
+        ui_texts.parse_shown(path.read_text(encoding="utf-8-sig"))
         for path in sorted(root.rglob("*.py"))
         if path != texts_path
     ]
@@ -529,7 +530,7 @@ def _character_problems(text):
     repeated = re.search(r"\b([A-Za-z]+)\s+\1\b", text, re.IGNORECASE)
     if repeated:
         problems.append(f"repeated word {repeated.group(0)!r}")
-    if re.search(r"\s[?!,;]|\s:(?!\s*[\d{])|\s\.(?![A-Za-z{]|\.\.)", text):
+    if SPACE_BEFORE_PUNCTUATION.search(text):
         problems.append("space before punctuation")
     if re.search(r"(\d|\})(px|pt|in|ft|mm|cm)\b", text):
         problems.append("no space before unit")

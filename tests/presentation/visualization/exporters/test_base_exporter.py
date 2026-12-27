@@ -141,7 +141,9 @@ class _RecordingExporter(BaseExporter):
         self.mesh_uids = None
 
     def _write_output(self, _path, _takeoffs, materials_info, _conditions, _mode):
-        self.materials = dict(materials_info)
+        self.materials = {}
+        for (condition_uid, _color), material in materials_info.items():
+            self.materials.setdefault(condition_uid, []).append(material)
         self.mesh_uids = sorted(self.processed_mesh_cache)
 
 
@@ -183,7 +185,7 @@ class ExportedContentTests(unittest.TestCase):
         ]
         self.assertTrue(self._export(conditions, takeoffs, {"page": "a"}))
         active, inactive = (
-            self.exporter.materials[uid][2] for uid in ("active", "inactive")
+            self.exporter.materials[uid][0][2] for uid in ("active", "inactive")
         )
         self.assertEqual(inactive, "#123456")
         self.assertNotEqual(active, "#123456")
@@ -198,7 +200,103 @@ class ExportedContentTests(unittest.TestCase):
                 exporter = self.exporter = _RecordingExporter()
                 wall = self._wall(uid, name=name, cdn_type_name=cdn_type)
                 self.assertTrue(self._export([wall], [self._takeoff("1", uid)]))
-                self.assertEqual(exporter.materials[uid][:2], (material, label))
+                self.assertEqual(
+                    [entry[:2] for entry in exporter.materials[uid]],
+                    [(material, label)],
+                )
+
+    def _names_and_colors(self, uid):
+        return [(name, color) for name, _label, color in self.exporter.materials[uid]]
+
+    def test_the_second_name_never_repeats_the_name_of_another_condition(self):
+        conditions = [
+            self._wall("7", name="W", cdn_type_name="T"),
+            self._wall("inactive", name="W_7", cdn_type_name="T"),
+        ]
+        takeoffs = [
+            self._takeoff("1", "7", "b"),
+            self._takeoff("2", "7", "a"),
+            self._takeoff("3", "inactive", "a"),
+        ]
+        self.assertTrue(self._export(conditions, takeoffs, {"page": "a"}))
+        self.assertEqual(
+            [name for name, _color in self._names_and_colors("7")],
+            ["T_W_7_Inactive_2", "T_W_7"],
+        )
+        self.assertEqual(
+            [name for name, _color in self._names_and_colors("inactive")],
+            ["T_W_7_inactive"],
+        )
+
+    def test_two_long_second_names_stay_different_and_within_a_layer_name(self):
+        conditions = [self._wall(uid, name="W" * 245) for uid in ("1", "2")]
+        takeoffs = [
+            self._takeoff(f"{uid}{area}", uid, area)
+            for uid in ("1", "2")
+            for area in ("a", "b")
+        ]
+        self.assertTrue(self._export(conditions, takeoffs, {"page": "a"}))
+        names = [
+            name for uid in ("1", "2") for name, _color in self._names_and_colors(uid)
+        ]
+        start = "Unknown_" + "W" * 245
+        self.assertEqual(
+            names,
+            [
+                f"{start}_1",
+                f"{start[:246]}_Inactive",
+                f"{start}_2",
+                f"{start[:244]}_Inactive_2",
+            ],
+        )
+        self.assertEqual([len(name) for name in names[1::2]], [255, 255])
+
+    def test_a_backout_in_the_other_area_adds_no_second_colour(self):
+        backout = self._takeoff("1", area_uid="b")
+        backout.is_negative = True
+        backout.position = [0.0, 0.0, 10.0, 0.0]
+        for takeoffs in (
+            [backout, self._takeoff("2")],
+            [self._takeoff("2"), backout],
+        ):
+            with self.subTest(first=takeoffs[0].uid):
+                self.exporter = _RecordingExporter()
+                self.assertTrue(
+                    self._export([self._wall("wall")], takeoffs, {"page": "a"})
+                )
+                self.assertEqual(self.exporter.mesh_uids, ["2"])
+                ((_name, color),) = self._names_and_colors("wall")
+                self.assertNotEqual(color, "#123456")
+
+    def test_a_condition_with_only_backouts_keeps_its_own_colour(self):
+        backout = self._takeoff("1", "backouts", "b")
+        backout.is_negative = True
+        backout.position = [500.0, 0.0, 550.0, 0.0]
+        conditions = [self._wall("backouts"), self._wall("wall")]
+        takeoffs = [backout, self._takeoff("2")]
+        self.assertTrue(self._export(conditions, takeoffs, {"page": "a"}))
+        self.assertEqual(
+            self._names_and_colors("backouts"),
+            [("Unknown_Condition_backouts_backouts", "#123456")],
+        )
+
+    def test_a_condition_in_the_inactive_colour_keeps_one_material(self):
+        wall = self._wall("wall", color_fill=0x563412)
+        takeoffs = [self._takeoff("1"), self._takeoff("2", area_uid="b")]
+        self.assertTrue(
+            self.exporter.export(
+                {"wall": wall},
+                takeoffs,
+                "unused",
+                grayscale_enabled=False,
+                page_area_selections={"page": "a"},
+                inactive_object_color="#123456",
+            )
+        )
+        self.assertEqual(
+            self._names_and_colors("wall"),
+            [("Unknown_Condition_wall_wall", "#123456")],
+        )
 
     def test_a_takeoff_without_a_known_condition_is_left_out(self):
         takeoffs = [

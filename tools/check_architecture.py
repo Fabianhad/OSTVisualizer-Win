@@ -163,7 +163,6 @@ LAZY_IMPORT_CALLS = {"import_module", "__import__"}
 PRESENTATION_APP_SERVICE_EXCEPTIONS = {
     # file stem -> allowed import
     "about_dialog": "update_check_service",
-    "window_configurator": "update_check_service",
 }
 INFRA_APP_SERVICE_EXCEPTIONS = {
     "providers": "page_load_strategy_service",
