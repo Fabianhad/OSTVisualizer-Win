@@ -59,7 +59,7 @@ if ($FileContent -match $VersionPattern) {
 Write-Host "`nStep 3/4: Building MSI package..." -ForegroundColor Cyan
 Write-Host "  This may take a few minutes..." -ForegroundColor Gray
 
-& $PythonExe -B $GeneratorScript --config $RepoMsiConfigFile --staging $BuildOutputDir --output-dir $MsiWorkDir --version $Version
+& $PythonExe -B $GeneratorScript --config $RepoMsiConfigFile --staging $BuildOutputDir --output-dir $MsiWorkDir --version $Version | Tee-Object -Variable BuildOutput | Out-Host
 if ($LASTEXITCODE -ne 0) {
     Stop-Build @("Failed to build MSI package.", "tools\build_msi.py exited with code $LASTEXITCODE")
 }
@@ -67,7 +67,7 @@ Write-Host "  MSI build completed successfully" -ForegroundColor Green
 
 Write-Host "`nStep 4/4: Moving MSI to output location..." -ForegroundColor Cyan
 
-$MSIFile = "ost3dvisualizer-$Version-64.msi"
+$MSIFile = Split-Path -Leaf ($BuildOutput | Select-Object -Last 1)
 $SourceMSI = Join-Path $MsiWorkDir $MSIFile
 $DestMSI = Join-Path $ScriptDir $MSIFile
 

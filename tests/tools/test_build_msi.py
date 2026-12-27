@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ost_visualizer.application.dtos.file_import_args import (
     PROJECT_IMPORT_EXTENSION_OSP,
@@ -676,6 +677,82 @@ class GeneratorOutputTests(unittest.TestCase):
             "ApplicationName",
         )
 
+    def test_the_file_name_says_product_version_and_architecture(self):
+        config = build_msi.load_config()
+        self.assertEqual(
+            build_msi.package_name(config),
+            f"OSTVisualizer-v{config['version']}-windows-x64.msi",
+        )
+        for version in ("1.2", "1.2.3", "1.2.3.4"):
+            for architecture in ("x64", "arm64"):
+                with self.subTest(version=version, architecture=architecture):
+                    name = build_msi.package_name(config, version, architecture)
+                    self.assertEqual(
+                        name, f"OSTVisualizer-v{version}-windows-{architecture}.msi"
+                    )
+                    self.assertNotIn(config["name_base"], name)
+
+    def test_the_file_name_follows_the_product_name_without_unsafe_characters(self):
+        for product, expected in (
+            ("Other Product", "OtherProduct"),
+            ("  Plan   Viewer\tPro ", "PlanViewerPro"),
+            ('A<B>C:D"E/F\\G|H?I*J', "ABCDEFGHIJ"),
+            ("Plan & Viewer (Pro)!", "PlanViewerPro"),
+            ("Plan-Viewer_2.0", "Plan-Viewer_2.0"),
+            ("..-Plan Viewer-..", "PlanViewer"),
+            ("Pl\u00e4ne 3D", "Pl\u00e4ne3D"),
+        ):
+            with self.subTest(product=product):
+                config = {**build_msi.load_config(), "product_name": product}
+                self.assertEqual(
+                    build_msi.package_name(config, "1.2.3"),
+                    f"{expected}-v1.2.3-windows-x64.msi",
+                )
+
+    def test_a_product_name_or_architecture_without_a_file_name_is_refused(self):
+        config = build_msi.load_config()
+        for product in ("", "   ", "?*:", "-._"):
+            with self.subTest(product=product), self.assertRaises(ValueError):
+                build_msi.package_name({**config, "product_name": product}, "1.2.3")
+        for architecture in ("", "64", "x86", "X64", "ARM64"):
+            with (
+                self.subTest(architecture=architecture),
+                self.assertRaises(ValueError),
+            ):
+                build_msi.package_name(config, "1.2.3", architecture)
+
+    def test_wix_builds_for_the_architecture_in_the_file_name(self):
+        for architecture in ("x64", "arm64"):
+            with (
+                self.subTest(architecture=architecture),
+                tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder,
+                patch.object(build_msi, "TARGET_ARCHITECTURE", architecture),
+                patch.object(build_msi.subprocess, "run") as run,
+            ):
+                output = build_msi.build(
+                    _stage(Path(folder)),
+                    Path(folder) / "out",
+                    version="1.2.3",
+                    wix="wix.exe",
+                )
+                arguments = run.call_args.args[0]
+                self.assertEqual(arguments[arguments.index("-arch") + 1], architecture)
+                self.assertEqual(arguments[arguments.index("-out") + 1], str(output))
+                self.assertEqual(
+                    output.name, f"OSTVisualizer-v1.2.3-windows-{architecture}.msi"
+                )
+
+    def test_the_build_script_takes_the_file_name_from_the_generator(self):
+        script = (REPO_ROOT / "build-msi.ps1").read_text(encoding="utf-8-sig")
+        config = build_msi.load_config()
+        self.assertNotIn(config["name_base"], script)
+        self.assertNotIn(".msi", script)
+        self.assertIn("Tee-Object -Variable BuildOutput", script)
+        self.assertIn(
+            "$MSIFile = Split-Path -Leaf ($BuildOutput | Select-Object -Last 1)",
+            script,
+        )
+
     def test_wix_builds_for_x64_with_the_ui_extension_and_the_scope_texts(self):
         arguments = build_msi.wix_arguments(
             "wix.exe", source="p.wxs", localization="p.en-US.wxl", output="p.msi"
@@ -720,7 +797,7 @@ class GeneratorOutputTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertEqual(written, ["ost3dvisualizer.en-US.wxl", "ost3dvisualizer.wxs"])
         self.assertTrue(
-            stdout.getvalue().strip().endswith("ost3dvisualizer-9.8.7-64.msi")
+            stdout.getvalue().strip().endswith("OSTVisualizer-v9.8.7-windows-x64.msi")
         )
 
     def test_the_license_folder_is_the_config_folder(self):

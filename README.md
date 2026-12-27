@@ -51,7 +51,7 @@ by Windows; a dark application palette cannot force those surfaces to be dark.
 
 Download the latest installer from the [download page](https://fabianhad.com/ost3d/download):
 
-- **`ost3dvisualizer-1.5.0-64.msi`** -- Windows 64-bit installer (Windows 10+); install it for everyone who uses the computer or only for you (see [Installer](#installer))
+- **`OSTVisualizer-v1.5.0-windows-x64.msi`** -- Windows 64-bit installer (Windows 10+); install it for everyone who uses the computer or only for you (see [Installer](#installer))
 
 > A [commercial license](https://fabianhad.com/ost3d/download) is required for production use. See [Licensing](#licensing).
 
@@ -584,7 +584,7 @@ the build with the reason instead of being shortened.
 
 `build-msi.ps1` runs `tools\build_msi.py`, which turns `installer\ostvisualizer.json`
 and `installer\License.rtf` into a WiX source and builds
-`ost3dvisualizer-<version>-64.msi`. It needs WiX Toolset 6 and its UI extension
+`OSTVisualizer-v<version>-windows-x64.msi`. It needs WiX Toolset 6 and its UI extension
 (`dotnet tool install --global wix`, then
 `wix extension add --global WixToolset.UI.wixext`).
 `python tools\build_msi.py --staging dist_visualizer\Visualizer.dist --output-dir <folder> --source-only`
@@ -613,10 +613,10 @@ install needs that approval as well; upgrading a per-user install does not.
 Silent installs (all users is the default):
 
 ```powershell
-msiexec /i ost3dvisualizer-1.5.0-64.msi /qn                                       # all users; run it elevated
-msiexec /i ost3dvisualizer-1.5.0-64.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1         # only the current user; no elevation
-msiexec /i ost3dvisualizer-1.5.0-64.msi /qn INSTALLDIR="D:\Apps\OST Visualizer\"   # either scope, another folder
-msiexec /x ost3dvisualizer-1.5.0-64.msi /qn                                       # uninstall, from the account that installed a per-user copy
+msiexec /i OSTVisualizer-v1.5.0-windows-x64.msi /qn                                       # all users; run it elevated
+msiexec /i OSTVisualizer-v1.5.0-windows-x64.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1         # only the current user; no elevation
+msiexec /i OSTVisualizer-v1.5.0-windows-x64.msi /qn INSTALLDIR="D:\Apps\OST Visualizer\"   # either scope, another folder
+msiexec /x OSTVisualizer-v1.5.0-windows-x64.msi /qn                                       # uninstall, from the account that installed a per-user copy
 ```
 
 An all-users install and a per-user install never sit side by side: setup

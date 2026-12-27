@@ -328,6 +328,16 @@ def msi_staging_has_no_main_executable(path) -> ValueError:
     return ValueError(f"the MSI staging folder has no main executable: {path}")
 
 
+def msi_architecture_is_not_supported(architecture, supported) -> ValueError:
+    return ValueError(
+        f"MSI architecture {architecture!r} is not one of {', '.join(supported)}"
+    )
+
+
+def msi_product_name_gives_no_file_name(product_name) -> ValueError:
+    return ValueError(f"the product name {product_name!r} gives no MSI file name")
+
+
 def application_version_not_found(path) -> ValueError:
     return ValueError(f"no literal APPLICATION_VERSION string in {path}")
 

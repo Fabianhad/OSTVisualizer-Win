@@ -193,6 +193,14 @@ EXPECTED = {
         (7, 7, 7, 7),
         Raised(ValueError, "model 7 is 7.0000 but the 7 profile expects 7"),
     ),
+    "msi_architecture_is_not_supported": (
+        ("x86", ("x64", "arm64")),
+        Raised(ValueError, "MSI architecture 'x86' is not one of x64, arm64"),
+    ),
+    "msi_product_name_gives_no_file_name": (
+        ("?*",),
+        Raised(ValueError, "the product name '?*' gives no MSI file name"),
+    ),
     "msi_registry_root_does_not_follow_scope": (
         ("HKLM", "Software\\Classes\\.ost"),
         Raised(

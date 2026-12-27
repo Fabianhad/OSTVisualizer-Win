@@ -70,7 +70,7 @@ class BuiltPackageTests(unittest.TestCase):
         return read_table(self.package, query)
 
     def test_the_package_was_built_under_its_versioned_name(self):
-        self.assertEqual(self.package.name, "ost3dvisualizer-9.8.7-64.msi")
+        self.assertEqual(self.package.name, "OSTVisualizer-v9.8.7-windows-x64.msi")
         self.assertTrue(self.package.is_file())
 
     def test_the_custom_setup_page_is_gone_and_the_scope_page_is_in(self):

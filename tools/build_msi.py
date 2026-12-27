@@ -7,6 +7,7 @@ Usage: python tools/build_msi.py --staging DIST --output-dir DIR [--version X.Y]
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -24,6 +25,8 @@ WIX_NAMESPACE = "http://wixtoolset.org/schemas/v4/wxs"
 WXL_NAMESPACE = "http://wixtoolset.org/schemas/v4/wxl"
 UI_EXTENSION = "WixToolset.UI.wixext"
 CULTURE = "en-US"
+ARCHITECTURES = ("x64", "arm64")
+TARGET_ARCHITECTURE = "x64"
 SCOPE_REGISTRY_ROOT = "HKMU"
 
 PER_USER = "OstvPerUser"
@@ -675,8 +678,16 @@ def _localization(config: dict) -> str:
     return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
 
 
-def package_name(config: dict, version: str | None = None) -> str:
-    return f"{config['name_base']}-{version or config['version']}-64.msi"
+def package_name(
+    config: dict, version: str | None = None, architecture: str | None = None
+) -> str:
+    architecture = TARGET_ARCHITECTURE if architecture is None else architecture
+    if architecture not in ARCHITECTURES:
+        raise errors.msi_architecture_is_not_supported(architecture, ARCHITECTURES)
+    product = re.sub(r"[^\w.-]", "", config["product_name"]).strip("._-")
+    if not product:
+        raise errors.msi_product_name_gives_no_file_name(config["product_name"])
+    return f"{product}-v{version or config['version']}-windows-{architecture}.msi"
 
 
 def wix_arguments(
@@ -688,7 +699,7 @@ def wix_arguments(
         "-ext",
         ui_extension,
         "-arch",
-        "x64",
+        TARGET_ARCHITECTURE,
         "-culture",
         CULTURE,
         "-loc",

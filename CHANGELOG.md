@@ -290,6 +290,8 @@
 
 ### Changed
 
+- **Name of the installer file.** It now names the product, version and Windows
+  type, for example `OSTVisualizer-v1.5.1-windows-x64.msi`.
 - **Messages in the status bar.** The message that a change was not saved stays
   until you click it, and one about a change dropped because of another user is
   shown beside any status. A plan edit refused because the bid was just locked now
