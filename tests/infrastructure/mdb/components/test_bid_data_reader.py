@@ -1,5 +1,6 @@
 import datetime as dt
 import logging
+import math
 import os
 import sqlite3
 import subprocess
@@ -1313,7 +1314,7 @@ class OverlayCoordinateContractTests(unittest.TestCase):
             _overlay_calibration_support__AllPageColumnsSchema(),
         )
         self.assertEqual(
-            pages["58227"].overlay_rect, _overlay_calibration_support_CALIBRATED_64_RECT
+            pages["58227"].overlay_rect, (-1.103146, 0.0, 2687.264569, 1919.474692)
         )
         page = pages["58227"]
         self.assertEqual(
@@ -2386,7 +2387,13 @@ class BidPageReaderTests(unittest.TestCase):
             ),
             ("o.png", 1.5, 2.5, 3.5, True, 0.75, 1.25, 10.5, 20.5, True, True),
         )
-        self.assertEqual(page.overlay_rect, (1.0, 2.0, 3.0, 4.0))
+        angle = 3.5 + 0.75
+        for value, expected in zip(
+            page.overlay_rect,
+            (1.0 + 2.0 * math.sin(angle), 4.0 - 2.0 * math.cos(angle), 2.0, 2.0),
+            strict=True,
+        ):
+            self.assertAlmostEqual(value, expected)
 
     def test_a_page_with_only_identity_columns_reads_with_documented_defaults(self):
         conn = _db("CREATE TABLE BidPages (UID INTEGER, BidUID INTEGER)")
@@ -4043,7 +4050,7 @@ class BytesAndTypedTextTests(unittest.TestCase):
                 "S\xe9-1",
                 "C:\\p\xe9.png",
                 "C:\\o\xe9.png",
-                (1.0, 2.0, 3.0, 4.0),
+                (1.0, 2.0, 2.0, 2.0),
             ),
         )
         self.assertEqual(

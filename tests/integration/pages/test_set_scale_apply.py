@@ -1407,6 +1407,7 @@ class PositionsAcrossScaleChangesTests(unittest.TestCase):
     MOVED_NOTE = (310.0, 300.0, 410.0, 350.0)
     PASTED_NOTE = (100.0, 100.0, 200.0, 200.0)
     OVERLAY = (15.0, 20.0, 110.0, 220.0)
+    OVERLAY_CORNERS = (15.0, 20.0, 125.0, 240.0)
 
     def setUp(self):
         logging.disable(logging.CRITICAL)
@@ -1585,7 +1586,7 @@ class PositionsAcrossScaleChangesTests(unittest.TestCase):
         answers = sessions.place_overlay(sessions.a, self.OVERLAY)
         sessions.rounds()
         self.assertEqual(answers[-1].outcome_status, MutationOutcomeStatus.COMMITTED)
-        self._assert_on_paper(sessions, sessions.stored_overlay(), self.OVERLAY)
+        self._assert_on_paper(sessions, sessions.stored_overlay(), self.OVERLAY_CORNERS)
 
         sessions = self._sessions()
         sessions.set_scale(sessions.b, _HALF)
@@ -1645,7 +1646,7 @@ class PositionsAcrossScaleChangesTests(unittest.TestCase):
         )
         self.assertEqual(sessions.a.not_sent, [])
         self.assertEqual(sessions.stored_scale(), _HALF)
-        self._assert_on_paper(sessions, sessions.stored_overlay(), self.OVERLAY)
+        self._assert_on_paper(sessions, sessions.stored_overlay(), self.OVERLAY_CORNERS)
 
     def test_a_kept_edit_is_sent_after_a_restart_at_the_scale_stored_then(self):
         for scaled_by in ("own", "other"):

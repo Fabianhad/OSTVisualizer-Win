@@ -88,6 +88,8 @@ from ...texts import (
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE,
 )
 from ...utils.image_show_mode import mode_to_flags
 from ..core.geometry.ost_linear_geom import (
@@ -196,6 +198,12 @@ def _overlay_drawing_could_not_be_read(
     return _SourcePageUnavailable(
         f"Overlay drawing could not be read: {overlay_path} ({get_last_error})",
         format_value,
+    )
+
+
+def _overlay_drawing_cannot_be_placed(overlay_path, message) -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        f"Overlay drawing could not be placed: {overlay_path}", message
     )
 
 
@@ -703,7 +711,7 @@ class PDFExporter:
         main_visible, overlay_visible = self._visible_layers(page)
         if (
             overlay_visible
-            and (main_visible or not self._overlay_rect_matches_page(page))
+            and (main_visible or not self._overlay_is_used_directly(page))
             and self._configure_layered_background(
                 export_data, page, page_info, temp_dir, with_base=main_visible
             )
@@ -790,9 +798,7 @@ class PDFExporter:
         size = None
         source_pdf = overlay_path
         if is_pdf_suffix(overlay_path):
-            geometries = self._writer.get_page_geometries(overlay_path)
-            if geometries:
-                size = self._native_display_size(geometries[0])
+            size = self._overlay_pdf_size(overlay_path)
         else:
             image = self._export_page_cache.get_page(
                 overlay_path, 0, RASTER_NATIVE_RENDER_SCALE, 0
@@ -803,14 +809,34 @@ class PDFExporter:
                     image, size[0], size[1], temp_dir, "overlay"
                 )
         if size is None or not source_pdf or size[0] <= 0.0 or size[1] <= 0.0:
-            raise _overlay_drawing_could_not_be_read(
-                overlay_path,
-                self._writer.get_last_error(),
-                PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
-                    page_name=self._page_display_name(page)
-                ),
-            )
+            raise self._overlay_is_unreadable(page)
         return source_pdf, 0, size[0], size[1]
+
+    def _overlay_pdf_size(self, overlay_path: str) -> tuple[float, float] | None:
+        geometries = self._writer.get_page_geometries(overlay_path)
+        return self._native_display_size(geometries[0]) if geometries else None
+
+    def _overlay_is_unusable(self, page: Page) -> _SourcePageUnavailable:
+        rect = page.overlay_rect_page_points()
+        if page.overlay_units_per_sheet_inch is None:
+            message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE
+        elif not self._overlay_is_used_directly(page) and min(rect[2:]) <= 0.0:
+            message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE
+        else:
+            return self._overlay_is_unreadable(page)
+        return _overlay_drawing_cannot_be_placed(
+            page.overlay_image_path,
+            message.format(page_name=self._page_display_name(page)),
+        )
+
+    def _overlay_is_unreadable(self, page: Page) -> _SourcePageUnavailable:
+        return _overlay_drawing_could_not_be_read(
+            page.overlay_image_path or "",
+            self._writer.get_last_error(),
+            PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
+                page_name=self._page_display_name(page)
+            ),
+        )
 
     @staticmethod
     def _raster_layer_size(width: int, height: int) -> tuple[float, float]:
@@ -881,6 +907,7 @@ class PDFExporter:
         elif overlay_visible:
             if self._try_overlay_background(export_data, page, page_info, temp_dir):
                 return
+            raise self._overlay_is_unusable(page)
         elif main_visible:
             if self._try_main_background(export_data, page, page_info, temp_dir):
                 return
@@ -909,7 +936,7 @@ class PDFExporter:
         page_info: PageRenderInfo,
         temp_dir: str,
     ) -> bool:
-        if not self._overlay_rect_matches_page(page):
+        if not self._overlay_is_used_directly(page):
             source_pdf = self._create_overlay_rect_background_pdf(
                 page, page_info, temp_dir
             )
@@ -917,13 +944,32 @@ class PDFExporter:
                 self._use_source_pdf(export_data, source_pdf, 0)
                 return True
             return False
+        overlay_path = page.overlay_image_path or ""
+        if is_pdf_suffix(overlay_path) and self._overlay_pdf_size(overlay_path) is None:
+            return False
         return self._try_single_source_background(
-            export_data,
-            page.overlay_image_path or "",
-            0,
-            page_info,
-            temp_dir,
-            "overlay",
+            export_data, overlay_path, 0, page_info, temp_dir, "overlay"
+        )
+
+    def _overlay_is_used_directly(self, page: Page) -> bool:
+        return self._overlay_rect_matches_page(
+            page
+        ) and self._overlay_pdf_has_page_proportions(page)
+
+    def _overlay_pdf_has_page_proportions(self, page: Page) -> bool:
+        overlay_path = page.overlay_image_path or ""
+        frame = page.overlay_frame()
+        rect = frame.overlay_rect_page_points()
+        if not is_pdf_suffix(overlay_path) or rect[2] <= 0.0 or rect[3] <= 0.0:
+            return True
+        size = self._overlay_pdf_size(overlay_path)
+        if size is None:
+            return True
+        page_width, page_height = frame.effective_width_pts, frame.effective_height_pts
+        fit = min(page_width / size[0], page_height / size[1])
+        return (
+            max(page_width - size[0] * fit, page_height - size[1] * fit)
+            <= _OVERLAY_DIRECT_FULL_PAGE_TOLERANCE_POINTS
         )
 
     @staticmethod
@@ -933,7 +979,8 @@ class PDFExporter:
         total_rotation = page.overlay_rotation + page.deskew_rotation_overlay
         if abs(total_rotation) > _OVERLAY_DIRECT_ROTATION_TOLERANCE_RADIANS:
             return False
-        rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
+        frame = page.overlay_frame()
+        rect_x, rect_y, rect_w, rect_h = frame.overlay_rect_page_points()
         if rect_w <= 0.0 or rect_h <= 0.0:
             return True
         width_tolerance = _OVERLAY_DIRECT_FULL_PAGE_TOLERANCE_POINTS
@@ -941,8 +988,8 @@ class PDFExporter:
         return (
             abs(rect_x) <= width_tolerance
             and abs(rect_y) <= height_tolerance
-            and abs(rect_w - page.effective_width_pts) <= width_tolerance
-            and abs(rect_h - page.effective_height_pts) <= height_tolerance
+            and abs(rect_w - frame.effective_width_pts) <= width_tolerance
+            and abs(rect_h - frame.effective_height_pts) <= height_tolerance
         )
 
     def _create_overlay_rect_background_pdf(
@@ -983,7 +1030,7 @@ class PDFExporter:
             canvas_w, canvas_h
         )
         if rect_w <= 0.0 or rect_h <= 0.0:
-            return result
+            return None
         transform = QTransform()
         transform.translate(rect_x, rect_y)
         total_rotation = page.overlay_rotation + page.deskew_rotation_overlay

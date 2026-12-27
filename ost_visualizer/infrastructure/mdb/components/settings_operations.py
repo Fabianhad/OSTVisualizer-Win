@@ -62,6 +62,8 @@ from .constants import (
 )
 from .identity_allocation import AccessIdentityAllocationMixin
 from .overlay_rect import (
+    StoredOverlayPage,
+    overlay_page_sql,
     overlay_path_storage_identity,
     replacement_overlay_storage_values,
 )
@@ -685,7 +687,9 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
                 local_uid_map,
                 invalid_as_none=False,
             )
-        overlay_values = self._cover_sheet_overlay_values(cursor, page_uid, page)
+        overlay_values = self._cover_sheet_overlay_values(
+            cursor, schema, page_uid, page
+        )
         values.update(overlay_values)
         if "scale_factor1" in page:
             self._rescale_page_content_for_scale_change(
@@ -710,7 +714,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         )
 
     def _cover_sheet_overlay_values(
-        self, cursor, page_uid: int, page: dict
+        self, cursor, schema, page_uid: int, page: dict
     ) -> dict[str, object]:
         if "overlay_path" not in page:
             return {}
@@ -726,18 +730,18 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         ):
             return {"OverlayImagePath": overlay_path}
         cursor.execute(
-            "SELECT [Width], [Height], [ScaleFactor1], [ScaleFactor2], [ImagePath] "
-            "FROM [BidPages] WHERE [UID]=?",
+            overlay_page_sql(schema, "ImagePath"),
             page_uid,
         )
-        width, height, scale_factor1, scale_factor2, image_path = cursor.fetchone()
+        row = cursor.fetchone()
         return replacement_overlay_storage_values(
             overlay_path,
-            page.get("width", parse_float(width)),
-            page.get("height", parse_float(height)),
-            page.get("scale_factor1", parse_float(scale_factor1, 1.0)),
-            page.get("scale_factor2", parse_float(scale_factor2, 1.0)),
-            original_image_path=page.get("image_path", image_path) or "",
+            page.get("width", parse_float(row.Width)),
+            page.get("height", parse_float(row.Height)),
+            page.get("scale_factor1", parse_float(row.ScaleFactor1, 1.0)),
+            page.get("scale_factor2", parse_float(row.ScaleFactor2, 1.0)),
+            original_image_path=page.get("image_path", row.ImagePath) or "",
+            page=StoredOverlayPage.from_row(row),
         )
 
     @staticmethod

@@ -165,7 +165,6 @@ class PageLoadStrategyService:
     ) -> dict[str, Any]:
         return {
             "page": page,
-            "rotation": page.rotation,
             "show_mode": page.image_show_mode,
             "show_overlay": page.image_show_mode in (1, 2) and page.has_overlay,
             "pdf_width_pts": pdf_width_pts,

@@ -44,7 +44,11 @@ from ...parsers.utils.parser import decode_value, parse_float
 from ..bid_settings_contract import fetch_optional_bid_settings_row
 from ..schema_compatibility import column_read_errors_raised, note_unread_table
 from .constants import PAGE_DELETE_CONFIRMATION_TABLES
-from .overlay_rect import EMPTY_OVERLAY_RECT, parse_overlay_rect_storage
+from .overlay_rect import (
+    EMPTY_OVERLAY_RECT,
+    StoredOverlayPage,
+    parse_overlay_rect_storage,
+)
 from .serialization import decode_text_blob, parse_position_storage
 
 BidConditions = dict[str, Condition]
@@ -823,7 +827,9 @@ class BidDataReaderMixin:
                 uid = str(row.UID)
                 overlay_rect_str = decode_value(row.OverlayRect)
                 try:
-                    overlay_rect = parse_overlay_rect_storage(overlay_rect_str)
+                    overlay_rect = parse_overlay_rect_storage(
+                        overlay_rect_str, StoredOverlayPage.from_row(row)
+                    )
                 except ValueError as exc:
                     self.logger.warning(
                         "Ignoring invalid OverlayRect for page %s: %s",

@@ -3755,17 +3755,20 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
                     self.assertEqual(_rgb(image, *point), colour or paper, point)
 
     def test_frames_are_clipped_to_each_side_of_a_non_square_or_rotated_page(self):
-        # A 100 x 50 pt sheet: 50 x 100 pt once rotated by 90 degrees.
-        for rotation, frame, clipped in (
-            (0, (80.0, 10.0, 50.0, 50.0), (80.0, 10.0, 20.0, 40.0)),
-            (0, (60.0, 10.0, 20.0, 20.0), (60.0, 10.0, 20.0, 20.0)),
-            (0, (10.0, 60.0, 20.0, 20.0), None),
-            (90, (10.0, 60.0, 20.0, 20.0), (10.0, 60.0, 20.0, 20.0)),
-            (90, (10.0, 80.0, 50.0, 50.0), (10.0, 80.0, 40.0, 20.0)),
-            (90, (60.0, 10.0, 20.0, 20.0), None),
+        # A 100 x 50 pt sheet, composed unturned and unmirrored.
+        for rotation, mirrored, frame, clipped in (
+            (0, False, (80.0, 10.0, 50.0, 50.0), (80.0, 10.0, 20.0, 40.0)),
+            (90, False, (80.0, 10.0, 50.0, 50.0), (80.0, 10.0, 20.0, 40.0)),
+            (90, False, (10.0, 60.0, 20.0, 20.0), None),
+            (0, False, (60.0, 10.0, 20.0, 20.0), (60.0, 10.0, 20.0, 20.0)),
+            (0, False, (10.0, 60.0, 20.0, 20.0), None),
+            (90, True, (80.0, 10.0, 50.0, 50.0), (80.0, 10.0, 20.0, 40.0)),
+            (90, True, (10.0, 60.0, 20.0, 20.0), None),
         ):
             for image_path in ("base.pdf", "base.tif"):
-                with self.subTest(rotation=rotation, frame=frame, base=image_path):
+                with self.subTest(
+                    rotation=rotation, mirrored=mirrored, frame=frame, base=image_path
+                ):
                     renderer = self.renderer(
                         sizes={"overlay.pdf": (72.0, 72.0)},
                         frames={
@@ -3779,6 +3782,7 @@ class CompositeRendererSecondPassTests(unittest.TestCase):
                             width_pts=100.0,
                             height_pts=50.0,
                             rotation=rotation,
+                            flip_x=mirrored,
                         ),
                         1.0,
                         *frame,

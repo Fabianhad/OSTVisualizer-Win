@@ -4,6 +4,25 @@
 
 ### Fixed
 
+- **Overlay position and size as in On-Screen Takeoff.** They are now stored and
+  read the way On-Screen Takeoff does it, also on turned and flipped pages, so
+  a moved overlay covers the same place in both programs.
+- **Overlays on turned pages.** The overlay now has the same place and size at
+  every zoom level, also when only the overlay is shown, and turns together with
+  the page. While you move or align it, you see exactly what will be saved.
+- **Overlays on flipped pages.** Move Overlay and Align Overlay now show the
+  overlay flipped with the page, as it is drawn afterwards, and it follows the
+  mouse in the right direction.
+- **Reset Overlay.** The overlay now jumps to its original place at every zoom
+  level. Before, the zoomed-out page kept showing the old place. It is also
+  available for an overlay that has no stored size.
+- **Exporting only the overlay.** An overlay PDF whose proportions differ from the
+  page now has the same place and size in the exported PDF as on the screen. When
+  the overlay file cannot be opened, the page has no valid scale, or the overlay
+  has an angle but no stored size, the export stops and says why. Before, it
+  blamed the file you save to, or left a blank page without a word.
+- **Overlay in a second window.** A page open in its own window now shows a moved
+  or aligned overlay at once. Before, it kept the old place until you zoomed.
 - **PDF files that Windows does not let the program open.** When access to a
   drawing's folder is denied, the MCP tools now answer for that page and say its
   PDF is unavailable. Before, one such page made the AI takeoff sheet list or the

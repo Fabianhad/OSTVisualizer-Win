@@ -1,3 +1,4 @@
+import itertools
 import math
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ from ost_visualizer.domain.services.overlay_alignment import (
     page_overlay_placement,
     solve_overlay_alignment,
 )
-from ost_visualizer.presentation.utils.image_show_mode import SHOW_BOTH
+from ost_visualizer.presentation.utils.image_show_mode import SHOW_BOTH, SHOW_OVERLAY
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
 from ost_visualizer.presentation.visualization.pdf import ost_pdf
 from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
@@ -84,6 +85,18 @@ def _overlay_marks():
         (u * _WIDTH, v * _HEIGHT)
         for u, v in (_TRUE_PLACEMENT.to_overlay(x, y) for x, y in _MARKS)
     ]
+
+
+def _shown_with_the_page(point, rotation, flip_x, flip_y):
+    x, y = point
+    x = _WIDTH - x if flip_x else x
+    y = _HEIGHT - y if flip_y else y
+    return {
+        0: (x, y),
+        90: (y, _WIDTH - x),
+        180: (_WIDTH - x, _HEIGHT - y),
+        270: (_HEIGHT - y, x),
+    }[rotation]
 
 
 class _Pixels:
@@ -248,6 +261,39 @@ class OverlayAlignmentAgreementTests(unittest.TestCase):
                 self.assertLess(math.dist(printed, mark), _TOLERANCE_PTS)
                 self.assertLess(math.dist(printed_base, mark), _TOLERANCE_PTS)
                 self.assertLess(math.dist(shown, printed), _TOLERANCE_PTS)
+
+    def test_an_overlay_alone_fills_the_page_whatever_its_own_proportions(self):
+        for width, height in ((_WIDTH, _HEIGHT), (200.0, 300.0), (400.0, 200.0)):
+            _write_pdf(
+                self.overlay,
+                width,
+                height,
+                [(x / _WIDTH * width, y / _HEIGHT * height) for x, y in _MARKS],
+            )
+            for rotation, flip_x, flip_y in itertools.product(
+                (0, 90, 180, 270), (False, True), (False, True)
+            ):
+                exported = self._export(
+                    replace(
+                        self.page,
+                        image_show_mode=SHOW_OVERLAY,
+                        rotation=rotation,
+                        flip_x=flip_x,
+                        flip_y=flip_y,
+                    )
+                )
+                for mark in _MARKS:
+                    with self.subTest(
+                        overlay=(width, height),
+                        rotation=rotation,
+                        flip_x=flip_x,
+                        flip_y=flip_y,
+                        mark=mark,
+                    ):
+                        point = _shown_with_the_page(mark, rotation, flip_x, flip_y)
+                        printed = exported.ink_centroid(point, channel=0)
+                        self.assertIsNotNone(printed)
+                        self.assertLess(math.dist(printed, point), _TOLERANCE_PTS)
 
     def test_the_rotation_and_size_are_stored_in_the_existing_columns(self):
         page = self._aligned_page()

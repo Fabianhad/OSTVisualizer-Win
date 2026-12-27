@@ -414,7 +414,6 @@ class PageLoadStrategyTests(unittest.TestCase):
                     pending,
                     {
                         "page": page,
-                        "rotation": 270,
                         "show_mode": mode,
                         "show_overlay": expected_overlay,
                         "pdf_width_pts": 900,
@@ -423,8 +422,6 @@ class PageLoadStrategyTests(unittest.TestCase):
                     },
                 )
                 self.assertIs(pending["page"], page)
-                page.rotation = 90
                 strategy.view_scale = 8
-                self.assertEqual(pending["rotation"], 270)
                 self.assertEqual(pending["view_scale"], 3.5)
         self.assertEqual(provider.calls, [])

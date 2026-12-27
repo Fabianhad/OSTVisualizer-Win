@@ -1,7 +1,7 @@
 import math
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ...shared.texts import (
     PAGE_LABEL_ITEMS_WITHOUT_PAGE,
@@ -237,6 +237,9 @@ class Page:
         if origin is None or size is None:
             return (0.0, 0.0, 0.0, 0.0)
         return (*origin, *size)
+
+    def overlay_frame(self) -> "Page":
+        return replace(self, rotation=0, flip_x=False, flip_y=False)
 
     def overlay_rect_page_points(self) -> tuple[float, float, float, float]:
         return self.overlay_rect_canvas(

@@ -592,6 +592,7 @@ class PlanViewActionHandler:
         pv.paste_backouts_placed.connect(self.on_paste_backouts_placed)
         pv.geometry_edit_lease_requested.connect(self.on_geometry_edit_lease_requested)
         pv.plan_item_selection_changed.connect(self.on_plan_item_selection_changed)
+        pv.overlay_placement_changed.connect(self.on_overlay_placement_changed)
 
     def _forget_geometry_edit_lease(self) -> EditLeaseHandle | None:
         handle = self._geometry_edit_lease_handle
@@ -1012,6 +1013,21 @@ class PlanViewActionHandler:
             self._plan_view.project_overlay_rect(
                 page_uid, self._overlay_rect_at_drawn_scale(page_uid, overlay_rect)
             )
+        self._publish_overlay_placement_changed(bid_ref, page_uid)
+
+    def on_overlay_placement_changed(self, page_uid: str) -> None:
+        bid_ref = self._ui_state.get_selected_bid_ref()
+        if bid_ref is not None:
+            self._publish_overlay_placement_changed(bid_ref, page_uid)
+
+    def _publish_overlay_placement_changed(self, bid_ref, page_uid: str) -> None:
+        self._event_bus.publish(
+            AppEvents.PAGE_METADATA_CHANGED,
+            database_id=bid_ref.file_path,
+            bid_uid=str(bid_ref.bid_uid),
+            page_uids=(page_uid,),
+            changed_fields=("overlay_placement",),
+        )
 
     def _overlay_rect_at_project_scale(self, page_uid: str, overlay_rect) -> tuple:
         return tuple(
@@ -1091,7 +1107,8 @@ class PlanViewActionHandler:
             still_a_step = waiting.pop(save_id)()
             ((_page_uid, stored),) = save.answer(committed)["overlay"]
             save.finish(committed, no_plan_items)
-            if committed and still_a_step:
+            can_be_restored = min(stored[0][2:]) > 0.0
+            if committed and still_a_step and can_be_restored:
                 self._undo_svc.push_for_bid(
                     bid_ref,
                     lambda done: self._replay_overlay_placement(
@@ -1137,13 +1154,22 @@ class PlanViewActionHandler:
         self._plan_view.cancel_overlay_move_mode()
         if overlay_is_at_initial_placement(page):
             return False
-        return self._save_overlay_placement(
+        if not self._save_overlay_placement(
             initial.rect,
             initial.rotation,
             initial.resized,
             initial.deskew,
             label=ACTION_RESET_OVERLAY_IMAGE_LABEL,
+        ):
+            return False
+        page_uid = str(self._ui_state.active_page_uid)
+        self._project_overlay_placement_if_current(
+            self._ui_state.get_selected_bid_ref(),
+            page_uid,
+            self._overlay_placement_of(page),
+            ((page_uid, page),),
         )
+        return True
 
     def _current_overlay_page(self):
         page_uid = self._ui_state.active_page_uid
@@ -1238,13 +1264,7 @@ class PlanViewActionHandler:
                 placement[1],
                 placement[3],
             )
-        self._event_bus.publish(
-            AppEvents.PAGE_METADATA_CHANGED,
-            database_id=bid_ref.file_path,
-            bid_uid=str(bid_ref.bid_uid),
-            page_uids=(page_uid,),
-            changed_fields=("overlay_placement",),
-        )
+        self._publish_overlay_placement_changed(bid_ref, page_uid)
 
     def _replay_overlay_placement(
         self,

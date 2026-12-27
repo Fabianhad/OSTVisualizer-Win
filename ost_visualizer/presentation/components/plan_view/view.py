@@ -196,6 +196,7 @@ from .components.handle_style import (
 from .components.input_handler import InputHandlerMixin
 from .components.overlay_align_mode import OverlayAlignModeMixin
 from .components.page_loader import (
+    PLAN_VIEW_RASTER_ROTATION,
     VISUAL_KIND_COMPOSITE,
     VISUAL_KIND_OVERLAY,
     VISUAL_KIND_PAGE,
@@ -482,6 +483,7 @@ class TakeoffPlanView(
     plan_item_selection_changed = Signal(list)
     geometry_edit_lease_requested = Signal(list)
     cursor_mode_change_requested = Signal(str)
+    overlay_placement_changed = Signal(str)
     _newer_local_edit_uids: frozenset[str] = frozenset()
     _stored_items: Mapping[tuple[str, ...], Takeoff | BidAnnotation] = MappingProxyType(
         {}
@@ -5133,7 +5135,7 @@ class TakeoffPlanView(
             self._rendering_service.render_overlay_async(
                 page=page,
                 show_mode=page.image_show_mode,
-                rotation=self._active_page_raster_rotation(),
+                rotation=PLAN_VIEW_RASTER_ROTATION,
                 callback=on_loaded,
                 priority=0,
                 render_scale=render_scale,
@@ -5370,13 +5372,14 @@ class TakeoffPlanView(
             or self._overlay_move_drag_start_rect is None
         ):
             return
-        scene_dx = scene_pos.x() - self._overlay_move_anchor_scene.x()
-        scene_dy = scene_pos.y() - self._overlay_move_anchor_scene.y()
-        delta = page.canvas_point_to_overlay_rect_units(
-            scene_dx,
-            scene_dy,
-            page.effective_width_pts * self._scene_scale,
-            page.effective_height_pts * self._scene_scale,
+        frame = page.overlay_frame()
+        start_x, start_y = self._overlay_page_point(self._overlay_move_anchor_scene)
+        end_x, end_y = self._overlay_page_point(scene_pos)
+        delta = frame.canvas_point_to_overlay_rect_units(
+            end_x - start_x,
+            end_y - start_y,
+            frame.effective_width_pts,
+            frame.effective_height_pts,
         )
         if delta is None:
             return
@@ -5441,7 +5444,9 @@ class TakeoffPlanView(
         self._apply_cursor_mode(CURSOR_MODE_SELECT)
         self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
         self._update_cursor()
-        if not self._force_reload_current_page_visuals():
+        reloaded = self._force_reload_current_page_visuals()
+        self.overlay_placement_changed.emit(self.current_page_uid)
+        if not reloaded:
             show_warning(
                 self,
                 PLAN_VIEW_VIEW_TITLE_MOVE_OVERLAY_IMAGE,
@@ -5824,14 +5829,13 @@ class TakeoffPlanView(
             page_area_selections,
             next_render_identity,
         )
-        rotation = page.rotation
         self._apply_load_strategy_scene_state(page, strategy)
         page_info = self._scene_builder.build_page_info(
             page,
             strategy.pdf_width_pts,
             strategy.pdf_height_pts,
             strategy.view_scale,
-            rotation,
+            page.rotation,
         )
         self._build_current_overlay_items(
             takeoffs,
@@ -5865,7 +5869,6 @@ class TakeoffPlanView(
                 strategy,
                 resolved_bid_ref,
                 next_render_identity,
-                rotation,
             )
         else:
             self._loaded_visual_kind = expected_visual_kind
@@ -5951,7 +5954,6 @@ class TakeoffPlanView(
         strategy,
         resolved_bid_ref: BidRef | None,
         next_render_identity: dict,
-        rotation: int,
     ) -> None:
         pdf_width_pts = strategy.pdf_width_pts
         pdf_height_pts = strategy.pdf_height_pts
@@ -6007,7 +6009,6 @@ class TakeoffPlanView(
             self.load_overlay_async(
                 page,
                 page.image_show_mode,
-                rotation,
                 overlay_render_scale,
             )
 

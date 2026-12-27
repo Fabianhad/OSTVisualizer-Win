@@ -2899,6 +2899,15 @@ PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED = (
     "The overlay drawing for page {page_name} is missing or cannot be opened. Check "
     "the page's overlay file, then try again."
 )
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE = (
+    "The overlay drawing for page {page_name} cannot be placed because the page has "
+    "no valid scale. Use Show Original Image on that page or leave the page out of "
+    "the export, then try again."
+)
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE = (
+    "The overlay drawing for page {page_name} cannot be placed because it has an "
+    "angle but no stored size. Use Reset Overlay Image on that page, then try again."
+)
 PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY = (
     "Page {page_name} was exported as a picture because its overlay could not be "
     "kept as lines and text, so it looks less sharp when zoomed and its text "

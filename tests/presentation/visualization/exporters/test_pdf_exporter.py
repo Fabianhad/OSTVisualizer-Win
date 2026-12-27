@@ -60,6 +60,8 @@ from ost_visualizer.presentation.texts import (
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE,
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
@@ -68,7 +70,10 @@ from ost_visualizer.presentation.utils.image_show_mode import (
 )
 from ost_visualizer.presentation.utils.page_info_builder import build_page_info
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
-from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
+from ost_visualizer.presentation.visualization.exporters.pdf_exporter import (
+    PDFExporter,
+    _SourcePageUnavailable,
+)
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_renderer import (
     calculate_annotation_geometry,
 )
@@ -212,27 +217,14 @@ class PDFOverlayExportTests(unittest.TestCase):
         self.assertEqual(exported_page.page_index, 0)
         self.assertFalse(exported_page.is_blank)
 
-    def test_overlay_only_export_with_invalid_calibration_uses_blank_background(self):
-        writer = _overlay_export_support__FakeWriter()
-        exporter = _overlay_export_support__make_exporter(writer)
-        result = _overlay_export_support__export_single_page(
-            exporter,
-            _overlay_export_support__page(
-                overlay_image_path="overlay.pdf",
-                image_show_mode=SHOW_OVERLAY,
-                scale_factor1=0.0,
-                overlay_rect=(0.0, 0.0, 2688.0, 1920.0),
-            ),
-        )
-        self.assertTrue(result.success)
-        exported_page = writer.pages[0]
-        self.assertTrue(exported_page.is_blank)
-        self.assertEqual(exported_page.source_pdf, "")
-
     def test_overlay_only_pdf_export_uses_overlay_source_for_nearly_full_page_rect(
         self,
     ):
         writer = _overlay_export_support__FakeWriter()
+        writer.get_page_geometries = lambda _path: (
+            [_overlay_export_support__geometry((0.0, 0.0, 42.0 * 72.0, 30.0 * 72.0))]
+            * 3
+        )
         exporter = _overlay_export_support__make_exporter(writer)
         exporter._create_overlay_rect_background_pdf = (
             lambda _page, _page_info, _temp_dir: self.fail(
@@ -866,9 +858,20 @@ class PDFOverlayExportTests(unittest.TestCase):
                 "_create_overlay_rect_background_pdf",
                 "_create_composite_background_pdf",
             ),
+            (
+                SHOW_OVERLAY,
+                (0.0, 0.0, 544.0, 704.0),
+                "_create_overlay_rect_background_pdf",
+                "_create_composite_background_pdf",
+            ),
         ):
-            with self.subTest(mode=mode):
+            with self.subTest(mode=mode, rect=rect):
                 writer = _overlay_export_support__FakeWriter()
+                writer.get_page_geometries = lambda path: (
+                    [_overlay_export_support__geometry((0.0, 0.0, 792.0, 612.0))]
+                    if path == "overlay.pdf"
+                    else [_overlay_export_support__geometry()] * 3
+                )
                 merge = writer.merge_pages_with_annotations
                 refused = []
 
@@ -2772,6 +2775,59 @@ class PdfExportOverlayPlacementTests(unittest.TestCase):
         self.assertFalse(self.matches(overlay_rect=(0.0, 0.0, 612.0, 795.01)))
         self.assertFalse(self.matches(overlay_rect=(0.0, 0.0, 612.0, 788.99)))
 
+    def test_a_turned_page_is_compared_unturned(self):
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation):
+                self.assertTrue(self.matches(rotation=rotation))
+                self.assertFalse(
+                    self.matches(
+                        rotation=rotation, overlay_rect=(0.0, 0.0, 792.0, 612.0)
+                    )
+                )
+
+    def used_directly(self, size, **overrides):
+        exporter = PDFExporter(
+            OSTCoordinateSystem(),
+            ColorService(),
+            TakeoffDomainService(),
+            UOMDomainService(),
+            object(),
+        )
+        geometry = SimpleNamespace(
+            visible_box=(0.0, 0.0, *size),
+            user_unit=1.0,
+            rotation=0,
+        )
+        exporter._writer = SimpleNamespace(get_page_geometries=lambda _path: [geometry])
+        return exporter._overlay_is_used_directly(
+            self.page(**{"overlay_image_path": "overlay.pdf", **overrides})
+        )
+
+    def test_an_overlay_pdf_is_used_directly_only_with_the_proportions_of_the_page(
+        self,
+    ):
+        for size, direct in (
+            ((612.0, 792.0), True),
+            ((306.0, 396.0), True),
+            ((612.0, 789.0), True),
+            ((612.0, 788.9), False),
+            ((609.0, 792.0), True),
+            ((608.9, 792.0), False),
+            ((792.0, 612.0), False),
+        ):
+            for shown in ({}, {"rotation": 90}, {"rotation": 90, "flip_x": True}):
+                with self.subTest(size=size, shown=shown):
+                    self.assertIs(self.used_directly(size, **shown), direct)
+        self.assertTrue(
+            self.used_directly((792.0, 612.0), overlay_image_path="overlay.tif")
+        )
+        self.assertTrue(
+            self.used_directly((792.0, 612.0), overlay_rect=(0.0, 0.0, 0.0, 0.0))
+        )
+        self.assertFalse(
+            self.used_directly((612.0, 792.0), overlay_rect=(9.0, 0.0, 612.0, 792.0))
+        )
+
     def test_an_overlay_without_a_size_yet_counts_as_matching(self):
         for rect in (
             (10.0, 10.0, 0.0, 792.0),
@@ -3825,7 +3881,7 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
                 self.assertEqual(self.calls, expected)
                 self.assertEqual(data.is_blank, True if not (main or overlay) else None)
 
-    def test_a_single_visible_image_is_tried_alone_and_a_failure_leaves_a_blank_page(
+    def test_a_single_visible_image_is_tried_alone_and_only_a_failed_overlay_stops(
         self,
     ):
         cases = (
@@ -3846,9 +3902,14 @@ class PdfExportBackgroundChoiceTests(unittest.TestCase):
                 visible=page.layer_visible,
             ):
                 self.calls.clear()
-                data = self.configure(page, main=False, overlay=False)
-                self.assertEqual(self.calls, expected)
-                self.assertIs(data.is_blank, True)
+                if expected == ["overlay"]:
+                    with self.assertRaises(_SourcePageUnavailable):
+                        self.configure(page, main=False, overlay=False)
+                    self.assertEqual(self.calls, expected)
+                else:
+                    data = self.configure(page, main=False, overlay=False)
+                    self.assertEqual(self.calls, expected)
+                    self.assertIs(data.is_blank, True)
                 self.calls.clear()
                 data = self.configure(page, main=True, overlay=True)
                 self.assertEqual(self.calls, expected)
@@ -4650,18 +4711,16 @@ class PdfPositionedOverlayPixelTests(unittest.TestCase):
         self.assertEqual(_rgb(opposed, 160, 106), _RED)
         self.assertEqual(_rgb(opposed, 56, 56), _YELLOW)
 
-    def test_a_rect_without_size_leaves_blank_paper_of_the_page_canvas(self):
-        white = QImage(216, 216, QImage.Format.Format_ARGB32)
-        white.fill(0xFFFFFFFF)
+    def test_a_rect_without_size_gives_no_picture(self):
         for rect in (
             (0.0, 0.0, 0.0, 0.0),
             (16.0, 16.0, 0.0, 16.0),
             (16.0, 16.0, 16.0, 0.0),
         ):
             with self.subTest(rect=rect):
-                image = self.render(_quadrant_image(20, 10), overlay_rect=rect)
-                self.assertEqual((image.width(), image.height()), (216, 216))
-                self.assertEqual(image, white)
+                self.assertIsNone(
+                    self.render(_quadrant_image(20, 10), overlay_rect=rect)
+                )
 
     def test_the_canvas_follows_the_native_page_size_not_the_stored_dimensions(self):
         for width, height, expected in (
@@ -5064,6 +5123,78 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
                 page_name="A"
             ),
         )
+
+    def test_an_unreadable_overlay_shown_alone_stops_the_export_with_the_same_message(
+        self,
+    ):
+        for name in ("broken.pdf", "broken.png", "broken.tif"):
+            (self.dir / name).write_bytes(b"not a drawing")
+        full = (0.0, 0.0, 144.0, 72.0)
+        for name in ("broken.pdf", "broken.png", "broken.tif", "missing.pdf"):
+            for rect in (full, (72.0, 0.0, 72.0, 72.0), (0.0, 0.0, 0.0, 0.0)):
+                for shown in ({}, {"rotation": 90, "flip_x": True}):
+                    with (
+                        self.subTest(name=name, rect=rect, shown=shown),
+                        self.assertLogs(
+                            "ost_visualizer.presentation.visualization.exporters."
+                            "pdf_exporter",
+                            level="ERROR",
+                        ),
+                    ):
+                        result = self.run_export(
+                            image_path="main.pdf",
+                            overlay_image_path=name,
+                            overlay_rect=rect,
+                            image_show_mode=SHOW_OVERLAY,
+                            **shown,
+                        )
+                        self.assertFalse(result.success)
+                        self.assertEqual(
+                            result.error_message,
+                            PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED.format(
+                                page_name="A"
+                            ),
+                        )
+
+    def test_an_overlay_shown_alone_that_cannot_be_placed_stops_the_export(self):
+        full = (0.0, 0.0, 144.0, 72.0)
+        no_size = (0.0, 0.0, 0.0, 0.0)
+        scale = PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE
+        size = PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE
+        cases = (
+            ({"scale_factor1": 0.0, "scale_factor2": 0.0, "overlay_rect": full}, scale),
+            ({"scale_factor1": 0.0, "overlay_rect": no_size}, scale),
+            ({"scale_factor2": -1.0, "overlay_rect": full}, scale),
+            ({"overlay_rotation": 0.1, "overlay_rect": no_size}, size),
+            ({"deskew_rotation_overlay": 0.01, "overlay_rect": no_size}, size),
+            ({"overlay_rotation": 0.1, "overlay_rect": (5.0, 5.0, 9.0, 0.0)}, size),
+        )
+        for name in ("main.pdf", "overlay.tif"):
+            for values, message in cases:
+                for shown in (
+                    {"image_show_mode": SHOW_OVERLAY},
+                    {"image_show_mode": SHOW_BOTH, "layer_visible": False},
+                    {"image_show_mode": SHOW_OVERLAY, "rotation": 90, "flip_x": True},
+                ):
+                    with (
+                        self.subTest(name=name, values=values, shown=shown),
+                        self.assertLogs(
+                            "ost_visualizer.presentation.visualization.exporters."
+                            "pdf_exporter",
+                            level="ERROR",
+                        ),
+                    ):
+                        result = self.run_export(
+                            image_path="main.pdf",
+                            overlay_image_path=name,
+                            **values,
+                            **shown,
+                        )
+                        self.assertFalse(result.success)
+                        self.assertEqual(
+                            result.error_message, message.format(page_name="A")
+                        )
+                        self.assertFalse((self.dir / "out.pdf").exists())
 
     def test_only_an_export_of_both_drawings_has_pdf_layers(self):
         for mode, layered in ((SHOW_BOTH, True), (SHOW_OVERLAY, False)):

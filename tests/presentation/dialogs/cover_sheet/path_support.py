@@ -80,6 +80,30 @@ class _FakeSchema:
     def optional_table_missing(self, _table):
         return False
 
+    @staticmethod
+    def optional_column(_table, column, _default):
+        return f"[{column}]"
+
+
+def _overlay_page_row(**values):
+    return SimpleNamespace(
+        **{
+            "Width": 42.0,
+            "Height": 30.0,
+            "ScaleFactor1": 0.125,
+            "ScaleFactor2": 12.0,
+            "Rotation": 0.0,
+            "FlipX": False,
+            "FlipY": False,
+            "OverlayRotation": 0.0,
+            "OverlayRect": "",
+            "DeskewRotationOverlay": 0.0,
+            "OverlayImagePath": "",
+            "ImagePath": "",
+            **values,
+        }
+    )
+
 
 class _FakeCursor:
     def __init__(self):
@@ -117,8 +141,8 @@ class _FakeCursor:
             return [7]
         if self.last_query and "SELECT [OverlayImagePath]" in self.last_query:
             return [self.current_overlay_path]
-        if self.last_query and "[ScaleFactor2], [ImagePath] FROM" in self.last_query:
-            return [20.0, 10.0, 0.125, 12.0, ""]
+        if self.last_query and "SELECT [Width], [Height]" in self.last_query:
+            return _overlay_page_row(Width=20.0, Height=10.0)
         if (
             self.last_query
             and "SELECT [ScaleFactor1], [ScaleFactor2]" in self.last_query
@@ -322,12 +346,13 @@ class _OverlayRectCursor(_FakeCursor):
             and "SELECT [Width], [Height], [ScaleFactor1], [ScaleFactor2], "
             in self.last_query
         ):
-            return SimpleNamespace(
-                Width=42.0,
-                Height=30.0,
+            if not self.page_exists:
+                return None
+            return _overlay_page_row(
                 ScaleFactor1=self.scale_factor1,
                 ScaleFactor2=self.scale_factor2,
                 OverlayImagePath=self.current_overlay_path,
+                OverlayRect=self.overlay_rect,
                 ImagePath=self.original_image_path,
             )
         if (
@@ -337,8 +362,6 @@ class _OverlayRectCursor(_FakeCursor):
             if not self.page_exists:
                 return None
             return [self.scale_factor1, self.scale_factor2]
-        if self.last_query and "SELECT [OverlayRect]" in self.last_query:
-            return [self.overlay_rect]
         return super().fetchone()
 
 
@@ -398,6 +421,10 @@ class _OverlayScaleSchema:
             "OverlayOffsetX",
             "OverlayOffsetY",
         )
+
+    @staticmethod
+    def optional_column(_table, column, _default):
+        return f"[{column}]"
 
 
 class _OverlayScaleOps(PageOperationsMixin):

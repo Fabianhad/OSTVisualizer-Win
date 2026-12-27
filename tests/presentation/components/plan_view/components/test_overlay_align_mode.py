@@ -739,6 +739,34 @@ class ApplyTests(_AlignFixture):
         view.apply_overlay_alignment()
         self.assertEqual(modes, [CURSOR_MODE_ALIGN_OVERLAY, CURSOR_MODE_SELECT])
 
+    def test_an_aligned_overlay_is_announced_after_the_view_has_taken_it(self):
+        for saved, reloaded in ((True, True), (True, False), (False, True)):
+            with self.subTest(saved=saved, reloaded=reloaded):
+                view, page = self._start()
+                view.set_overlay_placement_save_handler(
+                    lambda *_args, saved=saved: saved
+                )
+                view.add_overlay_alignment_point((100.0, 100.0))
+                view.add_overlay_alignment_point((130.0, 90.0))
+                steps = []
+
+                def reload_visuals(*, steps=steps, reloaded=reloaded):
+                    steps.append("reloaded")
+                    return reloaded
+
+                view._force_reload_current_page_visuals = reload_visuals
+                announced = []
+                view.overlay_placement_changed.connect(
+                    lambda uid, page=page, steps=steps, announced=announced: (
+                        announced.append((uid, page.overlay_rect != _RECT, steps[-1]))
+                    )
+                )
+                with patch(_WARNING):
+                    self.assertEqual(view.apply_overlay_alignment(), saved)
+                self.assertEqual(
+                    announced, [(page.uid, True, "reloaded")] if saved else []
+                )
+
     def test_a_translation_only_alignment_keeps_the_size_flag(self):
         view, _ = self._start()
         view.add_overlay_alignment_point((100.0, 100.0))
@@ -953,6 +981,24 @@ class MouseTests(_AlignFixture):
                     self._assert_point((unmoved.x(), unmoved.y()), (804.0, 302.0))
                 self._assert_point(point, expected)
 
+    def test_points_snap_to_the_shown_place_on_a_turned_page(self):
+        view, _ = self._view(_page(rotation=90))
+        view._current_rotation = 90
+        self.assertTrue(view.start_overlay_alignment())
+        view.add_overlay_alignment_point((100.0, 100.0))
+        self._snap_to_line(view, "main", self._ost_hit(view, 0.0, 1144.0))
+        cursor = QtCore.QPointF(3.0, 1142.0)
+        self._assert_point(view._overlay_align_page_point(cursor), (130.0, 90.0))
+        shown = view._overlay_align_snapped_scene(cursor)
+        self._assert_point((shown.x(), shown.y()), (0.0, 1144.0))
+        view.add_overlay_alignment_point((130.0, 90.0))
+        calls = self._snap_to_line(view, "overlay", self._ost_hit(view, 120.0, 604.0))
+        point = view._overlay_align_page_point(QtCore.QPointF(102.0, 540.0))
+        ((x, y),) = calls
+        unmoved = view._ost_to_scene_pos(x, y)
+        self._assert_point((unmoved.x(), unmoved.y()), (122.0, 600.0))
+        self._assert_point(point, (430.0, 140.0))
+
     def test_banner_and_magnifier_appear_once_and_let_clicks_through(self):
         view, _ = self._view()
         view.show()
@@ -1143,17 +1189,15 @@ class EdgeCaseTests(_AlignFixture):
 
 
 class RotatedPageTests(_AlignFixture):
-    def test_points_on_a_rotated_page_use_the_displayed_page_frame(self):
+    def test_points_on_a_rotated_page_use_the_unturned_page(self):
         page = _page(rotation=90)
         view, page = self._start(page)
-        self.assertEqual(
-            (page.effective_width_pts, page.effective_height_pts), (792.0, 612.0)
-        )
         self.assertTrue(view.add_overlay_alignment_point((100.0, 100.0)))
-        self.assertTrue(view.add_overlay_alignment_point((700.0, 120.0)))
+        self.assertFalse(view.add_overlay_alignment_point((700.0, 120.0)))
+        self.assertTrue(view.add_overlay_alignment_point((120.0, 700.0)))
         start = page_overlay_placement(page)
         expected = solve_overlay_alignment(
-            start, [((100.0, 100.0), (700.0, 120.0))], (0.0, 0.0, 792.0, 612.0)
+            start, [((100.0, 100.0), (120.0, 700.0))], (0.0, 0.0, 612.0, 792.0)
         )
         self._assert_preview(view, page, expected.placement)
 

@@ -1699,7 +1699,7 @@ class McpReadService:
             offset_y=page.overlay_offset_y,
             rotation=page.overlay_rotation + page.deskew_rotation_overlay,
             deskew_rotation=page.deskew_rotation_overlay,
-            scale=max(0.0, page.overlay_rect_canvas(1.0, 1.0)[2]),
+            scale=max(0.0, page.overlay_frame().overlay_rect_canvas(1.0, 1.0)[2]),
             rect_x=rect_x,
             rect_y=rect_y,
             rect_width=rect_w,

@@ -26371,7 +26371,6 @@
         "PageOperationsCoverSheetPathTests.test_page_scale_save_rejects_invalid_overlay_calibration": "STRENGTHENED: also asserts no ScaleFactor UPDATE was issued and the connection exited with ValueError, so a rejection for the wrong reason would fail.",
         "PageOperationsCoverSheetPathTests.test_page_scale_change_rescales_overlay_rect_and_offsets": "STRENGTHENED: exact rect/offset update (factor 1.5, 6-decimal storage) was already pinned; added assertion that the ScaleFactor UPDATE ran with (0.125, 12.0, 11).",
         "PageOperationsCoverSheetPathTests.test_page_scale_change_preserves_native_empty_overlay_marker": "Sound: '*' marker produces no overlay update while positions are still rescaled; a regression that parsed it would raise and fail assertTrue.",
-        "PageOperationsCoverSheetPathTests.test_page_scale_change_leaves_absent_or_zero_size_overlay_rect_untouched": "ADDED sibling branches: None, empty, all-zero and zero width/height overlay rects are left alone. Mutation (removing the zero-size early return) fails it.",
         "PageOperationsCoverSheetPathTests.test_page_scale_change_rejects_malformed_overlay_rect_before_any_write": "ADDED error path: malformed OverlayRect aborts the scale save (ValueError exit), no position rescale, no overlay update and no ScaleFactor UPDATE.",
         "PageOperationsCoverSheetPathTests.test_page_scale_position_failure_aborts_scale_update": "Sound: pyodbc.Error from position rescale returns False, no ScaleFactor UPDATE and connection exits with pyodbc.Error (mutation swapping rescale/update order fails it).",
         "PageOperationsCoverSheetPathTests.test_saving_page_overlay_image_generates_full_page_overlay_rect": "Sound: exact full-dict equality of stored values (4032x2880 rect, resets for offsets/rotation/resized/deskew, no Show key when an original image exists).",
@@ -26425,7 +26424,8 @@
         "StoredPageSettingsTests.test_an_area_table_without_a_row_number_is_still_read": "ADDED 2026-12-23 (independently verified): waiting changes after a lost connection, owner answers of 2026-12-23: an area table without a row number is still read.",
         "StoredPageSettingsTests.test_a_schema_without_the_optional_columns_or_areas_reads_the_defaults": "ADDED 2026-12-23 (independently verified): waiting changes after a lost connection, owner answers of 2026-12-23: a schema without the optional columns or areas reads the defaults.",
         "StoredPageSettingsTests.test_an_unreadable_overlay_position_counts_as_none": "ADDED 2026-12-23 (independently verified): waiting changes after a lost connection, owner answers of 2026-12-23: an unreadable overlay position counts as none.",
-        "StoredPageSettingsTests.test_many_pages_are_read_in_bounded_steps": "ADDED 2026-12-23 (independently verified): waiting changes after a lost connection, owner answers of 2026-12-23: many pages are read in bounded steps."
+        "StoredPageSettingsTests.test_many_pages_are_read_in_bounded_steps": "ADDED 2026-12-23 (independently verified): waiting changes after a lost connection, owner answers of 2026-12-23: many pages are read in bounded steps.",
+        "PageOperationsCoverSheetPathTests.test_page_scale_change_leaves_an_absent_overlay_rect_untouched": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: page scale change leaves an absent overlay rect untouched."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16, round 2); untouched first-pass tests not individually re-read",
@@ -26471,6 +26471,9 @@
       ],
       "changes_2026-12-24": [
         "6 tests added and 0 removed or renamed against 1521e5b1"
+      ],
+      "changes_2026-12-26": [
+        "answer 175, overlays as in On-Screen Takeoff: 1 tests added, removed: PageOperationsCoverSheetPathTests.test_page_scale_change_leaves_absent_or_zero_size_overlay_rect_untouched."
       ]
     },
     "tests/infrastructure/mdb/components/test_project_operations.py": {
@@ -28903,7 +28906,6 @@
         "PlanViewInteractionTests.test_failed_zoom_visible_frame_render_completes_loading_bar": "ADDED. Failure variant: a failed visible-frame render must still complete the loading bar, install no item and clear the request id.",
         "PlanViewInteractionTests.test_show_both_overlay_item_stays_between_base_tiles_and_highlights": "STRENGTHENED. Added exact z == FOREGROUND_OVERLAY_Z in addition to between-band checks.",
         "PlanViewInteractionTests.test_overlay_only_item_stays_below_paper_highlight_band": "STRENGTHENED. Added exact PAGE_IMAGE_Z (overlay-only owns primary band).",
-        "PlanViewInteractionTests.test_show_both_optional_overlay_base_correction_uses_page_rotation": "STRENGTHENED. Request args (page identity, show mode, rotation 90, scale 3.0) were sound; added OPTIONAL_BASE priority, pending request id/scale/generation bookkeeping.",
         "PlanViewInteractionTests.test_show_both_overlay_visible_frame_transform_matches_low_res_overlay_item": "Sound: rotated (0.1 rad) and offset overlay, tile transform vs low-res item scene rects equal to 5 places for x/y/w/h.",
         "PlanViewInteractionTests.test_show_both_cropped_overlay_visible_frame_maps_to_overlay_rect_subregion": "Sound for placement (exact scene sub-rect 208/136/64x64). The final assertEqual(source_rect, constant) is vacuous (kept; never deleted) but the preceding four assertions carry the contract.",
         "PlanViewInteractionTests.test_page_result_keeps_white_canvas_behind_transparent_raster": "STRENGTHENED. Fixture page had no image_path, so the canvas was resized to the 20x20 raster instead of the 1224x1584 logical page. Made it a PDF page and added canvas rect == logical page size, visibility and loaded kind, in addition to identity/scene/z-order.",
@@ -28911,7 +28913,6 @@
         "PlanViewInteractionTests.test_move_overlay_hides_late_composite_result_during_preview": "Sound: late composite result background stays hidden during preview.",
         "PlanViewInteractionTests.test_current_x_current_y_do_not_affect_overlay_placement": "Sound negative test: huge current_x/current_y leave the overlay transform translation at 0.",
         "PlanViewInteractionTests.test_an_overlay_render_keeps_the_exact_overlay_page_size": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: an overlay render at scales 1, 1.37 and 7.31 leaves the exact overlay size unchanged and the tile transform uses it. Failed first: the size was recomputed from the rounded pixel width.",
-        "PlanViewInteractionTests.test_the_overlay_page_size_turns_with_the_rendered_page": "ADDED 2026-12-13 (author note; not independently reviewed): 2026-12-13 scanned align start and exact overlay frame size: the raster size swaps on 90, 270, -90 and 450 degrees and not on 0 or 180.",
         "OverlayPlacementTests.test_an_overlay_is_turned_about_its_corner_by_rotation_and_deskew": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: an overlay is turned about its corner by rotation and deskew.",
         "OverlayPlacementTests.test_an_overlay_frame_lies_on_the_turned_overlay": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: an overlay frame lies on the turned overlay.",
         "OverlayPlacementTests.test_an_overlay_placed_elsewhere_is_drawn_again": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: an overlay placed elsewhere is drawn again.",
@@ -28964,7 +28965,10 @@
         "PageLayerAndCleanupTests.test_after_a_reveal_the_marks_and_the_next_page_show_at_once": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: after a reveal the marks and the next page show at once.",
         "PageLayerAndCleanupTests.test_replaced_pictures_leave_the_scene_and_free_their_image": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: replaced pictures leave the scene and free their image.",
         "PageLayerAndCleanupTests.test_the_paper_follows_the_page_size": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: the paper follows the page size.",
-        "PageLayerAndCleanupTests.test_a_page_counts_as_shown_while_any_picture_of_it_is": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a page counts as shown while any picture of it is."
+        "PageLayerAndCleanupTests.test_a_page_counts_as_shown_while_any_picture_of_it_is": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a page counts as shown while any picture of it is.",
+        "PlanViewInteractionTests.test_show_both_optional_overlay_base_correction_is_rendered_unturned": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: show both optional overlay base correction is rendered unturned.",
+        "PlanViewInteractionTests.test_the_overlay_is_rendered_turned_only_for_a_mirrored_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: the overlay is rendered turned only for a mirrored page.",
+        "PlanViewInteractionTests.test_the_overlay_is_rendered_as_drawn_however_the_page_is_shown": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: the overlay is rendered as drawn however the page is shown."
       },
       "changes_2026-11-27": [
         "2026-11-27 fourth wording round: assertions of changed texts carry the new wording (per-cause or generic user sentences instead of raw exception text, one export write sentence, 'Operation: <b>{name}</b>...' progress frames, capitalized frame names and verb-phrase steps, aligned import refusals, no log hints); log assertions keep the developer detail; fakes accept label_text and failure_message; no assertion removed (three tests renamed, listed in removed_tests)."
@@ -28987,6 +28991,9 @@
       ],
       "changes_2026-12-25": [
         "quality review of 2026-12-23 to 2026-12-25: 53 tests added, 0 removed or renamed since commit bd4629c3."
+      ],
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 2 tests added, removed: PlanViewInteractionTests.test_show_both_optional_overlay_base_correction_uses_page_rotation, PlanViewInteractionTests.test_the_overlay_page_size_turns_with_the_rendered_page."
       ]
     },
     "tests/presentation/components/plan_view/components/test_placement_mode.py": {
@@ -29285,7 +29292,8 @@
         "BackoutAtParentEdgeTests.test_an_outline_without_area_overlaps_nothing": "ADDED 2026-12-26 (independently verified): quality review round of 2026-12-26: an outline without area overlaps nothing.",
         "RightAngleOnTurnedPagesTests.test_a_corner_beside_the_first_one_takes_only_its_x": "ADDED 2026-12-26 (independently verified): quality review round of 2026-12-26: a corner beside the first one takes only its x.",
         "RightAngleOnTurnedPagesTests.test_a_corner_level_with_the_first_one_takes_only_its_y": "ADDED 2026-12-26 (independently verified): quality review round of 2026-12-26: a corner level with the first one takes only its y.",
-        "RightAngleOnTurnedPagesTests.test_a_slanted_side_ends_on_the_same_corner_on_every_page": "ADDED 2026-12-26 (independently verified): quality review round of 2026-12-26: a slanted side ends on the same corner on every page."
+        "RightAngleOnTurnedPagesTests.test_a_slanted_side_ends_on_the_same_corner_on_every_page": "ADDED 2026-12-26 (independently verified): quality review round of 2026-12-26: a slanted side ends on the same corner on every page.",
+        "SnapSegmentCacheTests.test_overlay_points_of_a_turned_page_are_found_on_the_unturned_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: overlay points of a turned page are found on the unturned page."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified); PLW0108 lambdas replaced by the callable itself or a local def with the same parameters; PLC0415 imports moved to module level; deliberate lazy ones use importlib.import_module."
@@ -29300,7 +29308,7 @@
         "quality review of 2026-12-23 to 2026-12-25: 26 tests added, 1 removed or renamed since commit bd4629c3."
       ],
       "changes_2026-12-26": [
-        "quality review round of 2026-12-26: 9 tests added."
+        "answer 175 and the overlay defects: 1 tests added."
       ]
     },
     "tests/presentation/components/plan_view/components/test_selection_manager.py": {
@@ -30632,7 +30640,9 @@
         "TakeoffPlanViewShownOverlayStateTests.test_a_page_fits_the_drawn_scale_when_both_scales_are_usable": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a page fits the drawn scale when both scales are usable.",
         "TakeoffPlanViewShownOverlayStateTests.test_an_earlier_position_moves_to_the_scale_of_the_new_drawing": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an earlier position moves to the scale of the new drawing.",
         "TakeoffPlanViewShownOverlayStateTests.test_pasted_items_take_the_present_size_of_their_source_page": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: pasted items take the present size of their source page.",
-        "TakeoffPlanViewOverlayIdentitySweepTests.test_an_item_that_shows_its_unsent_position_itself_is_not_copied": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an item that shows its unsent position itself is not copied."
+        "TakeoffPlanViewOverlayIdentitySweepTests.test_an_item_that_shows_its_unsent_position_itself_is_not_copied": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: an item that shows its unsent position itself is not copied.",
+        "TakeoffPlanViewSetOverlayRectSaveHandlerTests.test_a_moved_overlay_is_announced_after_the_view_has_taken_it": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a moved overlay is announced after the view has taken it.",
+        "TakeoffPlanViewOverlayMoveOverlayPreviewTests.test_overlay_preview_request_renders_the_overlay_as_drawn_on_a_turned_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: overlay preview request renders the overlay as drawn on a turned page."
       },
       "changes_2026-11-25": [
         "2026-11-25: TakeoffPlanViewClearSweepTests.NONE_ATTRIBUTES lists _intelligent_paste_pending_pasted_anchor_ost (new attribute that a new view starts as None; checked by test_a_new_view_starts_from_the_documented_idle_state).",
@@ -30670,6 +30680,9 @@
       ],
       "changes_2026-12-24": [
         "82 tests added and 1 removed or renamed against 1521e5b1"
+      ],
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 2 tests added."
       ]
     },
     "tests/presentation/components/test_area_combo.py": {
@@ -31100,7 +31113,8 @@
         "ToolbarStateCoordinatorTests.test_grey_history_buttons_say_that_a_change_waits_to_be_saved": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: grey history buttons say that a change waits to be saved.",
         "ToolbarStateCoordinatorTests.test_the_reason_shows_while_a_lost_connection_forbids_every_edit": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: the reason shows while a lost connection forbids every edit.",
         "ToolbarStateCoordinatorTests.test_a_button_that_is_grey_for_another_reason_gives_none": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: a button that is grey for another reason gives none.",
-        "ToolbarStateCoordinatorTests.test_history_buttons_without_a_history_have_plain_tooltips": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: history buttons without a history have plain tooltips."
+        "ToolbarStateCoordinatorTests.test_history_buttons_without_a_history_have_plain_tooltips": "ADDED 2026-12-24 (author note; not independently reviewed): test quality review, continuous round: history buttons without a history have plain tooltips.",
+        "ToolbarStateCoordinatorTests.test_an_overlay_without_a_size_can_be_reset_but_not_moved_or_aligned": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an overlay without a size can be reset but not moved or aligned."
       },
       "changes_2026-11-25": [
         "2026-11-25: user-facing text centralization: exact-text assertion literals (and the moved config.py text names) now import the same constants from ost_visualizer.presentation.texts as production; asserted wording unchanged, no assertion added or removed."
@@ -31125,6 +31139,9 @@
       ],
       "changes_2026-12-24": [
         "4 tests added and 0 removed or renamed against 1521e5b1"
+      ],
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 1 tests added."
       ]
     },
     "tests/infrastructure/sql/test_connection_manager.py": {
@@ -41089,7 +41106,12 @@
         "PlanViewActionHandlerOverlayPlacementTests.test_only_an_alignment_is_told_by_its_caller": "ADDED 2026-12-26 (author note; not independently reviewed): answer 229: only an alignment is told by its caller.",
         "PlanViewActionHandlerCanPasteToCurrentBidTests.test_takeoffs_are_neither_pasted_nor_assigned_while_the_areas_are_unread": "ADDED 2026-12-26 (author note; not independently reviewed): answer 229: takeoffs are neither pasted nor assigned while the areas are unread.",
         "PlanViewActionHandlerLocalCommandFailureTests.test_a_refused_local_property_save_registers_no_history_and_is_told_once": "ADDED 2026-12-26 (author note; not independently reviewed): answer 229: a refused local property save registers no history and is told once.",
-        "PlanViewActionHandlerPreparationFailureTests.test_only_a_failed_alignment_leaves_the_message_to_its_dialog": "ADDED 2026-12-26 (author note; not independently reviewed): answer 229: only a failed alignment leaves the message to its dialog."
+        "PlanViewActionHandlerPreparationFailureTests.test_only_a_failed_alignment_leaves_the_message_to_its_dialog": "ADDED 2026-12-26 (author note; not independently reviewed): answer 229: only a failed alignment leaves the message to its dialog.",
+        "PlanViewActionHandlerOverlayPlacementTests.test_a_reset_is_drawn_at_once": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a reset is drawn at once.",
+        "PlanViewActionHandlerOverlayPlacementTests.test_a_reset_refused_by_the_shared_database_leaves_the_old_picture": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a reset refused by the shared database leaves the old picture.",
+        "PlanViewActionHandlerOverlayPlacementTests.test_a_reset_that_is_not_saved_is_not_drawn": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a reset that is not saved is not drawn.",
+        "PlanViewActionHandlerSaveCurrentPageOverlayRectTests.test_a_moved_or_restored_overlay_is_announced_to_the_other_windows": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a moved or restored overlay is announced to the other windows.",
+        "PlanViewActionHandlerOverlayPlacementTests.test_a_reset_of_an_overlay_without_a_size_adds_no_step_that_cannot_be_undone": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a reset of an overlay without a size adds no step that cannot be undone."
       },
       "second_pass": {
         "status": "second pass reviewed (fresh, independent)",
@@ -41733,7 +41755,7 @@
         "quality review of 2026-12-23 to 2026-12-25: 29 tests added, 2 removed or renamed since commit bd4629c3."
       ],
       "changes_2026-12-26": [
-        "answer 229: 29 tests added, removed: PlanViewActionHandlerStaleTerminalDeliveryTests.test_duplicate_geometry_failure_keeps_the_newer_move_pending_and_unrestored, PlanViewActionHandlerStaleTerminalDeliveryTests.test_duplicate_delete_failure_keeps_the_newer_delete_pending, PlanViewActionHandlerStaleTerminalDeliveryTests.test_duplicate_cancelled_placement_delete_failure_keeps_the_newer_move_pending, PlanViewActionHandlerStaleTerminalDeliveryTests.test_duplicate_paste_failure_does_not_override_a_newer_selection, PlanViewActionHandlerStaleTerminalDeliveryTests.test_failure_after_interim_results_is_still_handled_exactly_once, PlanViewActionHandlerLockedBidRefusalTests.test_a_failed_cleanup_on_a_locked_bid_still_frees_the_pending_state_once, PlanViewActionHandlerGeometryWriteLeaseTests.test_a_property_edit_whose_restore_raises_still_ends_the_lease_once, PlanViewActionHandlerLocalCommandFailureTests.test_a_refused_local_property_save_registers_no_history_and_publishes_nothing, PlanViewActionHandlerA3GapTests.test_the_preparation_unwind_runs_every_step_even_when_one_fails."
+        "answer 175 and the overlay defects: 5 tests added."
       ]
     },
     "tests/presentation/handlers/test_project_write_handler.py": {
@@ -45111,7 +45133,6 @@
         "PDFOverlayExportTests.test_pdf_export_rejects_missing_native_geometry_instead_of_using_stored_size": "Strengthened: adds ExportErrorCode.UNEXPECTED to the existing message/merge_calls assertions (the failure surfaces through the export's catch-all). Native writer is a fake; geometry list empty.",
         "PDFOverlayExportTests.test_main_only_export_uses_main_pdf_source": "Strengthened: besides source_pdf/page_index/is_blank now asserts canonical dimensions (page 612x792, source 612x792), rotation 0 and no flips. Mutants swapping source/export width or dropping flips are killed in the dedicated geometry test.",
         "PDFOverlayExportTests.test_overlay_only_pdf_export_uses_overlay_source_directly": "Retained: overlay-only calibrated PDF overlay with full-page rect uses the overlay PDF directly; the self.fail hook is swallowed by export's catch-all but surfaces as success False. Killed by the rect tolerance and rotation tolerance mutants (see tolerance tests).",
-        "PDFOverlayExportTests.test_overlay_only_export_with_invalid_calibration_uses_blank_background": "Retained: scale_factor1=0 makes overlay_units_per_sheet_inch None, so the overlay is not placeable and the export falls back to a blank page with empty source. Mutants removing the calibration guard or the blank fallback are killed.",
         "PDFOverlayExportTests.test_overlay_only_pdf_export_uses_overlay_source_for_nearly_full_page_rect": "Retained: a rect (-1.24, 0, 3021.9, 2159.4 pt) within the 3 point tolerance uses the overlay PDF without rasterizing (rasterize hook fails). Killed by tolerance 3.0 -> 0.5.",
         "PDFOverlayExportTests.test_overlay_only_pdf_export_rasterizes_rotated_overlay_rect": "Retained: overlay rotation 0.01 rad exceeds the 1e-6 tolerance so the overlay is rasterized. Killed by tolerance 1e-6 -> 1.0.",
         "PDFOverlayExportTests.test_positioned_overlay_export_clips_to_page_size": "Strengthened: previously only canvas size. Now asserts pixels: the overlay rect spans -36..36 pt on a 72 pt page so exactly the top-left quadrant of the 216 px canvas is the overlay colour and the other quadrants stay white (pixel colours, not font/DPI dependent). Mutants killed: scale ignored, translate ignored.",
@@ -45187,7 +45208,6 @@
         "PdfExportOverlayPlacementTests.test_an_overlay_covering_the_page_within_three_points_is_used_directly": "Added in the 2026-10-16 round-2 targeted second pass: an overlay covering the page within three points is used directly. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
         "PdfExportOverlayPlacementTests.test_an_overlay_without_a_size_yet_counts_as_matching": "Added in the 2026-10-16 round-2 targeted second pass: an overlay without a size yet counts as matching. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
         "PdfExportOverlayPlacementTests.test_a_rotated_or_unscaled_overlay_needs_the_rendered_path": "Added in the 2026-10-16 round-2 targeted second pass: a rotated or unscaled overlay needs the rendered path. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
-        "PdfExportBackgroundChoiceTests.test_a_single_visible_image_is_tried_alone_and_a_failure_leaves_a_blank_page": "Added in the 2026-10-16 round-2 targeted second pass: a single visible image is tried alone and a failure leaves a blank page. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
         "PdfExportBackgroundChoiceTests.test_source_pdfs_and_blank_backgrounds_update_the_export_data": "Added in the 2026-10-16 round-2 targeted second pass: source pdfs and blank backgrounds update the export data. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
         "PdfExportBackgroundChoiceTests.test_only_visible_annotations_of_the_page_and_type_are_exported": "Added in the 2026-10-16 round-2 targeted second pass: only visible annotations of the page and type are exported. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
         "PdfExportPageInfoTests.test_native_and_user_rotations_swap_the_page_and_export_sizes_independently": "Added in the 2026-10-16 round-2 targeted second pass: native and user rotations swap the page and export sizes independently. Kills in-memory mutants of pdf_exporter.py the first-pass tests let survive.",
@@ -45251,7 +45271,13 @@
         "PdfExportReplacesTheOldFileTests.test_a_chosen_file_that_another_program_holds_is_kept": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a chosen file that another program holds is kept.",
         "PdfExportReplacesTheOldFileTests.test_a_folder_that_refuses_new_files_keeps_the_old_file": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a folder that refuses new files keeps the old file.",
         "PdfExportReplacesTheOldFileTests.test_a_finished_export_replaces_the_old_file": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a finished export replaces the old file.",
-        "PdfExportReplacesTheOldFileTests.test_a_drawing_of_the_exported_pages_is_never_replaced": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a drawing of the exported pages is never replaced."
+        "PdfExportReplacesTheOldFileTests.test_a_drawing_of_the_exported_pages_is_never_replaced": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: a drawing of the exported pages is never replaced.",
+        "PdfExportOverlayPlacementTests.test_a_turned_page_is_compared_unturned": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a turned page is compared unturned.",
+        "PdfExportOverlayPlacementTests.test_an_overlay_pdf_is_used_directly_only_with_the_proportions_of_the_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an overlay pdf is used directly only with the proportions of the page.",
+        "PdfExportBackgroundChoiceTests.test_a_single_visible_image_is_tried_alone_and_only_a_failed_overlay_stops": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a single visible image is tried alone and only a failed overlay stops.",
+        "PdfPositionedOverlayPixelTests.test_a_rect_without_size_gives_no_picture": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a rect without size gives no picture.",
+        "PdfRealExportRasterBackgroundTests.test_an_unreadable_overlay_shown_alone_stops_the_export_with_the_same_message": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an unreadable overlay shown alone stops the export with the same message.",
+        "PdfRealExportRasterBackgroundTests.test_an_overlay_shown_alone_that_cannot_be_placed_stops_the_export": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an overlay shown alone that cannot be placed stops the export."
       },
       "second_pass": {
         "status": "second pass reviewed (targeted, mutation-driven 2026-10-16, round 2); untouched first-pass tests not individually re-read",
@@ -45317,6 +45343,9 @@
       ],
       "changes_2026-12-25": [
         "quality review of 2026-12-23 to 2026-12-25: 25 tests added, 0 removed or renamed since commit bd4629c3."
+      ],
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 6 tests added, removed: PDFOverlayExportTests.test_overlay_only_export_with_invalid_calibration_uses_blank_background, PdfExportBackgroundChoiceTests.test_a_single_visible_image_is_tried_alone_and_a_failure_leaves_a_blank_page, PdfPositionedOverlayPixelTests.test_a_rect_without_size_leaves_blank_paper_of_the_page_canvas."
       ]
     },
     "tests/presentation/visualization/pdf/services/test_page_render_prefetch_coordinator.py": {
@@ -56228,7 +56257,6 @@
         "EdgeCaseTests.test_closing_the_bid_mid_flow_cancels_it": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first: start_overlay_alignment did not exist. Covers the pick order, rejections (dropped pair, banner message), Backspace/Escape/Enter, the validation dialog, save failure and queue warnings, magnifier and snapping, zoom, page switch, clear, repeated alignment, theme switch and a rotated page; the validation flag mutant was killed.",
         "EdgeCaseTests.test_a_second_alignment_starts_from_the_first_result": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first: start_overlay_alignment did not exist. Covers the pick order, rejections (dropped pair, banner message), Backspace/Escape/Enter, the validation dialog, save failure and queue warnings, magnifier and snapping, zoom, page switch, clear, repeated alignment, theme switch and a rotated page; the validation flag mutant was killed.",
         "EdgeCaseTests.test_a_theme_switch_mid_flow_keeps_the_banner_readable": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first: start_overlay_alignment did not exist. Covers the pick order, rejections (dropped pair, banner message), Backspace/Escape/Enter, the validation dialog, save failure and queue warnings, magnifier and snapping, zoom, page switch, clear, repeated alignment, theme switch and a rotated page; the validation flag mutant was killed.",
-        "RotatedPageTests.test_points_on_a_rotated_page_use_the_displayed_page_frame": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first: start_overlay_alignment did not exist. Covers the pick order, rejections (dropped pair, banner message), Backspace/Escape/Enter, the validation dialog, save failure and queue warnings, magnifier and snapping, zoom, page switch, clear, repeated alignment, theme switch and a rotated page; the validation flag mutant was killed.",
         "StartTests.test_start_leaves_the_other_tools": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: start leaves the other tools.",
         "StartTests.test_the_drawing_is_tinted_only_during_an_alignment": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: the drawing is tinted only during an alignment.",
         "PointOrderTests.test_the_banner_shows_the_current_step_after_every_point": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: the banner shows the current step after every point.",
@@ -56248,7 +56276,10 @@
         "MouseTests.test_the_magnifier_stays_in_the_window_beside_the_cursor": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: the magnifier stays in the window beside the cursor.",
         "MouseTests.test_the_magnifier_marks_the_snapped_point_in_the_color_of_the_side": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: the magnifier marks the snapped point in the color of the side.",
         "MouseTests.test_the_magnifier_enlarges_what_is_under_the_cursor": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: the magnifier enlarges what is under the cursor.",
-        "EdgeCaseTests.test_nothing_happens_without_an_alignment": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: nothing happens without an alignment."
+        "EdgeCaseTests.test_nothing_happens_without_an_alignment": "ADDED 2026-12-25 (author note; not independently reviewed): quality review of 2026-12-23 to 2026-12-25: nothing happens without an alignment.",
+        "RotatedPageTests.test_points_on_a_rotated_page_use_the_unturned_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: points on a rotated page use the unturned page.",
+        "ApplyTests.test_an_aligned_overlay_is_announced_after_the_view_has_taken_it": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an aligned overlay is announced after the view has taken it.",
+        "MouseTests.test_points_snap_to_the_shown_place_on_a_turned_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: points snap to the shown place on a turned page."
       },
       "changes_2026-12-12": [
         "2026-12-12 overlay zoom painting and Reset Overlay Image: a projected reset clears the deskew, and a reset during an alignment ends it and shows the added placement."
@@ -56261,6 +56292,9 @@
       ],
       "changes_2026-12-25": [
         "quality review of 2026-12-23 to 2026-12-25: 20 tests added, 0 removed or renamed since commit bd4629c3."
+      ],
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 3 tests added, removed: RotatedPageTests.test_points_on_a_rotated_page_use_the_displayed_page_frame."
       ]
     },
     "tests/integration/rendering/test_overlay_alignment_agreement.py": {
@@ -56269,7 +56303,8 @@
       "reviewed_tests": {
         "OverlayAlignmentAgreementTests.test_the_unaligned_overlay_is_visibly_off": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first while the overlay was unaligned (13.4/2.5/10.4 pt offsets); after alignment the composite and the exported PDF agree within 0.5 pt (measured at most 0.23 pt) and base ink is covered.",
         "OverlayAlignmentAgreementTests.test_composite_and_export_put_each_aligned_overlay_mark_on_its_drawing_mark": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first while the overlay was unaligned (13.4/2.5/10.4 pt offsets); after alignment the composite and the exported PDF agree within 0.5 pt (measured at most 0.23 pt) and base ink is covered.",
-        "OverlayAlignmentAgreementTests.test_the_rotation_and_size_are_stored_in_the_existing_columns": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first while the overlay was unaligned (13.4/2.5/10.4 pt offsets); after alignment the composite and the exported PDF agree within 0.5 pt (measured at most 0.23 pt) and base ink is covered."
+        "OverlayAlignmentAgreementTests.test_the_rotation_and_size_are_stored_in_the_existing_columns": "ADDED 2026-12-12 (author note; not independently reviewed): 2026-12-12 overlay 3-point alignment: Failed first while the overlay was unaligned (13.4/2.5/10.4 pt offsets); after alignment the composite and the exported PDF agree within 0.5 pt (measured at most 0.23 pt) and base ink is covered.",
+        "OverlayAlignmentAgreementTests.test_an_overlay_alone_fills_the_page_whatever_its_own_proportions": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an overlay alone fills the page whatever its own proportions."
       },
       "changes_2026-12-14": [
         "2026-12-14 lint rule enforcement: PLR2004 magic values replaced by named module constants (values unchanged, AST-verified)."
@@ -56277,6 +56312,9 @@
       "changes_2026-12-15": [
         "2026-12-15 TRY003: exception messages built by module-local or layer error factories; str(exc) proved identical by AST substitution.",
         "2026-12-15 PLR size limits (PLR0911/0912/0913/0915/0917): long test functions split into helpers, fixtures and parameter objects; assertions kept in their order (counted before and after); fakes bind against the real signatures through tests/helpers/call_recorder.bound_call_options."
+      ],
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 1 tests added."
       ]
     },
     "tests/integration/mdb/test_overlay_placement_roundtrip.py": {
@@ -59143,6 +59181,52 @@
       "changes_2026-12-26": [
         "tests keep away from the machine's identity file: 2 tests added."
       ]
+    },
+    "tests/integration/mdb/test_overlay_corner_storage.py": {
+      "status": "reviewed in continuous_2026-12-23",
+      "reviewed_tests": {
+        "OverlayCornerStorageTests.test_stored_corners_are_read_as_position_and_size": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: stored corners are read as position and size.",
+        "OverlayCornerStorageTests.test_a_moved_overlay_keeps_its_size_in_on_screen_takeoff": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a moved overlay keeps its size in on screen takeoff.",
+        "OverlayCornerStorageTests.test_a_new_overlay_covers_the_page_as_it_is_turned": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: a new overlay covers the page as it is turned.",
+        "OverlayCornerStorageTests.test_turning_the_page_carries_the_overlay_along": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: turning the page carries the overlay along.",
+        "OverlayCornerStorageTests.test_mirroring_and_back_keeps_the_overlay_where_it_is": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: mirroring and back keeps the overlay where it is.",
+        "OverlayCornerStorageTests.test_an_aligned_overlay_keeps_its_angle_and_place_when_the_page_turns": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an aligned overlay keeps its angle and place when the page turns.",
+        "OverlayCornerStorageTests.test_a_scale_change_keeps_the_overlay_on_the_drawing": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a scale change keeps the overlay on the drawing.",
+        "OverlayCornerStorageTests.test_turning_a_page_without_an_overlay_stores_no_position": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: turning a page without an overlay stores no position.",
+        "OverlayTurnDrawingTests.test_the_drawn_place_turns_with_the_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: the drawn place turns with the page.",
+        "OverlayCornerStorageTests.test_an_angled_overlay_on_a_turned_page_stores_its_shown_corners": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: an angled overlay on a turned page stores its shown corners.",
+        "OverlayCornerStorageTests.test_a_page_mirrored_either_way_stores_position_and_size": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: a page mirrored either way stores position and size.",
+        "OverlayCornerStorageTests.test_the_cover_sheet_replaces_the_overlay_of_a_turned_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: the cover sheet replaces the overlay of a turned page.",
+        "OverlayCornerStorageTests.test_a_scale_change_refuses_a_damaged_overlay_size_on_a_mirrored_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: a scale change refuses a damaged overlay size on a mirrored page.",
+        "OverlayCornerStorageTests.test_a_new_overlay_covers_the_page_as_it_is_shown": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a new overlay covers the page as it is shown.",
+        "OverlayCornerStorageTests.test_a_moved_overlay_stores_the_corner_shown_at_the_top_left_first": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a moved overlay stores the corner shown at the top left first.",
+        "OverlayCornerStorageTests.test_turning_and_mirroring_the_page_carry_the_overlay_along": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: turning and mirroring the page carry the overlay along.",
+        "OverlayCornerStorageTests.test_an_angled_overlay_stores_the_corners_as_the_page_is_shown": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an angled overlay stores the corners as the page is shown.",
+        "OverlayCornerStorageTests.test_the_cover_sheet_replaces_the_overlay_of_a_turned_or_mirrored_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: the cover sheet replaces the overlay of a turned or mirrored page.",
+        "OverlayCornerStorageTests.test_a_scale_change_leaves_an_overlay_without_a_size_alone": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a scale change leaves an overlay without a size alone.",
+        "OverlayCornerStorageTests.test_an_overlay_replacing_an_angled_one_covers_the_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: an overlay replacing an angled one covers the page."
+      },
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 12 tests added."
+      ]
+    },
+    "tests/integration/rendering/test_turned_page_overlay.py": {
+      "status": "reviewed in continuous_2026-12-23",
+      "reviewed_tests": {
+        "TurnedPageOverlayTests.test_a_turned_page_has_the_same_whole_and_zoomed_picture": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: a turned page has the same whole and zoomed picture.",
+        "TurnedPageOverlayTests.test_the_drawn_corners_follow_the_turn_of_the_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: the drawn corners follow the turn of the page.",
+        "TurnedPageOverlayTests.test_dragging_on_a_turned_page_moves_the_overlay_with_the_mouse": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: dragging on a turned page moves the overlay with the mouse.",
+        "TurnedPagePictureTests.test_a_turned_page_has_the_same_whole_and_zoomed_picture": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a turned page has the same whole and zoomed picture.",
+        "TurnedPageOverlayTests.test_the_overlay_alone_turns_with_the_page": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: the overlay alone turns with the page.",
+        "TurnedPageOverlayTests.test_the_move_preview_is_the_saved_result_and_follows_the_mouse": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: the move preview is the saved result and follows the mouse.",
+        "TurnedPageOverlayTests.test_aligning_with_clicks_puts_the_marks_on_the_drawing": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: aligning with clicks puts the marks on the drawing.",
+        "MirroredTurnedPageOverlayTests.test_a_mirrored_page_keeps_position_and_size_as_displayed": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: a mirrored page keeps position and size as displayed.",
+        "MirroredTurnedPageOverlayTests.test_a_mirrored_turned_page_is_composed_with_its_displayed_size": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175, overlays as in On-Screen Takeoff: a mirrored turned page is composed with its displayed size.",
+        "ResetOverlayPictureTests.test_a_reset_overlay_is_drawn_in_place_at_every_zoom": "ADDED 2026-12-26 (author note; not independently reviewed): answer 175 and the overlay defects: a reset overlay is drawn in place at every zoom."
+      },
+      "changes_2026-12-26": [
+        "answer 175 and the overlay defects: 5 tests added."
+      ]
     }
   },
   "subsystems": {
@@ -61027,6 +61111,25 @@
       "identity_folder": "a guard refused every open of C:\\ProgramData\\OST Visualizer during the runs",
       "sql": "no live SQL Server; the live tests are skipped",
       "official_figure": "375 modules, 11116 tests Verified with matching hashes, of 776 modules and 26295 tests"
+    },
+    "checkpoint_2026-12-26": {
+      "first_forward_run": "26,303 tests, 1 failure: test_theme_choice.ThemeSourceTests.test_applying_the_current_palette_theme_again_does_not_repalette, 6 of 6 times in this grouping; cause: test_waiting_change_journal created the first Qt object of the process in a worker thread; test fixed, theme test unchanged",
+      "first_reversed_run": "26,303 tests, OK",
+      "full_suite_forward": {
+        "tests_run": 26303,
+        "skips": 59,
+        "result": "OK"
+      },
+      "full_suite_reversed": {
+        "tests_run": 26303,
+        "skips": 59,
+        "result": "OK"
+      },
+      "how": "rerun after the test fix; contiguous parts of 26 modules, one process each, eight at a time, test_network_drop in a process of its own; reversed inside each part; offscreen",
+      "real_files": "hashes of the settings folder and of the real database equal before and after",
+      "sql": "no live SQL Server; the live tests are skipped",
+      "native_window_modules": "not run separately this time",
+      "official_figure": "358 modules, 9562 tests Verified with matching hashes, of 778 modules and 26327 tests"
     }
   },
   "skip_observations": [
@@ -65292,7 +65395,7 @@
       },
       "tests/presentation/windows/components/test_window.py": {
         "auditor": "A3",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier": "V3",
         "mutation": {
           "total": 1923,
@@ -65616,7 +65719,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Difference since commit 4af5c4bb (checked by V_undo on c7) judged on copy c16; the preparation of plan edits in full. Report: agents/V_plan/report.json"
-        }
+        },
+        "status_before_checkpoint_2026-12-26": "Verified",
+        "outstanding": "resume here: window.py changed after the independent check; only that difference has to be checked, then the hashes renewed"
       },
       "tests/presentation/test_main_window.py": {
         "auditor": "A3",
@@ -66023,8 +66128,10 @@
           "mutation": "see the report of the verifier",
           "summary": "Difference since commit 4af5c4bb (checked by V_undo on c7) judged on copy c16; the preparation of plan edits in full. Report: agents/V_plan/report.json"
         },
-        "outstanding": "resume here: difference check against the last verified hashes: the test file changed after its check; ost_visualizer/presentation/handlers/plan_view_action_handler.py changed after the check",
-        "note_commit_2026-12-26": "answer 229: the difference was judged sound by a separate agent with hand mutants, no full check"
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "note_commit_2026-12-26": "answer 229: the difference was judged sound by a separate agent with hand mutants, no full check",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (Reset Overlay is drawn at once)"
       },
       "tests/presentation/components/plan_view/test_view.py": {
         "auditor": "A3",
@@ -66158,7 +66265,7 @@
           },
           "summary": "statement order around signals, saves and focus, word wrap, overlay text, cursor modes, backout state, rebuilt items after a refresh, hidden layers and conditions, and icons of the format buttons added; the backout mode ends when its parent disappears in a partial refresh"
         },
-        "outstanding": "resume here: 2026-12-24: A55 part verified (verify_a55.json); D2, B6 and B10 change it; then the whole second pass."
+        "outstanding": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due; before: resume here: 2026-12-24: A55 part verified (verify_a55.json); D2, B6 and B10 change it; then the whole second pass."
       },
       "tests/tools/test_ai_takeoff_corpus.py": {
         "auditor": "A4 then A4b",
@@ -68492,7 +68599,10 @@
           "mutation": "changed code swept, every survivor argued, no real gap (agents/VE_deferred/verify4.json)",
           "summary": "difference of the waiting-changes rule re-verified on a frozen copy with the same hashes: pages compared by their own setting, layers one by one, save and comparison in one transaction"
         },
-        "outstanding": "resume here: verified before; bid_data_reader.py changed (answer 172, unreadable lists): check the difference"
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: verified before; bid_data_reader.py changed (answer 172, unreadable lists): check the difference",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, stored corners on flipped pages)"
       },
       "tests/infrastructure/mdb/components/test_bid_operations.py": {
         "auditor": "A5",
@@ -68652,7 +68762,7 @@
       },
       "tests/infrastructure/mdb/components/test_settings_operations.py": {
         "auditor": "A5",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "mutation": {
           "total": 1307,
           "killed": 1259,
@@ -68927,7 +69037,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c7. Report: agents/V_access/report.json"
-        }
+        },
+        "status_before_checkpoint_2026-12-26": "Verified",
+        "outstanding": "resume here: settings_operations.py changed after the independent check; only that difference has to be checked, then the hashes renewed"
       },
       "tests/domain/services/test_ai_planar_regions.py": {
         "status": "Verified",
@@ -69096,7 +69208,7 @@
       },
       "tests/infrastructure/mdb/components/test_overlay_rect.py": {
         "auditor": "A5",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier_wave7_8": "V9d round 2 (V3e round 3 earlier)",
         "mutation": {
           "total": 191,
@@ -69197,7 +69309,10 @@
             "survived": 4
           },
           "summary": "full check of overlay.py; the rest of the earlier verdict is unchanged"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, stored corners on flipped pages)"
       },
       "tests/infrastructure/mdb/components/test_identity_allocation.py": {
         "auditor": "A5",
@@ -72588,7 +72703,7 @@
       },
       "tests/infrastructure/mdb/components/test_page_operations.py": {
         "auditor": "A5b",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "mutation": {
           "total": 333,
           "killed": 329,
@@ -72662,7 +72777,11 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "changed code swept, every survivor argued, no real gap (agents/VE_deferred/verify4.json)",
           "summary": "difference of the waiting-changes rule re-verified on a frozen copy with the same hashes: pages compared by their own setting, layers one by one, save and comparison in one transaction"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, stored corners on flipped pages)"
       },
       "tests/infrastructure/mdb/components/test_takeoff_operations.py": {
         "auditor": "A5b",
@@ -73003,7 +73122,7 @@
       },
       "tests/presentation/visualization/exporters/test_pdf_exporter.py": {
         "auditor": "A6",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier": "V6",
         "mutation": {
           "total": 694,
@@ -73210,7 +73329,10 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c8. Report: agents/V_draw/report.json"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, flipped pages)"
       },
       "tests/presentation/visualization/exporters/test_osp_exporter.py": {
         "auditor": "A6",
@@ -74120,7 +74242,7 @@
       },
       "tests/presentation/visualization/pdf/services/test_composite_renderer.py": {
         "auditor": "A6",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier": "V6",
         "verifier_wave7_8": "V2g round 2",
         "mutation": {
@@ -74212,7 +74334,12 @@
               }
             ]
           }
-        }
+        },
+        "status_before_continuous_2026-12-23": "Verified",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, flipped pages)"
       },
       "tests/presentation/visualization/pdf/renderers/test_annotation_renderer.py": {
         "auditor": "A6",
@@ -75593,7 +75720,7 @@
       },
       "tests/integration/native/test_pdf_elevation_callout.py": {
         "auditor": "A6",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "status_before_continuous_2026-12-22": "Blocked",
         "outstanding_before_continuous_2026-12-22": "Not reached; native C++.",
         "continuous_2026-12-22": {
@@ -75683,11 +75810,12 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c8. Report: agents/V_draw/report.json"
-        }
+        },
+        "outstanding": "resume here: answer 175: one line of pdf_exporter.py (overlay of a turned page) changed on 2026-12-26; check whether it matters for this module"
       },
       "tests/integration/rendering/test_pdf_export_geometry.py": {
         "auditor": "A6",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "status_before_continuous_2026-12-22": "Blocked",
         "outstanding_before_continuous_2026-12-22": "Not reached (used here only as a safety net: it still passes with the composite_renderer change).",
         "continuous_unverified_2026-12-22": {
@@ -75779,7 +75907,8 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c8. Report: agents/V_draw/report.json"
-        }
+        },
+        "outstanding": "resume here: answer 175: one line of pdf_exporter.py (overlay of a turned page) changed on 2026-12-26; check whether it matters for this module"
       },
       "tests/integration/rendering/test_pdf_physical_geometry.py": {
         "auditor": "A6",
@@ -77668,7 +77797,7 @@
       },
       "tests/domain/entities/test_page.py": {
         "auditor": "A7",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier_wave7_8": "V3g round 1",
         "mutation": {
           "total": 418,
@@ -77757,7 +77886,9 @@
           },
           "hash_rule": "sha256 of the file text with LF line endings",
           "limits": "[\"The 180, 270 and mirrored conventions follow the owner's rule and were not checked against On-Screen Takeoff.\", '34.7 % / 77.5 % are positions on the TURNED page as shown; the stored numbers are 22.5 % / 34.7 % of the unturned page. The test is right, the task text was not.', 'Wider sweep with input_handler did not start (trace died in the runner; the module alone takes about 118 s); the two gap mutants were run by hand against those modules instead.', 'test_view.py judged for its changed lines only; no native window run; no real database.']"
-        }
+        },
+        "status_before_continuous_2026-12-23": "Verified",
+        "outstanding": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due"
       },
       "tests/domain/entities/test_takeoff.py": {
         "auditor": "A7",
@@ -82279,7 +82410,9 @@
           "mutation": "see the report of the verifier",
           "summary": "Copy c22, second check; mutants on the changed lines only. Report: agents/V_draw/report.json"
         },
-        "outstanding": "resume here: difference check against the last verified hashes: the test file changed after its check"
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due"
       },
       "tests/helpers/test_native_build.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -85022,7 +85155,7 @@
       },
       "tests/application/services/test_page_load_strategy_service.py": {
         "status_before_continuous_2026-12-23": "In Progress",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: second pass by VE_usecases: REWORK. Missing tests: [\"both mode without main image: overlay only; both mode without overlay: main only; original mode with only an overlay: nothing\", \"original or both mode: scale from the main image\", \"unreadable raster overlay: default scale\", \"overlay-only with a main image: placeholder from the overlay view\"]. Survivors and probes in agents/VE_usecases/verify1.json. Next: an author, then a verifier.",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -85042,7 +85175,10 @@
           "mutation": "194 of 232 killed; the rest low value, equivalent or covered elsewhere",
           "summary": "second pass, whole module, with the missing tests added",
           "evidence": "C:/Users/fabia/AppData/Local/Temp/claude/s/027310291622/scratchpad/q1/agents/VE_usecases/verify2.json"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due"
       },
       "tests/application/services/test_project_operations_service.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -85575,7 +85711,7 @@
       },
       "tests/application/services/test_mcp_read_service.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: N1-N8 written (116 tests, agents/AU_usecases/report5.json); VE_bid confirms (agents/VE_bid/verify_mcp5.json), then close.",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -85664,7 +85800,10 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c14; test_mcp_read_service and surfaces/test_presentation the difference only; hotlink lifecycle offscreen part only. Report: agents/V_layers/report.json"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due"
       },
       "tests/application/services/test_summary_csv_export_service.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
@@ -86083,7 +86222,7 @@
       },
       "tests/infrastructure/persistence/repositories/test_file_project_repository.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: missing tests written (agents/AU_usecases/report6.json); VE_view4 checks on a frozen copy (agents/VE_view4/verify_infra1b.json).",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -86136,7 +86275,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c14; test_mcp_read_service and surfaces/test_presentation the difference only; hotlink lifecycle offscreen part only. Report: agents/V_layers/report.json"
-        }
+        },
+        "status_before_checkpoint_2026-12-26": "Verified",
+        "outstanding": "resume here: file_project_repository.py changed after the independent check; only that difference has to be checked, then the hashes renewed"
       },
       "tests/infrastructure/persistence/repositories/test_json_config_repository.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
@@ -87176,7 +87317,7 @@
       },
       "tests/domain/services/test_overlay_alignment.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: missing tests written (agents/AU_domain/report1.json); VE_usecases checks (agents/VE_usecases/verify6.json).",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -87203,7 +87344,8 @@
           },
           "summary": "whole module; no gap left",
           "evidence": "agents/VE_usecases/verify6.json (scratch)"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due"
       },
       "tests/domain/services/test_imported_page_names.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -88358,18 +88500,22 @@
       "tests/presentation/components/plan_view/components/test_overlay_align_mode.py": {
         "status_before_continuous_2026-12-23": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: four new tests, their mutants (556, 557, 571, 582, 663, 741, 744, 745) not run",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
         "outstanding_before_continuous_2026-12-23": "resume here: PAUSED 2026-12-24 09:46, resumed 10:35. Queue 6: second pass in work (agents/VE_view4/verify_pres1.json), no verdict yet.",
         "status_before_round_2026-12-26": "Awaiting Verification",
-        "outstanding_before_round_2026-12-26": "resume here: REWORK (V_ready2 2026-12-24, copy s7; 532 of 761 killed): gaps G1 to G13 in agents/V_ready2/report.json; question 175 waits for the owner"
+        "outstanding_before_round_2026-12-26": "resume here: REWORK (V_ready2 2026-12-24, copy s7; 532 of 761 killed): gaps G1 to G13 in agents/V_ready2/report.json; question 175 waits for the owner",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due; before: resume here: four new tests, their mutants (556, 557, 571, 582, 663, 741, 744, 745) not run"
       },
       "tests/presentation/components/plan_view/components/test_page_loader.py": {
         "status_before_continuous_2026-12-23": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: nine missing test points of the last check not started",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
         "outstanding_before_continuous_2026-12-23": "resume here: PAUSED 2026-12-24 09:46, resumed 10:35. Queue 6: second pass in work (agents/VE_view4/verify_pres1.json), no verdict yet.",
         "status_before_round_2026-12-26": "Awaiting Verification",
-        "outstanding_before_round_2026-12-26": "resume here: REWORK (V_ready2 2026-12-24, copy s7; 1004 of 1401 killed): gaps G1 to G12, defects A, B, F; answer 165 built since (A_ready), not checked"
+        "outstanding_before_round_2026-12-26": "resume here: REWORK (V_ready2 2026-12-24, copy s7; 1004 of 1401 killed): gaps G1 to G12, defects A, B, F; answer 165 built since (A_ready), not checked",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, flipped pages)"
       },
       "tests/presentation/components/plan_view/components/test_handle_style.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -91778,7 +91924,7 @@
       },
       "tests/integration/geometry/test_overlay_storage_calibration.py": {
         "status_before_continuous_2026-12-23": "not tracked",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_round_2026-12-26": "resume here: changed in this round by its author; needs an independent check",
         "status_before_round_2026-12-26": "Awaiting Verification",
         "round_2026-12-26": {
@@ -91803,7 +91949,8 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c22, in full; of large app files only the functions the module protects; the two Access modules by hand mutants. Report: agents/V_small/report.json"
-        }
+        },
+        "outstanding": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due"
       },
       "tests/integration/license/test_reactivation.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -91814,7 +91961,7 @@
       },
       "tests/integration/master_data/test_cover_sheet_continuations.py": {
         "status_before_continuous_2026-12-23": "not tracked",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_round_2026-12-26": "resume here: changed in this round by its author; needs an independent check",
         "status_before_round_2026-12-26": "Awaiting Verification",
         "round_2026-12-26": {
@@ -91833,7 +91980,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c13; the two integration modules with small targeted sweeps only. Report: agents/V_cover/report.json"
-        }
+        },
+        "status_before_checkpoint_2026-12-26": "Verified",
+        "outstanding": "resume here: cover_sheet/dialog.py changed after the independent check; only that difference has to be checked, then the hashes renewed"
       },
       "tests/helpers/sql/test_two_session_model.py": {
         "status": "Awaiting Verification",
@@ -91974,7 +92123,7 @@
         "outstanding": "resume here: difference check against the last verified hashes: the test file changed after its check"
       },
       "tests/integration/selection/test_unchecked_page_placement.py": {
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_round_2026-12-26": "resume here: new or changed in the quality review of 2026-12-23 to 2026-12-25; needs an independent check",
         "status_before_round_2026-12-26": "Awaiting Verification",
         "round_2026-12-26": {
@@ -91993,7 +92142,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c22, in full; of large app files only the functions the module protects; the two Access modules by hand mutants. Report: agents/V_small/report.json"
-        }
+        },
+        "status_before_checkpoint_2026-12-26": "Verified",
+        "outstanding": "resume here: plan_view_action_handler.py changed after the independent check; only that difference has to be checked, then the hashes renewed"
       },
       "tests/integration/surfaces/test_page_scale_viewport.py": {
         "status": "Awaiting Verification",
@@ -92401,7 +92552,7 @@
       },
       "tests/integration/persistence/test_page_scale_geometry.py": {
         "status_before_round_2026-12-26": "not tracked",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "round_2026-12-26": {
           "date": "2026-12-26",
           "verdict": "Verified",
@@ -92426,7 +92577,12 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c23, in full; code in Access child processes by hand mutants. Report: agents/V_mdb/report.json"
-        }
+        },
+        "status_before_continuous_2026-12-23": "Verified",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due"
       },
       "tests/integration/persistence/test_page_write_guards.py": {
         "status_before_round_2026-12-26": "not tracked",
@@ -92530,6 +92686,49 @@
         "status": "Awaiting Verification",
         "outstanding": "resume here: new module; judged sound as part of the difference (agents/V_final/report.json, part 2), full check with a sweep owed",
         "note_commit_2026-12-26": "tests keep away from the machine's identity file: the difference was judged sound by a separate agent with hand mutants, no full check"
+      },
+      "tests/integration/pages/test_set_scale_apply.py": {
+        "status_before_continuous_2026-12-23": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due"
+      },
+      "tests/integration/mdb/test_overlay_corner_storage.py": {
+        "status_before_continuous_2026-12-23": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, stored corners on flipped pages)"
+      },
+      "tests/integration/rendering/test_turned_page_overlay.py": {
+        "status_before_continuous_2026-12-23": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (answer 175, flipped pages)"
+      },
+      "tests/integration/rendering/test_overlay_alignment_agreement.py": {
+        "status_before_continuous_2026-12-23": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check of the overlay-only export test (answer 175, flipped pages)"
+      },
+      "tests/integration/rendering/test_overlay_zoom_painting.py": {
+        "status_before_continuous_2026-12-23": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_checkpoint_2026-12-26": "Awaiting Verification",
+        "outstanding_before_checkpoint_2026-12-26": "resume here: independent check of the changed helper (answer 175, flipped pages)"
+      },
+      "tests/presentation/coordinators/test_toolbar_state_coordinator.py": {
+        "status_before_checkpoint_2026-12-26": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes"
       }
     },
     "not_started": {
@@ -95099,7 +95298,8 @@
         "confirmed_again_2026-12-24": "later, I will test them in On-Screen Takeoff.",
         "confirmed_third_time_2026-12-24": "X, 79 and 80: later, I will test them in On-Screen Takeoff; leave today's behavior.",
         "confirmed_2026-12-25": "79, 80 and 175: later, I will test them in On-Screen Takeoff; leave today's behavior.",
-        "confirmed_again_2026-12-25": "79, 80 and 175: later, I will test them in On-Screen Takeoff."
+        "confirmed_again_2026-12-25": "79, 80 and 175: later, I will test them in On-Screen Takeoff.",
+        "answer_2026-12-26": "yes (a). I tested in On-Screen Takeoff: a text note \"Cost 5 \u20ac and \u201cquoted\u201d text\u2019s\" kept every character after saving and reopening (file test80.mdb). Store these characters the same way On-Screen Takeoff does, and stop refusing such notes. Failing test first."
       },
       "81": {
         "question": "\"Tell the reason in the status bar, or check only the new backout?\"",
@@ -95546,7 +95746,8 @@
         "question": "On turned or mirrored pages, an overlay appears in one place while you align it and in another after saving. Which place matches On-Screen Takeoff? Options: (a) the align preview; (b) the saved picture. Recommended: your test first. Without an answer the two places differ.",
         "answer": "X, 79 and 80: later, I will test them in On-Screen Takeoff; leave today's behavior.",
         "confirmed_2026-12-25": "79, 80 and 175: later, I will test them in On-Screen Takeoff; leave today's behavior.",
-        "confirmed_again_2026-12-25": "79, 80 and 175: later, I will test them in On-Screen Takeoff."
+        "confirmed_again_2026-12-25": "79, 80 and 175: later, I will test them in On-Screen Takeoff.",
+        "answer_2026-12-26": "neither (a) nor (b). I tested a page turned 90 degrees with an overlay placed without any tweaking (file test175.mdb). Opened in On-Screen Takeoff, the overlay is not on top of the page: its top right corner is around the bottom left of the red image. On-Screen Takeoff is the reference. Make our app store and read the overlay position and size on a turned page in the same convention as On-Screen Takeoff (as for the saved view). Mirrored pages wait for my mirrored test; do not change them."
       },
       "176": {
         "date": "2026-12-24",
@@ -97516,10 +97717,9 @@
       "what": "state of every answer 54 to 253 and the November notes C1 to C6; replaces state_table_2026-12-25; a partly finished answer has the state of its least finished part; checked means the check of that answer, a module changed later for another answer waits again on its own",
       "made": "2026-12-26, at the stop ordered by the owner",
       "counts": {
-        "built, not checked": 104,
+        "built, not checked": 105,
         "built and checked": 49,
-        "queued": 39,
-        "blocked": 2,
+        "queued": 40,
         "decision only, nothing to build": 12
       },
       "answers": {
@@ -97667,9 +97867,9 @@
           "note": "the saved position is built and its code checked, two tests missing; zoom part answered 2026-12-26: identical on a PDF page, 0.333 stays"
         },
         "80": {
-          "state": "blocked",
-          "belongs_to": "owner tests in On-Screen Takeoff",
-          "note": "today's behaviour stays",
+          "state": "queued",
+          "belongs_to": "annotation text storage",
+          "note": "store and read Windows-1252 as On-Screen Takeoff does; failing test first",
           "answer_at": "owner_answers_2026-12-24.by_number.80"
         },
         "81": {
@@ -98167,9 +98367,9 @@
           "answer_at": "owner_answers_2026-12-24.by_number.174"
         },
         "175": {
-          "state": "blocked",
-          "belongs_to": "owner tests in On-Screen Takeoff",
-          "note": "today's behaviour stays",
+          "state": "built, not checked",
+          "belongs_to": "overlay position format, with the new overlay defect",
+          "note": "see owner_answers_2026-12-24.build_175_2026-12-26; mirrored pages wait for the owner's test",
           "answer_at": "owner_answers_2026-12-24.by_number.175"
         },
         "176": {
@@ -98621,7 +98821,7 @@
           "belongs_to": "queue_245_to_253_2026-12-26"
         }
       },
-      "updated": "2026-12-26, before the commit: 156, 214, 229"
+      "updated": "2026-12-26, after the build of 175"
     },
     "verbatim_245_to_253_2026-12-26": "Owner answers, 2026-12-26, to questions 245 to 253: all as recommended: 245 (a), 246 (a) (never create a folder at a drive root; if even the normal temp folder is too long, refuse with a message), 247 (a), 248 (a), 249 (a) with a line in the log, 250 (b), 251 (a), 252 (a), 253 (a). Record all word for word in the ledger and queue them after the items already at the top.",
     "queue_245_to_253_2026-12-26": {
@@ -98639,7 +98839,172 @@
         253
       ],
       "source": "owner_answers_2026-12-24.verbatim_245_to_253_2026-12-26"
-    }
+    },
+    "verbatim_80_175_and_overlay_defect_2026-12-26": "Owner answers, 2026-12-26 (record word for word in the ledger):\nQuestion 80: yes (a). I tested in On-Screen Takeoff: a text note \"Cost 5 \u20ac and \u201cquoted\u201d text\u2019s\" kept every character after saving and reopening (file test80.mdb). Store these characters the same way On-Screen Takeoff does, and stop refusing such notes. Failing test first.\nQuestion 175: neither (a) nor (b). I tested a page turned 90 degrees with an overlay placed without any tweaking (file test175.mdb). Opened in On-Screen Takeoff, the overlay is not on top of the page: its top right corner is around the bottom left of the red image. On-Screen Takeoff is the reference. Make our app store and read the overlay position and size on a turned page in the same convention as On-Screen Takeoff (as for the saved view). Mirrored pages wait for my mirrored test; do not change them.\nNew defect: in our app, when zoomed out, the blue overlay image is wrongly sized or placed in one area of the page, and when I zoom in it is placed correctly; at 160% another area showed the blue layer blurry. Reproduce it with a copy of test175.mdb (draw offscreen at 10% and at 160%), failing test first, find the cause, and say whether it is related to the preview and saved difference in 175.\nCompare, for the turned page, the stored overlay values (position, size, page rotation, any rotation or offset fields) with how our app writes them; list the exact differences. Nothing is committed; report short, and queue the builds after the items at the top unless you find the overlay position stored wrongly for every user, in which case tell me first.",
+    "findings_80_and_175_2026-12-26": {
+      "files": "read only as copies; the six originals have the same sha256 before and after",
+      "80": "BidTexts.Name holds Windows-1252 bytes (80 = euro, 93 94 92 = curly quotes). Our app reads and writes latin-1 (annotation_text_storage.ANNOTATION_TEXT_ENCODING, parser.decode_value), so it refuses these characters and shows such a note from On-Screen Takeoff with control characters",
+      "175_stored": {
+        "Rotation": 90.0,
+        "OverlayRect": "4029.116039,-1.996589,0.000000,2877.084347",
+        "OverlayOffsetX": 4029.11603851444,
+        "OverlayOffsetY": -1.99658872077029,
+        "OverlayRotation": 0.0,
+        "OverlayResized": null,
+        "DeskewRotationOverlay": 0.0
+      },
+      "175_ours_new_overlay": {
+        "OverlayRect": "0.000000,0.000000,4032.000000,2880.000000",
+        "OverlayOffsetX": 0.0,
+        "OverlayOffsetY": 0.0,
+        "OverlayRotation": 0.0,
+        "OverlayResized": 0,
+        "DeskewRotationOverlay": 0.0
+      },
+      "175_reading": "inference: OverlayRect is two corners (top left and bottom right as displayed) in unturned page units, not position and size. On the turned page the corners map to the displayed (-2, 3) and (2877, 4032) of 2880 x 4032. The sample in test_page_operations (-1.654719,0,4029.242135,2879.212038) has the page ratio 1.4000 only when read as corners. Our 0,0,4032,2880 read this way starts at the displayed bottom left, which fits what the owner saw. Who wrote the row of test175.mdb is inferred from the number of digits, not proven",
+      "consequence": "if the inference is right, every overlay moved or resized is exchanged wrongly with On-Screen Takeoff, also on unturned pages, and a new overlay on a page turned 90 or 270 is stored wrongly for every user; an untouched overlay on an unturned page is the same in both readings",
+      "new_defect": "related to 175. Two causes: a new overlay on a turned page gets the unturned size while the whole-page picture reads it in turned units (narrow and tall); composite_renderer._draw_overlay_pdf_frame uses the unturned size of the overlay page with a turned picture, which hides the first error in the sharp zoomed picture. At 160% the wrong whole-page picture shows until the sharp one is ready. Fixing one alone breaks the other",
+      "failing_test": "agents/me/ost_tests/test_turned_overlay.py in the working folder, not in the repository: fails at 90 and 270 at 10%, passes at 0; the 180 failure is one row of edge pixels of the test",
+      "state": "top of the queue on the owner's word; the build starts once the owner's On-Screen Takeoff file (overlay moved on an unturned page and on a page turned 90) confirms the format"
+    },
+    "verbatim_175_to_the_top_2026-12-26": {
+      "question": "Should I put 175 and the new defect at the top of the queue, and start building once that file confirms the format?",
+      "answer": "yes, put 175 and the new defect at the top"
+    },
+    "second_file_175_2026-12-26": {
+      "files": "test175.mdb (693cd390..., 13:18:11) and two On-Screen Takeoff screenshots: 2e64f79b, turned page, owner's words 'far down little right'; bb75384a, unturned page, 'far right little down'; read as copies",
+      "stored": {
+        "unturned": "0.000000,-1.663824,4029.781568,2876.751582",
+        "turned": "4029.116039,-1.996589,0.000000,2877.084347"
+      },
+      "moves": "not in the file: both rows hold the untouched positions; no other table holds them",
+      "confirmed": "the unturned row has the page ratio 1.4000 only when read as two corners; the turned row is the same as in the first file though the pages are new, so On-Screen Takeoff writes it",
+      "new_fact": "On-Screen Takeoff draws the untouched-rotation overlay (OverlayRotation 0) unturned on a page turned 90 and stretches it to the turned page (width x 0.714, height x 1.4); our app turns it with the page",
+      "prediction_if_corners": {
+        "unturned": [
+          1422,
+          241,
+          5451,
+          3119
+        ],
+        "turned": [
+          2988,
+          289,
+          -1041,
+          3168
+        ],
+        "tolerance": "about 20 units, measured in the screenshots"
+      },
+      "open": "a file saved after the moves; an overlay turned by hand to lie on the turned page; owner decision how our app draws an overlay with rotation 0 on a turned page"
+    },
+    "verbatim_175_build_2026-12-26": [
+      "Found that ost its having some issues and it does not save the overlay pages, its only saved in memory so the changes are lost when closing ost, but I would like you to fix this issue reproduced on the page 1, on ost the overlay image looks resized/streched and on our app looks it is the same size",
+      "now this is how it looks on the turned pages, the no turned pages have been fixed (it looks the same in ost and our app)",
+      "exactly, on ost looks ugly and streched"
+    ],
+    "build_175_2026-12-26": {
+      "format": "reading, unturned page: supported by the owner's On-Screen Takeoff picture of page 1 of the third test175.mdb (row 1093.701352,390.605962,4029.781568,2876.751582 read as two corners predicts 904.8, 1525.6, 1684.4 px; measured 905, 1525, 1684; as position and size 916, 1768, 1986). Untouched rows 0.000000,-1.663824,4029.781568,2876.751582 (unturned) and 4029.116039,-1.996589,0.000000,2877.084347 (turned 90): page ratio only as corners. Not proven: which program saved any row (inferred from the numbers), any row of a move saved by On-Screen Takeoff, 180 and 270, an overlay with an angle on a turned page, mirrored pages",
+      "built": "overlay_rect.py stores and reads corners; Page keeps position and size on the unturned page; the combined picture, snapping, text selection, moving, aligning and turning follow the turn of the page",
+      "question_254": "upright and stretched as in On-Screen Takeoff, or turned with the page? Read from the owner's words 'on ost looks ugly and streched': turned with the page, as now",
+      "mirrored": {
+        "evidence": "test175-flipped.mdb (sha256 c7f24d5f780e9ac1..., read as a copy, original unchanged): FlipX, our app stored 2014.285714,11.936508,4032,2880 (position and size). On-Screen Takeoff draws the left edge about 2024 units from the left page edge; the first number as the corner shown at the top left predicts 4032-2014.3=2017.7",
+        "built": "flipped pages use the same corner rule; the exception is gone (StoredOverlayPage.flip_x, flip_y); failing tests first",
+        "not_proven": "the second corner on a flipped page (On-Screen Takeoff drew the full size although the second corner was wrong), FlipY, flipped and turned, a resized overlay",
+        "old_files": "an overlay moved on a flipped page before this change is read with a wrong size; no backward compatibility (owner's rule)",
+        "owner_picture_2026-12-26": "overlay reset in our app on the flipped page: On-Screen Takeoff shows it over the whole page (453 to 1847 px, page the same), full size, unflipped. Supports the first corner; a moved and a resized overlay on a flipped page are still to be compared",
+        "owner_decision": "our overlay stays flipped with the page; On-Screen Takeoff draws it unflipped, deliberately not copied",
+        "owner_test": "2026-12-26: an overlay moved in our app on the horizontally flipped page is in the same place in On-Screen Takeoff (owner's own look; no file or picture read by us). Open: a resized overlay on a flipped page, vertical flip, flipped and turned"
+      },
+      "open": "independent check; how On-Screen Takeoff stores a rotated overlay, so that ours is not stretched there",
+      "tests": [
+        "tests/integration/mdb/test_overlay_corner_storage.py",
+        "tests/integration/rendering/test_turned_page_overlay.py",
+        "tests/presentation/coordinators/test_toolbar_state_coordinator.py"
+      ],
+      "commit": "ordered 2026-12-26: one commit of everything after the full suite forward and reversed",
+      "check_1": {
+        "storage": "right for valid data; refusal of a damaged size on mirrored pages lost, tests missing",
+        "drawing": "combined picture right; overlay only, move preview and Align Overlay wrong on turned pages; mirrored and turned pages changed against the owner's order; MCP scale wrong"
+      },
+      "after_check_1": "Page.overlay_frame(): everything works on the unturned page and the plan view turns the result; mirrored pages as before the fix, measured identical; refusals restored; missing tests added; checked a second time, see check_2",
+      "known_difference_tiff": "TIFF overlays can be up to about 8 pixels off at 1600% zoom. That happens on unturned pages too, and I have not changed it.",
+      "owner_next": "repeats the On-Screen Takeoff test on a new test bid after the second look",
+      "check_2": {
+        "storage": "VERIFIED (difference only); no new defect",
+        "drawing": "the five defects are gone; two tests missing (snapping while aligning on a turned page, page mirrored only in Y), one older export fault",
+        "done_after": "both tests added; _overlay_rect_matches_page compares on overlay_frame(); these last changes had no independent check",
+        "known": "if the page size in the database differs from the PDF file, preview and saved picture differ, also on unturned pages; not changed"
+      },
+      "owner_test": "2026-12-26: an overlay moved and saved in our app opens in On-Screen Takeoff as expected (owner's own look; no file or picture read by us). Confirms that On-Screen Takeoff reads what our app writes. The answer does not say separately how the turned page looked. Open: a move saved by On-Screen Takeoff itself, a page turned 180 or 270, an overlay with an angle on a turned page, mirrored pages",
+      "check_3": {
+        "result": "export fix of turned pages right; new fault F1: overlay-only export used an overlay PDF of other proportions directly and kept its proportions; gap: no export test turned and mirrored",
+        "done_after": "failing test first, then _overlay_pdf_has_page_proportions; test covers all turns and flips"
+      },
+      "flipped_pages": "drawing, move preview, aligning and saved picture use overlay_frame() without turn and flip; storage as in 'mirrored'; independent check due",
+      "reset": "cause: for an Access file a saved reset changed the page's numbers but nothing reloaded the drawing (Align reloads itself); older than 175. reset_current_page_overlay_image now projects the placement; failing tests first (handler and ResetOverlayPictureTests)",
+      "owner_test_flipped_after_reset": "2026-12-26: 'I moved the overlay, it matches in both apps' (flipped page, after Reset Overlay)",
+      "check_4": {
+        "checked": "flipped pages (drawing, preview, storage), export, Reset Overlay on copies c11 to c13",
+        "result": "flipped drawing, storage, snapping, export and reset right; R1: Move and Align never told a second window; F2: unreadable overlay covering the page, overlay-only export: wrong message for a PDF, silent success for a picture (both older than 175); four missing tests; one stale sentence in AGENTS.md",
+        "done_after": "failing tests first: view signal overlay_placement_changed after Move and Align, published by the handler, also after a refused Move; _try_overlay_background raises the overlay message for an unreadable file; tests for flip without turn, replacing an angled overlay, overlay of other proportions kept as a PDF layer, preview rotation on a turned page. These last changes have had no independent check",
+        "known": "the second window was measured with test doubles, not yet looked at in the real app"
+      },
+      "check_5": {
+        "checked": "changes after check_4 (copy c14)",
+        "result": "second window OK with two real plan views; export message OK; tests OK, 14 of 15 mutants killed; the survivor (restore while another page is shown) got a test afterwards",
+        "known": "main view loads twice after Move and Align, as already after undo; PNG, JPG and BMP overlays, which the app cannot draw, now stop the export instead of a blank page; the blank pages named here before now stop with a message, see blank_exports",
+        "not_checked": "real app, SQL mode, password-protected PDF, end-to-end test of two views is not in the repo",
+        "open_intermittent": "tests.presentation.handlers.test_plan_view_action_handler failed once in an unchanged in-memory run right after check_5; the name of the failing test was not captured. Not repeated in 71 further unchanged runs, nor in 200 recorded runs (owner's order 2026-12-26: 160 forward, 40 reversed, fresh process each, five at once, frozen copy with the same handler and test file; full output kept in the working folder, agents/me/repeat200/out). Cause unknown; not explained, only not repeated"
+      },
+      "turned_page_convention": "inferred, not proven, until the owner has tested turned pages with On-Screen Takeoff (owner's order 2026-12-26)",
+      "blank_exports": {
+        "built": "overlay shown alone: page without a valid scale and overlay with an angle but no stored size stop the export with their own messages; failing test first (39 failing cases); two old tests that expected a blank page were changed on the owner's order",
+        "advice_tested": "throwaway Access file: Reset Overlay gives the size back; Show Original Image can be saved; our app cannot set a scale on a page whose scale is invalid, so the message does not advise it",
+        "unchanged": "both drawings shown and no valid scale: the main drawing is exported without the overlay and without a message",
+        "check": "see check_6 and check_7"
+      },
+      "check_6": {
+        "checked": "the two new export messages (copy c17 against c14)",
+        "result": "pdf_exporter.py and test_pdf_exporter.py VERIFIED for this difference (2,400 real one-page exports: only the two intended changes; 6 of 6 mutants killed); texts.py REWORK: Reset Overlay Image was greyed out on exactly the pages the message names, and Show Original Image helps only when the original is visible",
+        "done_after": "failing test first: the Reset Overlay action follows can_reset; the scale message also offers to leave the page out of the export",
+        "known": "a broken overlay on a page without a scale, or with an angle and no size, gets the scale or size message first"
+      },
+      "check_7": {
+        "checked": "the corrected advice (copy c18)",
+        "result": "texts.py and test_toolbar_state_coordinator.py VERIFIED for this difference; toolbar_state_coordinator.py REWORK: Undo after such a reset was refused and blocked older steps",
+        "done_after": "_save_overlay_placement adds no undo step when the earlier placement has no size; 3 of 3 hand breaks killed; no independent check of this last line"
+      },
+      "not_independently_checked": [
+        "_save_overlay_placement: no undo step for an overlay without a stored size"
+      ]
+    },
+    "verbatim_175_check_2026-12-26": "yes, start the independent check of the overlay fix",
+    "verbatim_175_followup_2026-12-26": "Short, no commit: (1) record in the ledger, word for word, the known TIFF overlay difference (up to about 8 pixels at 1600% zoom, also on unturned pages, not changed); (2) state exactly which values in test175.mdb you compared to decide that the stored overlay position matches the On-Screen Takeoff convention, and whether any file saved by On-Screen Takeoff itself was used as the reference or only the test175.mdb numbers; (3) tell me when the final affected-tests run and the checkers' second look have finished, so I can repeat the On-Screen Takeoff test on a new test bid.",
+    "verbatim_175_owner_test_2026-12-26": {
+      "step": "Our app's save: use a second copy of the bid. Move an overlay in our app, then open that copy in On-Screen Takeoff. On the unturned page, the place and size should match. On the turned page, expect it upright and stretched there",
+      "answer": "it matches in both apps"
+    },
+    "verbatim_175_mirrored_test_2026-12-26": {
+      "question": "mirrored means flipped vertically or horizontally?",
+      "screenshots": "page flipped horizontally in both programs, title bars say test175.mdb; copies in the working folder agents/me/ost_tests/fourth",
+      "file": "not seen: test175.mdb in the allowed folder is still the one of 13:26:14 without a flip",
+      "measured": "our app: overlay mirrored with the page, same size, moved about 278 units left as shown and 93 down; On-Screen Takeoff: only a corner of the overlay is visible at the right edge, starting about 278 units left of that edge and about 90 down, the rest lies to the right of the page",
+      "inference": "fits On-Screen Takeoff taking our first number as the shown top left corner, so on a horizontally flipped page the first corner would be the right one, as on turned pages; not proven, the stored numbers and the writing program are unknown",
+      "state": "no code changed; waits for the file"
+    },
+    "verbatim_175_flipped_preview_2026-12-26": "there is another bug, when I click Mover Overlay, it shows the overlay image flipped",
+    "verbatim_175_second_mirrored_test_2026-12-26": {
+      "text": "this is the second test",
+      "pictures": "page flipped horizontally in both programs, title test175.mdb; the allowed test175.mdb is unchanged since 13:26:14 and has no flipped page, so the file shown is another copy",
+      "measured": "4032 units = 1173 px (On-Screen Takeoff) and 1351 px (ours). Ours: overlay flipped, same size, about 1630 units left. On-Screen Takeoff: overlay not flipped, full size, left edge about 1620 units from the right page edge. Vertical place equal",
+      "reading": "the distance seems to be measured from the right edge; not proven, stored format unchanged"
+    },
+    "verbatim_175_flipped_file_2026-12-26": "I copied it to OST-tests as test175-flipped.mdb, i moved the overlay from our app, took the screenshot, opened ost and without moving anything i took the screenshot from ost",
+    "verbatim_175_reset_bug_2026-12-26": "there is another bug, clicked Reset Overlay, when zoomed out it shows the old position, when zoomed in, shows the reset/original position",
+    "verbatim_175_reset_in_ost_2026-12-26": "this is how it looks like on ost with the position reset from our app",
+    "verbatim_175_keep_flipped_2026-12-26": "keep the overlay flipped with the page, as it",
+    "verbatim_175_flipped_owner_test_2026-12-26": "I moved the overlay, it matches in both apps",
+    "verbatim_order_2026-12-26_blank_exports_and_wording": "(1) run the plan-editing tests repeatedly with failure capture on (full output and test name saved to the working folder) until the one-off failure appears or 200 runs pass, and record what you find; (2) make the two exports that give a blank page without a message (page without a valid scale; overlay with an angle but no stored size) stop with a message like the new overlay one; failing test first; (3) keep the ledger wording \"inferred, not proven\" for the turned-page overlay convention until I have tested with On-Screen Takeoff. When I order the checkpoint, it will be one commit of everything with the full suite forward and reversed."
   },
   "owner_questions_2026-12-24_status": "54 to 162 answered on 2026-12-24, see owner_answers_2026-12-24 (also november_notes C1 to C6), except 79 and 80, which wait for a test by the owner in On-Screen Takeoff",
   "pause_2026-12-24": {
@@ -99413,12 +99778,13 @@
       }
     },
     "queue_next_2026-12-26": {
-      "source": "owner orders of 2026-12-26; answers 80 and 175 are not decided",
+      "source": "owner orders of 2026-12-26; 175 is built, 80 is queued",
       "rules": [
         "at most 16 agents, one per test file, one writes the ledgers; at most 5 mutant workers",
         "independent checks of built answers come before new builds; report the number of built but unchecked answers in each batch",
         "failing test first; no commit, no full suite without an order"
       ],
+      "0_answer_175_and_overlay_defect": "built and committed 2026-12-26; differences checked, the modules wait for a full check; turned pages: inferred, not proven, until the owner has tested them with On-Screen Takeoff",
       "1_check_of_the_check_tools": "an agent that did not change them shows by in-memory mutation that check_architecture, check_ui_texts, check_text_wording, check_dependencies and check_stray_folders (with the Config.Msi rule) and their tests still fail when they should and that nothing was loosened",
       "2_defects_found_by_checks": [
         "defect E, waiting changes lost silently (test_sql_collaboration_coordinator)",
@@ -99446,7 +99812,9 @@
         "closing hunt, gap D (seed 5798)",
         "test_sql_collaboration_coordinator in reversed order after test_network_drop: 198 failures seen once, cause not proven",
         "a damaged last check date of year 0001 raises OverflowError in can_use_offline_grace (low)",
-        "test_app_composition_isolation does not see a test that calls main.main(), RepositoryProvider(...).get_hwid_provider()() or a bare HWIDGenerator().get_hwid(); none does today"
+        "test_app_composition_isolation does not see a test that calls main.main(), RepositoryProvider(...).get_hwid_provider()() or a bare HWIDGenerator().get_hwid(); none does today",
+        "the 198 failures of test_sql_collaboration_coordinator seen once after test_network_drop, and other failures that depend on the order: look for a worker thread that creates the first Qt object of the process (Qt then takes it for the main thread); found and fixed in test_waiting_change_journal on 2026-12-26",
+        "tests/helpers/sql/two_client_support.py and test_qt_scene_notifier create a QCoreApplication; a later window test in the same process would get it"
       ],
       "7_older_answers": [
         66,
@@ -99478,7 +99846,10 @@
         134
       ],
       "2b_new_defect": "AI takeoff: a hole equal to the outline but starting at another corner is sometimes accepted (about 0 SF; 21 of 200 regular polygons); exact float comparison of the areas in ring_within; older than this round",
-      "done_before_the_commit": "AI slab holes, 214, 229, tests kept away from C:\\ProgramData\\OST Visualizer"
+      "done_before_the_commit": "AI slab holes, 214, 229, tests kept away from C:\\ProgramData\\OST Visualizer",
+      "5c_answer_80": "after 245 to 253: notes with Windows-1252 characters, see owner_answers_2026-12-24.findings_80_and_175_2026-12-26",
+      "4b_production_hash_changed": "test_window, test_settings_operations, test_file_project_repository, test_cover_sheet_continuations, test_unchecked_page_placement: check only the difference of the production file, then renew the hashes",
+      "4c_production_hash_missing": "75 Verified modules without a production hash: name the production files and store their hashes"
     },
     "q1_folder_2026-12-26": {
       "state": "deleted on the owner's order",
@@ -99560,5 +99931,6 @@
     "effect": "the run was cut off and no result of it was used; hashes of the real database and settings compared at 20:48 and 21:2x: unchanged; it overlapped a run of test_network_drop (started 18:12:50), which passed",
     "prevention": "since 21:45 the environment file that every agent loads installs a guard: a test run whose working folder is the live repo or a folder in it ends with exit 97; the mutation runner and the forward/reverse runner refuse it too, and the latter also refuses an empty module list and the whole suite; tried in eight ways",
     "limit": "the guard works for programs started through that environment file with the scratch PYTHONPATH; it lives in the scratch folder, not in the repo, and must be rebuilt when scratch is lost"
-  }
+  },
+  "official_figure_correction_2026-12-26": "the count script skipped the production hash when an entry names its production file as a one-item list. Five modules (849 tests) were counted although their production file had changed: test_window, test_file_project_repository, test_cover_sheet_continuations and test_unchecked_page_placement already at 324c939e (its figure 375 modules, 11,116 tests was too high by these four), test_settings_operations since. They are Awaiting Verification; the script is strict now. 75 Verified modules (1,379 tests), mostly integration tests, name no production hash and are counted by the hash of the test file only"
 }

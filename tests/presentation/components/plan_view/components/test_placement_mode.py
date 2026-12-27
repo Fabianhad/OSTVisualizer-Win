@@ -32,6 +32,7 @@ from ost_visualizer.domain.entities.annotation import (
     BidAnnotation,
 )
 from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.components import placement_mode
 from ost_visualizer.presentation.components.plan_view.components.placement_mode import (
@@ -906,13 +907,42 @@ class SnapSegmentCacheTests(unittest.TestCase):
         harness = _snap_support_PlacementHarness()
         move = harness._pdf_intelligence_point_to_page_point
         page = harness._current_page
-        page.overlay_rect_page_points = lambda: (5.0, 7.0, 20.0, 30.0)
+        page.overlay_frame = lambda: SimpleNamespace(
+            overlay_rect_page_points=lambda: (5.0, 7.0, 20.0, 30.0)
+        )
         self.assertEqual(move("main", 3.0, 4.0, 10.0, 10.0), (3.0, 4.0))
         self.assertEqual(move("overlay", 3.0, 4.0, 10.0, 10.0), (11.0, 19.0))
         for width, height in ((0.0, 10.0), (10.0, 0.0)):
             self.assertEqual(move("overlay", 3.0, 4.0, width, height), (3.0, 4.0))
         harness._current_page = None
         self.assertEqual(move("overlay", 3.0, 4.0, 10.0, 10.0), (3.0, 4.0))
+
+    def test_overlay_points_of_a_turned_page_are_found_on_the_unturned_page(self):
+        harness = _snap_support_PlacementHarness()
+        harness._pdf_snap_cache_key = lambda: "key"
+        harness._pdf_intelligence_source = lambda: ("overlay", "overlay.pdf", 0)
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation):
+                harness._current_page = Page(
+                    uid="page",
+                    name="Page",
+                    width_pts=3024.0,
+                    height_pts=2160.0,
+                    scale_factor1=0.125,
+                    scale_factor2=12.0,
+                    rotation=rotation,
+                    overlay_rect=(100.0, 50.0, 2000.0, 1000.0),
+                )
+                self.assertEqual(
+                    harness._pdf_intelligence_point_to_page_point(
+                        "overlay", 10.0, 5.0, 100.0, 50.0
+                    ),
+                    (225.0, 112.5),
+                )
+                self.assertEqual(
+                    harness._pdf_snap_source().overlay_rect,
+                    (75.0, 37.5, 1500.0, 750.0),
+                )
 
     def test_the_pdf_source_takes_its_size_from_the_shown_page_first(self):
         harness = _snap_support_PlacementHarness()

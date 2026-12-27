@@ -252,7 +252,7 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
                 (
                     "BidPages",
                     {
-                        "OverlayRect": ("-1.654719,0.000000,4029.242135,2879.212038"),
+                        "OverlayRect": ("-1.654719,0.000000,4029.242134,2879.212038"),
                         "OverlayOffsetX": -1.654719,
                         "OverlayOffsetY": 0.0,
                     },
@@ -276,7 +276,7 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(ops.updates, [])
 
     def test_page_scale_change_leaves_absent_or_zero_size_overlay_rect_untouched(self):
-        for overlay_rect in (None, "", "0.0,0.0,0.0,0.0", "5,5,0,100", "5,5,100,0"):
+        for overlay_rect in (None, "", "0.0,0.0,0.0,0.0", "5,5,5,100", "5,5,100,5"):
             with self.subTest(overlay_rect=overlay_rect):
                 ops = _path_support__OverlayScaleOps(overlay_rect=overlay_rect)
                 self.assertIs(ops.save_page_scale("bid.mdb", "11", 0.125, 12.0), True)
@@ -284,7 +284,7 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
                 self.assertEqual(ops.updates, [])
 
     def test_page_scale_change_rejects_malformed_overlay_rect_before_any_write(self):
-        for overlay_rect in ("0,0,2688", "0,0,abc,1920", "0,0,-1,1920"):
+        for overlay_rect in ("0,0,2688", "0,0,abc,1920"):
             with self.subTest(overlay_rect=overlay_rect):
                 ops = _path_support__OverlayScaleOps(overlay_rect=overlay_rect)
                 self.assertIs(ops.save_page_scale("bid.mdb", "11", 0.125, 12.0), False)
@@ -433,7 +433,7 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(
             ops.updates[0]["values"],
             {
-                "OverlayRect": "-1.103146,-2.500000,2686.161423,1919.474692",
+                "OverlayRect": "-1.103146,-2.500000,2685.058277,1916.974692",
                 "OverlayOffsetX": -1.103146,
                 "OverlayOffsetY": -2.5,
             },
@@ -487,7 +487,7 @@ class PageOperationsCoverSheetPathTests(unittest.TestCase):
         self.assertEqual(
             ops.updates[0]["values"],
             {
-                "OverlayRect": "12.500000,-3.250000,2700.000000,1900.000000",
+                "OverlayRect": "12.500000,-3.250000,2712.500000,1896.750000",
                 "OverlayOffsetX": 12.5,
                 "OverlayOffsetY": -3.25,
                 "OverlayRotation": 0.0349,
@@ -1670,7 +1670,7 @@ class PageOperationsRealContractTests(unittest.TestCase):
             [
                 (
                     20,
-                    "10.000000,20.000000,3000.000000,2000.000000",
+                    "10.000000,20.000000,3010.000000,2020.000000",
                     10.0,
                     20.0,
                     0.0175,
@@ -1755,7 +1755,7 @@ class PageOperationsRealContractTests(unittest.TestCase):
         self.assertEqual(
             self.pages(conn, "UID, OverlayRect, OverlayOffsetX, OverlayOffsetY"),
             [
-                (20, "-1.500000,2.250000,100.000000,50.000000", -1.5, 2.25),
+                (20, "-1.500000,2.250000,98.500000,52.250000", -1.5, 2.25),
                 (21, "", 0.0, 0.0),
                 (30, "", 0.0, 0.0),
             ],
@@ -1878,7 +1878,7 @@ class PageOperationsRealContractTests(unittest.TestCase):
         )
         self.assertEqual(
             conn.execute("SELECT OverlayRect FROM BidPages").fetchall(),
-            [("1.000000,2.000000,5.000000,5.000000",)],
+            [("1.000000,2.000000,6.000000,7.000000",)],
         )
         self.assertEqual(
             ops.skips,
@@ -1901,7 +1901,7 @@ class PageOperationsRealContractTests(unittest.TestCase):
             conn.execute(
                 "SELECT OverlayRect, OverlayRotation FROM BidPages"
             ).fetchall(),
-            [("1.000000,2.000000,5.000000,5.000000", 0.5)],
+            [("1.000000,2.000000,6.000000,7.000000", 0.5)],
         )
         self.assertEqual(
             ops.skips,
@@ -2300,7 +2300,7 @@ class StoredPageSettingsTests(unittest.TestCase):
             2,
             "over.pdf",
             0.5,
-            serialize_overlay_rect_storage(rect),
+            "1.000000,2.000000,31.000000,42.000000",
             1,
             -0.25,
             0,

@@ -76,7 +76,7 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
         )
         self.assertEqual(single.updates, [(b"370.37;703.703\n", 7)])
         legend = b'<Legends dX="1234.567" dY="2345.678"/>'
-        overlay = "1234.567,2345.678,100.123456,200.123456"
+        overlay = "1234.567,2345.678,1334.690456,2545.801456"
         for _ in range(20):
             for factor in (0.3, 1 / 0.3):
                 cursor = _scale_position_support__Cursor(
@@ -96,9 +96,12 @@ class PageScaleGeometryStorageTests(unittest.TestCase):
         self.assertAlmostEqual(
             float(parse_xml_text(legend).attrib["dX"]), 1234.567, delta=0.0022
         )
-        self.assertAlmostEqual(
-            parse_overlay_rect_storage(overlay)[0], 1234.567, delta=0.0000022
-        )
+        for value, expected in zip(
+            parse_overlay_rect_storage(overlay),
+            (1234.567, 2345.678, 100.123456, 200.123456),
+            strict=True,
+        ):
+            self.assertAlmostEqual(value, expected, delta=0.0000044)
 
 
 class PageScaleLegendCharacterTests(unittest.TestCase):

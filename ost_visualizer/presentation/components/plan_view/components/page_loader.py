@@ -44,7 +44,7 @@ _FRAME_SCALE_LOG_STEP = 0.125
 _VISIBLE_FRAME_OVERSCAN_RATIO = 0.25
 _BASE_RASTER_SCALE_STEP = 0.25
 _BASE_RASTER_MAX_SCALE = 3.0
-_PLAN_VIEW_RASTER_ROTATION = 0
+PLAN_VIEW_RASTER_ROTATION = 0
 VISUAL_KIND_BASE = "base"
 VISUAL_KIND_COMPOSITE = "composite"
 VISUAL_KIND_OVERLAY = "overlay"
@@ -115,7 +115,7 @@ class PageLoaderMixin:
             page=page,
             bid_ref=bid_ref,
             render_scale=render_scale,
-            rotation=_PLAN_VIEW_RASTER_ROTATION,
+            rotation=PLAN_VIEW_RASTER_ROTATION,
             callback=self._on_composite_loaded,
             priority=RenderPriority.REQUIRED_PAGE,
         )
@@ -134,7 +134,7 @@ class PageLoaderMixin:
             file_path=file_path,
             page_index=page_index,
             scale=scale,
-            rotation=_PLAN_VIEW_RASTER_ROTATION,
+            rotation=PLAN_VIEW_RASTER_ROTATION,
             callback=self._on_page_loaded,
             priority=RenderPriority.REQUIRED_PAGE,
             invert=invert,
@@ -147,7 +147,6 @@ class PageLoaderMixin:
         self,
         page: Page,
         show_mode: int,
-        rotation: int,
         render_scale: float,
     ):
         if not page.overlay_image_path:
@@ -155,7 +154,7 @@ class PageLoaderMixin:
         request_id = self._rendering_service.render_overlay_async(
             page=page,
             show_mode=show_mode,
-            rotation=rotation,
+            rotation=PLAN_VIEW_RASTER_ROTATION,
             callback=self._on_overlay_loaded,
             priority=RenderPriority.REQUIRED_PAGE,
             render_scale=render_scale,
@@ -330,26 +329,21 @@ class PageLoaderMixin:
     def _uses_dynamic_tile_coverage(self) -> bool:
         return self._can_zoom_rerender or self._uses_overlay_pdf_tiles()
 
-    def _active_page_raster_rotation(self) -> int:
-        rotation = self._current_rotation
-        if not rotation and self._current_page is not None:
-            rotation = self._current_page.rotation
-        return int(rotation or _PLAN_VIEW_RASTER_ROTATION)
+    def _overlay_scene_transform(self, page: Page, view_scale: float) -> QTransform:
+        frame = page.overlay_frame()
+        return self._get_page_transform(
+            frame.effective_width_pts * view_scale,
+            frame.effective_height_pts * view_scale,
+        )
 
     def _active_tile_raster_dimensions(self) -> tuple[float, float]:
         if self._primary_tiles_use_overlay_pdf():
             return self._overlay_tile_raster_dimensions()
         return self._rendered_pdf_page_dimensions()
 
-    def _overlay_pdf_raster_size(self) -> tuple[float, float]:
+    def _overlay_tile_raster_dimensions(self) -> tuple[float, float]:
         width = self._overlay_pdf_width_pts
         height = self._overlay_pdf_height_pts
-        if (self._active_page_raster_rotation() % 360) // 90 % 2:
-            return height, width
-        return width, height
-
-    def _overlay_tile_raster_dimensions(self) -> tuple[float, float]:
-        width, height = self._overlay_pdf_raster_size()
         if width > 0.0 and height > 0.0:
             return width, height
         return self._rendered_pdf_page_dimensions()
@@ -359,10 +353,11 @@ class PageLoaderMixin:
         transform = QTransform()
         if page is None:
             return transform
-        rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
+        rect_x, rect_y, rect_w, rect_h = page.overlay_frame().overlay_rect_page_points()
         if rect_w <= 0.0 or rect_h <= 0.0:
             return None
-        source_w, source_h = self._overlay_pdf_raster_size()
+        source_w = self._overlay_pdf_width_pts
+        source_h = self._overlay_pdf_height_pts
         if source_w <= 0.0 or source_h <= 0.0:
             return transform
         transform.translate(
@@ -373,7 +368,7 @@ class PageLoaderMixin:
         if total_rotation != 0:
             transform.rotate(math.degrees(total_rotation))
         transform.scale(rect_w / source_w, rect_h / source_h)
-        return transform
+        return transform * self._overlay_scene_transform(page, self._scene_scale)
 
     def _logical_page_scene_dimensions(
         self, data: dict, result: RenderResult
@@ -466,7 +461,6 @@ class PageLoaderMixin:
         page = data["page"]
         show_mode = data["show_mode"]
         show_overlay = data["show_overlay"]
-        rotation = data["rotation"]
         if show_overlay and show_mode != SHOW_OVERLAY and page.has_overlay:
             overlay_render_scale = baseline_render_scale(
                 is_pdf=bool(
@@ -477,7 +471,6 @@ class PageLoaderMixin:
             self.load_overlay_async(
                 page,
                 show_mode,
-                rotation,
                 overlay_render_scale,
             )
         else:
@@ -552,9 +545,10 @@ class PageLoaderMixin:
         overlay_height: float,
         view_scale: float,
     ) -> QTransform | None:
-        rect_x, rect_y, rect_w, rect_h = page.overlay_rect_canvas(
-            page.effective_width_pts * view_scale,
-            page.effective_height_pts * view_scale,
+        frame = page.overlay_frame()
+        rect_x, rect_y, rect_w, rect_h = frame.overlay_rect_canvas(
+            frame.effective_width_pts * view_scale,
+            frame.effective_height_pts * view_scale,
         )
         if overlay_width <= 0 or overlay_height <= 0 or rect_w <= 0.0 or rect_h <= 0.0:
             return None
@@ -564,7 +558,7 @@ class PageLoaderMixin:
         if total_rotation != 0:
             transform.rotate(math.degrees(total_rotation))
         transform.scale(rect_w / overlay_width, rect_h / overlay_height)
-        return transform
+        return transform * self._overlay_scene_transform(page, view_scale)
 
     def _compute_frame_scale(self, view_m11: float) -> float:
         display_scale = self._scene_scale * view_m11 * self._device_pixel_ratio()
@@ -830,7 +824,7 @@ class PageLoaderMixin:
             kind = VISUAL_KIND_COMPOSITE
             file_path = page.image_path
             page_index = page.page_index
-            rotation = _PLAN_VIEW_RASTER_ROTATION
+            rotation = PLAN_VIEW_RASTER_ROTATION
             source_w_pts, source_h_pts = self._rendered_pdf_page_dimensions()
             transform = self._get_page_transform(
                 source_w_pts * self._scene_scale,
@@ -842,7 +836,7 @@ class PageLoaderMixin:
             kind = VISUAL_KIND_OVERLAY
             file_path = page.overlay_image_path
             page_index = 0
-            rotation = self._active_page_raster_rotation()
+            rotation = PLAN_VIEW_RASTER_ROTATION
             source_w_pts, source_h_pts = self._overlay_tile_raster_dimensions()
             transform = self._overlay_pdf_tile_transform()
             if transform is None:
@@ -851,7 +845,7 @@ class PageLoaderMixin:
             kind = VISUAL_KIND_BASE
             file_path = page.image_path
             page_index = page.page_index
-            rotation = _PLAN_VIEW_RASTER_ROTATION
+            rotation = PLAN_VIEW_RASTER_ROTATION
             source_w_pts, source_h_pts = self._rendered_pdf_page_dimensions()
             transform = self._get_page_transform(
                 source_w_pts * self._scene_scale,
@@ -1135,7 +1129,7 @@ class PageLoaderMixin:
             file_path=page.image_path,
             page_index=page.page_index,
             scale=base_raster_scale,
-            rotation=_PLAN_VIEW_RASTER_ROTATION,
+            rotation=PLAN_VIEW_RASTER_ROTATION,
             callback=on_base_loaded,
             priority=RenderPriority.OPTIONAL_BASE,
             invert=page.invert,
@@ -1175,7 +1169,7 @@ class PageLoaderMixin:
         request_id = self._rendering_service.render_overlay_async(
             page=page,
             show_mode=page.image_show_mode,
-            rotation=self._active_page_raster_rotation(),
+            rotation=PLAN_VIEW_RASTER_ROTATION,
             callback=on_base_loaded,
             priority=RenderPriority.OPTIONAL_BASE,
             render_scale=base_raster_scale,

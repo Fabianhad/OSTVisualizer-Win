@@ -23,7 +23,7 @@ class OverlayCoordinateContractTests(unittest.TestCase):
         )
         self.assertEqual(
             parse_overlay_rect_storage(" -1.5 , 2.25,10,20 "),
-            (-1.5, 2.25, 10.0, 20.0),
+            (-1.5, 2.25, 11.5, 17.75),
         )
         self.assertEqual(
             parse_overlay_rect_storage("0.0,0.0,0.0,0.0"),
@@ -45,8 +45,6 @@ class OverlayCoordinateContractTests(unittest.TestCase):
             ("0,0,invalid,1920", "must be numeric"),
             ("0,0,,1920", "must be numeric"),
             ("*,0,10,10", "must be numeric"),
-            ("0,0,-1,1920", "cannot be negative"),
-            ("0,0,1920,-1", "cannot be negative"),
             ("0,0,nan,1920", "must be finite"),
             ("0,0,inf,1920", "must be finite"),
             ("-inf,0,10,10", "must be finite"),
@@ -60,7 +58,7 @@ class OverlayCoordinateContractTests(unittest.TestCase):
     def test_serialized_rect_uses_six_decimals_and_rejects_invalid_geometry(self):
         self.assertEqual(
             serialize_overlay_rect_storage((-1.1031464, 0, 2686.1614, 1919.5)),
-            "-1.103146,0.000000,2686.161400,1919.500000",
+            "-1.103146,0.000000,2685.058254,1919.500000",
         )
         self.assertEqual(
             parse_overlay_rect_storage(
@@ -156,7 +154,7 @@ class OverlayStorageIdentityAndReplacementTests(unittest.TestCase):
             )
             rect = full_page_overlay_rect(42.0, 30.0, 0.125, 12.0)
         initial.assert_called_with(42.0, 30.0, 0.125, 12.0)
-        self.assertEqual(rect, "1.000000,2.000000,30.000000,40.000000")
+        self.assertEqual(rect, "1.000000,2.000000,31.000000,42.000000")
         self.assertEqual(values["OverlayRect"], rect)
         self.assertEqual(
             (
@@ -253,11 +251,6 @@ class OverlayErrorContractTests(unittest.TestCase):
                 parse_overlay_rect_storage,
                 ("0,0,nan,1",),
                 "OverlayRect values must be finite",
-            ),
-            (
-                parse_overlay_rect_storage,
-                ("0,0,-1,1",),
-                "OverlayRect width and height cannot be negative",
             ),
             (
                 serialize_overlay_rect_storage,
@@ -408,5 +401,5 @@ class OverlayPartStrippingCharacterisationTests(unittest.TestCase):
         )
         self.assertEqual(
             parse_overlay_rect_storage("1,\x1c2.5\x1f,3,\x1d4"),
-            (1.0, 2.5, 3.0, 4.0),
+            (1.0, 2.5, 2.0, 1.5),
         )

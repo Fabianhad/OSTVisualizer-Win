@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import pyodbc
 
@@ -38,7 +39,10 @@ from .legend_position import (
 )
 from .overlay_rect import (
     EMPTY_OVERLAY_RECT,
+    StoredOverlayPage,
+    overlay_page_sql,
     overlay_path_storage_identity,
+    overlay_position_values,
     parse_overlay_rect_storage,
     replacement_overlay_storage_values,
     serialize_overlay_rect_storage,
@@ -94,9 +98,11 @@ def _require_positive_overlay_size(rect_w: float, rect_h: float) -> None:
         raise overlay_placement_needs_a_positive_size()
 
 
-def _stored_overlay_rect(stored: object) -> tuple[float, float, float, float]:
+def _stored_overlay_rect(row) -> tuple[float, float, float, float]:
     try:
-        return parse_overlay_rect_storage(decode_value(stored))
+        return parse_overlay_rect_storage(
+            decode_value(row.OverlayRect), StoredOverlayPage.from_row(row)
+        )
     except ValueError:
         return EMPTY_OVERLAY_RECT
 
@@ -155,9 +161,7 @@ class PageOperationsMixin:
                 for row in cursor.fetchall():
                     uid = str(row.UID)
                     settings[uid] = {
-                        **stored_page_settings(
-                            row, _stored_overlay_rect(row.OverlayRect)
-                        ),
+                        **stored_page_settings(row, _stored_overlay_rect(row)),
                         "area_uid": areas.get(uid, ""),
                     }
         return settings
@@ -229,35 +233,24 @@ class PageOperationsMixin:
     ) -> None:
         if not schema.column_exists("BidPages", "OverlayRect"):
             return
-        cursor.execute(
-            "SELECT [OverlayRect] FROM [BidPages] WHERE [UID]=?",
-            page_uid,
-        )
+        cursor.execute(overlay_page_sql(schema), page_uid)
         row = cursor.fetchone()
         if row is None:
             raise page_does_not_exist(page_uid)
-        raw_rect = row[0]
-        if not raw_rect:
+        page = StoredOverlayPage.from_row(row)
+        rect = parse_overlay_rect_storage(decode_value(row.OverlayRect), page)
+        if rect[2] <= 0.0 or rect[3] <= 0.0:
             return
-        rect_x, rect_y, rect_w, rect_h = parse_overlay_rect_storage(raw_rect)
-        if rect_w <= 0.0 or rect_h <= 0.0:
-            return
-        scaled_rect = (
-            rect_x * factor,
-            rect_y * factor,
-            rect_w * factor,
-            rect_h * factor,
-        )
-        require_storable_scaled_values(
-            (rect_x, rect_y, rect_w, rect_h), scaled_rect, exact=True
+        scaled_rect = tuple(value * factor for value in rect)
+        require_storable_scaled_values(rect, scaled_rect, exact=True)
+        values = overlay_position_values(
+            serialize_overlay_rect_storage(scaled_rect, page)
         )
         values = {
-            "OverlayRect": serialize_overlay_rect_storage(scaled_rect),
+            column: value
+            for column, value in values.items()
+            if schema.column_exists("BidPages", column)
         }
-        if schema.column_exists("BidPages", "OverlayOffsetX"):
-            values["OverlayOffsetX"] = scaled_rect[0]
-        if schema.column_exists("BidPages", "OverlayOffsetY"):
-            values["OverlayOffsetY"] = scaled_rect[1]
         self._execute_update_values(
             cursor,
             schema,
@@ -430,8 +423,7 @@ class PageOperationsMixin:
                 cursor = conn.cursor()
                 require_single_bid_scope_for_uids(cursor, "BidPages", (page_uid,))
                 cursor.execute(
-                    "SELECT [Width], [Height], [ScaleFactor1], [ScaleFactor2], "
-                    "[OverlayImagePath], [ImagePath] FROM [BidPages] WHERE [UID]=?",
+                    overlay_page_sql(schema, "OverlayImagePath", "ImagePath"),
                     int(page_uid),
                 )
                 row = cursor.fetchone()
@@ -448,6 +440,7 @@ class PageOperationsMixin:
                     row.ScaleFactor1,
                     row.ScaleFactor2,
                     original_image_path=row.ImagePath,
+                    page=StoredOverlayPage.from_row(row),
                 )
                 return self._execute_update_values(
                     cursor,
@@ -477,9 +470,8 @@ class PageOperationsMixin:
         overlay_rect: tuple[float, float, float, float],
     ) -> bool:
         try:
-            values = self._overlay_rect_values(overlay_rect)
             return self._save_overlay_values(
-                db_path, page_uid, values, "save_page_overlay_rect"
+                db_path, page_uid, overlay_rect, {}, "save_page_overlay_rect"
             )
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
@@ -501,17 +493,23 @@ class PageOperationsMixin:
         deskew_rotation: float,
     ) -> bool:
         try:
-            values = self._overlay_rect_values(overlay_rect)
             rotation = float(overlay_rotation)
             deskew = float(deskew_rotation)
             _require_finite_rotations(rotation, deskew)
-            _, _, rect_w, rect_h = parse_overlay_rect_storage(values["OverlayRect"])
+            _, _, rect_w, rect_h = parse_overlay_rect_storage(
+                serialize_overlay_rect_storage(overlay_rect)
+            )
             _require_positive_overlay_size(rect_w, rect_h)
-            values["OverlayRotation"] = rotation
-            values["OverlayResized"] = -1 if overlay_resized else 0
-            values["DeskewRotationOverlay"] = deskew
             return self._save_overlay_values(
-                db_path, page_uid, values, "save_page_overlay_placement"
+                db_path,
+                page_uid,
+                overlay_rect,
+                {
+                    "OverlayRotation": rotation,
+                    "OverlayResized": -1 if overlay_resized else 0,
+                    "DeskewRotationOverlay": deskew,
+                },
+                "save_page_overlay_placement",
             )
         except Exception as exc:
             if self._record_caught_mutation_error(exc):
@@ -523,38 +521,37 @@ class PageOperationsMixin:
             )
             return False
 
-    @staticmethod
-    def _overlay_rect_values(
-        overlay_rect: tuple[float, float, float, float],
-    ) -> dict[str, object]:
-        rect_text = serialize_overlay_rect_storage(overlay_rect)
-        rect_x, rect_y, _, _ = parse_overlay_rect_storage(rect_text)
-        return {
-            "OverlayRect": rect_text,
-            "OverlayOffsetX": float(rect_x),
-            "OverlayOffsetY": float(rect_y),
-        }
-
     def _save_overlay_values(
         self,
         db_path: str,
         page_uid: str,
-        values: dict[str, object],
+        overlay_rect: tuple[float, float, float, float],
+        angle_values: dict[str, object],
         operation: str,
     ) -> bool:
+        serialize_overlay_rect_storage(overlay_rect)
         with self._connection(db_path) as conn:
             schema = self._schema(conn)
             cursor = conn.cursor()
             require_single_bid_scope_for_uids(cursor, "BidPages", (page_uid,))
-            cursor.execute(
-                "SELECT [ScaleFactor1], [ScaleFactor2] FROM [BidPages] WHERE [UID]=?",
-                int(page_uid),
-            )
+            cursor.execute(overlay_page_sql(schema), int(page_uid))
             row = cursor.fetchone()
-            if row is None:
-                raise page_does_not_exist(page_uid)
-            if overlay_units_per_sheet_inch(row[0], row[1]) is None:
+            _require_page_row(row, page_uid)
+            if overlay_units_per_sheet_inch(row.ScaleFactor1, row.ScaleFactor2) is None:
                 raise page_requires_finite_positive_scale_factors(page_uid)
+            page = StoredOverlayPage.from_row(row)
+            if angle_values:
+                page = replace(
+                    page,
+                    overlay_angle=angle_values["OverlayRotation"]
+                    + angle_values["DeskewRotationOverlay"],
+                )
+            values = {
+                **overlay_position_values(
+                    serialize_overlay_rect_storage(overlay_rect, page)
+                ),
+                **angle_values,
+            }
             return self._execute_update_values(
                 cursor,
                 schema,
@@ -651,6 +648,15 @@ class PageOperationsMixin:
                     ("UID", "Rotation", "FlipX", "FlipY", "Invert", "Bitonal"),
                 )
                 uid_ints = self._normalize_int_uids(page_uids, "BidPages")
+                for uid in uid_ints:
+                    self._turn_stored_overlay(
+                        cursor,
+                        schema,
+                        uid,
+                        rotation=normalized_rotation,
+                        flip_x=bool(flip_x),
+                        flip_y=bool(flip_y),
+                    )
                 self._execute_uid_in_update_chunks(
                     cursor,
                     "BidPages",
@@ -666,6 +672,46 @@ class PageOperationsMixin:
                 "Failed to save page image adjustments in %s", db_path
             )
             return False
+
+    def _turn_stored_overlay(
+        self,
+        cursor,
+        schema,
+        page_uid: int,
+        *,
+        rotation: int,
+        flip_x: bool,
+        flip_y: bool,
+    ) -> None:
+        if not schema.column_exists("BidPages", "OverlayRect"):
+            return
+        cursor.execute(overlay_page_sql(schema), page_uid)
+        row = cursor.fetchone()
+        _require_page_row(row, page_uid)
+        page = StoredOverlayPage.from_row(row)
+        turned = replace(page, rotation=rotation, flip_x=flip_x, flip_y=flip_y)
+        if turned == page:
+            return
+        try:
+            rect = parse_overlay_rect_storage(decode_value(row.OverlayRect), page)
+            if rect == EMPTY_OVERLAY_RECT:
+                return
+            rect_text = serialize_overlay_rect_storage(rect, turned)
+        except ValueError as exc:
+            self.logger.warning(
+                "Leaving OverlayRect of page %s unchanged: %s", page_uid, exc
+            )
+            return
+        self._execute_update_values(
+            cursor,
+            schema,
+            "BidPages",
+            overlay_position_values(rect_text),
+            ("UID", "OverlayRect"),
+            "[UID]=?",
+            [page_uid],
+            "turn_stored_overlay",
+        )
 
     def _access_bool(self, value: bool) -> int:
         return -1 if value else 0

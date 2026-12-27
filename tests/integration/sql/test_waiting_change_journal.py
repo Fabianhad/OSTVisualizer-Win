@@ -32,6 +32,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+from PySide6 import QtWidgets
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
@@ -501,6 +503,7 @@ class WaitingChangesSurviveARestartTests(_JournalBase):
                 self.assertFalse(self.journal_path().exists())
 
     def test_a_change_made_during_a_drop_through_the_real_bridge_returns(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         first, _second, _third = self.takeoffs
         self.waiting()
         coordinator = self.a.coordinator

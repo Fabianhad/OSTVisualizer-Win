@@ -660,12 +660,7 @@ class SharpFrameAlignmentTests(_PlanViewHarness):
     TOLERANCE_DEVICE_PX = 0.05
 
     def overlay_page_size(self, view):
-        width, height = PageCache().get_page_size(
-            view._current_page.overlay_image_path, 0
-        )
-        if (view._active_page_raster_rotation() % 360) // 90 % 2:
-            return height, width
-        return width, height
+        return PageCache().get_page_size(view._current_page.overlay_image_path, 0)
 
     def frame_gap_device_px(self, view):
         frame = view._visible_frame_item

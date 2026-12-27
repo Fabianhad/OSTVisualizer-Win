@@ -1074,7 +1074,6 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
         self.assertFalse(align.isEnabled())
         align, _reset = self._alignment_actions(_PlanView(), _ResetHandler(True))
         self.assertFalse(align.isEnabled())
-        self.assertFalse(_reset.isEnabled())
 
     def test_reset_overlay_image_follows_the_handler(self):
         _app()
@@ -1082,6 +1081,26 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
         self.assertTrue(reset.isEnabled())
         _align, reset = self._alignment_actions(_OverlayPlanView())
         self.assertFalse(reset.isEnabled())
+
+    def test_an_overlay_without_a_size_can_be_reset_but_not_moved_or_aligned(self):
+        _app()
+        move = QtGui.QAction()
+        align, reset = QtGui.QAction(), QtGui.QAction()
+        for view_index, can_reset in ((1, True), (0, False)):
+            with self.subTest(view_index=view_index):
+                coordinator = ToolbarStateCoordinator(
+                    _UiState(active_page_uid="p1"), _Access(), _ProjectData()
+                )
+                coordinator.set_move_overlay_action(move)
+                coordinator.set_overlay_alignment_actions(align, reset)
+                coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+                coordinator.set_view_stack(_IndexWidget(view_index))
+                coordinator.set_plan_view(_PlanView())
+                coordinator.set_plan_view_handler(_ResetHandler(True))
+                coordinator.refresh()
+                self.assertFalse(move.isEnabled())
+                self.assertFalse(align.isEnabled())
+                self.assertEqual(reset.isEnabled(), can_reset)
 
     def test_alignment_actions_need_page_settings_access_and_the_active_page(self):
         _app()

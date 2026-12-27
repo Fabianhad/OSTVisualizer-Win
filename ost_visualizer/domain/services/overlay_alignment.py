@@ -105,7 +105,7 @@ class OverlayStorage:
 def page_overlay_placement(page: Page) -> OverlayPlacement | None:
     if not page.overlay_image_path:
         return None
-    rect_x, rect_y, rect_w, rect_h = page.overlay_rect_page_points()
+    rect_x, rect_y, rect_w, rect_h = page.overlay_frame().overlay_rect_page_points()
     try:
         rotation = float(page.overlay_rotation) + float(page.deskew_rotation_overlay)
     except (TypeError, ValueError):
@@ -156,12 +156,13 @@ def overlay_is_at_initial_placement(page: Page) -> bool:
 def overlay_storage_for(
     page: Page, placement: OverlayPlacement
 ) -> OverlayStorage | None:
-    page_w = page.effective_width_pts
-    page_h = page.effective_height_pts
-    origin = page.canvas_point_to_overlay_rect_units(
+    frame = page.overlay_frame()
+    page_w = frame.effective_width_pts
+    page_h = frame.effective_height_pts
+    origin = frame.canvas_point_to_overlay_rect_units(
         placement.x, placement.y, page_w, page_h
     )
-    size = page.canvas_point_to_overlay_rect_units(
+    size = frame.canvas_point_to_overlay_rect_units(
         placement.width, placement.height, page_w, page_h
     )
     if origin is None or size is None or not placement.is_usable():

@@ -5291,6 +5291,48 @@ class TakeoffPlanViewSetOverlayRectSaveHandlerTests(
         self.assertIsNone(view._overlay_move_preview_rect)
         view.cleanup()
 
+    def test_a_moved_overlay_is_announced_after_the_view_has_taken_it(self):
+        moved = (64.0, 32.0, 544.0, 704.0)
+        original = (0.0, 0.0, 544.0, 704.0)
+        for preview, saved, reloaded, expected in (
+            (moved, True, True, [("p1", moved, "reloaded")]),
+            (moved, True, False, [("p1", moved, "reloaded")]),
+            (moved, False, True, []),
+            (original, True, True, []),
+        ):
+            with self.subTest(preview=preview, saved=saved, reloaded=reloaded):
+                view = self._make_plan_view()
+                page = Page(
+                    uid="p1",
+                    name="P1",
+                    width_pts=612.0,
+                    height_pts=792.0,
+                    overlay_image_path="overlay.pdf",
+                    overlay_rect=original,
+                )
+                view._current_page = page
+                view._current_bid_page_uid = "p1"
+                steps = []
+
+                def reload_visuals(*, steps=steps, reloaded=reloaded):
+                    steps.append("reloaded")
+                    return reloaded
+
+                view._force_reload_current_page_visuals = reload_visuals
+                view.set_overlay_rect_save_handler(lambda _rect, saved=saved: saved)
+                view._overlay_move_original_rect = original
+                view._overlay_move_preview_rect = preview
+                announced = []
+                view.overlay_placement_changed.connect(
+                    lambda uid, page=page, steps=steps, announced=announced: (
+                        announced.append((uid, page.overlay_rect, steps[-1]))
+                    )
+                )
+                with patch.object(plan_view_module, "show_warning"):
+                    view._commit_overlay_move()
+                self.assertEqual(announced, expected)
+                view.cleanup()
+
     def test_move_overlay_commit_saves_preview_overlay_rect(self):
         view = self._make_plan_view()
         page = Page(
@@ -12094,6 +12136,18 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
         return view, page
 
     # ---- requesting the overlay preview
+    def test_overlay_preview_request_renders_the_overlay_as_drawn_on_a_turned_page(
+        self,
+    ):
+        for shown in ({"rotation": 90}, {"rotation": 270, "flip_x": True}):
+            with self.subTest(shown=shown):
+                view, page = self._view(**shown)
+                view._current_rotation = page.rotation
+                view._overlay_move_preview_overlay_request_id = None
+                view._request_overlay_move_overlay_preview(7, self.RECT)
+                options = view._rendering_service.overlay_requests[-1][1]
+                self.assertEqual(options["rotation"], 0)
+
     def test_overlay_preview_request_renders_the_page_copy_with_the_new_rect(self):
         view, page = self._view()
         view._overlay_move_preview_overlay_request_id = None
@@ -12103,7 +12157,6 @@ class TakeoffPlanViewOverlayMoveOverlayPreviewTests(
         self.assertEqual(options["page"].overlay_rect, (10.0, 20.0, 30.0, 40.0))
         self.assertEqual(page.overlay_rect, self.RECT)
         self.assertEqual(options["show_mode"], SHOW_BOTH)
-        self.assertEqual(options["rotation"], view._active_page_raster_rotation())
         self.assertEqual(options["rotation"], 0)
         self.assertEqual(options["priority"], 0)
         self.assertEqual(
@@ -12766,7 +12819,7 @@ class TakeoffPlanViewOverlayMoveHandleTests(_TakeoffPlanViewOverlayRefreshFixtur
 
     def test_previewing_with_an_unconvertible_delta_changes_nothing(self):
         view, page = self._anchored_view()
-        page.canvas_point_to_overlay_rect_units = lambda *a: None
+        page.scale_factor1 = 0.0
         before = view._overlay_move_preview_rect
         view._preview_overlay_move(QtCore.QPointF(34.0, 62.0))
         self.assertEqual(view._overlay_move_preview_rect, before)
@@ -28870,9 +28923,7 @@ class TakeoffPlanViewLoadPageContractSweepTests(_TakeoffPlanViewOverlayRefreshFi
                     ],
                     expected_logs,
                 )
-                self.assertIn(
-                    ("overlay_async", (page, 1, 90, expected_scale)), self.log
-                )
+                self.assertIn(("overlay_async", (page, 1, expected_scale)), self.log)
                 pending = view._pending_page_data
                 self.assertEqual(pending["overlay_render_scale"], expected_scale)
                 self.assertEqual(pending["base_raster_scale"], expected_scale)

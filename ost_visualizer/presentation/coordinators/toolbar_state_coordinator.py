@@ -507,13 +507,13 @@ class ToolbarStateCoordinator:
         )
         for action in self._annotation_tool_actions:
             action.setEnabled(can_place_annotation)
-        can_move_overlay = (
+        can_edit_overlay = (
             self.is_takeoff_2d_view_active()
             and page_context_current
             and plan_access.can_edit_page_settings
             and bool(self.plan_view)
-            and self.plan_view.can_move_overlay_image()
         )
+        can_move_overlay = can_edit_overlay and self.plan_view.can_move_overlay_image()
         if self._move_overlay_action:
             self._move_overlay_action.setEnabled(can_move_overlay)
         if self._align_overlay_action:
@@ -524,22 +524,16 @@ class ToolbarStateCoordinator:
             handler = self.plan_view_handler
             self._reset_overlay_image_action.setEnabled(
                 bool(
-                    can_move_overlay
+                    can_edit_overlay
                     and handler
                     and handler.can_reset_current_page_overlay_image()
                 )
             )
-        can_change_overlay_file = (
-            self.is_takeoff_2d_view_active()
-            and page_context_current
-            and plan_access.can_edit_page_settings
-            and bool(self.plan_view)
-        )
         if self._add_overlay_image_action:
-            self._add_overlay_image_action.setEnabled(can_change_overlay_file)
+            self._add_overlay_image_action.setEnabled(can_edit_overlay)
         if self._remove_overlay_image_action:
             self._remove_overlay_image_action.setEnabled(
-                can_change_overlay_file and self._active_page_has_overlay_image()
+                can_edit_overlay and self._active_page_has_overlay_image()
             )
 
     def _active_page_has_overlay_image(self) -> bool:

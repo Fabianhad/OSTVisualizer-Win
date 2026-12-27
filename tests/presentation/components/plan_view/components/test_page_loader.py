@@ -1,3 +1,4 @@
+import itertools
 import math
 import os
 import unittest
@@ -199,6 +200,9 @@ class PageLoaderPreferenceTests(unittest.TestCase):
     def test_overlay_pdf_item_keeps_scene_size_when_rendered_above_view_scale(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
+        view._current_rotation = 0
+        view._current_flip_x = False
+        view._current_flip_y = False
         page = Page(
             uid="page-1",
             name="Page 1",
@@ -227,6 +231,9 @@ class PageLoaderPreferenceTests(unittest.TestCase):
     def test_overlay_item_uses_page_calibrated_coordinates(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
+        view._current_rotation = 0
+        view._current_flip_x = False
+        view._current_flip_y = False
         page = Page(
             uid="6420",
             name="S3.0.pdf",
@@ -255,6 +262,8 @@ class PageLoaderPreferenceTests(unittest.TestCase):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
         view._current_rotation = 0
+        view._current_flip_x = False
+        view._current_flip_y = False
         view._scene_scale = 3.0
         view._overlay_pdf_width_pts = 42.0 * 72.0
         view._overlay_pdf_height_pts = 30.0 * 72.0
@@ -278,6 +287,9 @@ class PageLoaderPreferenceTests(unittest.TestCase):
     def test_overlay_raster_item_keeps_default_transformation_mode(self):
         view = TakeoffPlanView.__new__(TakeoffPlanView)
         view._current_render_identity = None
+        view._current_rotation = 0
+        view._current_flip_x = False
+        view._current_flip_y = False
         page = Page(
             uid="page-1",
             name="Page 1",
@@ -1334,7 +1346,7 @@ class PlanViewInteractionTests(unittest.TestCase):
         self.assertLess(item.zValue(), PAPER_HIGHLIGHT_Z)
         view.cleanup()
 
-    def test_show_both_optional_overlay_base_correction_uses_page_rotation(self):
+    def test_show_both_optional_overlay_base_correction_is_rendered_unturned(self):
         view = self._make_plan_view()
         rendering_service = FakeRenderingService()
         view._rendering_service = rendering_service
@@ -1366,7 +1378,7 @@ class PlanViewInteractionTests(unittest.TestCase):
         call = rendering_service.overlay_requests[0][1]
         self.assertIs(call["page"], page)
         self.assertEqual(call["show_mode"], 2)
-        self.assertEqual(call["rotation"], 90)
+        self.assertEqual(call["rotation"], 0)
         self.assertEqual(call["render_scale"], 3.0)
         self.assertEqual(call["priority"], RenderPriority.OPTIONAL_BASE)
         self.assertEqual(
@@ -1637,23 +1649,31 @@ class PlanViewInteractionTests(unittest.TestCase):
                 )
         view.cleanup()
 
-    def test_the_overlay_page_size_turns_with_the_rendered_page(self):
-        view = TakeoffPlanView.__new__(TakeoffPlanView)
-        view._current_render_identity = None
-        view._current_page = None
-        view._overlay_pdf_width_pts = 1728.37
-        view._overlay_pdf_height_pts = 1296.61
-        for rotation, expected in (
-            (0, (1728.37, 1296.61)),
-            (90, (1296.61, 1728.37)),
-            (180, (1728.37, 1296.61)),
-            (270, (1296.61, 1728.37)),
-            (-90, (1296.61, 1728.37)),
-            (450, (1296.61, 1728.37)),
+    def test_the_overlay_is_rendered_as_drawn_however_the_page_is_shown(self):
+        view = self._make_plan_view()
+        for rotation, flip_x, flip_y in itertools.product(
+            (0, 90, 180, 270), (False, True), (False, True)
         ):
-            with self.subTest(rotation=rotation):
+            with self.subTest(rotation=rotation, flip_x=flip_x, flip_y=flip_y):
+                page = Page(
+                    uid="p1",
+                    name="P1",
+                    overlay_image_path="overlay.pdf",
+                    rotation=rotation,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                )
+                view._current_page = page
                 view._current_rotation = rotation
-                self.assertEqual(view._overlay_tile_raster_dimensions(), expected)
+                view.load_overlay_async(page, 1, 1.0)
+                _request, options = view._rendering_service.overlay_requests[-1]
+                self.assertEqual(options["rotation"], 0)
+                view._overlay_pdf_width_pts = 1728.37
+                view._overlay_pdf_height_pts = 1296.61
+                self.assertEqual(
+                    view._overlay_tile_raster_dimensions(), (1728.37, 1296.61)
+                )
+        view.cleanup()
 
     def test_move_overlay_hides_late_composite_result_during_preview(self):
         view = self._make_plan_view()
@@ -2369,7 +2389,7 @@ class PageCorrectionTests(_PageLoadFixture):
         self.assertIs(call[1]["page"], page)
         self.assertEqual(
             [call[1][name] for name in ("show_mode", "rotation", "render_scale")],
-            [SHOW_OVERLAY, 90, 1.0],
+            [SHOW_OVERLAY, 0, 1.0],
         )
         self.assertEqual(call[1]["priority"], RenderPriority.OPTIONAL_BASE)
         old = view._overlay_items[0]

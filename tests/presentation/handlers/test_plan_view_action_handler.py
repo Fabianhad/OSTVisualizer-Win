@@ -3367,6 +3367,29 @@ class PlanViewActionHandlerSaveCurrentPageOverlayRectTests(
         self.assertEqual(deferred.overlay_rect_callbacks[0]["bid_uid"], "7")
         self.assertEqual(handler._plan_view.projected_overlay_rects, [])
 
+    def test_a_moved_or_restored_overlay_is_announced_to_the_other_windows(self):
+        data = FakeProjectData()
+        deferred = FakeDeferredPersistence()
+        handler = self._overlay_handler(data, deferred)
+        announced = (
+            AppEvents.PAGE_METADATA_CHANGED,
+            {
+                "database_id": "bid.mdb",
+                "bid_uid": "7",
+                "page_uids": ("p1",),
+                "changed_fields": ("overlay_placement",),
+            },
+        )
+        self.assertTrue(handler.save_current_page_overlay_rect((1, 2, 3, 4)))
+        self.assertEqual(handler._event_bus.events, [])
+        handler.on_overlay_placement_changed("p1")
+        self.assertEqual(handler._event_bus.events, [announced])
+        deferred.overlay_rect_callbacks[0]["restore_authoritative"]()
+        self.assertEqual(handler._event_bus.events, [announced] * 2)
+        handler._ui_state.get_selected_bid_ref = lambda: None
+        handler.on_overlay_placement_changed("p1")
+        self.assertEqual(handler._event_bus.events, [announced] * 2)
+
     def test_overlay_rect_rejected_deferred_write_does_not_update_model(self):
         data = FakeProjectData()
         deferred = FakeDeferredPersistence(accepts_writes=False)
@@ -3435,6 +3458,10 @@ class PlanViewActionHandlerSaveCurrentPageOverlayRectTests(
             (0.0, 0.0, 10.0, 10.0),
         )
         self.assertEqual(handler._plan_view.projected_overlay_rects, [])
+        self.assertEqual(
+            [(name, event["page_uids"]) for name, event in handler._event_bus.events],
+            [(AppEvents.PAGE_METADATA_CHANGED, ("p1",))],
+        )
 
     def test_overlay_rect_permission_denial_returns_rejected_without_scheduling(self):
         data = FakeProjectData()
@@ -4262,6 +4289,62 @@ class PlanViewActionHandlerOverlayPlacementTests(_PlanViewActionHandlerFixture):
         self.assertEqual(
             self.undo.entries[0][3], texts.ACTION_RESET_OVERLAY_IMAGE_LABEL
         )
+
+    def test_a_reset_of_an_overlay_without_a_size_adds_no_step_that_cannot_be_undone(
+        self,
+    ):
+        for sql in (False, True):
+            for rect, undoable in (
+                ((0.0, 0.0, 0.0, 0.0), False),
+                ((5.0, 5.0, 9.0, 0.0), False),
+                ((5.0, 5.0, 0.0, 9.0), False),
+                ((5.0, 5.0, 9.0, 9.0), True),
+            ):
+                with self.subTest(sql=sql, rect=rect):
+                    handler = self.saving_handler(sql=sql)
+                    page = self.data.get_page("p1")
+                    page.overlay_rect, page.overlay_rotation = rect, 0.1
+                    self.assertTrue(handler.reset_current_page_overlay_image())
+                    if sql:
+                        self.write.queued_placements[0][4](
+                            self.placement_result(MutationOutcomeStatus.COMMITTED)
+                        )
+                    self.assertEqual(self.page_state(), self.INITIAL)
+                    self.assertIs(self.undo.can_undo(), undoable)
+
+    def test_a_reset_is_drawn_at_once(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                handler = self.saving_handler(sql=sql)
+                page = self.data.get_page("p1")
+                page.overlay_rotation, page.overlay_resized = 0.3, True
+                page.deskew_rotation_overlay = 0.002
+                self.assertTrue(handler.reset_current_page_overlay_image())
+                self.assertEqual(
+                    self.plan_view.projected_overlay_rects,
+                    [("p1", *self.INITIAL[:2], 0.0)],
+                )
+                self.assertEqual(
+                    [event for event, _payload in self.bus.events],
+                    [AppEvents.PAGE_METADATA_CHANGED],
+                )
+
+    def test_a_reset_refused_by_the_shared_database_leaves_the_old_picture(self):
+        handler = self.saving_handler(sql=True, sql_accepts=False)
+        handler.reset_current_page_overlay_image()
+        self.assertEqual(self.page_state(), self.OLD)
+        self.assertNotIn(
+            ("p1", *self.INITIAL[:2], 0.0), self.plan_view.projected_overlay_rects
+        )
+
+    def test_a_reset_that_is_not_saved_is_not_drawn(self):
+        for deferred in (
+            _PlacementDeferred(accepts=False),
+            _PlacementDeferred(flushes=False),
+        ):
+            handler = self.handler(deferred=deferred)
+            self.assertFalse(handler.reset_current_page_overlay_image())
+            self.assertEqual(self.plan_view.projected_overlay_rects, [])
 
     def test_reset_after_an_alignment_goes_past_it_to_the_added_placement(self):
         handler = self.handler()
@@ -13649,6 +13732,7 @@ _PLAN_VIEW_SIGNAL_SLOTS = {
     "paste_backouts_placed": "on_paste_backouts_placed",
     "geometry_edit_lease_requested": "on_geometry_edit_lease_requested",
     "plan_item_selection_changed": "on_plan_item_selection_changed",
+    "overlay_placement_changed": "on_overlay_placement_changed",
 }
 
 

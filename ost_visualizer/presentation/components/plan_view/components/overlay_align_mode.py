@@ -253,7 +253,9 @@ class OverlayAlignModeMixin:
         self._apply_cursor_mode(CURSOR_MODE_SELECT)
         self.cursor_mode_change_requested.emit(CURSOR_MODE_SELECT)
         self._update_cursor()
-        if not self._force_reload_current_page_visuals():
+        reloaded = self._force_reload_current_page_visuals()
+        self.overlay_placement_changed.emit(page.uid)
+        if not reloaded:
             show_warning(
                 self,
                 PLAN_VIEW_VIEW_TITLE_ALIGN_OVERLAY_IMAGE,
@@ -329,8 +331,21 @@ class OverlayAlignModeMixin:
         return [pair for pair in self._overlay_align_pairs if pair[1] is not None]
 
     def _overlay_align_page_bounds(self) -> tuple[float, float, float, float]:
-        page = self._current_page
-        return (0.0, 0.0, page.effective_width_pts, page.effective_height_pts)
+        frame = self._current_page.overlay_frame()
+        return (0.0, 0.0, frame.effective_width_pts, frame.effective_height_pts)
+
+    def _overlay_page_point(self, scene_pos: QtCore.QPointF) -> Point:
+        scale = self._scene_scale or 1.0
+        transform = self._overlay_scene_transform(self._current_page, scale)
+        point = transform.inverted()[0].map(scene_pos)
+        return (point.x() / scale, point.y() / scale)
+
+    def _overlay_scene_point(self, page_point: Point) -> QtCore.QPointF:
+        scale = self._scene_scale or 1.0
+        transform = self._overlay_scene_transform(self._current_page, scale)
+        return transform.map(
+            QtCore.QPointF(page_point[0] * scale, page_point[1] * scale)
+        )
 
     def _add_overlay_align_overlay_point(self, point: Point) -> bool:
         if len(self._overlay_align_pairs) >= MAX_ALIGNMENT_POINTS:
@@ -469,11 +484,7 @@ class OverlayAlignModeMixin:
                 self._scene.addItem(item)
             else:
                 items.remove(item)
-            item.setPos(
-                QtCore.QPointF(
-                    point[0] * self._scene_scale, point[1] * self._scene_scale
-                )
-            )
+            item.setPos(self._overlay_scene_point(point))
             kept.append(item)
         for item in items:
             if item.scene() is self._scene:
@@ -523,7 +534,6 @@ class OverlayAlignModeMixin:
         return magnifier
 
     def _overlay_align_page_point(self, scene_pos: QtCore.QPointF) -> Point:
-        scale = self._scene_scale or 1.0
         if self._overlay_align_expects_overlay_point():
             return self._overlay_align_overlay_snap(scene_pos)
         hit = None
@@ -540,20 +550,19 @@ class OverlayAlignModeMixin:
                 int(self._snap_to_pdf_lines_threshold_px),
             )
         if hit is not None:
-            snapped = self._ost_to_scene_pos(float(hit[0]), float(hit[1]))
-            return (snapped.x() / scale, snapped.y() / scale)
-        return (scene_pos.x() / scale, scene_pos.y() / scale)
+            return self._overlay_page_point(
+                self._ost_to_scene_pos(float(hit[0]), float(hit[1]))
+            )
+        return self._overlay_page_point(scene_pos)
 
     def _overlay_align_overlay_snap(self, scene_pos: QtCore.QPointF) -> Point:
-        scale = self._scene_scale or 1.0
         displayed = self._overlay_align_placement
         start = self._overlay_align_start
-        point = (scene_pos.x() / scale, scene_pos.y() / scale)
+        point = self._overlay_page_point(scene_pos)
         if not self._overlay_align_pdf_layer_is(main=False):
             return point
         at_start = start.to_page(*displayed.to_overlay(*point))
-        start_scene = QtCore.QPointF(at_start[0] * scale, at_start[1] * scale)
-        cursor_ost = self._scene_pos_to_ost(start_scene)
+        cursor_ost = self._scene_pos_to_ost(self._overlay_scene_point(at_start))
         hit = self._query_pdf_line_snap(
             float(cursor_ost.x()),
             float(cursor_ost.y()),
@@ -562,7 +571,7 @@ class OverlayAlignModeMixin:
         if hit is None:
             return point
         snapped = self._ost_to_scene_pos(float(hit[0]), float(hit[1]))
-        at_start = (snapped.x() / scale, snapped.y() / scale)
+        at_start = self._overlay_page_point(snapped)
         return displayed.to_page(*start.to_overlay(*at_start))
 
     def _overlay_align_pdf_layer_is(self, *, main: bool) -> bool:
@@ -648,6 +657,4 @@ class OverlayAlignModeMixin:
         return captured
 
     def _overlay_align_snapped_scene(self, scene_pos: QtCore.QPointF) -> QtCore.QPointF:
-        x, y = self._overlay_align_page_point(scene_pos)
-        scale = self._scene_scale or 1.0
-        return QtCore.QPointF(x * scale, y * scale)
+        return self._overlay_scene_point(self._overlay_align_page_point(scene_pos))

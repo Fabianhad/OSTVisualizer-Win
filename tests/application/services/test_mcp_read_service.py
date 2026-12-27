@@ -1474,7 +1474,8 @@ class McpReadServiceTests(unittest.TestCase):
     def test_the_overlay_scale_is_the_part_of_the_page_width(self):
         page = self.repo.bid_data.pages["page-1"]
         page.width_pts, page.height_pts = 612.0, 792.0
-        for rotation, sheet in ((0, (8.5, 11.0)), (90, (11.0, 8.5))):
+        sheet = (8.5, 11.0)
+        for rotation in (0, 90):
             for factors, feet_per_inch in (((0.125, 12.0), 8), ((1.0, 240.0), 20)):
                 with self.subTest(rotation=rotation, factors=factors):
                     page.rotation = rotation
