@@ -21,6 +21,7 @@ from ost_visualizer.application.dtos.mcp_context_dtos import (
     McpSelectedPagesSummaryDto,
     McpSelectedTakeoffsSummaryDto,
     McpSummaryDto,
+    McpSummaryNodeDto,
 )
 from ost_visualizer.application.services.bid_comparison_service import (
     BidComparisonResult,
@@ -308,6 +309,19 @@ class McpServerToolWiringTests(unittest.TestCase):
         self.read_service.get_summary.assert_called_once_with(
             "db", "bid", True, False, False, 7
         )
+
+    def test_the_note_of_a_long_summary_is_in_its_preview(self):
+        self.read_service.get_summary.return_value = McpSummaryDto(
+            status="ok",
+            database_id="db",
+            bid_uid="bid",
+            message="note",
+            nodes=[McpSummaryNodeDto(kind="condition")] * 100,
+        )
+        result = self.call("get_summary", {"database_id": "db", "bid_uid": "bid"})
+        content = result["structuredContent"]
+        self.assertTrue(content["inline_truncated"])
+        self.assertIn('"message": "note"', content["preview"])
 
     def test_list_bids_forwards_project_scope_and_limit_with_meta(self):
         meta = McpResultMetaDto(

@@ -16,7 +16,11 @@ from ...application.dtos.write_reload_result import WriteReloadResult
 from ...application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
 )
-from ...application.utils.user_text import shared_user_text, user_error_message
+from ...application.utils.user_text import (
+    shared_user_sentence,
+    shared_user_text,
+    user_error_message,
+)
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
 from ..components.progress_dialog import ProgressDialog, ProgressReporter
@@ -505,7 +509,12 @@ class ProjectWriteHandler:
                 return False
             if not result.write_success:
                 self._show_move_failure(
-                    title, failure_message, moved_count, groups_by_file, refresh_failed
+                    title,
+                    failure_message,
+                    moved_count,
+                    groups_by_file,
+                    refresh_failed,
+                    result.failure_reason,
                 )
                 return False
             moved_count += self._grouped_bid_count(groups)
@@ -527,25 +536,25 @@ class ProjectWriteHandler:
         moved_count: int,
         groups_by_file: dict[str, list[tuple[list[str], str | None, str | None]]],
         refresh_failed: bool,
+        failure_reason: str | None,
     ) -> None:
+        reason = shared_user_sentence(failure_reason or "")
         if not moved_count:
             message = failure_message
         elif refresh_failed:
             message = PROJECT_WRITE_HANDLER_MESSAGE_BIDS_MOVED_REOPEN_THE_DATABASE
         else:
             message = PROJECT_WRITE_HANDLER_MESSAGE_BIDS_MOVED_THE_OTHER_BIDS_WERE_NOT
-        show_error(
-            self.window,
-            title,
-            message.format(
-                stored_count=moved_count,
-                bid_count=sum(
-                    self._grouped_bid_count(groups)
-                    for groups in groups_by_file.values()
-                ),
-                db_locked_hint=DB_LOCKED_HINT,
+        text = message.format(
+            stored_count=moved_count,
+            bid_count=sum(
+                self._grouped_bid_count(groups) for groups in groups_by_file.values()
             ),
+            db_locked_hint=reason or DB_LOCKED_HINT,
         )
+        if refresh_failed and reason:
+            text = f"{text}\n\n{reason}"
+        show_error(self.window, title, text)
 
     def _warn_saved_without_refresh(self) -> None:
         show_warning(
@@ -1148,11 +1157,17 @@ class ProjectWriteHandler:
             if not flushed and not moved_count:
                 return
             clears_active_bid = self._holds_selected_bid(file_path, uids)
-            moved = flushed and self._save_or_reload(
-                file_path,
-                lambda fp=file_path, moving=groups: self._write_service.move_bid_groups(
-                    fp, moving, publish_database_refreshed_after_write=False
-                ),
+            moved = (
+                self._save_or_reload(
+                    file_path,
+                    lambda fp=file_path, moving=groups: (
+                        self._write_service.move_bid_groups(
+                            fp, moving, publish_database_refreshed_after_write=False
+                        )
+                    ),
+                )
+                if flushed
+                else WriteReloadResult()
             )
             if moved is None:
                 return
@@ -1163,6 +1178,7 @@ class ProjectWriteHandler:
                     moved_count,
                     groups_by_file,
                     refresh_failed,
+                    moved.failure_reason,
                 )
                 return
             moved_count += len(uids)
@@ -1370,6 +1386,7 @@ class ProjectWriteHandler:
                 self.window,
                 PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
                 PROJECT_WRITE_HANDLER_MESSAGE_FAILED_TO_DELETE_PROJECTS.format(
-                    db_locked_hint=DB_LOCKED_HINT
+                    db_locked_hint=shared_user_sentence(result.failure_reason or "")
+                    or DB_LOCKED_HINT
                 ),
             )

@@ -27,6 +27,9 @@ ACCESS_BULK_CHUNK_SIZE = BID_OWNED_IDENTITY_QUERY_CHUNK_SIZE
 _EXECUTE_UID_IN_UPDATE_CHUNKS_SQL = "UPDATE {table} SET {set_clause} WHERE {where_sql}"
 _EXECUTE_UID_IN_DELETE_CHUNKS_SQL = "DELETE FROM {table} WHERE {where_sql}"
 
+_EXISTING_TAKEOFFS_SQL = (
+    "SELECT [UID] FROM [BidTakeoffs] WHERE [BidUID]=? AND {where_sql}"
+)
 _ITEM_NAMES_SQL = "SELECT [UID], {name_columns} FROM {table} WHERE {where_sql}"
 _ITEMS_IN_USE_SQL = (
     "SELECT DISTINCT [{column}], {bid_column} FROM {table} WHERE {where_sql}"
@@ -249,6 +252,18 @@ class AccessBulkWriteMixin:
                 ),
                 *where_params,
             )
+
+    def _existing_takeoff_uids(self, cursor, bid_uid, uids: Iterable) -> set[int]:
+        existing: set[int] = set()
+        for chunk in self._iter_access_chunks(sorted({int(uid) for uid in uids})):
+            where_sql, where_params = self._uid_where_clause("UID", chunk)
+            cursor.execute(
+                _EXISTING_TAKEOFFS_SQL.format(where_sql=where_sql),
+                int(bid_uid),
+                *where_params,
+            )
+            existing.update(int(row[0]) for row in cursor.fetchall())
+        return existing
 
     def _is_access_resource_exceeded(self, exc: BaseException) -> bool:
         if not isinstance(exc, pyodbc.Error):

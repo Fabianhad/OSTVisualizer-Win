@@ -104,6 +104,7 @@ class AnnotationCreationFactoryContractTests(unittest.TestCase):
             ),
             ("p", "rect", [1.0], "#000", 1.5),
         )
+        self.assertIs(spec.is_restored, False)
         self.assertEqual(
             [field.name for field in fields(InsertAnnotationSpec)],
             [
@@ -114,6 +115,7 @@ class AnnotationCreationFactoryContractTests(unittest.TestCase):
                 "width",
                 "properties",
                 "layer_uid",
+                "is_restored",
             ],
         )
         with self.assertRaises(TypeError):

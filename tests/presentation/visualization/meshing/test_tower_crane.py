@@ -192,9 +192,13 @@ class TowerCranePlacementTests(unittest.TestCase):
                 _takeoff(is_negative=True), condition, self.coord_system
             )
         )
-        self.assertIsNone(
-            tower_crane_placement(_takeoff(position=()), condition, self.coord_system)
-        )
+        for position in ((), (1200.0,)):
+            with self.subTest(position=position):
+                self.assertIsNone(
+                    tower_crane_placement(
+                        _takeoff(position=position), condition, self.coord_system
+                    )
+                )
         for other in (
             _crane_condition(notes="footing"),
             _crane_condition(notes="Tower crane base (CRANE)"),

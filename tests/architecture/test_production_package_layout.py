@@ -188,6 +188,11 @@ class CheckerRuleTests(unittest.TestCase):
                     2,
                 ),
                 (
+                    "domain/a.py",
+                    '__import__("ost_visualizer.infrastructure.sql.writer")\n',
+                    1,
+                ),
+                (
                     "infrastructure/pdf_metadata_provider.py",
                     'import importlib\nimportlib.import_module("ost_visualizer.presentation.texts")\n',
                     2,

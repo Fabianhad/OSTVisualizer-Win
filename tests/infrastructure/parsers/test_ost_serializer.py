@@ -41,13 +41,38 @@ class OstSerializerRelationshipTests(unittest.TestCase):
         )
         self.assertEqual(annotation_row, {"Name": "café €", "Notes": "café"})
         other_row = serialize_row(
-            (utf8_notes, utf8_notes), description, table="BidConditions"
+            (utf8_notes, utf8_notes), description, table="BidNotes"
         )
         self.assertEqual(other_row, {"Name": "café", "Notes": "café"})
         with self.assertRaises(UnicodeDecodeError):
-            serialize_row(
-                (annotation_name, utf8_notes), description, table="BidConditions"
-            )
+            serialize_row((annotation_name, utf8_notes), description, table="BidNotes")
+
+    def test_only_the_measured_notes_and_comments_are_read_as_windows_1252(self):
+        for table, column in (
+            ("Bids", "Notes"),
+            ("BidConditions", "Notes"),
+            ("BidZones", "Notes"),
+            ("BidComments", "Comment"),
+        ):
+            with self.subTest(table=table, column=column):
+                self.assertEqual(
+                    serialize_row((b"5 \x80",), [(column, bytes)], table=table),
+                    {column: "5 €"},
+                )
+        for table, column in (
+            ("BidLaborCostCodes", "Notes"),
+            ("CostCodes", "Description"),
+            ("BidConditionFolders", "Description"),
+            ("BidPageFolders", "Description"),
+            ("BidProjects", "Description"),
+            ("BidNotes", "Notes"),
+            ("BidPlanRooms", "Documents"),
+        ):
+            with self.subTest(table=table, column=column):
+                self.assertEqual(
+                    serialize_row(("5 €".encode(),), [(column, bytes)], table=table),
+                    {column: "5 €"},
+                )
 
 
 class RawTextEncodingFailureTests(unittest.TestCase):

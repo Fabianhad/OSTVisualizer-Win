@@ -1450,15 +1450,12 @@ class SnapSegmentCacheTests(unittest.TestCase):
     ):
 
         harness = _snap_support__area_preview_harness(
-            points=[(10.0, 10.0), (20.0, 10.0)],
-            snap_result=(10.5, 16.0, 10.5, 16.0, placement_mode.NONE),
+            points=[(10.0, 10.0), (11.0, 10.0)],
+            snap_result=(10.5, 20.0, 10.5, 20.0, placement_mode.NONE),
         )
-        harness.update_place_preview(QtCore.QPointF(10.5, 16.0))
+        harness.update_place_preview(QtCore.QPointF(10.5, 20.0))
         endpoint_handle = harness.handle_points[2]
-        self.assertNotEqual(
-            (round(endpoint_handle[0], 5), round(endpoint_handle[1], 5)),
-            (10.0, 16.0),
-        )
+        self.assertAlmostEqual(endpoint_handle[0], 11.0)
         self.assertEqual(_snap_support__indicator_lines(harness), [])
 
     def test_snap_to_right_angle_indicator_shows_for_final_x_axis_alignment(self):
@@ -1502,7 +1499,7 @@ class SnapSegmentCacheTests(unittest.TestCase):
         harness.update_place_preview(QtCore.QPointF(10.5, 20.0))
         self.assertEqual(_snap_support__indicator_lines(harness), [])
 
-    def test_snap_to_right_angle_candidate_still_uses_mouse_angle_snap(self):
+    def test_snap_to_right_angle_ends_the_side_at_the_mouse_angle(self):
         harness = _snap_support_PlacementHarness()
         harness._place_points = [(10.0, 10.0), (20.0, 10.0)]
         harness._snap_to_right_angle_enabled = True
@@ -1510,13 +1507,11 @@ class SnapSegmentCacheTests(unittest.TestCase):
         endpoint = harness._area_final_endpoint_for_placement(
             20.0, 10.0, 10.5, 16.0, placement_mode.NONE
         )
-        expected = harness._snap_angle(20.0, 10.0, 10.0, 16.0)
         self.assertTrue(endpoint.right_angle_candidate_active)
-        self.assertFalse(endpoint.right_angle_indicator_active)
-        self.assertAlmostEqual(endpoint.final_x, expected[0], places=5)
-        self.assertAlmostEqual(endpoint.final_y, expected[1], places=5)
-        self.assertNotEqual(
-            (round(endpoint.final_x, 5), round(endpoint.final_y, 5)), (10.0, 16.0)
+        self.assertTrue(endpoint.right_angle_indicator_active)
+        self.assertEqual(endpoint.final_x, 10.0)
+        self.assertAlmostEqual(
+            endpoint.final_y, 10.0 + 10.0 * math.tan(math.radians(30.0))
         )
 
     def test_snap_to_right_angle_respects_zero_pressed_mouse_snap_angle(self):
@@ -5900,10 +5895,16 @@ class RightAngleOnTurnedPagesTests(_DrawingFixture):
         for flip_y in (False, True)
     )
 
-    def _corners(self, tool, page, increment, clicks):
+    def _corners(self, tool, page, increment, clicks, *, angle=0, scale=1):
         self.page_options = page
-        view = self._tool_view(tool, increment=increment)
+        view = self._drawing_view(
+            [self._takeoff("7", _box(50, 50, 550, 550))],
+            increment=increment,
+            scale=scale,
+        )
+        self._start_tool(view, tool)
         view._snap_to_right_angle_enabled = True
+        view.set_mouse_snap_angles(angle, 0)
         for click in clicks:
             self._move_to(view, *click)
             shown = _handles(view)
@@ -5915,11 +5916,18 @@ class RightAngleOnTurnedPagesTests(_DrawingFixture):
                 self.assertIn((round(corner.x()), round(corner.y()), 8.0), shown)
         return view._place_points
 
-    def _assert_corners(self, increment, clicks, corners):
+    @staticmethod
+    def _marks(view):
+        return sum(
+            isinstance(item, QtWidgets.QGraphicsLineItem)
+            for item in view._place_preview_items
+        )
+
+    def _assert_corners(self, increment, clicks, corners, **options):
         for tool in ("area", "backout"):
             for page in self.PAGES:
-                with self.subTest(tool=tool, increment=increment, **page):
-                    drawn = self._corners(tool, page, increment, clicks)
+                with self.subTest(tool=tool, increment=increment, **page, **options):
+                    drawn = self._corners(tool, page, increment, clicks, **options)
                     for corner, expected in zip(drawn, corners, strict=True):
                         self.assertAlmostEqual(corner[0], expected[0], places=6)
                         self.assertAlmostEqual(corner[1], expected[1], places=6)
@@ -5940,12 +5948,147 @@ class RightAngleOnTurnedPagesTests(_DrawingFixture):
         for increment in (0.0, 1.0, 10.0):
             self._assert_corners(increment, clicks, (*start, (300, 380)))
 
-    def test_the_length_step_stays_when_the_mouse_angle_leaves_the_right_angle(self):
-        view = self._tool_view("area", increment=10.0)
+    def test_the_side_at_the_mouse_angle_ends_on_the_first_corners_line(self):
+        beside = ((300, 300), (360, 300), (360, 340))
+        level = ((300, 300), (300, 360), (340, 360))
+        for increment in (0.0, 1.0, 10.0):
+            self._assert_corners(
+                increment, (*beside, (304, 339)), (*beside, (300, 340)), angle=15
+            )
+            self._assert_corners(
+                increment, (*level, (339, 304)), (*level, (340, 300)), angle=15
+            )
+
+    def test_a_slanted_side_at_the_mouse_angle_ends_on_the_first_corners_line(self):
+        start = ((300, 300), (360, 300), (360, 340))
+        corner = (300, 340 + 60 * math.tan(math.radians(30)))
+        for increment in (0.0, 1.0, 10.0):
+            self._assert_corners(
+                increment, (*start, (304, 380)), (*start, corner), angle=15
+            )
+
+    def test_both_angles_hold_at_low_zoom(self):
+        start = ((100, 100), (500, 100), (500, 400))
+        for increment in (0.0, 1.0, 10.0):
+            self._assert_corners(
+                increment,
+                (*start, (112, 390)),
+                (*start, (100, 400)),
+                angle=15,
+                scale=0.25,
+            )
+
+    def _view_before(self, *clicks, angle):
+        view = self._drawing_view(increment=0.0)
+        self._start_tool(view, "area")
+        self._click(view, *clicks)
         view._snap_to_right_angle_enabled = True
-        view.set_mouse_snap_angles(15, 0)
-        self._click(view, (300, 300), (360, 300), (360, 340), (304, 380))
-        self.assertAlmostEqual(math.dist(*view._place_points[-2:]), 70.0)
+        view.set_mouse_snap_angles(angle, 0)
+        return view
+
+    def test_the_corner_where_both_angles_hold_is_marked(self):
+        view = self._view_before((303, 300), (360, 300), (360, 342), angle=15)
+        self._move_to(view, 304, 341)
+        self.assertEqual(self._marks(view), 1)
+        self._move_to(view, 320, 341)
+        self.assertEqual(self._marks(view), 0)
+        self._click(view, (304, 341))
+        x, y = view._place_points[-1]
+        self.assertAlmostEqual(x, 303.0, places=9)
+        self.assertAlmostEqual(y, 342.0, places=9)
+
+    def _next_corners(self, start, click, *, angle, increment=0.0):
+        """The mark count and the corner, also for the drawing mirrored in x = y."""
+        results = []
+        for order in (slice(None), slice(None, None, -1)):
+            view = self._view_before(*(point[order] for point in start), angle=angle)
+            view._snap_increments = increment
+            self._move_to(view, *click[order])
+            marks = self._marks(view)
+            self._click(view, click[order])
+            self.assertEqual(len(view._place_points), len(start) + 1)
+            results.append((marks, view._place_points[-1][order]))
+        return results
+
+    def test_a_side_that_never_meets_the_first_corners_line_keeps_its_length_step(self):
+        start = ((300, 300), (360, 300), (303, 340))
+        for marks, corner in self._next_corners(
+            start, (301, 383), angle=15, increment=10.0
+        ):
+            self.assertEqual(marks, 0)
+            self.assertAlmostEqual(corner[0], 303.0)
+            self.assertAlmostEqual(corner[1], 380.0)
+
+    def test_a_side_that_starts_on_the_first_corners_line_keeps_its_length(self):
+        for length in (3, 100):
+            with self.subTest(length=length):
+                view = self._view_before((300, 300), (360, 300), (300, 340), angle=4)
+                self._move_to(view, 300, 340 + length)
+                self.assertEqual(self._marks(view), 0)
+                self._click(view, (300, 340 + length))
+                self.assertEqual(len(view._place_points), 4)
+                self.assertAlmostEqual(math.dist(*view._place_points[-2:]), length)
+
+    def test_a_first_corners_line_away_from_the_pointer_is_not_met(self):
+        start = ((300, 300), (400, 300), (400, 360))
+        for marks, corner in self._next_corners(start, (310, 300), angle=15):
+            self.assertEqual(marks, 0)
+            self.assertAlmostEqual(
+                math.dist(corner, start[-1]), math.dist((310, 300), start[-1])
+            )
+
+    def test_a_meeting_point_far_from_the_pointer_is_not_taken(self):
+        view = self._view_before((100, 500), (500, 500), (103, 100), angle=1)
+        self._move_to(view, 100, 400)
+        self.assertEqual(self._marks(view), 0)
+        self._click(view, (100, 400))
+        self.assertLess(math.dist(view._place_points[-1], (100, 400)), 3.0)
+
+    def test_the_reach_on_the_screen_limits_how_far_the_corner_moves(self):
+        for scale, marks in ((0.25, 1), (0.5, 0)):
+            with self.subTest(scale=scale):
+                view = self._drawing_view(increment=0.0, scale=scale)
+                self._start_tool(view, "area")
+                self._click(view, (300, 300), (400, 300), (400, 330))
+                view._snap_to_right_angle_enabled = True
+                view.set_mouse_snap_angles(45, 0)
+                self._move_to(view, 300, 380)
+                self.assertEqual(self._marks(view), marks)
+
+    def test_the_nearer_of_the_first_corners_two_lines_is_met(self):
+        offset = 90.0 / math.tan(math.radians(60))
+        for side in (-1, 1):
+            with self.subTest(side=side):
+                view = self._view_before(
+                    (300, 300),
+                    (300 + side * 100, 300),
+                    (300 + side * 40, 390),
+                    angle=30,
+                )
+                view._snap_to_right_angle_threshold_px = 60
+                click = (300 + side * 10, 310)
+                self._move_to(view, *click)
+                self._click(view, click)
+                x, y = view._place_points[-1]
+                self.assertAlmostEqual(x, 300.0 + side * (40.0 - offset))
+                self.assertAlmostEqual(y, 300.0)
+
+    def test_without_snap_to_right_angle_only_the_mouse_angle_holds(self):
+        view = self._view_before((303, 300), (360, 300), (360, 342), angle=15)
+        view._snap_to_right_angle_enabled = False
+        self._move_to(view, 303, 341)
+        self.assertEqual(self._marks(view), 0)
+        self._click(view, (303, 341))
+        x, y = view._place_points[-1]
+        self.assertAlmostEqual(x, 360.0 - math.hypot(57.0, 1.0))
+        self.assertAlmostEqual(y, 342.0)
+
+    def test_a_side_level_with_the_first_corner_closes_the_outline_there(self):
+        start = ((300, 300), (300, 340), (380, 340), (380, 300))
+        view = self._view_before(*start, angle=15)
+        self._click(view, (302, 309))
+        [(_name, _uid, position, _page)] = self.created
+        self.assertEqual(position, [float(value) for point in start for value in point])
 
 
 class TakeoffPreviewTests(_DraftFixture):

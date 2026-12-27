@@ -1016,7 +1016,14 @@ class AnnotationWriteCoordinatorSpecHelperTests(unittest.TestCase):
         self.assertEqual(
             spec,
             InsertAnnotationSpec(
-                "p1", "text", [1, 2, 3, 4], "#112233", 4.5, {"Text": "hello"}, "L1"
+                "p1",
+                "text",
+                [1, 2, 3, 4],
+                "#112233",
+                4.5,
+                {"Text": "hello"},
+                "L1",
+                is_restored=True,
             ),
         )
         spec.position.append(9)

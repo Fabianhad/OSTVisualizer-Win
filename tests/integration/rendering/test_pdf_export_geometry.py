@@ -5,9 +5,11 @@ import tempfile
 import unittest
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QImage, QTransform
+from PySide6.QtGui import QGuiApplication, QImage, QPainter, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsTextItem
 
 from ost_visualizer.application.dtos.annotation_caption_dto import (
@@ -20,11 +22,15 @@ from ost_visualizer.application.render_quality import INTERACTIVE_PDF_RENDER_SCA
 from ost_visualizer.application.services.annotation_caption_resolver import (
     AnnotationCaptionResolver,
 )
+from ost_visualizer.application.services.page_load_strategy_service import (
+    PageLoadStrategyService,
+)
 from ost_visualizer.domain.entities import shape as shapes
 from ost_visualizer.domain.entities.annotation import BidAnnotation
 from ost_visualizer.domain.entities.annotation_caption import AnnotationCaptionId
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.config import Config
+from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.domain.services.coordinate_transformation_service import (
@@ -32,13 +38,23 @@ from ost_visualizer.domain.services.coordinate_transformation_service import (
 )
 from ost_visualizer.domain.services.takeoff_service_impl import TakeoffDomainService
 from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
+from ost_visualizer.presentation.handlers import export_handler
 from ost_visualizer.presentation.texts import (
+    EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
+    EXPORT_HANDLER_TITLE_EXPORT_ERROR,
     PDF_EXPORTER_MESSAGE_ONE_TAKEOFF_OR_ANNOTATION_ON_PAGE_WAS_LEFT_OUT,
+    PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE,
     PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT,
+)
+from ost_visualizer.presentation.utils.image_show_mode import (
+    SHOW_BOTH,
+    SHOW_ORIGINAL,
+    SHOW_OVERLAY,
 )
 from ost_visualizer.presentation.utils.page_info_builder import build_page_info
 from ost_visualizer.presentation.visualization.exporters import ost_pdf_writer
 from ost_visualizer.presentation.visualization.exporters.pdf_exporter import PDFExporter
+from ost_visualizer.presentation.visualization.pdf.page_cache import PageCache
 from ost_visualizer.presentation.visualization.pdf.renderers.annotation_item_renderer import (
     DIMENSION_FONT_SIZE_ADJUSTMENT,
     create_dimension_text_item,
@@ -76,6 +92,10 @@ _SIZE_WITH_AN_INFINITE_AREA = 1.0e200
 _PAGE_WIDTH = 600.0
 _PAGE_HEIGHT = 800.0
 _INK_LEVEL = 200
+_SCAN_WIDTH = 400
+_SCAN_MARK = (60, 190, 100, 230)
+_SCAN_PIXELS_PER_POINT = 2
+_NOT_BLACK_BITS = 0x00C0C0C0
 
 
 # Sheet 00008 of bid 41 (A101D.pdf): an unrotated, unflipped 3024 x 2160 pt page at
@@ -117,6 +137,10 @@ PAGE_ORIENTATIONS = tuple(
 
 def _expected_a_visible_magenta_source_annotation() -> AssertionError:
     return AssertionError("Expected a visible magenta source annotation")
+
+
+def _scan_not_written(path) -> AssertionError:
+    return AssertionError(f"Qt could not write {path}")
 
 
 def _drawing_tokens(stream) -> list[str | float]:
@@ -922,6 +946,215 @@ class NativePdfExportGeometryTests(unittest.TestCase):
                             actual_edge, expected_edge, delta=1, msg=color
                         )
 
+    def test_a_page_without_a_stored_size_is_exported_as_the_plan_shows_it(self):
+        outline = [200.0, 50.0, 260.0, 50.0, 260.0, 90.0, 200.0, 90.0]
+        condition = Condition(
+            uid="condition", name="Area", condition_type=Condition.TYPE_AREA
+        )
+        cache = PageCache()
+        plan = PageLoadStrategyService(cache)
+        for native_rotation, rotation, flip_x, flip_y in PAGE_ORIENTATIONS:
+            with (
+                self.subTest(
+                    native_rotation=native_rotation,
+                    rotation=rotation,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                ),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                source_path = Path(temp_dir) / "source.pdf"
+                output_path = Path(temp_dir) / "export.pdf"
+                _pdf_geometry_support__write_pdf(
+                    source_path,
+                    400.0,
+                    300.0,
+                    rotation=native_rotation,
+                    content=COLORED_BLOCKS_CONTENT,
+                )
+                page = self._page(source_path, stored_width=0.0, stored_height=0.0)
+                page.rotation = rotation
+                page.flip_x = flip_x
+                page.flip_y = flip_y
+                shown = plan.determine_load_strategy(page)
+                cache.clear()
+                size = (shown.pdf_width_pts, shown.pdf_height_pts)
+                takeoff = Takeoff(
+                    uid="1",
+                    condition_uid=condition.uid,
+                    page_uid=page.uid,
+                    position=list(outline),
+                )
+                self._export_page(
+                    PageExportData(page, [takeoff], {condition.uid: condition}),
+                    output_path,
+                )
+                polygon = _pdf_geometry_support__annotation_blocks(
+                    output_path.read_bytes().decode("latin-1"), "Polygon"
+                )[0]
+                self.assertEqual(
+                    _pdf_geometry_support__array_values(polygon, "Vertices"),
+                    self._canonical_pdf_points(
+                        outline, *size, rotation, flip_x, flip_y
+                    ),
+                )
+                geometry = ost_pdf_writer.PDFWriter().get_page_geometries(
+                    str(output_path)
+                )[0]
+                turned = size[::-1] if rotation in (90, 270) else size
+                self.assertEqual(tuple(geometry.visible_box), (0.0, 0.0, *turned))
+
+    def test_a_scan_of_another_shape_lies_under_its_marks_and_overlay_like_the_plan(
+        self,
+    ):
+        left, top, right, bottom = _SCAN_MARK
+        outline = [200.0, 50.0, 260.0, 50.0, 260.0, 90.0, 200.0, 90.0]
+        condition = Condition(
+            uid="condition", name="Area", condition_type=Condition.TYPE_AREA
+        )
+        for scan_height, show_mode, rotation, flip_x, flip_y in product(
+            (330, 270),
+            (SHOW_ORIGINAL, SHOW_BOTH, SHOW_OVERLAY),
+            (0, 90, 180, 270),
+            (False, True),
+            (False, True),
+        ):
+            with (
+                self.subTest(
+                    scan_height=scan_height,
+                    show_mode=show_mode,
+                    rotation=rotation,
+                    flip_x=flip_x,
+                    flip_y=flip_y,
+                ),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                scan_path = Path(temp_dir) / "scan.tif"
+                overlay_path = Path(temp_dir) / "overlay.pdf"
+                output_path = Path(temp_dir) / "export.pdf"
+                self._write_scan(scan_path, scan_height)
+                _pdf_geometry_support__write_pdf(
+                    overlay_path,
+                    _SCAN_WIDTH,
+                    300,
+                    content=b"0 g %d %d %d %d re f"
+                    % (left, 300 - bottom, right - left, bottom - top),
+                )
+                page = self._page(scan_path, stored_width=400.0, stored_height=300.0)
+                page.overlay_image_path = str(overlay_path)
+                page.overlay_rect = (0.0, 0.0, 400.0, 300.0)
+                page.image_show_mode = show_mode
+                page.rotation = rotation
+                page.flip_x = flip_x
+                page.flip_y = flip_y
+                takeoff = Takeoff(
+                    uid="1",
+                    condition_uid=condition.uid,
+                    page_uid=page.uid,
+                    position=list(outline),
+                )
+                self._export_page(
+                    PageExportData(page, [takeoff], {condition.uid: condition}),
+                    output_path,
+                )
+                height = 300 if show_mode == SHOW_OVERLAY else scan_height
+                size = (_SCAN_WIDTH, height)
+                if rotation in (90, 270):
+                    size = size[::-1]
+                geometry = ost_pdf_writer.PDFWriter().get_page_geometries(
+                    str(output_path)
+                )[0]
+                self.assertEqual(tuple(geometry.visible_box), (0.0, 0.0, *size))
+                turned = (_SCAN_WIDTH, height, rotation, flip_x, flip_y)
+                polygon = _pdf_geometry_support__annotation_blocks(
+                    output_path.read_bytes().decode("latin-1"), "Polygon"
+                )[0]
+                self.assertEqual(
+                    _pdf_geometry_support__array_values(polygon, "Vertices"),
+                    self._canonical_pdf_points(outline, *turned),
+                )
+                x1, y1, x2, y2 = self._canonical_pdf_points(_SCAN_MARK, *turned)
+                expected = (
+                    min(x1, x2),
+                    size[1] - max(y1, y2),
+                    max(x1, x2),
+                    size[1] - min(y1, y2),
+                )
+                renderer = PageRenderer()
+                try:
+                    image = renderer.render(str(output_path), 0, 1.0, 0)
+                finally:
+                    renderer.close()
+                for actual_edge, expected_edge in zip(
+                    self._black_bounds(image), expected, strict=True
+                ):
+                    self.assertAlmostEqual(actual_edge, expected_edge, delta=1)
+
+    def test_a_scan_almost_as_large_as_a_paper_size_keeps_its_place(self):
+        for stored, pixels in (
+            ((595.0, 842.0), (1190, 1678)),
+            ((612.0, 792.0), (1224, 1578)),
+            ((1224.0, 792.0), (2448, 1590)),
+        ):
+            with (
+                self.subTest(stored=stored),
+                tempfile.TemporaryDirectory() as temp_dir,
+            ):
+                scan_path = Path(temp_dir) / "scan.tif"
+                output_path = Path(temp_dir) / "export.pdf"
+                width, height = pixels
+                image = QImage(width, height, QImage.Format.Format_RGB32)
+                image.fill(Qt.GlobalColor.white)
+                painter = QPainter(image)
+                painter.fillRect(100, height - 40, 200, 40, Qt.GlobalColor.black)
+                painter.end()
+                self.assertTrue(image.save(str(scan_path)))
+                page = self._page(
+                    scan_path, stored_width=stored[0], stored_height=stored[1]
+                )
+                self._export_page(PageExportData(page), output_path)
+                renderer = PageRenderer()
+                try:
+                    exported = renderer.render(str(output_path), 0, 2.0, 0)
+                finally:
+                    renderer.close()
+                self.assertEqual((exported.width(), exported.height()), pixels)
+                for actual, expected in zip(
+                    self._black_bounds(exported),
+                    (100, height - 40, 300, height),
+                    strict=True,
+                ):
+                    self.assertAlmostEqual(actual, expected, delta=1)
+
+    @staticmethod
+    def _write_scan(path, height):
+        image = QImage(
+            _SCAN_WIDTH * _SCAN_PIXELS_PER_POINT,
+            height * _SCAN_PIXELS_PER_POINT,
+            QImage.Format.Format_RGB32,
+        )
+        image.fill(Qt.GlobalColor.white)
+        painter = QPainter(image)
+        left, top, right, bottom = (
+            edge * _SCAN_PIXELS_PER_POINT for edge in _SCAN_MARK
+        )
+        painter.fillRect(left, top, right - left, bottom - top, Qt.GlobalColor.black)
+        painter.end()
+        if not image.save(str(path)):
+            raise _scan_not_written(path)
+
+    def _black_bounds(self, image) -> tuple[int, int, int, int]:
+        opaque = image.convertToFormat(QImage.Format.Format_RGB32)
+        pixels = memoryview(opaque.constBits()).cast("B").cast("I").tolist()
+        points = [
+            divmod(index, opaque.width())[::-1]
+            for index, pixel in enumerate(pixels)
+            if not pixel & _NOT_BLACK_BITS
+        ]
+        self.assertTrue(points, "no black mark")
+        xs, ys = zip(*points, strict=True)
+        return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+
     def test_marks_are_stacked_source_highlights_takeoffs_then_annotations(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir) / "source.pdf"
@@ -1544,6 +1777,124 @@ class NativePdfExportGeometryTests(unittest.TestCase):
             min(y for _x, y in points),
             max(x for x, _y in points),
             max(y for _x, y in points),
+        )
+
+
+class PagesWithoutAStoredSizeTests(unittest.TestCase):
+    """The menu command with the real exporter; only the dialogs are replaced."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.output = self.root / "export.pdf"
+        self.drawing = self.root / "drawing.pdf"
+        _pdf_geometry_support__write_pdf(self.drawing, 400.0, 300.0)
+
+    def _export(self, *pages):
+        by_uid = {page.uid: page for page in pages}
+        bid = SimpleNamespace(name="Bid")
+        handler = export_handler.ExportHandler(
+            None,
+            config_model=SimpleNamespace(snapshot=Config),
+            export_service=None,
+            summary_csv_export_service=None,
+            project_data_service=SimpleNamespace(
+                get_current_bid_ref=lambda: BidRef("bid.mdb", "1"),
+                get_current_bid=lambda: bid,
+                get_page=by_uid.get,
+                get_unread_tables=frozenset,
+                get_bid_conditions=dict,
+                get_page_takeoffs=lambda _uid: [],
+                get_all_annotations=list,
+                get_page_area_selections=dict,
+            ),
+            pdf_exporter=NativePdfExportGeometryTests._exporter(),
+            ost_exporter=None,
+            osp_exporter=None,
+            database_reader=None,
+            deferred_persistence_manager=SimpleNamespace(flush=lambda: True),
+        )
+        shown = []
+
+        def tell(_window, *texts, **_details):
+            shown.append(texts)
+
+        def dialog(_filename, run, **_options):
+            return SimpleNamespace(
+                exec=lambda: None, result=run(), error=None, cleanup=lambda: None
+            )
+
+        with (
+            patch.object(
+                export_handler.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                return_value=(str(self.output), ""),
+            ),
+            patch.multiple(
+                export_handler,
+                ProgressDialog=dialog,
+                delete_later_if_valid=lambda _dialog: None,
+                isValid=lambda _window: True,
+                show_info=tell,
+                show_warning=tell,
+                show_error=tell,
+            ),
+        ):
+            handler.export_as_pdf(list(by_uid))
+        return shown
+
+    def _page(self, name, size, drawing=None) -> Page:
+        return Page(
+            uid=name,
+            name=name,
+            width_pts=size[0],
+            height_pts=size[1],
+            image_path=str(drawing) if drawing else None,
+        )
+
+    def test_pages_without_a_size_stop_the_export_and_are_named(self):
+        pages = (
+            self._page("A1", (400.0, 300.0), self.drawing),
+            self._page("A2", (0.0, 300.0)),
+            self._page("A3", (400.0, 0.0), self.root / "scan.tif"),
+            self._page("A4", (0.0, 0.0), self.drawing),
+        )
+        message = PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE.format(
+            page_names="A2, A3"
+        )
+        for old in (None, b"older file"):
+            with self.subTest(old=old):
+                if old:
+                    self.output.write_bytes(old)
+                self.assertEqual(
+                    self._export(*pages), [(EXPORT_HANDLER_TITLE_EXPORT_ERROR, message)]
+                )
+                self.assertEqual(self.output.exists(), old is not None)
+                if old:
+                    self.assertEqual(self.output.read_bytes(), old)
+
+    def test_a_pdf_drawing_gives_the_missing_size_and_the_page_is_counted(self):
+        shown = self._export(
+            self._page("A1", (600.0, 200.0)),
+            self._page("A2", (0.0, 0.0), self.drawing),
+            self._page("A3", (0.0, 300.0), self.drawing),
+        )
+        self.assertEqual(
+            shown,
+            [
+                (
+                    EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
+                    f"Successfully exported 3 pages to {self.output}",
+                )
+            ],
+        )
+        self.assertEqual(
+            [
+                tuple(geometry.visible_box)[2:]
+                for geometry in ost_pdf_writer.PDFWriter().get_page_geometries(
+                    str(self.output)
+                )
+            ],
+            [(600.0, 200.0), (400.0, 300.0), (400.0, 300.0)],
         )
 
 

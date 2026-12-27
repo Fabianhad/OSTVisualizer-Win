@@ -4,6 +4,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QApplication
 
 from ost_visualizer.presentation.services.qt_scene_notifier import QtSceneNotifier
 
@@ -11,7 +12,7 @@ from ost_visualizer.presentation.services.qt_scene_notifier import QtSceneNotifi
 class QtSceneNotifierLifecycleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._app = QCoreApplication.instance() or QCoreApplication([])
+        cls._app = QApplication.instance() or QApplication([])
 
     def test_scene_outcome_crosses_qt_bridge_and_cleanup_blocks_late_callbacks(self):
         notifier = QtSceneNotifier()

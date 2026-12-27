@@ -264,9 +264,9 @@
   names the field and keeps the typed text.
 - **Drawing.** The plan flashes red when the closing side of an area or backout,
   or any side of a polygon or cloud, is refused. A side that runs through an
-  earlier corner is refused, too. Without a mouse snap angle, snap to right
-  angle lands exactly on the right angle, also when a length step is set. Pasting
-  many backouts follows the mouse much faster.
+  earlier corner is refused, too. Snap to right angle lands exactly on the
+  right angle, also with a mouse snap angle or a length step, unless that point is
+  far from the pointer. Pasting many backouts follows the mouse much faster.
 - **AI takeoff in rotated buildings.** Rooms with a recess and holes that lie
   against a wall are no longer refused. When a room is filled from the picture
   of the lines, the notice says that pits and columns inside it are not left out
@@ -298,7 +298,8 @@
   or folder name you were typing was not saved.
 - **When Access fails at the last step of saving.** For page, layer, condition,
   bid and project changes, the app now says that it is not certain whether the
-  change was saved, and reads the file again. The message also says when the
+  change was saved, and reads the file again. This also covers new bids, new
+  projects, the Cover Sheet, added pages and delayed layer and image settings. The message also says when the
   Undo history was cleared.
 - **Text of notes.** Characters such as the euro sign, curly quotes and long
   dashes in notes and callouts are stored and shown as in On-Screen Takeoff. A
@@ -309,7 +310,7 @@
   waiting page or layer setting is dropped with a notice.
 - **Damaged lists in a shared database.** A damaged row in the projects, the
   bids or the default layers no longer ends the connection or cancels waiting
-  changes. The row is left out and named.
+  changes, and the database and its bids still open. The row is left out and named.
 - **Condition folders that contain each other.** Such a bid now opens and shows
   these folders at the top level.
 - **Bids that cannot be read completely.** When a bid cannot be opened,
@@ -331,6 +332,53 @@
 - **AI takeoff slabs.** A proposal whose holes cover the whole slab is refused.
 - **Refresh Error.** In Employees, Job Statuses and Payroll Classes the message
   appears once per visit of the window.
+- **Align Overlay and Move Overlay over a scanned drawing.** When only the
+  overlay was shown at the start, the drawing had the wrong size and the overlay
+  was saved in the wrong place. The drawing now has its real size.
+- **3D view.** A drawing on a turned page is no longer squeezed. A drawing whose
+  file has another size than the page is shown in its real size, so it lines up
+  with the takeoffs.
+- **Very large scanned sheets.** The plan draws them in their full size, so they
+  match their takeoffs. With high resolution images turned off, a scanned sheet
+  is no longer drawn larger than its page.
+- **Scans in a PDF export.** A scan keeps its own proportions and the exact size
+  of its page, so its takeoffs lie where they are on the plan.
+- **Pages without a stored size in a PDF export.** They were left out without a
+  word. A page whose drawing is a PDF is now exported in the size of the drawing.
+  Otherwise the export stops, writes no file and names the pages.
+- **Overlays left out of a PDF export.** When both drawings are shown and the
+  overlay has no size or its page has no valid scale, a warning names the page
+  and says what to do.
+- **Notes and comments.** Notes of bids, conditions and zones and bid comments
+  are read and stored as in On-Screen Takeoff. Characters such as the euro sign
+  and curly quotes show correctly and no longer stop an .ost export. A bid or
+  condition note with a character that cannot be stored is not saved, and the
+  message names the character. An .ost or .osp file with such a character in a
+  note or comment is not imported.
+- **Dimensions in meters.** In a metric bid, a condition dimension such as "3 m"
+  is read as 3000 mm instead of 3 mm.
+- **Undo of a deleted annotation.** A dimension, line or arrow gets its links to
+  takeoffs back, and a named view gets its stored origin back.
+- **Undo while a label is edited.** The open text toolbar shows the label as it
+  is after Undo, so the next change no longer brings the undone one back.
+- **Names typed in the Conditions panel.** A condition or folder name you are
+  typing stays in its field while the list is refreshed, for example by another
+  user's change. If it cannot be saved because the item was deleted or the panel
+  was emptied, a short message says so.
+- **Group by Type.** The Conditions panel remembers which type groups were open.
+- **Saved entries stay listed.** A new layer or condition type that was saved is
+  shown even when the list cannot be read again, so the same name is not added
+  twice.
+- **Layers shown as one.** Two layers whose names differ only in capitals or
+  outer spaces both follow the one checkbox in the plan, the 3D view and the
+  exports.
+- **New Database and Open Files.** When the list of files is in use, a new
+  database is added to the list later instead of being reported as failed. A
+  removed database does not come back after the list was damaged, and a check
+  mark changed in another open copy is kept.
+- **AI tools and condition folders.** The bid summary says when the condition
+  folders could not be read, and a proposal that creates conditions is not sent
+  for approval until they are read again.
 
 ### Changed
 

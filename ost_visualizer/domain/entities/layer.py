@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 ANNOTATION_LAYER_NAME = "annotation"
 IMAGE_LAYER_NAME = "image"
@@ -100,6 +100,22 @@ def merge_layers_for_bid(layers: list[BidLayer]) -> list[BidLayer]:
     ):
         merged[normalize_layer_name(layer.name)] = layer
     return sorted(merged.values(), key=lambda candidate: candidate.sequence)
+
+
+def with_saved_layer(layers: list[BidLayer], saved: BidLayer) -> list[BidLayer]:
+    def follows(layer: BidLayer) -> bool:
+        same_list = (
+            layer.is_template
+            if saved.is_template
+            else str(layer.bid_uid) == str(saved.bid_uid)
+        )
+        return same_list and layer.sequence >= saved.sequence
+
+    moved = [
+        replace(layer, sequence=layer.sequence + 1) if follows(layer) else layer
+        for layer in layers
+    ]
+    return sorted([*moved, saved], key=lambda layer: layer.sequence)
 
 
 def get_layer_uid_by_name(layers: BidLayers, layer_name: str) -> str | None:

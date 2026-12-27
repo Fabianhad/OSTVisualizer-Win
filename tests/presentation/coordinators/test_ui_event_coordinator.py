@@ -224,6 +224,7 @@ from ost_visualizer.presentation.texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_DELETED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_MOVED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_WAS_DELETED_BUT_THE,
@@ -2160,6 +2161,7 @@ class UIEventCoordinatorTakeoffsChangedTests(_UIEventCoordinatorTakeoffsChangedF
                 get_bid_layer_snapshot=lambda: list(layers.values()),
                 is_image_layer_uid=lambda _uid: False,
                 update_layer_visibility=update_layer_visibility,
+                get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
                 get_selected_page_uids=lambda: ["page-1"],
             ),
         )
@@ -10648,6 +10650,9 @@ class SummaryTabCoordinatorTests(unittest.TestCase):
             def is_image_layer_uid(self, _layer_uid):
                 return False
 
+            def get_layer_uids_shown_as(self, layer_uid):
+                return [layer_uid]
+
             def update_layer_visibility(self, layer_uid, show):
                 for layer in layers:
                     if str(layer.uid) == str(layer_uid):
@@ -11726,6 +11731,7 @@ class DeferredPersistenceCoordinatorTests(unittest.TestCase):
         coordinator.project_data = SimpleNamespace(
             is_image_layer_uid=is_page_layer_uid,
             update_layer_visibility=update_layer_visibility,
+            get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
             update_all_layer_visibility=update_all_layer_visibility,
             set_bid_layer_visibility=lambda _layers: None,
             get_hidden_layer_uids=set,
@@ -15764,7 +15770,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
             ),
             "layer creation": lambda c, s: (
                 lambda result: c._on_queued_layer_insert_complete(
-                    s, self.BID_REF, self.BID_OWNER, result
+                    s, self.BID_REF, self.BID_OWNER, result, "New", 1
                 )
             ),
             "page delete": lambda c, s: (
@@ -15932,7 +15938,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
     def test_a_refused_layer_creation_is_told_after_the_bid_was_loaded_again(self):
         coordinator, record, sidebar = self._coordinator()
         coordinator._on_queued_layer_insert_complete(
-            sidebar, self.BID_REF, object(), self._rejection()
+            sidebar, self.BID_REF, object(), self._rejection(), "New", 1
         )
         self.assertEqual(record.told, [_BID_LOCKED_NOTICE])
         self.assertEqual(record.reloads, [])
@@ -16035,7 +16041,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
         with self.assertNoLogs(_COORDINATOR_LOGGER, "WARNING"):
             warning, critical = self._deliver(
                 lambda result: coordinator._on_queued_layer_insert_complete(
-                    sidebar, self.BID_REF, self.BID_OWNER, result
+                    sidebar, self.BID_REF, self.BID_OWNER, result, "New", 1
                 ),
                 self._rejection(),
             )
@@ -16063,7 +16069,7 @@ class UIEventCoordinatorBidLockedRejectionCallbackTests(unittest.TestCase):
         with self.assertLogs(_COORDINATOR_LOGGER, "WARNING") as logged:
             warning, _critical = self._deliver(
                 lambda result: coordinator._on_queued_layer_insert_complete(
-                    sidebar, self.BID_REF, self.BID_OWNER, result
+                    sidebar, self.BID_REF, self.BID_OWNER, result, "New", 1
                 ),
                 self._rejection(bid_locked=False),
                 times=1,
@@ -16899,17 +16905,28 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
             else:
                 self.layers._on_add_clicked()
             item = tree.currentItem()
+        elif kind == "condition":
+            tree, column = self.conditions.tree, 1
+            item = self.conditions._condition_items["c1"]
+            tree.setCurrentItem(item)
+            tree.editItem(item, column)
         else:
-            tree = self.conditions.tree
-            if kind == "condition":
-                item, column = self.conditions._condition_items["c1"], 1
-                tree.setCurrentItem(item)
-                tree.editItem(item, column)
-            else:
-                item, column = self.conditions._folder_items["f1"], 0
-                self.conditions.start_folder_edit("f1")
+            tree, column = self.conditions.tree, 0
+            item = self.conditions._folder_items["f1"]
+            self.conditions.start_folder_edit("f1")
+        tree.itemWidget(item, column).setText(text)
+        return self._field(tree, item, column)
+
+    def _open_field(self, kind):
+        if kind == "condition":
+            item, column = self.conditions._condition_items["c1"], 1
+        else:
+            item, column = self.conditions._folder_items["f1"], 0
+        return self._field(self.conditions.tree, item, column)
+
+    @staticmethod
+    def _field(tree, item, column):
         editor = tree.itemWidget(item, column)
-        editor.setText(text)
 
         def press_enter():
             delegate = tree.itemDelegate()
@@ -16964,7 +16981,7 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
                         press_enter()
                     self.assertEqual(self._told(), "")
 
-    def test_a_job_status_that_locks_the_bid_tells_the_name_the_refresh_drops(self):
+    def test_a_name_kept_through_the_refresh_that_locks_the_bid_is_told_at_enter(self):
         for kind, told in (
             ("condition", _BID_LOCKED_NOTICE),
             ("folder", _BID_LOCKED_NOTICE),
@@ -16994,7 +17011,35 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
                     self._type(kind, "New")
                 coordinator._on_remote_hierarchy_changed("db")
                 self.assertTrue(self.locked)
+                self.assertEqual(self._told(), "")
+                if kind:
+                    press_enter, shown = self._open_field(kind)
+                    self.assertEqual(shown(), "Old")
+                    press_enter()
+                    self.assertEqual(shown(), "Old")
                 self.assertEqual(self._told(), told)
+
+    def test_an_emptied_conditions_panel_tells_that_the_typed_name_is_not_saved(self):
+        for kind, text, told in (
+            ("condition", "New", UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING),
+            ("folder", "New", UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING),
+            ("condition", "Old", ""),
+            (None, "", ""),
+        ):
+            for locked in (False, True):
+                with self.subTest(kind, text=text, locked=locked):
+                    self._open()
+                    self.locked = locked
+                    if kind:
+                        self._type(kind, text)
+                    sidebars = SidebarCoordinator(None, None, None)
+                    sidebars.conditions_sidebar = self.conditions
+                    self.coordinator._sidebar = sidebars
+                    self.coordinator._settings_bar = None
+                    self.coordinator.plan_view = None
+                    self.coordinator._reset_takeoff_workspace_state()
+                    self.coordinator._reset_takeoff_workspace_state()
+                    self.assertEqual(self._told(), told)
 
 
 class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
@@ -17052,6 +17097,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
             set_duplicate_reassign_command_factory=Mock(),
             condition_selected=_Sig(),
             typed_name_lost=_Sig(),
+            typed_name_dropped=_Sig(),
             read_again_requested=_Sig(),
             **{signal: _Sig() for signal in signal_to_handler},
         )
@@ -17071,6 +17117,10 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         self.assertEqual(
             sidebar.typed_name_lost.callbacks,
             [coordinator._tell_change_stopped_by_bid_lock],
+        )
+        self.assertEqual(
+            sidebar.typed_name_dropped.callbacks,
+            [coordinator._tell_typed_name_dropped],
         )
         self.assertEqual(
             sidebar.read_again_requested.callbacks,
@@ -19078,7 +19128,8 @@ class Sp3a5bWiringTests(unittest.TestCase):
             reload_requested=SimpleNamespace(connect=connected.append)
         )
         coordinator._deferred_persistence = SimpleNamespace(
-            save_failed=SimpleNamespace(connect=connected.append)
+            save_failed=SimpleNamespace(connect=connected.append),
+            save_uncertain=SimpleNamespace(connect=connected.append),
         )
         coordinator.set_status_panel(panel)
         self.assertIs(coordinator._status_panel, panel)
@@ -19087,8 +19138,24 @@ class Sp3a5bWiringTests(unittest.TestCase):
             [
                 coordinator._on_status_reload_requested,
                 coordinator._on_delayed_save_failed,
+                coordinator._on_delayed_save_uncertain,
             ],
         )
+
+    def test_an_uncertain_delayed_save_reloads_unless_the_window_is_closing(self):
+        recovered = []
+        after_each = []
+        for closing in (False, True):
+            coordinator = _sp3a5b_bare()
+            coordinator._is_cleaning_up = closing
+            coordinator._plan_view_handler = SimpleNamespace(
+                recover_uncertain_save=lambda file_path, *, show: recovered.append(
+                    (file_path, show)
+                )
+            )
+            coordinator._on_delayed_save_uncertain("a.mdb")
+            after_each.append(list(recovered))
+        self.assertEqual(after_each, [[("a.mdb", None)]] * 2)
 
     def test_a_failed_delayed_save_shows_one_status_notice_and_no_dialog(self):
         def failed(status=MutationOutcomeStatus.REJECTED, **options):
@@ -19214,6 +19281,7 @@ class Sp3a5bWiringTests(unittest.TestCase):
             cancel_for_file=lambda database_id: log.append(("cancel", database_id)),
             hold_file=lambda database_id: log.append(("hold", database_id)),
             save_failed=SimpleNamespace(connect=lambda _slot: None),
+            save_uncertain=SimpleNamespace(connect=lambda _slot: None),
         )
         coordinator._sql_collaboration = SimpleNamespace(
             request_reload=lambda database_id: (
@@ -23195,8 +23263,8 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         self.assertIs(kwargs["menu_mode"], True)
         self.assertIs(kwargs["workspace_state_model"], env.workspace)
         self.assertEqual(
-            kwargs["callbacks"].save_fn({"k": 1}),
-            ("_save_master_condition_types", (env.file_path, {"k": 1}), {}),
+            kwargs["callbacks"].save_fn({"new": []}),
+            ("_save_master_condition_types", (env.file_path, {"new": []}), {}),
         )
         self.assertEqual(
             kwargs["callbacks"].delete_fn(["u1"]),
@@ -23252,8 +23320,8 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
             kwargs["callbacks"].blocked_delete_uids_fn(["7"])
         self.assertEqual([item.uid for item in kwargs["callbacks"].reload_fn()], [12])
         self.assertEqual(
-            kwargs["callbacks"].save_fn({"k": 1}),
-            ("_save_master_condition_types", (env.file_path, {"k": 1}), {}),
+            kwargs["callbacks"].save_fn({"new": []}),
+            ("_save_master_condition_types", (env.file_path, {"new": []}), {}),
         )
         self.assertEqual(
             kwargs["callbacks"].delete_fn(["u1"]),
@@ -23416,9 +23484,10 @@ class Sp3a5dMasterDataDialogOpenerTests(unittest.TestCase):
         env = self._open("open_default_layers_dialog", "LayersDialog", False)
         kwargs = env.dialog.kwargs
         path = env.file_path
+        with patch(_sp3a5i_MODULE + ".with_saved_layer"):
+            inserted = kwargs["callbacks"].insert_fn("Name", 4)
         self.assertEqual(
-            kwargs["callbacks"].insert_fn("Name", 4),
-            ("_insert_default_layer_from_dialog", (path, "Name", 4), {}),
+            inserted, ("_insert_default_layer_from_dialog", (path, "Name", 4), {})
         )
         self.assertEqual(
             kwargs["callbacks"].delete_many_fn(["a", "b"]),
@@ -36847,6 +36916,7 @@ def _sp3a5i_projection_fixture(**overrides):
         is_image_layer_uid=lambda uid: options.image,
         get_bid_conditions=lambda: conditions,
         update_layer_visibility=update_layer_visibility,
+        get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
         get_selected_page_uids=lambda: ["sel-1", "sel-2"],
     )
     coordinator._sidebar = SimpleNamespace(bid_layers_sidebar=options.sidebar)
@@ -37074,6 +37144,7 @@ class Sp3a5iApplyPlanViewVisibilityTests(unittest.TestCase):
                 coordinator.log.append(("get_page", (uid,), {})) or coordinator.page
             ),
             get_bid_conditions=lambda: self.CONDITIONS,
+            get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
         )
         _sp3a5i_stub(coordinator, "_update_plan_view")
         return coordinator
@@ -37210,6 +37281,7 @@ class Sp3a5iLayerAddTests(unittest.TestCase):
             coordinator,
             "_refuse_locked_layer_write",
             "_on_queued_layer_insert_complete",
+            "show_saved_layer",
         )
         return coordinator
 
@@ -37262,6 +37334,8 @@ class Sp3a5iLayerAddTests(unittest.TestCase):
                         BidRef("a.mdb", "bid-1"),
                         owner,
                         sentinel,
+                        "New",
+                        3,
                     ),
                     {},
                 )
@@ -37316,7 +37390,7 @@ class Sp3a5iLayerAddTests(unittest.TestCase):
                 )
                 warning.assert_not_called()
 
-    def test_direct_add_with_failed_refresh_warns_and_does_not_select(self):
+    def test_direct_add_with_failed_refresh_warns_and_shows_the_saved_layer(self):
         coordinator = self._stubbed()
         coordinator._project_write_service.results["insert_layer_result"] = (
             SimpleNamespace(write_success=True, value="uid", refresh_failed=True)
@@ -37329,7 +37403,17 @@ class Sp3a5iLayerAddTests(unittest.TestCase):
             "The layer was created, but the layer list could not be refreshed. "
             "Reopen the database to see the new layer.",
         )
-        self.assertNotIn("sidebar.set_pending_selection", _sp3a5i_names(coordinator))
+        self.assertEqual(
+            coordinator.log[-2:],
+            [
+                (
+                    "show_saved_layer",
+                    (BidRef("a.mdb", "bid-1"), "uid", "New", 3),
+                    {},
+                ),
+                ("sidebar.set_pending_selection", ("uid",), {}),
+            ],
+        )
         self.assertNotIn("load_bid_layers_sidebar", _sp3a5i_names(coordinator))
 
     def test_direct_add_without_refresh_failure_does_not_warn(self):
@@ -37394,7 +37478,7 @@ class Sp3a5iQueuedLayerInsertCompleteTests(unittest.TestCase):
 
     def _complete(self, coordinator, result):
         coordinator._on_queued_layer_insert_complete(
-            coordinator.sidebar, self.BID_REF, coordinator.owner, result
+            coordinator.sidebar, self.BID_REF, coordinator.owner, result, "New", 1
         )
 
     @staticmethod
@@ -38402,6 +38486,7 @@ def _sp3a5i_map_fixture(
         get_bid=lambda ref: current_owner,
         get_bid_layer_snapshot=lambda: list(coordinator.layers),
         update_layer_visibility=update_layer_visibility,
+        get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
         get_selected_page_uids=lambda: ["sel-1", "sel-2"],
     )
     coordinator._sidebar = SimpleNamespace(bid_layers_sidebar=sidebar)

@@ -11,7 +11,10 @@ from ...application.dtos.collaboration_resource_catalog import (
     parse_annotation_resource_id,
 )
 from ...application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
-from ...application.dtos.paste_ref_remap_dto import PasteRefRemap
+from ...application.dtos.paste_ref_remap_dto import (
+    TAKEOFF_LINK_PROPERTIES,
+    PasteRefRemap,
+)
 from ...application.events.app_events import AppEvents
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
@@ -255,11 +258,12 @@ class AnnotationWriteCoordinator:
         restored = dict(maps["annotations"])
         uids = [restored[source] for source in payload.annotation_source_uids]
         remap = PasteRefRemap(
+            takeoff_uids=self._kept_takeoff_links(saved_annotations),
             namedview_uids={
                 item.uid: uid
                 for item, uid in zip(saved_annotations, uids, strict=False)
                 if item.is_namedview
-            }
+            },
         )
         self.project_inserted_annotations(uids, specs, ref_remap=remap)
         return [
@@ -400,7 +404,9 @@ class AnnotationWriteCoordinator:
                     color=str(spec.color),
                     width=float(spec.width or 0.0),
                     properties=(
-                        ref_remap.remap_annotation_properties(spec.properties)
+                        self._remap_for(spec, ref_remap).remap_annotation_properties(
+                            spec.properties
+                        )
                         if ref_remap is not None
                         else dict(spec.properties)
                     ),
@@ -408,6 +414,30 @@ class AnnotationWriteCoordinator:
                 )
             )
         self._data_svc.add_annotations(annotations)
+
+    def _kept_takeoff_links(self, items) -> dict[str, str]:
+        linked = {
+            str(item.properties[name])
+            for item in items
+            for name in TAKEOFF_LINK_PROPERTIES
+            if item.properties.get(name) not in (None, "", "0", 0)
+        }
+        return {
+            uid: uid for uid in linked if self._data_svc.get_takeoff(uid) is not None
+        }
+
+    def _remap_for(
+        self, spec: InsertAnnotationSpec, ref_remap: PasteRefRemap
+    ) -> PasteRefRemap:
+        if not spec.is_restored:
+            return ref_remap
+        return PasteRefRemap(
+            takeoff_uids={
+                **self._kept_takeoff_links((spec,)),
+                **ref_remap.takeoff_uids,
+            },
+            namedview_uids=ref_remap.namedview_uids,
+        )
 
     @staticmethod
     def annotation_specs_from_saved(
@@ -422,6 +452,7 @@ class AnnotationWriteCoordinator:
                 width=annotation.width,
                 properties=dict(annotation.properties),
                 layer_uid=annotation.layer_uid,
+                is_restored=True,
             )
             for annotation in annotations
         ]

@@ -15,7 +15,17 @@ class CrossSystemRawTextWorkflowTests(unittest.TestCase):
             # Curly quotes are bytes 0x93/0x94 in cp1252 and do not exist in
             # latin-1, so this pins the exact single-byte codec.
             ("BidTexts", "Name", "q“x”", "cp1252"),
-            ("BidConditions", "Notes", "Résumé / 東京", "utf-8"),
+            ("Bids", "Notes", "Entrée €", "cp1252"),
+            ("BidConditions", "Notes", "Entrée €", "cp1252"),
+            ("BidZones", "Notes", "Entrée €", "cp1252"),
+            ("BidComments", "Comment", "Entrée €", "cp1252"),
+            ("BidLaborCostCodes", "Notes", "Résumé / 東京", "utf-8"),
+            ("CostCodes", "Description", "Résumé / 東京", "utf-8"),
+            ("BidConditionFolders", "Description", "Résumé / 東京", "utf-8"),
+            ("BidPageFolders", "Description", "Résumé / 東京", "utf-8"),
+            ("BidProjects", "Description", "Résumé / 東京", "utf-8"),
+            ("BidNotes", "Notes", "Résumé / 東京", "utf-8"),
+            ("BidPlanRooms", "Documents", "Résumé / 東京", "utf-8"),
         ):
             with self.subTest(table=table):
                 stored = content.encode(encoding)

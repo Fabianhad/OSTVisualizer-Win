@@ -481,6 +481,17 @@ class _LayoutChecks:
                 self.assertGreaterEqual(low[1], self._lowest() - 1e-9)
                 self.assertLess(len(layout.items), 200)
 
+    def test_a_hook_pulled_all_the_way_up_still_hangs_from_its_ropes(self):
+        falls = len(self.kit["anchors"]["hoist_falls"])
+        layout = self._layout("hook=3")
+        (hook,) = _origins(layout, "hook_block")
+        hanging = [
+            math.dist(start, end)
+            for start, end, _side, _matrix in _ropes(layout)
+            if abs(end[1] - hook[1]) < _HOOK_LEVEL_EPSILON
+        ]
+        self.assertEqual(len(hanging), falls)
+
 
 class ClassicLayoutTests(_LayoutChecks, unittest.TestCase):
     MODEL = "classic"
@@ -581,6 +592,18 @@ class ClassicLayoutTests(_LayoutChecks, unittest.TestCase):
             ),
             [-1.1176, -1.1176, 1.1176, 1.1176],
         )
+
+    def test_a_lug_for_longer_jibs_does_not_hide_the_lugs_after_it(self):
+        jib = self.kit["jib"]
+        turned = {**self.kit, "jib": {**jib, "lugs": jib["lugs"][::-1]}}
+        short = build_tower_crane_layout(self._spec("jib=7"), turned)
+        self.assertEqual(
+            _origins(short, "jib_lug"), _origins(self._layout("jib=7"), "jib_lug")
+        )
+
+    def test_a_kit_whose_pendants_have_no_thickness_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "flattens rope"):
+            build_tower_crane_layout(self._spec(), {**self.kit, "pendant_thickness": 0})
 
     def test_two_hoist_falls_hang_from_the_two_sheaves(self):
         self.assertEqual(len(self.kit["anchors"]["hoist_falls"]), 2)

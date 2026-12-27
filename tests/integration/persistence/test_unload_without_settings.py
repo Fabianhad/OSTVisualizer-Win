@@ -1,10 +1,13 @@
 """Unloading a file whose page or layer setting cannot be saved (owner answers 245, 262):
 the real file handler, delayed saves, close guard and SQL coordinator."""
 
+import json
 import os
+import tempfile
 import unittest
 from contextlib import nullcontext
 from functools import partial
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from types import SimpleNamespace
@@ -13,7 +16,12 @@ from unittest.mock import Mock, patch
 from PySide6 import QtWidgets
 from shiboken6 import delete
 
-from ost_visualizer.domain.entities.file_state import FileEntry
+from ost_visualizer.domain.aggregates.file_state_aggregate import FileStateAggregate
+from ost_visualizer.domain.entities.file_state import FileEntry, FileState
+from ost_visualizer.infrastructure.persistence.repositories import json_repository_base
+from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repository import (
+    JsonFileStateRepository,
+)
 from ost_visualizer.presentation.handlers import file_operation_handler
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
     DeferredPersistenceManager,
@@ -24,6 +32,7 @@ from ost_visualizer.presentation.managers.waiting_changes_close_guard import (
 from tests.application.services import (
     test_sql_collaboration_coordinator as sql_coordinator,
 )
+from tests.helpers.file_in_use import SHARE_NOTHING, SHARE_READING, OtherProgram
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.managers.deferred_persistence_support import (
     FakeProjectWriteService,
@@ -52,6 +61,7 @@ class UnloadWithoutSettingsTests(sql_coordinator._SecondPassBase):
                 self.state, "file_entries", list(entries)
             ),
         )
+        self.state.take_back = self.state.update_entries
         self.unloaded, self.warnings, self.asked, self.shown = [], [], [], []
         self.answer = "Unload Anyway"
         self.unloads = True
@@ -374,6 +384,51 @@ class UnloadWithoutSettingsTests(sql_coordinator._SecondPassBase):
                 self.assertEqual(restarted, [])
                 end(goes_ahead, "")
                 self.assertEqual(restarted, [] if goes_ahead else [True])
+
+    def assert_a_removed_sql_database_stays_removed(self, sharing, free_later=False):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "file_state.json"
+        path.write_text(json.dumps(FileState([self.access, self.sql]).to_dict()))
+        quiet = patch.object(json_repository_base.time, "sleep", lambda _s: None)
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        model = FileStateAggregate(JsonFileStateRepository(path))
+        self.handler._file_state_model = model
+        program = OtherProgram(path, SHARE_NOTHING)
+        model.reload()
+        if not free_later:
+            program.let_go()
+        before = model.file_entries
+        reader = OtherProgram(path, sharing) if sharing is not None else None
+        chosen = [before[0]]
+        model.update_entries(chosen)
+        program.let_go()
+        self.handler._prepare_open_files_changes(
+            chosen, {entry.database_id: entry for entry in before}, before, set()
+        )
+        self.assertEqual(self.unloaded, [self.sql.runtime_locator])
+        self.assertEqual(model.file_entries, chosen)
+        if reader is not None:
+            reader.let_go()
+        clock = json_repository_base.time.monotonic
+        with patch.object(json_repository_base.time, "monotonic", lambda: clock() + 9):
+            model.save_kept_changes()
+        self.assertFalse(model.has_unsaved_changes)
+        stored = FileState.from_saved(json.loads(path.read_text()))[0].file_entries
+        self.assertEqual(stored, chosen)
+
+    def test_a_removed_sql_database_stays_removed_when_the_list_can_be_saved(self):
+        self.assert_a_removed_sql_database_stays_removed(None)
+
+    def test_a_removed_sql_database_stays_removed_when_the_list_is_in_use(self):
+        self.assert_a_removed_sql_database_stays_removed(SHARE_NOTHING)
+
+    def test_a_removed_sql_database_stays_removed_when_the_list_can_only_be_read(self):
+        self.assert_a_removed_sql_database_stays_removed(SHARE_READING)
+
+    def test_a_removed_sql_database_stays_removed_when_the_list_is_free_again(self):
+        self.assert_a_removed_sql_database_stays_removed(None, free_later=True)
 
 
 if __name__ == "__main__":

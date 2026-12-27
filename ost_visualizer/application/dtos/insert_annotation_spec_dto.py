@@ -11,3 +11,4 @@ class InsertAnnotationSpec:
     width: float
     properties: dict[str, Any] = field(default_factory=dict)
     layer_uid: str = ""
+    is_restored: bool = False

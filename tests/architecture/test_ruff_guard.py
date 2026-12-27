@@ -42,7 +42,7 @@ SUPPRESSION_PATTERN = re.compile(
 )
 PER_FILE_KEYS = ("per-file-ignores", "extend-per-file-ignores")
 RULE_KEYS = ("select", "extend-select", "ignore", "extend-ignore")
-EXCLUSION_KEYS = ("exclude", "extend-exclude")
+EXCLUSION_KEYS = ("exclude", "extend-exclude", "include")
 CONFIGURATION_FILES = frozenset({"ruff.toml", ".ruff.toml", "pyproject.toml"})
 # A rule family leaves this list, or a rule joins the ignored ones, only by a
 # change here that gives its reason in ruff.toml.
@@ -344,6 +344,8 @@ class SuppressionScannerSelfTests(unittest.TestCase):
                     "extend-exclude": ["b"],
                     "lint": {"exclude": ["c"], "select": ["F"]},
                     "format": {"exclude": ["d"]},
+                    "include": ["e"],
+                    "extend-include": ["f"],
                 }
             ),
             {
@@ -351,6 +353,7 @@ class SuppressionScannerSelfTests(unittest.TestCase):
                 "extend-exclude": ["b"],
                 "lint.exclude": ["c"],
                 "format.exclude": ["d"],
+                "include": ["e"],
             },
         )
 

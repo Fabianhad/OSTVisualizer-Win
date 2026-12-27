@@ -16,7 +16,7 @@ _MIN_TEXT_POSITION_LENGTH = 4
 
 _APPEND_NAMED_VIEW_ROWS_SQL = (
     "\n                    SELECT UID, BidPageUID, Name, {color_column}, "
-    "Position\n                    FROM BidNamedViews\n                    "
+    "{origin_column}, Position\n                    FROM BidNamedViews\n                    "
     "WHERE BidUID = ?\n                    "
 )
 
@@ -183,7 +183,7 @@ def _build_named_view(row, layer_mapper) -> BidAnnotation | None:
         position=position,
         color=_resolve_color(row.Color, "#008000"),
         width=2.0,
-        properties={"Text": name_str},
+        properties={"Text": name_str, "Origin": row.Origin},
         visible=visible,
     )
 
@@ -455,8 +455,11 @@ class AnnotationReaderMixin:
     ) -> None:
         try:
             color_column = schema.optional_column("BidNamedViews", "Color", "NULL")
+            origin_column = schema.optional_column("BidNamedViews", "Origin", "NULL")
             cursor.execute(
-                _APPEND_NAMED_VIEW_ROWS_SQL.format(color_column=color_column),
+                _APPEND_NAMED_VIEW_ROWS_SQL.format(
+                    color_column=color_column, origin_column=origin_column
+                ),
                 bid_uid,
             )
             for row in self._validated_annotation_rows(cursor, "BidNamedViews"):

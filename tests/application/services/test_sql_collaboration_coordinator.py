@@ -9864,6 +9864,26 @@ class SqlCollaborationQueueIsolationTests(_SecondPassBase):
         )
         self.assertEqual((other, second.mutation_requests.qsize()), ([], 1))
 
+    def test_a_request_is_not_taken_before_editing_is_open_again(self):
+        coordinator, runtime = self.ready_coordinator()
+        results = self.restored_with_a_request(coordinator, runtime, "501")
+        set_state = coordinator._set_state
+
+        def set_state_with_a_busy_worker(*args):
+            coordinator._process_mutation_requests(runtime)
+            set_state(*args)
+
+        with patch.object(coordinator, "_set_state", set_state_with_a_busy_worker):
+            coordinator._on_connection_restored(
+                (runtime.database_id, runtime.generation, 3)
+            )
+        self.assertEqual((results, runtime.mutation_requests.qsize()), ([], 1))
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [MutationOutcomeStatus.COMMITTED],
+        )
+
     def test_a_request_is_answered_at_once_when_editing_ends_after_the_restore(self):
         for state in (
             SynchronizationState.READ_ONLY,
@@ -10138,6 +10158,55 @@ class SqlCollaborationMutationDrainTests(_SecondPassBase):
         coordinator, runtime_a = self.ready_coordinator(**kwargs)
         runtime_b = self.add_ready_runtime(coordinator, "SECOND", 9)
         return coordinator, runtime_a, runtime_b
+
+    def drained(self, coordinator, runtime):
+        drained = []
+        coordinator.drain_database_mutations_async(
+            runtime.database_id, lambda *result: drained.append(result)
+        )
+        return drained
+
+    def test_a_saved_change_that_could_not_be_shown_is_not_told_as_unsaved(self):
+        coordinator, runtime = self.ready_coordinator()
+        results = []
+        coordinator.queue_request(
+            _placement_request(runtime.database_id, "saved-not-shown"),
+            lambda: MutationExecutionResult(
+                outcome_status=MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
+                message="not shown",
+                commit_attempted=True,
+            ),
+            results.append,
+        )
+        drained = self.drained(coordinator, runtime)
+        coordinator._process_mutation_requests(runtime)
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED],
+        )
+        self.assertEqual(drained, [(True, "")])
+
+    def test_a_loss_already_told_after_a_reconnect_is_not_told_again_at_the_close(self):
+        coordinator, runtime = self.ready_coordinator(
+            store=_RecoverableProjectionStore()
+        )
+        results = []
+        coordinator.queue_request(
+            _placement_request(runtime.database_id, "uncertain"),
+            _unknown_commit,
+            results.append,
+        )
+        with self.assertRaises(DatabaseCatalogError):
+            coordinator._process_mutation_requests(runtime)
+        coordinator._recover_journaled_operations(runtime)
+        self.assertEqual(
+            [result.outcome_status for result in results],
+            [
+                MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+            ],
+        )
+        self.assertEqual(self.drained(coordinator, runtime), [(True, "")])
 
     def test_drain_all_without_runtimes_completes_immediately(self):
         coordinator, _runtime = self.ready_coordinator()
@@ -15740,6 +15809,44 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
             SynchronizationState.CATCHING_UP,
         )
         self.assertEqual(len(coordinator._reconciliation.batches), 1)
+
+    def test_a_record_without_a_caller_does_not_hide_the_next_recovered_save(self):
+        coordinator, runtime = self.ready_coordinator()
+        request = _placement_request(runtime.database_id, "claimed")
+        coordinator._pending_mutations.begin(
+            request, runtime_generation=runtime.generation
+        )
+        coordinator._pending_mutations.transition(
+            request.operation_id, PendingMutationState.RECOVERING
+        )
+        answers = []
+        coordinator._uncertain_callbacks[request.operation_id] = (
+            request,
+            answers.append,
+        )
+        orphan_id = str(uuid.uuid4())
+        runtime.recovered_operation_ids = dict.fromkeys(
+            (orphan_id, request.operation_id)
+        )
+        runtime.recovered_operation_results = {
+            orphan_id: DurableOperationResult(
+                database_id=runtime.database_id, operation_id=orphan_id, found=False
+            ),
+            request.operation_id: _durable_result(request, "502"),
+        }
+        coordinator._on_session_started(
+            (
+                runtime.database_id,
+                runtime.generation,
+                runtime.session_generation,
+                HydratedDatabaseChangeBatch(_batch(runtime.database_id, "epoch", 0, 0)),
+                None,
+            )
+        )
+        self.assertEqual(
+            [(r.outcome_status, r.created_resource_ids) for r in answers],
+            [(MutationOutcomeStatus.COMMITTED, ("502",))],
+        )
 
     def test_a_malformed_recovered_result_is_reported_and_does_not_block_later_operations(
         self,

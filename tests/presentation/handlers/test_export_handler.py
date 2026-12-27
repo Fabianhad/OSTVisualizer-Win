@@ -40,6 +40,7 @@ from ost_visualizer.presentation.texts import (
     EXPORT_HANDLER_TITLE_NO_BID_SELECTED,
     EXPORT_HANDLER_TITLE_NO_DATA,
     EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
+    EXPORT_HANDLER_TITLE_OVERLAY_LEFT_OUT,
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
@@ -964,16 +965,15 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                     "25-051 Marriott Element, Capel Hill, NC - Page.pdf",
                 )
 
-    def test_pdf_export_warns_when_no_selected_page_has_a_valid_size(self):
-        project_data = _FakeProjectData(["A1", "A2"])
-        for page in project_data._pages.values():
-            page.width_pts = 0.0
+    def test_pdf_export_warns_when_no_selected_page_exists_any_more(self):
+        project_data = _FakeProjectData([])
+        project_data.get_page = project_data._pages.get
         handler = _make_export_handler(project_data_service=project_data)
         with (
             patch.object(
                 export_handler_module.QtWidgets.QFileDialog,
                 "getSaveFileName",
-                side_effect=AssertionError("no save dialog without a valid page"),
+                side_effect=AssertionError("no save dialog without a page"),
             ),
             patch.object(export_handler_module, "show_warning") as warning,
         ):
@@ -984,15 +984,18 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
         )
 
-    def test_pdf_export_counts_only_valid_pages_and_reports_destination(self):
-        project_data = _FakeProjectData(["A1", "A2", "Broken"])
+    def test_pdf_export_hands_over_pages_without_a_stored_size_and_counts_them(self):
+        project_data = _FakeProjectData(["A1", "No width", "No height", "Neither"])
+        project_data._pages["page-2"].width_pts = 0.0
         project_data._pages["page-3"].height_pts = 0.0
+        project_data._pages["page-4"].width_pts = 0.0
+        project_data._pages["page-4"].height_pts = 0.0
         exported_page_uids = []
         infos = []
 
         def export(pages_data, filename, *_args, **_kwargs):
             exported_page_uids.append([data.page.uid for data in pages_data])
-            return ExportResultDto(success=True, format_name="PDF", page_count=2)
+            return ExportResultDto(success=True, format_name="PDF", page_count=4)
 
         handler = _make_export_handler(
             config_model=SimpleNamespace(snapshot=Config),
@@ -1003,7 +1006,7 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
             patch.object(
                 export_handler_module.QtWidgets.QFileDialog,
                 "getSaveFileName",
-                return_value=(r"C:\tmp\out.pdf", ""),
+                return_value=("out.pdf", ""),
             ) as save_dialog,
             patch.object(
                 export_handler_module, "ProgressDialog", _ImmediateProgressDialog
@@ -1016,23 +1019,23 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 ),
             ),
         ):
-            handler.export_as_pdf(["page-1", "page-2", "page-3"])
+            handler.export_as_pdf(["page-1", "page-2", "page-3", "page-4"])
         self.assertEqual(
             save_dialog.call_args.args[1:3],
             (
-                "Export 2 Pages as PDF",
+                "Export 4 Pages as PDF",
                 EXPORT_HANDLER_LABEL_PAGES_PDF.format(
-                    bid_name="25-051 Marriott Element, Capel Hill, NC", page_count=2
+                    bid_name="25-051 Marriott Element, Capel Hill, NC", page_count=4
                 ),
             ),
         )
-        self.assertEqual(exported_page_uids, [["page-1", "page-2"]])
+        self.assertEqual(exported_page_uids, [["page-1", "page-2", "page-3", "page-4"]])
         self.assertEqual(
             infos,
             [
                 (
                     EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
-                    r"Successfully exported 2 pages to C:\tmp\out.pdf",
+                    "Successfully exported 4 pages to out.pdf",
                 )
             ],
         )
@@ -1082,6 +1085,56 @@ class ExportHandlerPdfFilenameTests(unittest.TestCase):
                 )
             ],
         )
+
+    def test_pdf_export_warns_about_left_out_overlays_after_the_success_message(self):
+        shown = []
+        notices = ("Overlay of A1 left out.", "Overlay of A2 left out.")
+        for left_out in ((), notices):
+            result = ExportResultDto(
+                success=True,
+                format_name="PDF",
+                page_count=1,
+                left_out_overlays=left_out,
+            )
+            handler = _make_export_handler(
+                config_model=SimpleNamespace(snapshot=Config),
+                project_data_service=_FakeProjectData(["A1"]),
+                pdf_exporter=SimpleNamespace(
+                    export=lambda *_args, _result=result, **_kwargs: _result
+                ),
+            )
+            with (
+                self.subTest(left_out=left_out),
+                patch.object(
+                    export_handler_module.QtWidgets.QFileDialog,
+                    "getSaveFileName",
+                    return_value=("out.pdf", ""),
+                ),
+                patch.object(
+                    export_handler_module, "ProgressDialog", _ImmediateProgressDialog
+                ),
+                patch.object(
+                    export_handler_module,
+                    "show_info",
+                    side_effect=lambda _window, *texts: shown.append(texts),
+                ),
+                patch.object(
+                    export_handler_module,
+                    "show_warning",
+                    side_effect=lambda _window, *texts: shown.append(texts),
+                ),
+            ):
+                shown.clear()
+                handler.export_as_pdf(["page-1"])
+                success = (
+                    EXPORT_HANDLER_TITLE_EXPORT_COMPLETE,
+                    "Successfully exported page to out.pdf",
+                )
+                warning = (
+                    EXPORT_HANDLER_TITLE_OVERLAY_LEFT_OUT,
+                    "Overlay of A1 left out.\n\nOverlay of A2 left out.",
+                )
+                self.assertEqual(shown, [success, warning] if left_out else [success])
 
     def test_pdf_export_reports_exporter_failure_and_unexpected_errors(self):
         for label, export, expected in (
@@ -2544,10 +2597,52 @@ class ExportDetailTests(unittest.TestCase):
         info.assert_not_called()
         error.assert_not_called()
 
-    def test_a_page_that_lost_its_size_while_the_dialog_was_open_is_refused(self):
-        data = _FakeProjectData(["A1"])
+    def test_no_overlay_warning_after_the_window_closed_during_the_success_message(
+        self,
+    ):
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = QtWidgets.QDialog()
+        handler = _make_export_handler(
+            window=window,
+            project_data_service=_FakeProjectData(["A1"]),
+            pdf_exporter=SimpleNamespace(
+                export=lambda *_args, **_options: ExportResultDto(
+                    success=True, left_out_overlays=("Overlay of A1 left out.",)
+                )
+            ),
+        )
+        with (
+            patch.object(
+                export_handler_module.QtWidgets.QFileDialog,
+                "getSaveFileName",
+                return_value=("output", ""),
+            ),
+            patch.object(
+                export_handler_module, "ProgressDialog", _ImmediateProgressDialog
+            ),
+            patch.object(
+                export_handler_module,
+                "show_info",
+                side_effect=lambda *_texts: delete(window),
+            ),
+            patch.object(export_handler_module, "show_warning") as warning,
+            patch.object(export_handler_module, "show_error") as error,
+        ):
+            handler.export_as_pdf(["page-1"])
+        self.assertIsNotNone(app)
+        warning.assert_not_called()
+        error.assert_not_called()
+
+    def test_a_page_that_lost_its_size_while_the_dialog_was_open_is_not_dropped(self):
+        data = _FakeProjectData(["A1", "A2"])
         window = MagicMock()
-        handler = _make_export_handler(window=window, project_data_service=data)
+        exporter = MagicMock()
+        exporter.export.return_value = ExportResultDto(
+            success=False, error_message="Page A1 has no valid size."
+        )
+        handler = _make_export_handler(
+            window=window, project_data_service=data, pdf_exporter=exporter
+        )
         check = handler._export_context_is_current
 
         def lose_the_size(*args):
@@ -2555,33 +2650,34 @@ class ExportDetailTests(unittest.TestCase):
             return check(*args)
 
         handler._export_context_is_current = lose_the_size
-        self._run(handler, lambda handler: handler.export_as_pdf(["page-1"]))
-        self.warning.assert_called_once_with(
-            window,
-            EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
-            EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
+        self._run(handler, lambda handler: handler.export_as_pdf(["page-1", "page-2"]))
+        self.assertEqual(
+            [
+                (sent.page.uid, sent.page.width_pts)
+                for sent in exporter.export.call_args.args[0]
+            ],
+            [("page-1", 0.0), ("page-2", 612.0)],
         )
-        self.error.assert_not_called()
+        self.error.assert_called_once_with(
+            window, EXPORT_HANDLER_TITLE_EXPORT_ERROR, "Page A1 has no valid size."
+        )
+        self.info.assert_not_called()
+        self.warning.assert_not_called()
 
-    def test_unusable_pages_are_skipped_wherever_they_stand(self):
-        data = _FakeProjectData(["Broken", "Tiny", "Flat"])
+    def test_only_pages_that_are_gone_are_skipped(self):
+        data = _FakeProjectData(["Tiny"])
         data._pages["page-1"].width_pts = 0.0
-        data._pages["page-2"].width_pts = 0.5
-        data._pages["page-2"].height_pts = 0.5
-        data._pages["page-3"].height_pts = 0.0
         data.get_page = data._pages.get
         exporter = MagicMock()
         exporter.export.return_value = ExportResultDto(success=True)
         self._run(
             _make_export_handler(project_data_service=data, pdf_exporter=exporter),
-            lambda handler: handler.export_as_pdf(
-                ["page-gone", "page-1", "page-2", "page-3"]
-            ),
+            lambda handler: handler.export_as_pdf(["page-gone", "page-1", "page-2"]),
         )
         self.error.assert_not_called()
         self.assertTrue(self.save_dialog.call_args.args[2].endswith(" - Tiny.pdf"))
         self.assertEqual(
-            [sent.page.uid for sent in exporter.export.call_args.args[0]], ["page-2"]
+            [sent.page.uid for sent in exporter.export.call_args.args[0]], ["page-1"]
         )
 
     def test_a_cancelled_pdf_dialog_says_nothing_about_a_changed_bid(self):

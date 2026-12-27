@@ -827,6 +827,20 @@ class OpenFilesTableTests(unittest.TestCase):
             dialog._open_access_file_picker()
         self.assertEqual(dialog.get_file_entries(), [])
 
+    def test_a_database_whose_folder_cannot_be_resolved_can_be_removed(self):
+        service = Mock(working_dir=self.folder / "elsewhere")
+        dialog = self._dialog([FileEntry(str(self._file("Alpha.mdb")))], service)
+        with patch.object(Path, "resolve", side_effect=OSError("no such volume")):
+            dialog.table.setCurrentItem(dialog.table.topLevelItem(0))
+            dialog.refresh_maintenance_access()
+        self.assertTrue(dialog.remove_button.isEnabled())
+
+    def test_enter_closes_the_window_and_keeps_the_list(self):
+        dialog = self._dialog([FileEntry(str(self._file("Alpha.mdb")))])
+        QTest.keyClick(dialog, QtCore.Qt.Key.Key_Return)
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
 
 class OpenFilesSqlConnectionTests(unittest.TestCase):
     GUID = "00000000-0000-0000-0000-000000000123"
@@ -1044,6 +1058,33 @@ class OpenFilesSqlConnectionTests(unittest.TestCase):
         self.assertEqual(len(logs.records), 1)
         self.assertIsNone(dialog.table)
 
+    def _reconnect(self, dialog):
+        self._connect(
+            dialog,
+            properties=SqlDatabasePropertiesResult(
+                self._location(SqlAuthenticationMode.SQL_SERVER),
+                SQL_SCHEMA_V1.version,
+                secrets.token_urlsafe(24),
+            ),
+        )
+
+    def test_a_database_connected_again_is_shown_as_open(self):
+        entry, _target = self._sql_login_entry()
+        dialog = self._dialog([entry.with_checked(False)])
+        self.assertFalse(dialog._checkboxes[0].isChecked())
+        self._reconnect(dialog)
+        self.assertTrue(dialog.get_file_entries()[0].is_checked)
+        self.assertTrue(dialog._checkboxes[0].isChecked())
+
+    def test_a_password_that_was_not_stored_before_is_removed_when_not_committed(self):
+        entry, target = self._sql_login_entry()
+        self.store.delete_password(target)
+        dialog = self._dialog([entry])
+        self._reconnect(dialog)
+        self.assertIn(target, self.store.passwords)
+        dialog.cleanup()
+        self.assertNotIn(target, self.store.passwords)
+
 
 class OpenFilesMaintenanceTests(unittest.TestCase):
     @classmethod
@@ -1216,6 +1257,32 @@ class OpenFilesMaintenanceTests(unittest.TestCase):
                 dialog.table.topLevelItem(row).flags()
                 & QtCore.Qt.ItemFlag.ItemIsEditable
             )
+
+    def test_compact_is_not_offered_after_the_choice_was_cleared(self):
+        dialog = self._dialog()
+        self._select(dialog, 0)
+        self.assertEqual(self._buttons(dialog), (True, True))
+        dialog.table.clearSelection()
+        self.assertEqual(self._buttons(dialog), (False, False))
+        self.assertIsNone(dialog.maintenance_target())
+
+    def test_no_button_waits_for_a_removed_database(self):
+        dialog = self._dialog()
+        self._select(dialog, 0)
+        with patch(f"{_MODULE}.confirm", return_value=True):
+            self._click(dialog.remove_button)
+        self.assertEqual(self._buttons(dialog), (False, False))
+
+    def test_a_permission_change_after_the_window_was_destroyed_is_ignored(self):
+        dialog = _database_foundation_support_OpenFilesDialog(
+            _database_foundation_support__IconProvider(),
+            None,
+            self.entries,
+            None,
+        )
+        self.addCleanup(dialog.cleanup)
+        delete(dialog)
+        dialog.refresh_maintenance_access()
 
 
 class OpenFilesDialogLayoutTests(unittest.TestCase):

@@ -192,6 +192,69 @@ class OspNativeCabImportTests(unittest.TestCase):
                 b"%PDF-1.4 unicode",
             )
 
+    def test_native_cab_keeps_every_file_and_refuses_a_damaged_package(self):
+        cab = osp_importer_module.ost_cab
+        contents = {
+            "Project.ost": b"<XML_ROOT />" * 9_000,
+            "empty.pdf": b"",
+            "plan.pdf": bytes(range(256)) * 400,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for name, content in contents.items():
+                (tmp_path / name).write_bytes(content)
+            package = tmp_path / "package.osp"
+            sources = [str(tmp_path / name) for name in contents]
+            self.assertTrue(
+                cab.create_cab_with_names(sources, list(contents), str(package))
+            )
+            extracted = tmp_path / "extracted"
+            extracted.mkdir()
+            self.assertTrue(cab.extract_cab(str(package), str(extracted)))
+            self.assertEqual(
+                {path.name: path.read_bytes() for path in extracted.iterdir()},
+                contents,
+            )
+            whole = package.read_bytes()
+            damaged = tmp_path / "damaged.osp"
+            for size in (len(whole) - 1, len(whole) * 3 // 4):
+                with self.subTest(size=size):
+                    damaged.write_bytes(whole[:size])
+                    self.assertFalse(cab.extract_cab(str(damaged), str(extracted)))
+
+    def test_native_cab_reports_a_package_that_cannot_be_made(self):
+        cab = osp_importer_module.ost_cab
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            source = tmp_path / "plan.pdf"
+            source.write_bytes(b"plan")
+            for case, sources, names, package in (
+                (
+                    "missing file",
+                    [tmp_path / "gone.pdf"],
+                    ["gone.pdf"],
+                    tmp_path / "a.osp",
+                ),
+                (
+                    "more files than names",
+                    [source, source],
+                    ["plan.pdf"],
+                    tmp_path / "a.osp",
+                ),
+                (
+                    "missing folder",
+                    [source],
+                    ["plan.pdf"],
+                    tmp_path / "gone" / "a.osp",
+                ),
+            ):
+                with self.subTest(case=case):
+                    self.assertFalse(
+                        cab.create_cab_with_names(
+                            [str(path) for path in sources], names, str(package)
+                        )
+                    )
+
     @skips.requires_windows
     def test_native_cab_resolves_identical_members_from_long_local_paths(self):
         member_names = ["Project name; 50% (CD).OST", "BidTrans.xml"]

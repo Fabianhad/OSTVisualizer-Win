@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pyodbc
 
+from ....application.dtos.collaboration_dtos import DamagedRow
 from ....application.interfaces.i_database_descriptor_registry import (
     IDatabaseDescriptorRegistry,
 )
@@ -79,9 +80,10 @@ class MdbFileParser(IFileParser):
         )
 
     def load_bid_data(self, file_path: str, bid_uid: str) -> BidLoadResult:
+        damaged_rows: list[DamagedRow] = []
         with unread_tables_noted() as unread_tables:
             bid_data = self.parser.get_bid_data(file_path, bid_uid)
-            bid_layers = self._load_bid_layers(file_path, bid_uid)
+            bid_layers = self._load_bid_layers(file_path, bid_uid, damaged_rows)
         (
             bid_conditions,
             bid_takeoffs,
@@ -114,14 +116,19 @@ class MdbFileParser(IFileParser):
             cover_sheet_data=cover_sheet_data,
             page_delete_content_uids=page_delete_content_uids,
             unread_tables=frozenset(unread_tables),
+            damaged_shared_rows=tuple(dict.fromkeys(damaged_rows)),
         )
 
     def get_bid_layers_for_sidebar(self, file_path: str, bid_uid: str):
         return self.parser.get_bid_layers_for_sidebar(file_path, bid_uid)
 
-    def _load_bid_layers(self, file_path: str, bid_uid: str):
+    def _load_bid_layers(
+        self, file_path: str, bid_uid: str, damaged_rows: list[DamagedRow]
+    ):
         try:
-            return self.parser.get_bid_layers_for_sidebar(file_path, bid_uid)
+            return self.parser.get_bid_layers_for_sidebar(
+                file_path, bid_uid, damaged_rows
+            )
         except (pyodbc.Error, TypeError, ValueError) as exc:
             self.logger.warning(
                 "Failed to load bid layers for %s in %s: %s",

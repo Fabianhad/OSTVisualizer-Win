@@ -308,6 +308,23 @@ class PageCacheLifecycleTests(unittest.TestCase):
             INTERACTIVE_PDF_RENDER_SCALE,
         )
 
+    def test_a_picture_at_its_native_scale_is_limited_only_by_the_cache(self):
+        for size, native, enlarged in (
+            ((4800.0, 4800.0), 1.0, 0.931),
+            ((7200.0, 7200.0), 0.679, 0.621),
+        ):
+            with self.subTest(size=size):
+                self.assertEqual(
+                    PageCache.cacheable_base_render_scale(*size, 1.0), native
+                )
+                self.assertLessEqual(
+                    PageCache.estimated_render_bytes(*size, native),
+                    PageCache.PAGE_CACHE_MAX_SINGLE_IMAGE_BYTES,
+                )
+                self.assertEqual(
+                    PageCache.cacheable_base_render_scale(*size, 3.0), enlarged
+                )
+
     def test_cache_constraints_can_reach_floor_without_changing_baseline(self):
         scale = PageCache.cacheable_base_render_scale(
             1_000_000.0,

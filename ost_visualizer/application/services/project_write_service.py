@@ -1285,6 +1285,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             mutation = self._execute_database_mutation(db_path, (collection,), create)
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception("Failed to create a project in %s", db_path)
             return WriteReloadResult(failure_reason=str(exc))
@@ -1449,6 +1451,8 @@ class ProjectWriteService(DatabaseMutationWriteService):
 
         try:
             mutation = self._execute_database_mutation(db_path, (collection,), create)
+        except DatabaseCommitError:
+            raise
         except Exception as exc:
             self.logger.exception("Failed to create a bid in %s", db_path)
             return WriteReloadResult(failure_reason=str(exc))

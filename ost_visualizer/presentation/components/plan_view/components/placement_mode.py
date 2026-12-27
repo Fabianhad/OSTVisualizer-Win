@@ -624,6 +624,35 @@ class PlacementModeMixin:
             or abs(target_y - first_y) <= _RIGHT_ANGLE_ALIGNMENT_TOLERANCE
         )
 
+    def _side_end_on_first_corner_line(
+        self,
+        origin: tuple[float, float],
+        candidate: tuple[float, float],
+        turned: tuple[float, float],
+    ) -> tuple[float, float]:
+        if turned == candidate:
+            return turned
+        first_x, first_y = self._place_points[0]
+        origin_x, origin_y = origin
+        dx = turned[0] - origin_x
+        dy = turned[1] - origin_y
+        meetings = []
+        if candidate[0] == first_x and abs(dx) > _COINCIDENT_POINT_TOLERANCE:
+            step = (first_x - origin_x) / dx
+            if step > _COINCIDENT_POINT_TOLERANCE:
+                meetings.append((first_x, origin_y + dy * step))
+        if candidate[1] == first_y and abs(dy) > _COINCIDENT_POINT_TOLERANCE:
+            step = (first_y - origin_y) / dy
+            if step > _COINCIDENT_POINT_TOLERANCE:
+                meetings.append((origin_x + dx * step, first_y))
+        if not meetings:
+            return turned
+        nearest = min(meetings, key=lambda meeting: math.dist(meeting, candidate))
+        reach = self._screen_px_to_ost_radius(self._snap_to_right_angle_threshold_px)
+        if math.dist(nearest, candidate) > math.dist(turned, candidate) + reach:
+            return turned
+        return nearest
+
     def _area_final_endpoint_for_placement(
         self,
         origin_x: float,
@@ -641,6 +670,10 @@ class PlacementModeMixin:
         final_x, final_y = self._snap_angle(
             origin_x, origin_y, candidate_x, candidate_y
         )
+        if right_angle_candidate_active:
+            final_x, final_y = self._side_end_on_first_corner_line(
+                (origin_x, origin_y), (candidate_x, candidate_y), (final_x, final_y)
+            )
         right_angle_indicator_active = (
             right_angle_candidate_active
             and self._is_right_angle_aligned_to_first_point(final_x, final_y)

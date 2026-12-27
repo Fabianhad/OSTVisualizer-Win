@@ -37,6 +37,7 @@ from ost_visualizer.presentation.managers.shortcut_manager import ShortcutManage
 from ost_visualizer.presentation.texts import (
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_CONDITION,
     CONDITIONS_SIDEBAR_TITLE_DUPLICATE_FOLDER,
+    CONDITIONS_SIDEBAR_TOOLTIP_NEW_FOLDER,
     COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
 )
 from ost_visualizer.presentation.utils.compact_context_menu import (
@@ -1235,7 +1236,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(drop_on(folder), ([], [True]))
         self.assertEqual(len(moved), 2)
 
-    def test_condition_tree_rebuild_cancels_active_folder_editor(self):
+    def test_condition_tree_rebuild_continues_the_active_folder_editor(self):
         sidebar = ConditionsSidebar(None)
         self.addCleanup(delete, sidebar)
         sidebar.load_conditions(
@@ -1248,10 +1249,12 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         sidebar.load_conditions(
             {}, {"f1": BidConditionFolder(uid="f1", name="Replacement")}, "Project"
         )
-        self.assertIsNone(sidebar._editing_folder)
-        self.assertFalse(sidebar._folder_editor_connected)
+        item = sidebar._folder_items["f1"]
+        self.assertEqual(sidebar._editing_folder, (item, "f1", "Replacement"))
+        self.assertTrue(sidebar._folder_editor_connected)
         sidebar._on_folder_editor_closed()
         self.assertIsNone(sidebar._editing_folder)
+        self.assertFalse(sidebar._folder_editor_connected)
         self.assertEqual(sidebar._folder_items["f1"].text(0), "Replacement")
 
     def test_condition_folder_rename_reverts_when_structure_access_is_revoked(self):
@@ -1271,7 +1274,7 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
         self.assertEqual(renamed, [])
         self.assertEqual(item.text(0), "Original")
 
-    def test_a_name_typed_when_the_list_closes_or_reloads_is_reported_lost(self):
+    def test_a_name_typed_when_the_list_closes_or_is_emptied_is_reported_lost(self):
         def load(sidebar):
             sidebar.load_conditions(
                 {"c1": Condition(uid="c1", name="Old", ref_no=1)},
@@ -1286,17 +1289,22 @@ class ConditionsSidebarConditionBehaviorTests(unittest.TestCase):
             delegate.commitData.emit(editor)
             delegate.closeEditor.emit(editor)
 
-        def reload(sidebar, _editor):
+        def empty(sidebar, _editor):
+            sidebar.clear()
             load(sidebar)
 
         for kind, column in (("condition", 1), ("folder", 0)):
-            for name, end in (("close", close), ("reload", reload)):
+            for name, end in (("close", close), ("empty", empty)):
                 for typed, lost in (("New", 1), ("Old", 0), ("  ", 0)):
                     with self.subTest(kind, end=name, typed=typed):
                         sidebar = ConditionsSidebar(None)
                         self.addCleanup(delete, sidebar)
                         reported, renamed = [], []
-                        sidebar.typed_name_lost.connect(lambda r=reported: r.append(1))
+                        signal = {
+                            "close": sidebar.typed_name_lost,
+                            "empty": sidebar.typed_name_dropped,
+                        }[name]
+                        signal.connect(lambda r=reported: r.append(1))
                         for signal in (
                             sidebar.condition_renamed,
                             sidebar.folder_renamed,
@@ -3458,6 +3466,407 @@ class ConditionsSidebarTreeActionTests(unittest.TestCase):
         renamed = self.emitted(sidebar.condition_renamed)
         sidebar._condition_items["c1"].setText(1, "New")
         self.assertEqual(renamed, [("c1", "New")])
+
+    def test_a_menu_of_a_closed_bid_does_nothing_in_the_next_one(self):
+        sidebar = self.sidebar([Condition(uid="c1", name="One", ref_no=1)])
+        self.allow(sidebar, *self.RIGHTS)
+        sidebar.tree.setCurrentItem(sidebar._condition_items["c1"])
+        actions = self.context_actions(sidebar, sidebar._condition_items["c1"])
+        deleted = self.emitted(sidebar.delete_requested)
+        sidebar.clear()
+        sidebar.load_conditions(
+            {"c1": Condition(uid="c1", name="Of the next bid", ref_no=1)}, {}, "Next"
+        )
+        self.allow(sidebar, *self.RIGHTS)
+        actions["Delete"].trigger()
+        self.assertEqual(deleted, [])
+
+    def test_a_reload_does_not_take_a_type_row_for_the_folder_with_its_id(self):
+        sidebar = self.sidebar(
+            [Condition(uid="1", name="Wall", ref_no=1, cdn_type_uid="7")],
+            [BidConditionFolder(uid="7", name="Folder")],
+        )
+        self.allow(sidebar, *self.RIGHTS)
+        created = self.emitted(sidebar.create_requested)
+        condition = sidebar._condition_items["1"]
+        condition.setSelected(True)
+        sidebar.tree.setCurrentItem(
+            condition.parent(), 0, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        )
+        sidebar.load_conditions(sidebar._conditions, sidebar._folders, "Project")
+        sidebar._new_btn.click()
+        self.assertEqual(created, [("",)])
+
+    def test_a_stored_name_with_outer_blanks_is_never_renamed_by_the_panel(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid="c1", name=" Wall ", ref_no=1),
+                Condition(uid="c2", name="Door", ref_no=2),
+                Condition(uid="c3", name=" Roof ", ref_no=3, layer_visible=False),
+            ]
+        )
+        renamed = self.emitted(sidebar.condition_renamed)
+        lost = self.emitted(sidebar.typed_name_lost)
+        item = sidebar._condition_items["c1"]
+        sidebar.set_edit_enabled(True)
+        with patch.object(
+            conditions_sidebar_module,
+            "get_app_disabled_text_color",
+            return_value=QtGui.QColor("#123456"),
+        ):
+            sidebar.changeEvent(QtCore.QEvent(QtCore.QEvent.Type.PaletteChange))
+        sidebar.update_quantities({"c1": (1.0, 2.0, 3.0)})
+        sidebar.apply_layer_visibility_state(sidebar._conditions)
+        with patch.object(conditions_sidebar_module, "show_warning") as warning:
+            for typed in ("", "door"):
+                item.setText(1, typed)
+                self.assertEqual(item.text(1), " Wall ")
+        self.assertEqual(warning.call_count, 1)
+        self.assertEqual((renamed, lost), ([], []))
+        sidebar.set_edit_enabled(False)
+        item.setText(1, "New")
+        self.assertEqual(item.text(1), " Wall ")
+        self.assertEqual((renamed, lost), ([], [()]))
+
+    def test_the_buttons_stand_in_order_under_the_tree_and_start_off(self):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
+        buttons = [
+            getattr(sidebar, f"_{name}_btn")
+            for name in ("new", "edit", "delete", "duplicate", "new_folder")
+        ]
+        self.assertFalse(any(button.isEnabled() for button in buttons))
+        self.assertFalse(any(button.icon().isNull() for button in buttons))
+        self.assertEqual(buttons[-1].toolTip(), CONDITIONS_SIDEBAR_TOOLTIP_NEW_FOLDER)
+        sidebar.resize(400, 300)
+        sidebar.show()
+        self.app.processEvents()
+        places = [b.mapTo(sidebar, QtCore.QPoint(0, 0)) for b in buttons]
+        lefts = [place.x() for place in places]
+        self.assertEqual(lefts, sorted(set(lefts)))
+        tree = sidebar.tree
+        bottom = tree.mapTo(sidebar, QtCore.QPoint(0, tree.height())).y()
+        self.assertTrue(all(place.y() >= bottom for place in places))
+
+    def test_a_finished_cut_is_completed_once(self):
+        sidebar = self.sidebar(
+            [
+                Condition(uid=uid, name=uid, ref_no=ref_no)
+                for ref_no, uid in enumerate(("c1", "c2", "c3"), 1)
+            ]
+        )
+        sidebar.set_create_folder_enabled(True)
+        sidebar.highlight_conditions({"c1", "c2"})
+        sidebar._cut_selected_conditions()
+        revision = sidebar._condition_clipboard_revision
+        sidebar.complete_cut_paste(["c1"], revision)
+        sidebar.complete_cut_paste(["c2"], revision)
+        self.assertEqual(sidebar._current_copied_condition_uids(), ["c2"])
+        sidebar.highlight_conditions({"c3"})
+        sidebar._cut_selected_conditions()
+        sidebar.complete_cut_paste(["c3"], revision)
+        self.assertEqual(sidebar._current_copied_condition_uids(), ["c3"])
+
+
+class ConditionsSidebarTypedNameTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def load(self, sidebar, names=(), *, conditions=True, folders=True, **values):
+        names = {"c1": "Wall", "f1": "Rooms", **dict(names)}
+        sidebar.load_conditions(
+            {
+                uid: Condition(uid=uid, name=name, ref_no=ref_no, **extra)
+                for ref_no, (uid, name, extra) in enumerate(
+                    (("c1", names["c1"], values), ("c2", "Door", {})), 1
+                )
+                if conditions or uid != "c1"
+            },
+            {
+                uid: BidConditionFolder(uid=uid, name=name)
+                for uid, name in (("f1", names["f1"]), ("f2", "Other"))
+                if folders or uid != "f1"
+            },
+            "Project",
+        )
+
+    def typing(self, uid, text=None):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
+        self.addCleanup(sidebar.close)
+        self.load(sidebar)
+        sidebar.set_edit_enabled(True)
+        sidebar.set_create_folder_enabled(True)
+        sidebar.resize(400, 300)
+        sidebar.show()
+        self.app.processEvents()
+        told = []
+        sidebar.typed_name_lost.connect(lambda: told.append("lost"))
+        sidebar.typed_name_dropped.connect(lambda: told.append("dropped"))
+        for signal in (sidebar.condition_renamed, sidebar.folder_renamed):
+            signal.connect(lambda *args: told.append(args))
+        if uid == "f1":
+            sidebar.start_folder_edit(uid)
+        else:
+            item = sidebar._condition_items[uid]
+            sidebar.tree.setCurrentItem(item, 1)
+            sidebar._on_item_double_clicked(item, 1)
+        if text is not None:
+            self.editor(sidebar).setText(text)
+        return sidebar, told
+
+    def editor(self, sidebar):
+        self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        editors = [
+            editor
+            for editor in sidebar.tree.viewport().findChildren(QtWidgets.QLineEdit)
+            if editor.isVisible()
+        ]
+        self.assertLessEqual(len(editors), 1)
+        return editors[0] if editors else None
+
+    def row_name(self, sidebar, uid):
+        items = sidebar._folder_items if uid == "f1" else sidebar._condition_items
+        return items[uid].text(0 if uid == "f1" else 1)
+
+    def test_a_refresh_keeps_the_field_the_text_and_the_cursor(self):
+        for uid in ("c1", "f1"):
+            for text, anchor, cursor in (
+                ("New \U0001f600 name", 2, 9),
+                ("New \U0001f600 name", 9, 2),
+                ("New name", 5, 5),
+                ("New name", 0, 8),
+                ("", 0, 0),
+                (" ", 1, 1),
+            ):
+                with self.subTest(uid, text=text, anchor=anchor, cursor=cursor):
+                    sidebar, told = self.typing(uid, text)
+                    self.editor(sidebar).setSelection(anchor, cursor - anchor)
+                    for _refresh in range(2):
+                        self.load(sidebar)
+                    editor = self.editor(sidebar)
+                    self.assertEqual(editor.text(), text)
+                    self.assertEqual(editor.cursorPosition(), cursor)
+                    self.assertEqual(editor.selectionLength(), abs(cursor - anchor))
+                    if anchor != cursor:
+                        self.assertEqual(editor.selectionStart(), min(anchor, cursor))
+                    self.assertIs(self.app.focusWidget(), editor)
+                    self.assertEqual(told, [])
+
+    def test_a_kept_name_is_saved_by_enter_and_given_up_by_escape(self):
+        for uid in ("c1", "f1"):
+            for names in ({}, {uid: "Renamed by Bob"}):
+                for key, requested in (
+                    (Qt.Key.Key_Return, [(uid, "New name")]),
+                    (Qt.Key.Key_Escape, []),
+                ):
+                    with self.subTest(uid, names=names, key=key):
+                        sidebar, told = self.typing(uid, "New name")
+                        self.load(sidebar, names)
+                        stored = self.row_name(sidebar, uid)
+                        QTest.keyClick(self.editor(sidebar), key)
+                        self.app.processEvents()
+                        self.assertEqual(told, requested)
+                        self.assertIsNone(self.editor(sidebar))
+                        self.assertEqual(self.row_name(sidebar, uid), stored)
+                        self.assertIsNone(sidebar._editing_folder)
+
+    def test_a_refresh_by_the_save_itself_does_not_open_the_field_again(self):
+        for uid in ("c1", "f1"):
+            for saved in ({uid: "New name"}, {}):
+                with self.subTest(uid, saved=saved):
+                    sidebar, told = self.typing(uid, "New name")
+                    for signal in (sidebar.condition_renamed, sidebar.folder_renamed):
+                        signal.connect(
+                            lambda *_args, panel=sidebar, names=saved: self.load(
+                                panel, names
+                            )
+                        )
+                    QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertEqual(told, [(uid, "New name")])
+
+    def test_a_field_nobody_typed_in_shows_the_new_stored_name(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid)
+                self.load(sidebar, {uid: "Renamed by Bob"})
+                editor = self.editor(sidebar)
+                self.assertEqual(editor.text(), "Renamed by Bob")
+                self.assertEqual(editor.selectedText(), "Renamed by Bob")
+                QTest.keyClick(editor, Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [])
+
+    def test_the_field_follows_a_condition_into_another_folder(self):
+        sidebar, told = self.typing("c1", "New name")
+        sidebar.collapse_all_folders()
+        self.load(sidebar, folder_uid="f2")
+        self.assertEqual(self.editor(sidebar).text(), "New name")
+        self.assertTrue(sidebar._folder_items["f2"].isExpanded())
+        row = sidebar.tree.visualItemRect(sidebar._condition_items["c1"])
+        self.assertTrue(sidebar.tree.viewport().rect().contains(row.center()))
+        self.assertEqual(told, [])
+
+    def test_a_name_whose_row_can_not_be_edited_any_more_is_told_lost_once(self):
+        cases = (
+            ("c1", "deleted", {"conditions": False}, "dropped"),
+            ("c1", "layer hidden", {"layer_visible": False}, "dropped"),
+            ("c1", "right lost", {}, "lost"),
+            ("f1", "deleted", {"folders": False}, "dropped"),
+            ("f1", "right lost", {}, "lost"),
+        )
+        for uid, name, change, signal in cases:
+            for text, lost in (("New", [signal]), ("  ", []), (None, [])):
+                with self.subTest(uid, change=name, text=text):
+                    sidebar, told = self.typing(uid, text)
+                    if name == "right lost":
+                        sidebar.set_edit_enabled(False)
+                        sidebar.set_create_folder_enabled(False)
+                    self.load(sidebar, **change)
+                    self.assertEqual(told, lost)
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertIsNone(sidebar._editing_folder)
+                    self.load(sidebar)
+                    self.assertEqual(told, lost)
+
+    def test_a_highlighted_condition_does_not_end_the_typing(self):
+        for uid in ("c1", "f1"):
+            for reveal in (False, True):
+                with self.subTest(uid, reveal=reveal):
+                    sidebar, told = self.typing(uid, "New name")
+                    self.load(sidebar)
+                    sidebar.highlight_conditions({"c2"}, reveal=reveal)
+                    self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+                    self.load(sidebar)
+                    self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+                    editor = self.editor(sidebar)
+                    self.assertEqual(editor.text(), "New name")
+                    QTest.keyClick(editor, Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertEqual(told, [(uid, "New name")])
+
+    def test_an_awaited_new_folder_or_condition_does_not_end_the_typing(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "New name")
+                sidebar._pending_folder_edit_uid = "f2"
+                sidebar._pending_condition_select_uid = "c2"
+                self.load(sidebar)
+                self.assertEqual(self.editor(sidebar).text(), "New name")
+                self.assertEqual(sidebar.get_selected_condition_uids(), ["c2"])
+                self.assertIsNone(sidebar._pending_folder_edit_uid)
+                QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [(uid, "New name")])
+
+    def test_a_changed_layer_does_not_overwrite_the_typed_name(self):
+        for visible, told_at_enter in (
+            (True, [("c1", "New name")]),
+            (False, ["dropped"]),
+        ):
+            with self.subTest(visible=visible):
+                sidebar, told = self.typing("c1", "New name")
+                conditions = dict(sidebar._conditions)
+                conditions["c1"] = Condition(
+                    uid="c1", name="Wall", ref_no=1, layer_visible=visible
+                )
+                sidebar.apply_layer_visibility_state(conditions)
+                self.assertEqual(self.editor(sidebar).text(), "New name")
+                self.assertEqual(told, [])
+                QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, told_at_enter)
+                self.assertEqual(self.row_name(sidebar, "c1"), "Wall")
+
+    def test_an_emptied_panel_tells_once_that_the_typed_name_is_lost(self):
+        for uid in ("c1", "f1"):
+            for text, lost in (("New", ["dropped"]), ("  ", []), (None, [])):
+                with self.subTest(uid, text=text):
+                    sidebar, told = self.typing(uid, text)
+                    sidebar.clear()
+                    sidebar.clear()
+                    self.load(sidebar)
+                    self.app.processEvents()
+                    self.assertEqual(told, lost)
+                    self.assertIsNone(self.editor(sidebar))
+
+
+class ConditionsSidebarOpenTypeGroupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app()
+
+    def load(self, sidebar, project="Project"):
+        sidebar.load_conditions(
+            {
+                uid: Condition(
+                    uid=uid,
+                    name=uid,
+                    ref_no=ref_no,
+                    cdn_type_uid=type_uid,
+                    cdn_type_name=type_uid or "",
+                    folder_uid=folder_uid,
+                )
+                for ref_no, (uid, type_uid, folder_uid) in enumerate(
+                    (
+                        ("c1", "Post", None),
+                        ("c2", "Beam", None),
+                        ("c3", None, None),
+                        ("c4", "Post", "f1"),
+                    ),
+                    1,
+                )
+            },
+            {"f1": BidConditionFolder(uid="f1", name="Rooms")},
+            project,
+        )
+
+    def sidebar(self):
+        sidebar = ConditionsSidebar(None)
+        self.addCleanup(delete, sidebar)
+        self.load(sidebar)
+        return sidebar
+
+    def group(self, sidebar, condition_uid):
+        return sidebar._condition_items[condition_uid].parent()
+
+    def open_groups(self, sidebar):
+        return {
+            uid
+            for uid in ("c1", "c2", "c3", "c4")
+            if self.group(sidebar, uid).isExpanded()
+        }
+
+    def test_group_by_type_off_and_on_keeps_the_open_groups_open(self):
+        for closed in ((), ("c1",), ("c2", "c3"), ("c4",), ("c1", "c2", "c3", "c4")):
+            with self.subTest(closed=closed):
+                sidebar = self.sidebar()
+                for uid in closed:
+                    self.group(sidebar, uid).setExpanded(False)
+                kept = {"c1", "c2", "c3", "c4"} - set(closed)
+                for _again in range(2):
+                    sidebar.set_group_by_type(False)
+                    self.load(sidebar)
+                    sidebar.set_group_by_type(True)
+                    self.assertEqual(self.open_groups(sidebar), kept)
+
+    def test_a_group_closed_later_stays_closed_at_the_next_refresh(self):
+        sidebar = self.sidebar()
+        sidebar.set_group_by_type(False)
+        sidebar.set_group_by_type(True)
+        self.group(sidebar, "c1").setExpanded(False)
+        self.load(sidebar)
+        self.assertEqual(self.open_groups(sidebar), {"c2", "c3", "c4"})
+
+    def test_the_open_groups_of_another_project_are_forgotten(self):
+        sidebar = self.sidebar()
+        sidebar.set_group_by_type(False)
+        self.load(sidebar, "Other")
+        sidebar.set_group_by_type(True)
+        self.assertEqual(self.open_groups(sidebar), set())
 
 
 class ConditionFolderContinuationTests(unittest.TestCase):

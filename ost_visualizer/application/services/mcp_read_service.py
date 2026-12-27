@@ -40,6 +40,7 @@ from ...domain.services.uom_service import get_uom_label
 from ...shared.texts import (
     MCP_READ_SERVICE_MESSAGE_NO_PAGES_ARE_SELECTED_FOR_THE,
     MCP_READ_SERVICE_MESSAGE_NO_TAKEOFFS_ARE_SELECTED_IN_THE,
+    MCP_READ_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ,
     MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_PAGE_IDS_WERE,
     MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTED_TAKEOFF_IDS_WERE,
     MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_PAGE,
@@ -1054,6 +1055,11 @@ class McpReadService:
             status=_summary_status_for_meta(meta),
             database_id=database_id,
             bid_uid=bid_uid,
+            message=(
+                MCP_READ_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ
+                if bid_data.condition_folders_unread
+                else ""
+            ),
             bid_name=bid.name,
             project_uid=project_uid,
             project_name=project_name or "",

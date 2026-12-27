@@ -309,6 +309,26 @@ class ExportedContentTests(unittest.TestCase):
         self.assertEqual(self.exporter.mesh_uids, ["kept"])
         self.assertEqual(list(self.exporter.materials), ["wall"])
 
+    def test_every_type_of_condition_is_exported(self):
+        square = [0.0, 0.0, 50.0, 0.0, 50.0, 50.0, 0.0, 50.0]
+        positions = {
+            Condition.TYPE_LINEAR: square[:4],
+            Condition.TYPE_AREA: square,
+            Condition.TYPE_COUNT: square[:2],
+            Condition.TYPE_ATTACHMENT: square[:2],
+        }
+        conditions = [
+            self._wall(str(kind), condition_type=kind, width=2.0, depth=2.0)
+            for kind in positions
+        ]
+        takeoffs = [
+            Takeoff(str(kind), str(kind), "page", "a", position=position)
+            for kind, position in positions.items()
+        ]
+        self.assertTrue(self._export(conditions, takeoffs))
+        self.assertEqual(self.exporter.mesh_uids, ["0", "1", "2", "3"])
+        self.assertEqual(sorted(self.exporter.materials), ["0", "1", "2", "3"])
+
     def test_a_takeoff_without_a_usable_mesh_is_left_out(self):
         triangle = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
         meshes = {
@@ -328,6 +348,24 @@ class ExportedContentTests(unittest.TestCase):
 
 
 class MaterialNameControlCharacterTests(unittest.TestCase):
+    def test_characters_other_programs_refuse_become_underscores(self):
+        for mark in " /\\:;*?<>|.()[]{}":
+            with self.subTest(mark=mark):
+                name = BaseExporter._sanitize_material_name(f"A{mark}B")
+                self.assertEqual(name, "A_B")
+
+    def test_quotes_and_commas_are_left_out(self):
+        self.assertEqual(BaseExporter._sanitize_material_name("8\"x6',B"), "Mat_8x6B")
+
+    def test_a_name_that_starts_with_a_digit_or_is_empty_gets_a_usable_name(self):
+        for name, expected in (
+            ("8_WALL", "Mat_8_WALL"),
+            ("W8", "W8"),
+            ("'", "Unknown"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(BaseExporter._sanitize_material_name(name), expected)
+
     def test_control_characters_become_underscores(self):
         controls = "".join(chr(code) for code in range(0x20)) + "\x7f"
         sanitized = BaseExporter._sanitize_material_name("A" + controls + "B")

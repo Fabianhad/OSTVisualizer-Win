@@ -71,6 +71,10 @@ class FakeProjectData:
         self.pages = pages
         self.conditions = conditions
         self.takeoffs = takeoffs
+        self.folders_unread = False
+
+    def are_condition_folders_unread(self):
+        return self.folders_unread
 
     def get_current_bid_ref(self):
         return self.bid_ref

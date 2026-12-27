@@ -1064,6 +1064,9 @@ class ConditionUomConsistencyTests(unittest.TestCase):
             current_bid=Bid(uid="2", name="Imperial", measure_base=0),
             bid_conditions={active_condition.uid: active_condition},
             bid_condition_folders={},
+            bid_layers=[],
+            stored_layer_names={},
+            bid_layer_visibility={},
         )
         service = ProjectDataService(model)
         other_condition = normalize_condition_uoms_for_system(
@@ -2823,12 +2826,12 @@ class ProjectDataServiceLayerStateTests(unittest.TestCase):
                 BidLayer("blank", "b1", "", False, 10),
             ]
         )
-        self.assertEqual(self.aggregate.bid_layer_visibility["ann"], False)
+        self.assertEqual(self.aggregate.bid_layer_visibility["ann"], True)
         self.assertEqual(self.aggregate.bid_layer_names_by_uid["ann"], "annotation")
         self.assertEqual(self.aggregate.bid_layer_visibility_by_name["image"], True)
         self.assertNotIn("", self.aggregate.bid_layer_visibility)
         self.assertNotIn("blank", self.aggregate.bid_layer_names_by_uid)
-        self.assertEqual(self.service.get_hidden_layer_uids(), {"ann", "blank"})
+        self.assertEqual(self.service.get_hidden_layer_uids(), {"blank"})
         self.assertIs(self.service.is_annotation_layer_visible(), True)
         self.service.set_bid_layer_visibility(
             [BidLayer("ann", "b1", "Annotation", False, 1)]

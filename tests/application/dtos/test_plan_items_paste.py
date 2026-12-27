@@ -168,7 +168,6 @@ class PreparePlanItemsPasteEdgeTests(unittest.TestCase):
         self.assertEqual(same.annotation_specs[0], keep)
 
     def test_cross_bid_clearing_applies_whichever_bid_uid_sorts_first(self):
-        # Only inequality of the two bid uids matters, not their string order.
         for destination in ("a-before-source", "zz-after-source"):
             with self.subTest(destination=destination):
                 prepared = prepare_plan_items_paste_payload(

@@ -73,6 +73,7 @@ from ..texts import (
     EXPORT_HANDLER_TITLE_NO_BID_SELECTED,
     EXPORT_HANDLER_TITLE_NO_DATA,
     EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
+    EXPORT_HANDLER_TITLE_OVERLAY_LEFT_OUT,
     EXPORT_HANDLER_TITLE_REPLACE_FILE,
     PROGRESS_DIALOG_LABEL_EXPORTING,
 )
@@ -242,13 +243,6 @@ class ExportHandler:
             )
             return
         pages_data = self._build_pdf_export_snapshot(page_uids)
-        if not pages_data:
-            show_warning(
-                self.window,
-                EXPORT_HANDLER_TITLE_NO_VALID_PAGES,
-                EXPORT_HANDLER_MESSAGE_NO_VALID_PAGES_SELECTED_FOR_EXPORT,
-            )
-            return
         source_path_identities = {
             _path_identity(path)
             for page_data in pages_data
@@ -322,6 +316,12 @@ class ExportHandler:
                 if result.warnings:
                     msg = "\n\n".join((msg, *result.warnings))
                 show_info(self.window, EXPORT_HANDLER_TITLE_EXPORT_COMPLETE, msg)
+                if result.left_out_overlays and isValid(self.window):
+                    show_warning(
+                        self.window,
+                        EXPORT_HANDLER_TITLE_OVERLAY_LEFT_OUT,
+                        "\n\n".join(result.left_out_overlays),
+                    )
             else:
                 self._report_export_failure("PDF", result, worker_error)
         except Exception as exc:
@@ -339,7 +339,7 @@ class ExportHandler:
         valid_pages = []
         for page_uid in page_uids:
             page = self.project_data.get_page(page_uid)
-            if not page or page.width_pts <= 0 or page.height_pts <= 0:
+            if not page:
                 continue
             valid_pages.append(page)
         if not valid_pages:
@@ -382,7 +382,7 @@ class ExportHandler:
         pages_data: list[PageExportData] = []
         for page_uid in page_uids:
             page = self.project_data.get_page(page_uid)
-            if not page or page.width_pts <= 0 or page.height_pts <= 0:
+            if not page:
                 continue
             pages_data.append(
                 PageExportData(

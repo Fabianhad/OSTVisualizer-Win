@@ -1410,7 +1410,13 @@ infrastructure ----------|
   slow, worst on high-DPI screens. The
   Move and Align Overlay Image previews render both drawings within the
   whole-page budget (`PageCache.BASE_RASTER_MAX_PIXELS`, 20 MP), never at the
-  full interactive scale. The whole-page pictures are built for the placement
+  full interactive scale. That budget is for pictures above their native scale: a
+  scan is drawn at native scale as long as its picture, counted at 72 dpi, fits the
+  limit of one cached picture (96 MB); a larger one is reduced and stretched over
+  the paper, so the drawn size is always the native size. "Disable high resolution
+  images" never enlarges a scan. The preview of a scan spans the page width in the
+  scan's own shape and is requested at the native scan scale, never at the
+  overlay's raster scale. The whole-page pictures are built for the placement
   in `_current_render_identity`; the overlay writes change the page's
   placement before the view is told (the projection runs only when the write
   completes, later on SQL Server or a queued write), so before a zoom or pan
@@ -1526,7 +1532,20 @@ infrastructure ----------|
   its rect. When the drawing file has another size than the stored page, the overlay
   keeps its stored place and size in points: `CompositeRenderer._drawing_size_pts`
   gives the drawing's size, and `PageLoaderMixin._overlay_scene_transform` turns
-  about the shown page (`_page_scene_size`), like the takeoffs.
+  about the shown page (`_page_scene_size`), like the takeoffs. The native 3D plane
+  follows the same rule (`NativePageImagePlaneProvider`): Original and Show Both take
+  the drawing's own size, Overlay alone the stored page size, and the drawing keeps
+  its place on a turned or flipped sheet. `page_width` and `page_height` of
+  `PageVisualizationMetadataService` stay unturned: only the HTML export uses them,
+  and it does not turn the drawing yet.
+  The PDF export never drops a selected page because of its stored size:
+  `PDFExporter._refuse_pages_without_a_size` stops before anything is written and
+  names every page with a stored width or height of 0 whose drawing is not a PDF; a
+  PDF drawing gives the size. With Show Both, an overlay without a size or on a page
+  without a valid scale is left out with a warning (`left_out_overlays`). A scan
+  keeps its own proportions, and picture pages use
+  `QPageSize.SizeMatchPolicy.ExactMatch`, because the default policy snaps to a paper
+  size within about 3 points and moves the scan.
   An overlay shown alone that cannot be read or placed (page
   without a valid scale, angle without a stored size) stops the export with a
   message (`_overlay_is_unusable`). An overlay shown alone that can be placed but lies
@@ -2946,7 +2965,13 @@ says something else, these win.
   (`is_bid_locked_refusal`, `utils/lock_refusal.py`). No dialog; the log names no
   value. Condition, folder and layer writes and a name that was being typed
   (`typed_name_lost`) are told as well; resolve the bid lock before rebuilding
-  these lists.
+  these lists. The Conditions panel keeps the open name field over a rebuild (text,
+  cursor and selection: `_TypedName`, `_continue_typed_name`), so there the lock is
+  told at Enter. `typed_name_dropped` means that the panel was emptied or the row
+  can no longer be edited, and is always told. `_NameDelegate` fills an open field
+  once and marks it when its value is entered, so the save's own rebuild does not
+  open it again. The Layers panel still drops the name on a refresh, and without a
+  message when it is emptied.
 - Waiting changes file in use: `WaitingSqlChangeKeeper` treats an `OSError` from
   the journal as in use and only a `ValueError` as damaged (kept aside as
   `.unreadable-`). A file in use is never moved, written or deleted; changes stay
@@ -2987,6 +3012,10 @@ says something else, these win.
   behind a notice, and opening the panel again emits `read_again_requested`.
   `BidLoadResult.condition_folders_unread` carries a failed folder read to the
   Conditions panel.
+- A layer or condition type that was saved for certain stays in the open list when
+  that list cannot be read again (`SavedEntryList`,
+  `UIEventCoordinator.show_saved_layer`). Never keep an entry after an uncertain
+  commit. The next successful read replaces the list.
 - Cover Sheet and New Project stay open when their edit lock is lost
   (`ModalEditLeaseSession(loss_recovery=...)`): OK asks for the lock again and
   compares with the versions captured at opening. On Access the save runs before
@@ -3043,8 +3072,9 @@ check (state in `tests/quality_review.json`).
   its commit (rolled back). A failed commit is `DatabaseCommitError` and must not
   be called "not saved": slots answer it with `save_or_reload` or
   `_reloads_after_a_failed_commit`, callbacks of a data window with
-  `save_for_dialog` (`presentation/utils/uncertain_save.py`). Not done yet: new bid,
-  new project, Cover Sheet, page scale of a detached window and delayed settings.
+  `save_for_dialog` (`presentation/utils/uncertain_save.py`). Not done yet: adding,
+  renaming and moving a layer in the layers windows, the .ost import, accepting or
+  undoing an AI takeoff, and the reload after the first save of a new project.
   Page writes catch `DatabaseWriteError` in
   `ProjectWriteService` and answer False.
 - Refused page changes and refused Access layer changes are told through
@@ -3077,10 +3107,17 @@ check (state in `tests/quality_review.json`).
   the background bid load, never on the Qt thread. AI proposals that create
   conditions, and an undo that removes the session folder, are refused while
   layers or condition folders are unread; MCP `list_layers` answers with a read
-  error.
+  error. `apply_changeset` refuses a changeset with new conditions
+  (`condition_folders_unreadable`) and keeps its status; the check in
+  `AiChangesetApplier` stays as the second guard. MCP `get_summary` lists the
+  conditions without folders and says so in `message`.
 - Layers are merged by name without regard to case and outer spaces; stored names
   never change. Edit Condition keeps a stored layer that is not in the list when
-  the field is left blank.
+  the field is left blank. Layers listed as one share one visibility in memory:
+  `ProjectDataService` applies the listed layer to every uid of
+  `get_layer_uids_shown_as` (conditions, annotations, page image). Only the listed
+  uid is stored. The HTML export ties conditions to the listed uid with
+  `get_bid_conditions_on_listed_layers`.
 - A row damaged outside the app is confined to its bid: the reader notes it in
   `damaged_rows_by_bid`, the reconciliation keeps the last good picture until a
   full re-read of that bid is sound, and the connection stays healthy with the
@@ -3183,8 +3220,9 @@ check (state in `tests/quality_review.json`).
 - Check tools: a stale entry of any allowlist or baseline of `check_ui_texts`
   fails the check, `tools/error_dialog_allowlist.json` included. A test that
   calls `main()`, `get_hwid_provider` or `HWIDGenerator` without an identity
-  path or repository must replace them in the same function
-  (`test_app_composition_isolation.py`). `lint.select` and `lint.ignore` of
+  path or repository must replace them so that the replacement is in force at the
+  use: in the body of a `with`, under a decorator, or after `start` or
+  `enter_context` (`test_app_composition_isolation.py`). `lint.select` and `lint.ignore` of
   `ruff.toml` are pinned in `KNOWN_RULES` of `test_ruff_guard.py`; change both
   together.
 
@@ -3504,7 +3542,10 @@ Successful annotation deletion invalidates matching peer-window history through
 ANNOTATION_LIFETIMES_DELETED without refreshing graphics. The originating history
 retains its own restore mapping. Late SQL deletion completion still notifies peers
 when its local history generation has been invalidated. Detached forward completion
-must check its original history token before recording history. Geometry replay
+must check its original history token before recording history. Specs that bring a
+deleted annotation back set `is_restored`: the writer then keeps links to takeoffs
+that still exist in the bid and the stored `Origin` of a named view. Copies never set
+it. Geometry replay
 uses the shared Page-scale conversion on MDB and SQL, retaining rotation values.
 BidTexts Position preserves float precision, and text decoding preserves significant
 whitespace. Annotation text is stored as Windows-1252, as On-Screen Takeoff does;
@@ -3514,7 +3555,14 @@ the plan view handler and the detached window refuse text and callout text that 
 cannot hold before an insert or text edit, on Access and SQL ("Annotation Text", a
 sentence that names the character and its code point).
 Raw OST export/import uses the same Windows-1252 Name mapping for BidTexts and
-BidCallOuts on MDB and SQL. Other text blobs retain UTF-8. Raw serialization
+BidCallOuts on MDB and SQL. `WINDOWS_1252_BLOB_COLUMNS` in
+`mdb/components/serialization.py` lists every table and column stored that way; the
+notes in `NOTE_BLOB_COLUMNS` (Bids, BidConditions and BidZones `Notes`, BidComments
+`Comment`) belong to it. Every other text blob keeps UTF-8 until On-Screen
+Takeoff's bytes were measured. Stored notes are never guessed or converted.
+`refuse_unstorable_notes` (Cover Sheet, new bid, Edit Condition) refuses a note with
+a character Windows-1252 lacks before the save, and `OstImporter` refuses the whole
+file before the writer is called; both name the character. Raw serialization
 receives table/column identity and rejects unsupported binary text encoding
 instead of dropping bytes; it must not guess an encoding from byte validity.
 Tab and Shift+Tab leave every inline editor (`setTabChangesFocus` in

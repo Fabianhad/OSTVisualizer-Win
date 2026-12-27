@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import gc
 import importlib
 import json
@@ -33,6 +34,9 @@ from ost_visualizer.application.dtos.file_import_args import (
     RejectedProjectFileArg as _A3Rejected,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.services.base_write_service import BaseWriteService
 from ost_visualizer.application.services.file_loading_service import FileLoadingService
 from ost_visualizer.application.services.project_operations_service import (
@@ -1105,7 +1109,9 @@ class MainWindowDeferredShutdownTests(unittest.TestCase):
         aborts = []
         shows = []
         window._deferred_persistence_manager = SimpleNamespace(
-            abort_shutdown=lambda: aborts.append(True), waiting_settings=lambda: 0
+            abort_shutdown=lambda: aborts.append(True),
+            waiting_settings=lambda: 0,
+            refused_while_closing=lambda: True,
         )
         window.hide = lambda: None
         window.show = lambda: shows.append(True)
@@ -1766,6 +1772,7 @@ class MainWindowShutdownSequenceTests(unittest.TestCase):
             abort_shutdown=lambda: events.append("abort_shutdown"),
             drop_waiting_saves=lambda: events.append("drop_waiting_saves"),
             waiting_settings=lambda: 0,
+            refused_while_closing=lambda: True,
         )
         collaboration = SimpleNamespace(
             shutdown_state=state,
@@ -2664,6 +2671,62 @@ class MainWindowAbandonedCloseTests(sql_coordinator._SecondPassBase):
             MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT, self.log
         )
         self.assert_works_as_before_the_close(plan)
+
+    def lose_a_setting(self):
+        service = FakeProjectWriteService()
+        service.expected_deferred_write_blocked = True
+        self.deferred._write_service = service
+        self.deferred.schedule_page_invert("other.mdb", "p1", True)
+
+    def save_a_setting_uncertainly(self):
+        self.deferred.schedule(
+            "setting",
+            ("setting", "uncertain.mdb"),
+            "uncertain setting",
+            Mock(side_effect=DatabaseCommitError("HY000")),
+        )
+
+    def test_a_close_stopped_by_an_uncertain_save_calls_only_refused_settings_lost(
+        self,
+    ):
+        self.deferred.save_uncertain.connect(
+            lambda db_path: self.log.append(f"uncertain {db_path}")
+        )
+        uncertain = "uncertain uncertain.mdb"
+        lost = MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT
+        for settings, told in (
+            ([self.lose_a_setting], ["show", lost]),
+            ([self.save_a_setting_uncertainly], [uncertain, "show"]),
+            (
+                [self.lose_a_setting, self.save_a_setting_uncertainly],
+                [uncertain, "show", lost],
+            ),
+        ):
+            with self.subTest([setting.__name__ for setting in settings]):
+                for setting in settings:
+                    setting()
+                self.log.clear()
+                self.close_again()
+                self.assertEqual(self.log, ["hide", *told])
+                self.assertFalse(self.window._collaboration_shutdown_pending)
+                self.log.clear()
+                self.close_again()
+                self.assertEqual(self.log, ["hide", "stop"])
+                self.window._collaboration_shutdown_pending = False
+                self.deferred.abort_shutdown()
+
+    def test_an_uncertain_save_and_a_setting_still_refused_ask_and_can_close(self):
+        self.deferred.save_uncertain.connect(
+            lambda db_path: self.log.append(f"uncertain {db_path}")
+        )
+        self.save_a_setting_uncertainly()
+        self.refuse_a_setting_of_another_file()
+        self.answer_refused_settings(True)
+        self.close_again()
+        self.assertEqual(
+            self.log,
+            ["hide", "uncertain uncertain.mdb", "show", "asked 1", "hide", "stop"],
+        )
 
     def test_wait_after_the_connection_dropped_leaves_everything_as_before(self):
         self.save(self.first, "waiting")
@@ -4610,6 +4673,7 @@ class DialogLifecycleTests(unittest.TestCase):
                 return "created.mdb"
 
         window = MainWindow.__new__(MainWindow)
+        window._saved_files_service = Mock(notices_held=contextlib.nullcontext)
         window.app_controller = FakeAppController()
         original_dialog = main_window_module.ProgressDialog
         _dialog_lifecycle_support_FakeProgressDialog.instances = []
@@ -4644,6 +4708,7 @@ class DialogLifecycleTests(unittest.TestCase):
                 return None
 
         window = MainWindow.__new__(MainWindow)
+        window._saved_files_service = Mock(notices_held=contextlib.nullcontext)
         window.app_controller = FakeAppController()
         original_dialog = main_window_module.ProgressDialog
         _dialog_lifecycle_support_FakeProgressDialog.instances = []
@@ -4668,6 +4733,7 @@ class DialogLifecycleTests(unittest.TestCase):
 
     def test_create_database_progress_dialog_that_raises_is_still_released(self):
         window = MainWindow.__new__(MainWindow)
+        window._saved_files_service = Mock(notices_held=contextlib.nullcontext)
         dialog = Mock()
         dialog.exec.side_effect = _exec_failed()
         with (
@@ -4683,6 +4749,7 @@ class DialogLifecycleTests(unittest.TestCase):
 
     def test_create_database_worker_error_is_logged_and_reports_no_path(self):
         window = MainWindow.__new__(MainWindow)
+        window._saved_files_service = Mock(notices_held=contextlib.nullcontext)
         window.app_controller = SimpleNamespace(
             create_new_database=lambda *_args, **_kwargs: None
         )
@@ -4736,6 +4803,7 @@ class DialogLifecycleTests(unittest.TestCase):
     def test_create_database_progress_stops_after_main_window_destruction(self):
         _dialog_lifecycle_support__app()
         window = MainWindow.__new__(MainWindow)
+        window._saved_files_service = Mock(notices_held=contextlib.nullcontext)
         QtWidgets.QMainWindow.__init__(window)
         window.app_controller = SimpleNamespace(create_new_database=lambda *_args: "x")
         cleaned = []
@@ -6150,6 +6218,7 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
         for code, path, expected in cases:
             with self.subTest(code=code, path=path):
                 window = MainWindow.__new__(MainWindow)
+                window._saved_files_service = Mock(notices_held=contextlib.nullcontext)
                 window.app_controller = Controller(path)
 
                 class Dialog(_dialog_lifecycle_support_FakeProgressDialog):

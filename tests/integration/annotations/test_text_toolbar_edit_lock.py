@@ -530,6 +530,80 @@ class TextToolbarWaitsForTheSaveTests(_Case):
         self.finish(MutationOutcomeStatus.COMMITTED)
         self.assertIs(QtWidgets.QApplication.focusWidget(), self.plan)
 
+    def refresh_with_new_labels(self):
+        build = self.plan._build_current_overlay_items
+
+        def build_with_labels(*args):
+            build(*args)
+            self.labels = {row.uid: self.label(row.uid) for row in self.takeoffs}
+
+        with patch.object(self.plan, "_build_current_overlay_items", build_with_labels):
+            refreshed = self.plan.refresh_current_page_overlays(
+                self.plan._current_page,
+                self.takeoffs,
+                {},
+                {},
+                bid_ref=self.plan._current_bid_ref,
+                annotations=[],
+                force_overlay_refresh=True,
+            )
+        self.assertIs(refreshed, True)
+
+    def test_a_page_refresh_during_the_save_keeps_the_toolbar_closed(self):
+        self.press(self.plan._condition_text_bold_btn)
+        old_label = self.labels["7"]
+        self.refresh_with_new_labels()
+        self.assertIsNot(self.labels["7"], old_label)
+        self.assertIs(self.plan._selected_text_item, self.labels["7"])
+        self.assertFalse(self.plan._condition_text_italic_btn.isEnabled())
+        self.press(self.plan._condition_text_italic_btn)
+        self.assertEqual(len(self.saves), 1)
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertTrue(self.plan._condition_text_italic_btn.isEnabled())
+        self.press(self.plan._condition_text_italic_btn)
+        self.assertEqual(len(self.saves), 2)
+
+    def test_a_label_chosen_again_during_its_save_takes_no_input(self):
+        self.press(self.plan._condition_text_bold_btn)
+        self.select("8")
+        self.assertTrue(self.plan._condition_text_italic_btn.isEnabled())
+        self.select("7")
+        self.assertTrue(self.current.toolbar_visible())
+        self.assertFalse(self.plan._condition_text_italic_btn.isEnabled())
+        self.press(self.plan._condition_text_italic_btn)
+        self.assertEqual(len(self.saves), 1)
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertTrue(self.plan._condition_text_italic_btn.isEnabled())
+
+    def test_every_control_waits_for_the_save_and_opens_no_dialog(self):
+        plan = self.plan
+        controls = (
+            plan._condition_text_font_combo,
+            plan._condition_text_size_combo,
+            plan._condition_text_bold_btn,
+            plan._condition_text_italic_btn,
+            plan._condition_text_underline_btn,
+            plan._condition_text_color_btn,
+        )
+        self.assertEqual({item.isEnabled() for item in controls}, {True})
+        self.press(plan._condition_text_bold_btn)
+        self.assertEqual({item.isEnabled() for item in controls}, {False})
+        with patch.object(view_module.QColorDialog, "getColor") as dialog:
+            self.press(plan._condition_text_color_btn)
+        dialog.assert_not_called()
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertEqual({item.isEnabled() for item in controls}, {True})
+
+    def test_a_label_left_during_its_save_frees_the_toolbar_for_the_next_text(self):
+        self.press(self.plan._condition_text_bold_btn)
+        self.plan._clear_text_selection()
+        self.finish(MutationOutcomeStatus.COMMITTED)
+        self.assertFalse(self.current.toolbar_visible())
+        self.select("8")
+        self.assertTrue(self.current.toolbar_visible())
+        self.press(self.plan._condition_text_bold_btn)
+        self.assertEqual([save[3][0][0] for save in self.saves], ["7", "8"])
+
 
 class LockRefusalIsAStatusMessageTests(_Case):
     """2026-12-18: a refused lock opened an Editing Unavailable dialog; it is

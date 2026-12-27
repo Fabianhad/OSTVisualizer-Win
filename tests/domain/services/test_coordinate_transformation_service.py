@@ -189,7 +189,6 @@ class OSTCoordinateSystemStateTests(unittest.TestCase):
 
 class OSTCoordinateSystemUnitConversionTests(unittest.TestCase):
     def setUp(self):
-        # ratio = 6 / 2 = 3 sheet-units per inch, view scale 2.
         self.system = OSTCoordinateSystem(
             {"scale_factor1": 2.0, "scale_factor2": 6.0, "view_scale": 2.0}
         )
@@ -234,7 +233,6 @@ class OSTCoordinateSystemUnitConversionTests(unittest.TestCase):
 
 class OSTCoordinateSystemThreeDTests(unittest.TestCase):
     def setUp(self):
-        # ratio 2; 600x800 pt page (8.333 x 11.111 in).
         self.info = {
             "scale_factor1": 1.0,
             "scale_factor2": 2.0,
@@ -269,7 +267,6 @@ class OSTCoordinateSystemThreeDTests(unittest.TestCase):
 
     def test_rotation_90_projects_onto_the_rotated_page(self):
         system = OSTCoordinateSystem({**self.info, "rotation": 90})
-        # PDF point of OST (10,20): (360, 80) unrotated -> (720, 360) on the 800x600 page.
         _close(
             self,
             [system.transform_to_3d(10.0, 20.0)],
@@ -283,14 +280,12 @@ class OSTCoordinateSystemThreeDTests(unittest.TestCase):
 
     def test_each_flip_mirrors_within_the_page_before_projection(self):
         flipped_x = OSTCoordinateSystem({**self.info, "flip_x": True})
-        # PDF (360, 80) -> flip X -> (240, 80); page height stays 800.
         _close(
             self,
             [flipped_x.transform_to_3d(10.0, 20.0)],
             [(-240.0 / 72.0, (800.0 - 80.0) / 72.0)],
         )
         flipped_y = OSTCoordinateSystem({**self.info, "flip_y": True})
-        # PDF (360, 80) -> flip Y -> (360, 720).
         _close(
             self,
             [flipped_y.transform_to_3d(10.0, 20.0)],
@@ -429,10 +424,6 @@ class OSTCoordinateSystemNonIntegralAndTinyPageTests(unittest.TestCase):
     def test_the_centre_of_a_rotated_page_smaller_than_one_ost_unit_stays_the_centre(
         self,
     ):
-        # A 36 pt square page at ratio 1 is only half an OST unit wide. Its centre
-        # (0.25, 0.25) is the centre of the page whatever the rotation, i.e. 18 pt in
-        # both pdf axes, so the 3D point is (-18/72, (36 - 18)/72) = (-0.25, 0.25).
-        # This needs the page-corner box (0 .. width/72*ratio) to be computed exactly.
         for rotation in (90, 180, 270):
             with self.subTest(rotation=rotation):
                 system = OSTCoordinateSystem(

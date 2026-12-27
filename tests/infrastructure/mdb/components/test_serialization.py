@@ -8,7 +8,7 @@ from ost_visualizer.infrastructure.mdb.components.serialization import (
     TEXT_POSITION_TABLES,
     coerce_binary_column_value,
     decode_annotation_text,
-    decode_text_blob,
+    decode_note_text,
     encode_annotation_text,
     encode_position,
     encode_text_blob,
@@ -161,20 +161,18 @@ class TextBlobAndPositionEncodingTests(unittest.TestCase):
         self.assertIs(encode_text_blob(payload), payload)
         self.assertEqual(encode_text_blob(7), 7)
 
-    def test_text_blob_decoding_handles_empty_bytes_text_and_invalid_utf8(self):
+    def test_note_decoding_reads_windows_1252_bytes_and_keeps_text(self):
         for empty in (None, b"", "", 0, bytearray()):
             with self.subTest(empty=empty):
-                self.assertEqual(decode_text_blob(empty), "")
-        self.assertEqual(decode_text_blob(b"caf\xc3\xa9"), "caf\u00e9")
-        self.assertEqual(decode_text_blob(bytearray(b"memo")), "memo")
-        self.assertEqual(decode_text_blob(b"ok\xffend"), "ok\ufffdend")
-        self.assertEqual(decode_text_blob("already text"), "already text")
-        self.assertEqual(decode_text_blob(42), "42")
+                self.assertEqual(decode_note_text(empty), "")
+        self.assertEqual(decode_note_text(b"5 \x80 \x93caf\xe9\x94"), "5 € “café”")
+        self.assertEqual(decode_note_text(bytearray(b"memo")), "memo")
+        self.assertEqual(decode_note_text("already text"), "already text")
+        self.assertEqual(decode_note_text(42), "42")
 
-    def test_text_blob_roundtrip_keeps_non_ascii_text(self):
-        for text in ("caf\u00e9", "\u4e2d\u6587", "tab\tnewline\n"):
-            with self.subTest(text=text):
-                self.assertEqual(decode_text_blob(encode_text_blob(text)), text)
+    def test_notes_keep_every_byte_and_their_line_breaks(self):
+        data = b"one\r\ntwo\n" + bytes(range(256))
+        self.assertEqual(encode_annotation_text(decode_note_text(data)), data)
 
     def test_binary_column_coercion_only_encodes_strings(self):
         self.assertEqual(coerce_binary_column_value("caf\u00e9"), b"caf\xc3\xa9")

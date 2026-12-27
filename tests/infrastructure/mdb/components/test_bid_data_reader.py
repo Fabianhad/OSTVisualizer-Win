@@ -176,6 +176,10 @@ class _SqliteBidReader(RawBidReaderMixin, BidDataReaderMixin):
     def _record_caught_read_error(_exc, _file_path=None):
         return False
 
+    @staticmethod
+    def _hydrates_bid_navigation_snapshots():
+        return False
+
 
 class BidDataReaderPersistenceTests(unittest.TestCase):
     def test_bid_dictionary_readers_reject_duplicate_authoritative_uids(self):
@@ -276,6 +280,28 @@ class BidDataReaderPersistenceTests(unittest.TestCase):
                             "They are shown at the top level."
                         )
                     ],
+                )
+
+    def test_sound_condition_folders_keep_their_parents_and_log_nothing(self):
+        for rows in ((), ((7, None), (8, 7), (9, 8), (10, 0))):
+            with self.subTest(rows=rows):
+                conn = sqlite3.connect(":memory:")
+                conn.execute(
+                    "CREATE TABLE BidConditionFolders "
+                    "(UID INTEGER, BidUID INTEGER, Name TEXT, ParentUID INTEGER)"
+                )
+                conn.executemany(
+                    "INSERT INTO BidConditionFolders VALUES (?, 1, 'Folder', ?)",
+                    rows,
+                )
+                ops = _SqliteMdbOps(conn)
+                with self.assertNoLogs(ops.logger, "DEBUG"):
+                    folders = MdbReader._parse_bid_condition_folders_for_bid(
+                        ops, _SqliteConnectionWrapper(conn), "1", _SqliteSchema(conn)
+                    )
+                self.assertEqual(
+                    {uid: folder.parent_uid for uid, folder in folders.items()},
+                    {str(uid): str(parent or "") for uid, parent in rows},
                 )
 
     def test_bid_area_reader_rejects_missing_or_cross_bid_parent(self):
@@ -883,7 +909,7 @@ class BidDataReaderTests(unittest.TestCase):
                     5,
                     11,
                     0,
-                    "note \u00e9".encode("utf-8"),
+                    "note \u00e9".encode("cp1252"),
                     -1,
                     0,
                     -1,
@@ -2215,6 +2241,31 @@ class BidLayerReaderTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "BidLayers contains duplicate UID 1"):
             _SqliteBidReader(conn).get_bid_layers_for_sidebar("x.mdb", "7")
+
+    def test_only_a_shared_database_leaves_a_damaged_locked_default_layer_out(self):
+        class Shared(_SqliteFullReader):
+            def _hydrates_bid_navigation_snapshots(self):
+                return True
+
+        for uid in (0, -1, None):
+            with self.subTest(uid=uid):
+                conn = self._layer_db()
+                columns = ("UID", "BidUID", "Name", "IsTemplate", "IsLocked")
+                _insert(conn, "BidLayers", columns, [(uid, None, "z", 1, 1)])
+                shared = Shared(conn)
+                self.assertEqual(
+                    {
+                        layer.uid
+                        for layer in shared.get_bid_layers_for_sidebar("x", "7")
+                    },
+                    {"1", "2", "30", "31", "33"},
+                )
+                for read in (
+                    _SqliteFullReader(conn).get_bid_layers_for_sidebar,
+                    shared.get_bid_layers_to_edit,
+                ):
+                    with self.assertRaises(MalformedBidOwnedUidError):
+                        read("x", "7")
 
     def test_default_layers_are_the_template_layers_in_sequence_order(self):
         layers = _SqliteBidReader(self._layer_db()).get_default_layers("x.mdb")
@@ -4811,7 +4862,7 @@ class RealAccessReaderScenarios:
                 MeasureBase=1,
                 CreateDateTime=dt.datetime(2024, 3, 5, 14, 7, 9),
                 BidDate=dt.datetime(2024, 1, 2),
-                Notes="caf\u00e9 \u00d1".encode("utf-8"),
+                Notes="caf\u00e9 \u00d1".encode("cp1252"),
                 IsAccepted=True,
                 TakeoffIncrements=0.5,
                 HoursPerDay=8,
@@ -4990,7 +5041,7 @@ class RealAccessReaderScenarios:
                 RoundQuantity=True,
                 RoundUp=0.25,
                 DisplayName=True,
-                Notes="Notas: caf\u00e9 \u00f1".encode("utf-8"),
+                Notes="Notas: caf\u00e9 \u00f1".encode("cp1252"),
             ),
             ins(
                 "BidConditions",

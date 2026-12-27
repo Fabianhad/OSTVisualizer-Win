@@ -627,14 +627,16 @@ class TwoDTakeoffRingTests(unittest.TestCase):
     def test_takeoffs_without_condition_or_enough_position_are_omitted(self):
         area = Condition(uid="area", condition_type=Condition.TYPE_AREA)
         linear = Condition(uid="linear", condition_type=Condition.TYPE_LINEAR)
+        unknown = Condition(uid="unknown", condition_type=9)
         takeoffs = [
+            Takeoff(uid="untyped", condition_uid="unknown", position=[1, 1]),
             Takeoff(uid="orphan", condition_uid="foreign", position=[0, 0, 1, 0, 1, 1]),
             Takeoff(uid="two-points", condition_uid="area", position=[0, 0, 1, 0]),
             Takeoff(uid="one-point-line", condition_uid="linear", position=[0, 0]),
             Takeoff(uid="empty", condition_uid="area", position=[]),
             Takeoff(uid="ok", condition_uid="area", position=[0, 0, 1, 0, 1, 1]),
         ]
-        entries, callouts = self.process([area, linear], takeoffs)
+        entries, callouts = self.process([area, linear, unknown], takeoffs)
         self.assertEqual([entry["takeoff_uid"] for entry in entries], ["ok"])
         self.assertEqual(callouts, [])
 
@@ -680,6 +682,16 @@ class TwoDTakeoffRingTests(unittest.TestCase):
         # Only the takeoff outside the page's selected Area is recolored.
         self.assertEqual(by_uid["t-named"]["color"], "#010203")
         self.assertEqual(by_uid["t-unnamed"]["color"], "#996633")
+
+    def test_an_entry_without_a_page_or_a_layer_has_blank_ids(self):
+        condition = Condition(uid="condition-1", condition_type=Condition.TYPE_AREA)
+        takeoff = Takeoff(
+            uid="t",
+            condition_uid="condition-1",
+            position=[0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+        )
+        ((entry,), _) = self.process([condition], [takeoff])
+        self.assertEqual((entry["page_uid"], entry["layer_uid"]), ("", ""))
 
     def test_grayscale_default_desaturates_entry_colors(self):
         condition = Condition(

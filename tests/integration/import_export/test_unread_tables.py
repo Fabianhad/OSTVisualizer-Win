@@ -97,6 +97,12 @@ EXPORT_KINDS = {
     "AccessLevels": "access levels",
     "CdnTypes": "condition types",
     "JobStatuses": "job statuses",
+    "BidPlanRooms": "plan rooms",
+    "BidSettings": "bid settings",
+    "BidEmployees": "employees",
+    "BidConditionUser": "condition details",
+    "BidTypGroupViews": "typical groups",
+    "BidMarkedPages": "marked pages",
     **dict.fromkeys(PAGE_ANNOTATION_TABLES, "annotations"),
 }
 

@@ -9,6 +9,9 @@ from ....application.dtos.import_result import (
     ImportStatus,
 )
 from ....domain.dtos.raw_bid_data_dto import RawBidData
+from ....domain.services.annotation_text_storage import (
+    first_unstorable_annotation_character,
+)
 from ....shared.texts import (
     OST_IMPORTER_LOG_DISCARDED_STALE_NAMED_VIEW_S_AND,
     OST_IMPORTER_LOG_REJECTING_OST_IMPORT_BECAUSE_IT_CONTAINS,
@@ -17,10 +20,12 @@ from ....shared.texts import (
     OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
+    OST_IMPORTER_MESSAGE_THE_OST_FILE_WAS_NOT_IMPORTED_BECAUSE_A_NOTE,
     OST_IMPORTER_MESSAGE_THE_SQL_IMPORT_WRITER_DID_NOT_RETURN_ONE_BID,
 )
 from ...database.page_area_selection import canonicalize_page_area_settings
 from ...errors import sql_import_writer_returned_no_result
+from ..components.serialization import NOTE_BLOB_COLUMNS
 from ..raw_bid_integrity import (
     RawBidIntegrityIssue,
     clear_missing_annotation_takeoff_references,
@@ -143,6 +148,23 @@ class OstInvalidTakeoffsError(OstImportRefusedError):
 
 class OstDamagedError(OstImportRefusedError):
     status = ImportStatus.DAMAGED
+
+
+def _require_storable_notes(raw_data: RawBidData) -> None:
+    rows_by_table = {
+        "Bids": [raw_data.bid_row],
+        **raw_data.bid_tables,
+        **raw_data.page_tables,
+    }
+    for table, column in NOTE_BLOB_COLUMNS:
+        for row in rows_by_table.get(table, []):
+            character = first_unstorable_annotation_character(row.get(column))
+            if character is not None:
+                raise OstImportRefusedError(
+                    OST_IMPORTER_MESSAGE_THE_OST_FILE_WAS_NOT_IMPORTED_BECAUSE_A_NOTE.format(
+                        character=character, code_point=f"U+{ord(character):04X}"
+                    )
+                )
 
 
 def _log_invalid_ost_xml(ost_path: str, error: ET.ParseError) -> None:
@@ -276,6 +298,7 @@ class OstImporter:
             raise OstInvalidTakeoffsError(
                 OST_IMPORTER_MESSAGE_THE_IMPORTED_PROJECT_CONTAINS_INVALID_REFERENCES
             )
+        _require_storable_notes(raw_data)
         return raw_data
 
     @staticmethod

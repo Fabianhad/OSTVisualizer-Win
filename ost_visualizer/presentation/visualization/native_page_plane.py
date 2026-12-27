@@ -25,6 +25,7 @@ from .utils.image_effects import apply_page_image_effects
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from ...domain.entities.page import Page
     from .pdf.page_cache import PageCache
 
 
@@ -33,6 +34,7 @@ NATIVE_PLAN_TEXTURE_DIMENSION_CEILING = 16384
 NATIVE_PLAN_TEXTURE_OPACITY = 1.0
 FULL_TURN_DEGREES = 360
 QUARTER_TURN_DEGREES = 90
+PDF_POINTS_PER_INCH = 72.0
 
 
 @dataclass(frozen=True)
@@ -105,24 +107,33 @@ class NativePageImagePlaneProvider:
             if show_overlay
             else None
         )
-        if not source_path or not os.path.isfile(source_path):
+        if (
+            page.width_pts <= 0.0
+            or page.height_pts <= 0.0
+            or not source_path
+            or not os.path.isfile(source_path)
+        ):
             return None
         page_entries = self._page_metadata.build_pages([rendered_page_uid])
         if not page_entries:
             return None
         page_entry = page_entries[0]
-        page_width = float(page_entry["page_width"] or 0.0)
-        page_height = float(page_entry["page_height"] or 0.0)
+        shown = page
+        if show_original and page.image_path:
+            drawing_width, drawing_height = self._drawing_size_pts(page)
+            shown = replace(page, width_pts=drawing_width, height_pts=drawing_height)
+        left, top = _drawing_corner_on_page(page, shown)
+        units_per_point = page_entry["scale_ratio"] / PDF_POINTS_PER_INCH
         transform = native_page_plane_transform(
-            page_width,
-            page_height,
+            shown.effective_width_pts * units_per_point,
+            shown.effective_height_pts * units_per_point,
             page_floor_elevations[rendered_page_uid],
         )
         if transform is None:
             return None
         render_scale = native_plan_texture_render_scale(
-            float(page_entry["width"] or 0.0),
-            float(page_entry["height"] or 0.0),
+            shown.width_pts,
+            shown.height_pts,
             limits,
             vector=is_pdf_suffix(os.path.splitext(source_path)[1]),
         )
@@ -169,8 +180,8 @@ class NativePageImagePlaneProvider:
             height_px=height_px,
             page_width=transform.plane_width,
             page_height=transform.plane_height,
-            plane_x=transform.plane_x,
-            plane_y=transform.plane_y,
+            plane_x=transform.plane_x - left * units_per_point,
+            plane_y=transform.plane_y + top * units_per_point,
             plane_z=transform.plane_z,
             opacity=NATIVE_PLAN_TEXTURE_OPACITY,
             visible=visible,
@@ -178,6 +189,14 @@ class NativePageImagePlaneProvider:
             flip_v=transform.flip_v,
             tile_source=tile_source,
         )
+
+    def _drawing_size_pts(self, page: Page) -> tuple[float, float]:
+        width, height = self._page_cache.get_page_size(page.image_path, page.page_index)
+        if width <= 0.0 or height <= 0.0:
+            return page.width_pts, page.height_pts
+        if is_pdf_suffix(page.image_path):
+            return width, height
+        return page.width_pts, page.width_pts * height / width
 
     def _tile_source(self, page, render_scale: float) -> PlanTileSourceSpec | None:
         rotation = int(page.rotation or 0) % FULL_TURN_DEGREES
@@ -207,6 +226,16 @@ class NativePageImagePlaneProvider:
         if active_uid and active_uid in selected:
             return str(active_uid)
         return str(selected[0]) if selected else ""
+
+
+def _drawing_corner_on_page(page: Page, drawing: Page) -> tuple[float, float]:
+    spare_width = page.width_pts - drawing.width_pts
+    spare_height = page.height_pts - drawing.height_pts
+    left = spare_width if page.flip_x else 0.0
+    top = spare_height if page.flip_y else 0.0
+    margins = (left, top, spare_width - left, spare_height - top)
+    quarter_turns = int(page.rotation or 0) // QUARTER_TURN_DEGREES
+    return margins[quarter_turns % 4], margins[(quarter_turns + 1) % 4]
 
 
 def native_plan_texture_render_scale(

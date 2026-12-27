@@ -287,6 +287,7 @@ class McpSummaryDto:
     status: str
     database_id: str
     bid_uid: str
+    message: str = ""
     bid_name: str = ""
     project_uid: str | None = None
     project_name: str = ""

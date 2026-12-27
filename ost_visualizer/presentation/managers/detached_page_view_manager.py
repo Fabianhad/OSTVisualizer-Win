@@ -1167,8 +1167,14 @@ class DetachedPageViewManager(IShutdownAware):
                 callback=complete,
             )
             if saved is None:
-                saved = self._write_service.save_page_scale(db_path, page_uid, sf1, sf2)
-                if not saved:
+                saved = window.save_or_reload(
+                    lambda: self._write_service.save_page_scale(
+                        db_path, page_uid, sf1, sf2
+                    )
+                )
+                if saved is None:
+                    self._refresh_window()
+                elif not saved:
                     window.tell_lost_change(
                         local_refusal_result(
                             self._write_service, view.bid_ref, (window.page_data.page,)

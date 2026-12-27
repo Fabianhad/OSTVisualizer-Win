@@ -186,8 +186,6 @@ class DimensionParsingTableTests(unittest.TestCase):
                 self.assertIsNone(display_to_inches(text, metric=True))
 
     def test_trailing_text_after_every_layout_is_rejected_not_ignored(self):
-        # Each parse layout is anchored at the end, so a complete layout followed by
-        # junk must not be accepted as the leading part.
         layouts = {
             "feet inches fraction": ("3' 4 1/2", "x"),
             "feet inches": ("3' 4", "x"),
@@ -225,7 +223,8 @@ class DimensionParsingTableTests(unittest.TestCase):
             ("25.4mm", 25.4),
             ("25.4 MM", 25.4),
             ("25.4 Mm", 25.4),
-            ("  -3  m ", -3.0),
+            ("  -3  mm ", -3.0),
+            ("3", 3.0),
             ("1e1", 10.0),
         ):
             with self.subTest(text=text):
@@ -233,6 +232,23 @@ class DimensionParsingTableTests(unittest.TestCase):
                 self.assertAlmostEqual(display_to_inches(text, metric=True), mm / 25.4)
         self.assertIsNone(display_to_mm("12 cm"))
         self.assertIsNone(display_to_mm("mm mm x"))
+
+    def test_metric_input_reads_a_single_m_as_metres_with_any_case_and_spaces(self):
+        for text, mm in (
+            ("3 m", 3000.0),
+            ("3m", 3000.0),
+            ("3 M", 3000.0),
+            ("0.5 m", 500.0),
+            ("  -3  m ", -3000.0),
+            ("0 m", 0.0),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(display_to_mm(text), mm)
+                self.assertAlmostEqual(display_to_inches(text, metric=True), mm / 25.4)
+                self.assertIsNone(display_to_inches(text))
+        for text in ("m", "M", "3 m m", "1e307 m"):
+            with self.subTest(text=text):
+                self.assertIsNone(display_to_mm(text))
 
     def test_display_and_parse_round_trip_every_eighth_up_to_three_feet(self):
         for eighths in range(8 * 36 + 1):

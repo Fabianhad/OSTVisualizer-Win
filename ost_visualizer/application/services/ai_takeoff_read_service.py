@@ -455,6 +455,14 @@ class AiTakeoffReadService:
     def open_bid_ref(self):
         return self._open_bid(None).bid_ref
 
+    def are_condition_folders_unread(self, database_id: str, bid_uid: str) -> bool:
+        bid_ref = self._project_data.get_current_bid_ref()
+        return (
+            bid_ref is not None
+            and (str(bid_ref.file_path), str(bid_ref.bid_uid)) == (database_id, bid_uid)
+            and self._project_data.are_condition_folders_unread()
+        )
+
     def page_entity(self, page_uid: Any):
         self._open_bid(None)
         page = (

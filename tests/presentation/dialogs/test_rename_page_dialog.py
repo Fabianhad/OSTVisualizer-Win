@@ -526,6 +526,37 @@ class RenamePageSaveTests(unittest.TestCase):
                 self._click(dialog._cancel_btn)
                 self.assertFalse(dialog.isVisible())
 
+    def test_a_window_destroyed_during_the_question_saves_nothing(self):
+        saved = []
+        dialog = RenamePageDialog(
+            None,
+            None,
+            [PageRenameTarget(uid, uid) for uid in ("a", "b")],
+            "a",
+            lambda uid, name: saved.append((uid, name)) or True,
+        )
+        dialog.show()
+        dialog._new_name_edit.setText("Renamed")
+        self.question.side_effect = lambda *_args: delete(dialog) or True
+        dialog._go_next()
+        self.question.assert_called_once()
+        self.assertEqual(saved, [])
+
+    def test_the_name_is_ready_to_be_typed_over_on_each_page_and_after_a_refusal(self):
+        dialog = self._dialog()
+        dialog.activateWindow()
+        self.app.processEvents()
+        dialog._next_btn.setFocus()
+        self._click(dialog._next_btn)
+        self.assertEqual(dialog._new_name_edit.selectedText(), "Page C")
+        self.assertIs(dialog.focusWidget(), dialog._new_name_edit)
+        for refused in ("   ", "N" * (PAGE_NAME_MAX_LENGTH + 1)):
+            dialog._new_name_edit.setText(refused)
+            dialog._ok_btn.setFocus()
+            self._click(dialog._ok_btn)
+            self.assertEqual(dialog._new_name_edit.selectedText(), refused)
+            self.assertIs(dialog.focusWidget(), dialog._new_name_edit)
+
 
 class RenamePageDialogLayoutTests(unittest.TestCase):
     @classmethod

@@ -29,6 +29,7 @@ from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
     FILE_ERROR_REASONS_MESSAGE_ACCESS_TO_THE_FILE_WAS_DENIED,
     SQL_COLLABORATION_COORDINATOR_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.helpers.raised import Raised
 
@@ -47,6 +48,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     QueuedMutationResult,
     ResourceRef,
 )
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.domain.entities.cover_sheet import (
     CoverSheetFolder,
     CoverSheetPage,
@@ -64,6 +68,7 @@ from ost_visualizer.presentation.services.modal_edit_lease_session import (
     ModalEditLeaseSession,
 )
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
+from tests.helpers.uncertain_save import RecordedSaves
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
 )
@@ -503,6 +508,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        handler.set_ui_event_coordinator(RecordedSaves())
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
         )
@@ -585,6 +591,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        handler.set_ui_event_coordinator(RecordedSaves())
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
         )
@@ -684,6 +691,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        handler.set_ui_event_coordinator(RecordedSaves())
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
         )
@@ -703,12 +711,14 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
     def test_mdb_blank_page_stored_without_a_refresh_counts_as_added(self):
         shown = []
         handler = CoverSheetHandler.__new__(CoverSheetHandler)
+        handler.set_ui_event_coordinator(RecordedSaves())
         module = "ost_visualizer.presentation.handlers.cover_sheet_handler"
         with patch(
             f"{module}.show_warning", side_effect=lambda *args: shown.append(args)
         ):
             self.assertIs(
                 handler._save_or_report(
+                    "project.mdb",
                     lambda: WriteReloadResult(write_success=True),
                     COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
                     "Failed to add page. {db_locked_hint}",
@@ -1142,6 +1152,7 @@ class CoverSheetHandlerCoverSheetPathTests(unittest.TestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        handler.set_ui_event_coordinator(RecordedSaves())
         module = importlib.import_module(
             "ost_visualizer.presentation.handlers.cover_sheet_handler"
         )
@@ -2297,7 +2308,7 @@ class _SecondPassCoverSheetHarness:
                 harness.calls.append(("sync_status", (file_path, bid_uid, status_uid)))
                 return WriteReloadResult(write_success=True, reload_success=True)
 
-        class Coordinator:
+        class Coordinator(RecordedSaves):
             def request_collaboration_edit(
                 self,
                 database_id,
@@ -2359,8 +2370,7 @@ class _SecondPassCoverSheetHarness:
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
-        if sql:
-            self.handler.set_ui_event_coordinator(self.coordinator)
+        self.handler.set_ui_event_coordinator(self.coordinator)
 
     def open(self):
         module = mock.patch.multiple(
@@ -3131,6 +3141,64 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
         self.assertEqual(results, [(True, {"tmp": "11"})])
         self.assertEqual(len(harness.requested), 1)
 
+    def test_a_failed_commit_of_the_cover_sheet_is_told_and_closes(self):
+        module = "ost_visualizer.presentation.handlers.cover_sheet_handler"
+        for locked, write in (
+            (False, "save_cover_sheet_result"),
+            (True, "save_bid_job_status_result"),
+        ):
+            harness = _SecondPassCoverSheetHarness(self, sql=False, locked=locked)
+            failed = mock.Mock(side_effect=DatabaseCommitError("HY000"))
+            setattr(harness.write, write, failed)
+            closes = []
+            harness.on_exec = lambda dialog, closes=closes: closes.append(
+                dialog.kwargs["sources"].save_cover_sheet_fn(
+                    {"job_status_uid": "status-2"}
+                )
+            )
+            with (
+                self.subTest(write),
+                mock.patch(f"{module}.show_warning") as warning,
+                self.assertLogs("ost_visualizer", "WARNING"),
+            ):
+                dialog = harness.open()
+            failed.assert_called_once()
+            self.assertEqual(closes, [True])
+            self.assertEqual(harness.critical, [])
+            self.assertEqual(harness.coordinator.reloads, [harness.file_path])
+            warning.assert_called_once_with(
+                dialog,
+                "Cover Sheet",
+                UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+            )
+
+    def test_the_lists_of_the_cover_sheet_say_that_a_failed_commit_is_uncertain(self):
+        harness = _SecondPassCoverSheetHarness(self, sql=False)
+        context = harness.open().kwargs["context"]
+        for save, write in (
+            (context.save_job_statuses, "save_job_statuses"),
+            (context.save_employees, "save_employees_result"),
+            (context.save_pay_classes, "save_pay_classes"),
+            (context.save_bid_areas, "save_bid_areas_result"),
+        ):
+            stored = mock.Mock(return_value="stored")
+            setattr(harness.write, write, stored)
+            self.assertEqual(save("changes"), "stored")
+            self.assertIn("changes", stored.call_args.args)
+            stored.side_effect = DatabaseCommitError("HY000")
+            harness.coordinator.reloads.clear()
+            with (
+                self.subTest(write),
+                self.assertLogs("ost_visualizer", "WARNING"),
+                self.assertRaises(RuntimeError) as uncertain,
+            ):
+                save("changes")
+            self.assertEqual(
+                str(uncertain.exception),
+                UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+            )
+            self.assertEqual(harness.coordinator.reloads, [harness.file_path])
+
     def test_access_locked_cover_sheet_saves_only_a_changed_job_status(self):
         for status, expect_update, expect_critical in (
             ("status-1", [], 0),
@@ -3156,9 +3224,11 @@ class CoverSheetHandlerSecondPassTests(unittest.TestCase):
 
     def test_locked_status_change_reports_failure_and_treats_none_like_empty(self):
         handler = CoverSheetHandler.__new__(CoverSheetHandler)
+        handler.set_ui_event_coordinator(RecordedSaves())
         updated = []
 
         class Context:
+            file_path = "bid.mdb"
             result = WriteReloadResult(write_success=True, reload_success=True)
 
             def update_bid_job_status(self, status_uid):

@@ -1162,6 +1162,8 @@ class ExportedPageDataTests(unittest.TestCase):
             [entry["takeoff_uid"] for entry in scene["tower_cranes"]["placements"]],
             ["t"],
         )
+        self.assertEqual(scene["view_options"], {"edges": False, "tower_crane": True})
+        self.assertEqual(scene["subtitle"], "")
 
     def test_the_2d_takeoffs_get_the_scale_and_orientation_of_their_page(self):
         info = {
@@ -1200,6 +1202,35 @@ class ExportedPageDataTests(unittest.TestCase):
         ((entry,), _, _) = _build_pages_without_takeoffs([self._page(label="")])
         self.assertEqual(entry["label"], "page-1")
 
+    def test_empty_page_values_stay_empty(self):
+        empty = {
+            "name": "",
+            "sheet_no": "",
+            "sequence": 0,
+            "page_width": 0.0,
+            "page_height": 0.0,
+            "image_layer_uid": "",
+        }
+        ((entry,), _, _) = _build_pages_without_takeoffs([self._page(**empty)])
+        self.assertEqual({key: entry[key] for key in empty}, empty)
+
+    def test_a_page_whose_picture_cannot_be_read_is_exported_without_it(self):
+        for name, path, error in (
+            ("no file", None, None),
+            ("file gone", self.folder / "gone.pdf", None),
+            ("file locked", self.pdf, OSError("locked")),
+        ):
+            with (
+                self.subTest(picture=name),
+                patch(f"{_RENDERER_MODULE}.ost_pdf_writer.PDFWriter") as writer,
+            ):
+                writer.return_value.copy_page.side_effect = error
+                ((entry,), documents, _) = _build_pages_without_takeoffs(
+                    [self._page(pdf_path=path)]
+                )
+                self.assertEqual(entry["pdf_document_uid"], "")
+                self.assertEqual(documents, [])
+
     def test_the_temporary_copy_of_a_page_is_removed(self):
         for name, index, documents in (("copied", 0, 1), ("no such page", 5, 0)):
             temp = self.folder / name
@@ -1210,6 +1241,75 @@ class ExportedPageDataTests(unittest.TestCase):
                 )
                 self.assertEqual(len(exported), documents)
                 self.assertEqual(list(temp.iterdir()), [])
+
+    def test_each_page_shows_only_its_own_takeoffs(self):
+        slab, takeoff = self._slab()
+        other = Takeoff(
+            uid="t2",
+            condition_uid="slab",
+            page_uid="page-2",
+            position=[0.0, 0.0, 48.0, 0.0, 48.0, 48.0],
+        )
+        scene = self._export(
+            [slab],
+            [takeoff, other],
+            pages=[
+                self._page(uid=uid, rotation=0, flip_x=False)
+                for uid in ("page-1", "page-2")
+            ],
+        )
+        self.assertEqual(
+            [
+                (entry["page_uid"], entry["takeoff_uid"])
+                for entry in scene["takeoffs_2d"]
+            ],
+            [("page-1", "t"), ("page-2", "t2")],
+        )
+        self.assertEqual(
+            [entry["page_uid"] for entry in scene["elevation_callouts"]],
+            ["page-1", "page-2"],
+        )
+
+    def test_the_page_opens_in_the_light_or_dark_theme_of_the_app(self):
+        slab, takeoff = self._slab()
+        for scheme, shown in (
+            ("light", '"light"'),
+            ("dark", '"dark"'),
+            (Config.THEME_SYSTEM, '""'),
+        ):
+            with (
+                self.subTest(scheme=scheme),
+                patch(f"{_RENDERER_MODULE}.current_theme_scheme", return_value=scheme),
+            ):
+                self._export([slab], [takeoff])
+                html = (self.folder / "scene.html").read_text(encoding="utf-8")
+                self.assertIn(f"var appTheme = {shown};", html)
+
+    def test_the_plan_follows_the_2d_view_settings(self):
+        slab, takeoff = self._slab()
+        slab.color_fill = 0x3366CC
+        slab.color_line = 0x3366CC
+
+        def shown(**options):
+            settings = {
+                "display_mode_2d": Config.DISPLAY_MODE_SOLID,
+                "grayscale_enabled": False,
+                **options,
+            }
+            pages = [self._page(rotation=0, flip_x=False)]
+            scene = self._export([slab], [takeoff], pages=pages, **settings)
+            (entry,) = scene["takeoffs_2d"]
+            return entry["color"], entry["opacity"]
+
+        solid = shown()
+        self.assertNotEqual(
+            shown(display_mode_2d=Config.DISPLAY_MODE_TRANSPARENT), solid
+        )
+        gray, _ = shown(grayscale_enabled=True)
+        self.assertEqual(len({gray[1:3], gray[3:5], gray[5:7]}), 1, gray)
+        self.assertNotEqual(solid[0], gray)
+        inactive, _ = shown(page_area_selections={"page-1": "another area"})
+        self.assertEqual(inactive.lower(), Config.DEFAULT_INACTIVE_OBJECT_COLOR.lower())
 
 
 _RENDERER_MODULE = (

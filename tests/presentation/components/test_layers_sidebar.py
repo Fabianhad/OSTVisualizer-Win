@@ -753,3 +753,202 @@ class LayersSidebarDeleteEdgeTests(unittest.TestCase):
                 self._click(sidebar, 3)
                 self.assertTrue(sidebar._delete_btn.isEnabled())
                 self.assertTrue(sidebar._move_up_btn.isEnabled())
+
+
+class LayersSidebarRowActionTests(unittest.TestCase):
+    _sidebar = LayersSidebarMultiSelectDeleteTests._sidebar
+    _click = LayersSidebarMultiSelectDeleteTests._click
+    _selected_rows = LayersSidebarMultiSelectDeleteTests._selected_rows
+    BUTTONS = ("add", "delete", "select_all", "unselect_all", "move_up", "move_down")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _enabled(self, sidebar):
+        return [
+            name
+            for name in self.BUTTONS
+            if getattr(sidebar, f"_{name}_btn").isEnabled()
+        ]
+
+    def _editor(self, sidebar):
+        item = sidebar.table.currentItem()
+        return sidebar.table.itemWidget(item, 1) if item else None
+
+    def test_the_move_buttons_ask_for_one_step_in_their_direction(self):
+        sidebar = self._sidebar()
+        moved = []
+        sidebar.layer_moved.connect(lambda uid, step: moved.append((uid, step)))
+        self._click(sidebar, 1)
+        sidebar._move_up_btn.click()
+        sidebar._move_down_btn.click()
+        self.assertEqual(moved, [("2", -1), ("2", 1)])
+        self.assertEqual(
+            (sidebar.get_neighbor_uid(-1), sidebar.get_neighbor_uid(1)), ("1", "3")
+        )
+
+    def test_the_show_buttons_ask_for_all_or_none(self):
+        sidebar = self._sidebar()
+        shown = []
+        sidebar.layers_show_all.connect(shown.append)
+        sidebar._select_all_btn.click()
+        sidebar._unselect_all_btn.click()
+        self.assertEqual(shown, [True, False])
+
+    def test_a_new_layer_is_selected_by_the_first_reload_only(self):
+        sidebar = self._sidebar()
+        layers = sidebar.get_layers()
+        sidebar.set_pending_selection("5")
+        sidebar.load_layers([*layers, BidLayer("5", "7", "New", True, 5)])
+        self.assertEqual(sidebar.selected_layer_uid(), "5")
+        self._click(sidebar, 0)
+        sidebar.load_layers([*layers, BidLayer("5", "7", "New", True, 5)])
+        self.assertEqual(sidebar.selected_layer_uid(), "1")
+
+    def test_visibility_reaches_the_rows_of_a_reloaded_list(self):
+        sidebar = self._sidebar()
+        sidebar.load_layers(sidebar.get_layers())
+        sidebar.set_layer_visible("2", False)
+        self.assertEqual(
+            [sidebar.get_layer_visibility(uid) for uid in "1234"],
+            [True, False, True, True],
+        )
+        self.assertFalse(sidebar._checkboxes[1].isChecked())
+        self.assertEqual(
+            [layer.show for layer in sidebar.get_layers()], [True, False, True, True]
+        )
+        self.assertEqual(len(sidebar._checkboxes), 4)
+        toggled = []
+        sidebar.set_toggle_callback(lambda *args: toggled.append(args))
+        QTest.mouseClick(sidebar._checkboxes[1], QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(toggled, [("2", True)])
+        sidebar.set_layer_visibilities({"3": False})
+        self.assertFalse(sidebar.get_layers()[2].show)
+        sidebar.set_all_layers_visible(False)
+        self.assertFalse(any(layer.show for layer in sidebar.get_layers()))
+
+    def test_leaving_a_new_layer_row_removes_it_and_returns_to_the_old_row(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 0)
+        sidebar._on_add_clicked()
+        editor = self._editor(sidebar)
+        self.assertIsNotNone(editor)
+        self.assertEqual(editor.text(), "")
+        QTest.keyClicks(editor, "Typed")
+        QTest.keyClick(editor, QtCore.Qt.Key.Key_Escape)
+        self.app.processEvents()
+        self.assertEqual(sidebar.table.topLevelItemCount(), 4)
+        self.assertIsNone(sidebar._pending_new_item)
+        self.assertEqual(self._selected_rows(sidebar), [0])
+        self.assertEqual(sidebar.selected_layer_uid(), "1")
+        self._click(sidebar, 2)
+        sidebar.load_layers(sidebar.get_layers())
+        self.assertEqual(sidebar.selected_layer_uid(), "3")
+
+    def test_a_rename_after_a_refused_name_is_still_asked_for(self):
+        sidebar = self._sidebar()
+        renamed = []
+        sidebar.layer_renamed.connect(lambda *args: renamed.append(args))
+        item = sidebar.table.topLevelItem(0)
+        with patch(
+            "ost_visualizer.presentation.components.layers_sidebar.show_warning"
+        ):
+            item.setText(1, "Doors")
+        item.setText(1, " Walls ")
+        self.assertEqual(renamed, [])
+        item.setText(1, "Outer walls")
+        self.assertEqual(renamed, [("1", "Outer walls")])
+
+    def test_a_reloaded_list_is_shown_and_painted(self):
+        sidebar = self._sidebar()
+        sidebar.show_unread()
+        self.assertTrue(sidebar.is_unread)
+        self.assertEqual(sidebar.table.topLevelItemCount(), 0)
+        sidebar.load_layers([BidLayer("1", "7", "Walls", True, 1)])
+        self.assertFalse(sidebar.is_unread)
+        self.assertTrue(sidebar.table.updatesEnabled())
+        self._click(sidebar, 0)
+        sidebar.load_layers(sidebar.get_layers())
+        self.assertTrue(sidebar.table.hasAutoScroll())
+
+    def test_the_move_buttons_follow_the_place_of_the_selected_layer(self):
+        sidebar = self._sidebar()
+        for row, up, down in (
+            (0, False, True),
+            (1, True, True),
+            (2, True, True),
+            (3, True, False),
+        ):
+            with self.subTest(row=row):
+                sidebar.set_pending_selection(str(row + 1))
+                self.assertEqual(self._selected_rows(sidebar), [row])
+                self.assertEqual(sidebar._move_up_btn.isEnabled(), up)
+                self.assertEqual(sidebar._move_down_btn.isEnabled(), down)
+                self.assertEqual(sidebar.get_neighbor_uid(-1) is not None, up)
+                self.assertEqual(sidebar.get_neighbor_uid(1) is not None, down)
+
+    def test_a_list_closed_for_editing_stays_closed_after_a_reload(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 1)
+        self.assertEqual(self._enabled(sidebar), list(self.BUTTONS))
+        sidebar.set_interactive(False)
+        self.assertEqual(self._enabled(sidebar), [])
+        sidebar.load_layers(sidebar.get_layers())
+        self.assertEqual(self._enabled(sidebar), [])
+        self.assertFalse(any(box.isEnabled() for box in sidebar._checkboxes))
+
+    def test_a_rename_that_changes_only_the_case_is_asked_for(self):
+        sidebar = self._sidebar()
+        renamed = []
+        sidebar.layer_renamed.connect(lambda *args: renamed.append(args))
+        with patch(
+            "ost_visualizer.presentation.components.layers_sidebar.show_warning"
+        ) as warning:
+            sidebar.table.topLevelItem(0).setText(1, "WALLS")
+        warning.assert_not_called()
+        self.assertEqual(renamed, [("1", "WALLS")])
+
+    def test_no_layer_is_selected_while_a_new_one_is_typed(self):
+        sidebar = self._sidebar()
+        self._click(sidebar, 1)
+        sidebar._on_add_clicked()
+        self.assertIsNone(sidebar.selected_layer_uid())
+        self.assertNotIn("move_up", self._enabled(sidebar))
+
+    def test_a_reload_while_the_first_layer_is_typed_leaves_an_empty_list(self):
+        sidebar = self._sidebar()
+        sidebar.load_layers([])
+        sidebar._on_add_clicked()
+        self.app.processEvents()
+        sidebar.load_layers([])
+        self.assertEqual(sidebar.table.topLevelItemCount(), 0)
+        self.assertEqual(self._enabled(sidebar), ["add"])
+
+    def test_a_cleared_list_keeps_nothing_of_the_closed_bid(self):
+        for wish in (None, "5"):
+            with self.subTest(wish=wish):
+                sidebar = self._sidebar()
+                self._click(sidebar, 1)
+                sidebar._on_add_clicked()
+                if wish:
+                    sidebar.set_pending_selection(wish)
+                sidebar.clear()
+                self.assertEqual(sidebar.table.topLevelItemCount(), 0)
+                self.assertEqual(sidebar.get_layers(), [])
+                self.assertEqual(self._enabled(sidebar), [])
+                lost = []
+                sidebar.typed_name_lost.connect(lambda r=lost: r.append(1))
+                sidebar.load_layers(
+                    [
+                        BidLayer(uid, "8", f"Next {uid}", True, rank)
+                        for rank, uid in enumerate(("2", "5"))
+                    ]
+                )
+                self.assertEqual(lost, [])
+                self.assertIsNone(sidebar.selected_layer_uid())
+                sidebar._on_add_clicked()
+                self.assertEqual(sidebar.table.topLevelItemCount(), 3)
+        sidebar.show_unread()
+        sidebar.clear()
+        self.assertFalse(sidebar.is_unread)

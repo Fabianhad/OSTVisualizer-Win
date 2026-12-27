@@ -30,6 +30,7 @@ from ost_visualizer.application.services import (
     annotation_write_service,
     project_write_service,
 )
+from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.database.connection_wrapper import ConnectionWrapper
 from ost_visualizer.infrastructure.database.descriptor_registry import (
@@ -41,8 +42,14 @@ from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
 from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.controllers import menu_controller
+from ost_visualizer.presentation.dialogs.adjust_images_dialog import (
+    ImageAdjustmentSettings,
+)
+from ost_visualizer.presentation.dialogs.set_scale_dialog import ScaleSettings
 from ost_visualizer.presentation.handlers import (
     condition_action_handler,
+    cover_sheet_handler,
     plan_view_action_handler,
 )
 from tests.helpers.mdb.schema_support import _connect_mdb
@@ -565,7 +572,7 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
     failing_commit = UncertainSaveTests.failing_commit
 
     @staticmethod
-    def values(conditions, folders, pages, layers, entry, notes):
+    def values(conditions, folders, pages, layers, entry, notes, areas, types):
         def named(items):
             return sorted((str(item.uid), item.name) for item in items)
 
@@ -577,6 +584,7 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
                     item.folder_uid,
                     item.layer_uid,
                     item.cdn_type_uid,
+                    item.ref_no,
                 )
                 for item in conditions
             ),
@@ -584,24 +592,34 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
             "pages": sorted(
                 (
                     str(uid),
+                    item.name,
                     item.scale_factor1,
                     item.scale_factor2,
                     item.rotation,
+                    bool(item.invert),
+                    item.image_show_mode,
                     item.overlay_image_path or "",
                 )
                 for uid, item in pages.items()
             ),
-            "layers": named(layers),
+            "layers": sorted(
+                (str(item.uid), item.name, bool(item.show), item.sequence)
+                for item in layers
+            ),
+            "areas": named(areas),
+            "condition types": named(types),
             "projects": sorted(
                 (
                     str(uid),
                     project.name,
-                    sorted((str(bid.uid), bid.status_uid) for bid in project.bids),
+                    sorted(
+                        (str(bid.uid), bid.name, bid.status_uid) for bid in project.bids
+                    ),
                 )
                 for uid, project in entry.bid_projects.items()
             ),
             "bids without a project": sorted(
-                (str(bid.uid), bid.status_uid) for bid in entry.orphan_bids
+                (str(bid.uid), bid.name, bid.status_uid) for bid in entry.orphan_bids
             ),
             "notes": sorted(
                 (
@@ -629,6 +647,8 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
             ui._project_read_service.read_bid_layers(self.path, self.a_uid),
             hierarchy,
             bid[_BID_ANNOTATIONS],
+            ui._project_read_service.get_bid_areas_to_edit(self.path, self.a_uid),
+            ui._project_read_service.read_cdn_types(self.path).values(),
         )
 
     def in_the_window(self, ui):
@@ -641,6 +661,8 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
             ui._sidebar.bid_layers_sidebar._layers,
             entry,
             data.get_all_annotations(),
+            data.get_bid_area_snapshot(),
+            data.get_cdn_types().values(),
         )
 
     def assert_each_is_told_and_reloaded(
@@ -787,7 +809,187 @@ class UncertainSaveOfOtherChangesTests(unittest.TestCase):
             "place in the window": lambda: window._on_annotation_created(
                 "rect", [1.0, 1.0, 5.0, 5.0], page
             ),
+            "scale in the window": lambda: (
+                win._annotation_view_manager._on_window_scale_changed(page, 0.25, 12.0)
+            ),
         }
+
+    def page_window_changes(self, _win, ui, _told):
+        ref, page = self.refs["A"], self.a_pages[0]
+
+        def closes(save, *values):
+            def act():
+                # The answer closes the window: it no longer shows what is stored.
+                owner = ui.project_data.get_page(page)
+                self.assertIs(save(ref, page, owner, *values), True)
+
+            return act
+
+        def rename(ref, page, owner):
+            return ui._save_page_name(ref, page, owner, {page: owner}, page, "Other")
+
+        adjusted = ImageAdjustmentSettings(
+            90, False, False, True, False, apply_to_all_pages=True
+        )
+        return {
+            "scale of one page": closes(
+                ui._save_scale_settings, ScaleSettings(0.25, 12.0, False)
+            ),
+            "scale of every page": closes(
+                ui._save_scale_settings, ScaleSettings(0.5, 12.0, True)
+            ),
+            "image adjustments": closes(ui._save_image_adjustments, adjusted),
+            "page name": closes(rename),
+        }
+
+    def delayed_changes(self, _win, ui, _told):
+        def saved(change, *values):
+            def act():
+                change(*values)
+                ui.flush_deferred_for_file(self.path)
+
+            return act
+
+        ui._on_layer_added("Shown", 1)
+        self.pump(5)
+        (layer,) = [
+            item.uid
+            for item in ui._sidebar.bid_layers_sidebar._layers
+            if item.name == "Shown"
+        ]
+        return {
+            "invert": saved(ui.toggle_page_invert, True),
+            "image shown": saved(ui._on_overlay_display_mode_requested, 1),
+            "layer shown": saved(ui.update_layer_visibility_deferred, layer, False),
+            "all layers shown": saved(ui.update_all_layers_visibility_deferred, False),
+        }
+
+    def list_changes(self, _win, ui, told):
+        ref, bar = self.refs["A"], ui._sidebar.bid_layers_sidebar
+        handler, write = ui._condition_handler, ui._project_write_service
+        for name in ("First", "Second"):
+            ui._on_layer_added(name, 1)
+            self.pump(5)
+
+        def layer(name):
+            (uid,) = [item.uid for item in bar._layers if item.name == name]
+            return uid
+
+        def refused(save, *values):
+            def act():
+                # The window of the list shows this text itself and stays open.
+                with self.assertRaises(RuntimeError) as uncertain:
+                    save(*values)
+                told.append(str(uncertain.exception))
+
+            return act
+
+        def move():
+            bar.set_pending_selection(bar._layers[0].uid)
+            ui._on_layer_moved(bar._layers[0].uid, 1)
+
+        in_window = handler._layer_dialog_callbacks(ref, write)
+        first, second = layer("First"), layer("Second")
+        areas = BidAreaChangeset([BidArea("new", self.a_uid, "", "East", 1)], [], [])
+        kind = {"new": [{"uid": "new", "name": "Drywall"}]}
+        added = write.save_condition_types(self.path, {"new": [{"uid": "x"}]})["x"]
+        self.pump(5)
+        return {
+            "bid areas": refused(ui._save_bid_areas_from_dialog, ref, areas),
+            "move a layer": move,
+            "move a layer in the window": refused(
+                in_window["layer_move_fn"], first, second
+            ),
+            "add a layer in the window": refused(
+                in_window["layer_insert_fn"], "Third", 1
+            ),
+            "rename a layer in the window": refused(
+                in_window["layer_update_name_fn"], first, "Other"
+            ),
+            "delete layers in the window": refused(
+                in_window["layer_delete_many_fn"], [second]
+            ),
+            "add a type in the window": refused(
+                handler._save_condition_types_from_dialog, ref, write, kind
+            ),
+            "delete a type in the window": refused(
+                handler._delete_condition_types_from_dialog, ref, write, [added]
+            ),
+        }
+
+    def more_condition_changes(self, _win, ui, _told):
+        handler, write = ui._condition_handler, ui._project_write_service
+        kind = write.save_condition_types(
+            self.path, {"new": [{"uid": "x", "name": "Drywall"}]}
+        )["x"]
+        write.delete_conditions_result(self.path, self.a_uid, [self.slab])
+        self.pump(5)
+        self.slab = self.wall
+        return {
+            "renumber": handler.on_renumber_requested,
+            "condition type": lambda: handler.on_condition_type_change_requested(
+                [self.wall], kind
+            ),
+        }
+
+    def new_bids_and_cover_sheet_changes(self, win, _ui, _told):
+        menu, sheet = win.menu_controller, win.handlers.cover_sheet
+
+        def accepted(module, open_window):
+            def drive(dialog, _event_bus):
+                dialog.edit_project_name.setText("Typed")
+                dialog.accept()
+                # An open window would create or save the same once more.
+                self.assertEqual(dialog.result(), dialog.DialogCode.Accepted)
+
+            def act():
+                with mock.patch.object(module, "exec_with_ost_blocking", drive):
+                    open_window()
+
+            return act
+
+        return {
+            "new bid": accepted(
+                menu_controller, lambda: menu.new_project_at(self.path, None)
+            ),
+            "new project": lambda: menu.new_folder_in(self.path),
+            "cover sheet": accepted(cover_sheet_handler, sheet.open_cover_sheet),
+            "add a page": sheet.add_blank_page_from_takeoff_tab,
+        }
+
+    def test_new_bids_and_cover_sheet_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.new_bids_and_cover_sheet_changes, stored=True
+        )
+
+    def test_new_bids_and_cover_sheet_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(
+            self.new_bids_and_cover_sheet_changes, stored=False
+        )
+
+    def test_delayed_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.delayed_changes, stored=True)
+
+    def test_delayed_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(self.delayed_changes, stored=False)
+
+    def test_page_window_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.page_window_changes, stored=True)
+
+    def test_page_window_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(self.page_window_changes, stored=False)
+
+    def test_list_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.list_changes, stored=True)
+
+    def test_list_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(self.list_changes, stored=False)
+
+    def test_more_condition_changes_that_were_stored(self):
+        self.assert_each_is_told_and_reloaded(self.more_condition_changes, stored=True)
+
+    def test_more_condition_changes_that_were_not_stored(self):
+        self.assert_each_is_told_and_reloaded(self.more_condition_changes, stored=False)
 
     def condition_window_changes(self, _win, ui, _told):
         handler = ui._condition_handler

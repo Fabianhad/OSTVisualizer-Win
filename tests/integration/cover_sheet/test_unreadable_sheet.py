@@ -12,6 +12,7 @@ from ost_visualizer.presentation.handlers.cover_sheet_handler import (
     CoverSheetHandler,
     CoverSheetHandlerServices,
 )
+from tests.helpers.uncertain_save import RecordedSaves
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.integration.master_data.test_unreadable_lists import (
     BID,
@@ -67,6 +68,7 @@ class UnreadableCoverSheetTests(UnreadableListTestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        self.handler.set_ui_event_coordinator(RecordedSaves())
 
     def run_action(self, action):
         errors = []

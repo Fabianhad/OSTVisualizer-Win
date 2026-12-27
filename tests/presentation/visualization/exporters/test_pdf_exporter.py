@@ -57,12 +57,15 @@ from ost_visualizer.domain.services.uom_service_impl import UOMDomainService
 from ost_visualizer.presentation.texts import (
     EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE,
     PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE,
+    PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE,
     PDF_EXPORTER_MESSAGE_SOME_CHARACTERS_ON_PAGE_WERE_DRAWN_AS,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FOR_PAGE_HAS_NO_VISIBLE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE,
 )
 from ost_visualizer.presentation.utils.image_show_mode import (
     SHOW_BOTH,
@@ -632,6 +635,7 @@ class PDFOverlayExportTests(unittest.TestCase):
             return os.path.join(temp_dir, "base-image.pdf")
 
         exporter._create_image_source_background_pdf = make_pdf
+        exporter._export_page_cache.get_page_size = lambda *_args: (612.0, 792.0)
         result = _overlay_export_support__export_single_page(
             exporter,
             _overlay_export_support__page(
@@ -658,6 +662,7 @@ class PDFOverlayExportTests(unittest.TestCase):
         writer = _overlay_export_support__FakeWriter()
         exporter = _overlay_export_support__make_exporter(writer)
         exporter._create_image_source_background_pdf = lambda *_args: ""
+        exporter._export_page_cache.get_page_size = lambda *_args: (0.0, 0.0)
         with self.assertLogs(
             "ost_visualizer.presentation.visualization.exporters.pdf_exporter",
             level="ERROR",
@@ -4150,6 +4155,43 @@ class PdfExportPageInfoTests(unittest.TestCase):
         self.assertEqual(info["user_unit"], 1.0)
         self.assertEqual(exporter._writer.paths, [])
 
+    def test_a_scan_keeps_the_page_width_and_its_own_proportions_when_it_is_shown(
+        self,
+    ):
+        overlay = {"overlay_image_path": "overlay.pdf"}
+        for pixels, changes, height in (
+            ((800.0, 660.0), {}, 330.0),
+            ((800.0, 540.0), {}, 270.0),
+            ((1000.0, 750.0), {}, 300.0),
+            ((800.0, 660.0), {**overlay, "image_show_mode": SHOW_BOTH}, 330.0),
+            ((800.0, 660.0), {**overlay, "image_show_mode": SHOW_OVERLAY}, 300.0),
+            ((800.0, 660.0), {"layer_visible": False}, 330.0),
+            ((0.0, 0.0), {}, 300.0),
+            ((800.0, 0.0), {}, 300.0),
+            ((0.0, 660.0), {}, 300.0),
+        ):
+            with self.subTest(pixels=pixels, changes=changes):
+                exporter = self.exporter([])
+                exporter._export_page_cache = SimpleNamespace(
+                    get_page_size=lambda path, index, size=pixels: {
+                        ("scan.tif", 3): size
+                    }[path, index]
+                )
+                info = exporter._build_page_info(
+                    self.page(
+                        image_path="scan.tif",
+                        page_index=3,
+                        width_pts=400.0,
+                        height_pts=300.0,
+                        rotation=90,
+                        **changes,
+                    )
+                )
+                self.assertEqual((info["width"], info["height"]), (400.0, height))
+                self.assertEqual(
+                    (info["export_width"], info["export_height"]), (height, 400.0)
+                )
+
 
 _UPRIGHT_PAGE = {
     "scale_factor1": 1.0,
@@ -5271,6 +5313,53 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
         # than the blue one once tinted.
         self.assertGreater(sum(page.rgb(250, 110)), sum(page.rgb(180, 110)))
 
+    def test_an_overlay_left_out_of_both_drawings_is_named_with_its_reason(self):
+        size = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE
+        scale = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE
+        placed = (72.0, 0.0, 72.0, 72.0)
+        for drawing, changes, message in (
+            ("main.pdf", {"overlay_rect": (0.0, 0.0, 0.0, 0.0)}, size),
+            ("main.tif", {"overlay_rect": (5.0, 5.0, 0.0, 9.0)}, size),
+            ("main.pdf", {"overlay_rect": (5.0, 5.0, 9.0, 0.0)}, size),
+            ("main.pdf", {"overlay_rect": placed, "scale_factor1": 0.0}, scale),
+            ("main.tif", {"overlay_rect": placed, "scale_factor2": 0.0}, scale),
+            ("main.pdf", {"overlay_rect": placed}, None),
+        ):
+            with self.subTest(drawing=drawing, changes=changes):
+                result = self.run_export(
+                    image_path=drawing,
+                    overlay_image_path="overlay.tif",
+                    image_show_mode=SHOW_BOTH,
+                    **changes,
+                )
+                self.assertTrue(result.success, result.error_message)
+                self.assertEqual(
+                    result.left_out_overlays,
+                    (message.format(page_name="A"),) if message else (),
+                )
+                self.assertEqual(result.warnings, ())
+                page = _overlay_export_support__render_pdf_page(
+                    self.dir / "out.pdf", 2.0
+                )
+                self.assertFalse(
+                    _overlay_export_support__near(page.rgb(20, 20), _WHITE)
+                )
+
+    def test_an_overlay_that_is_not_shown_with_the_drawing_is_not_reported(self):
+        for changes in (
+            {"image_show_mode": SHOW_ORIGINAL},
+            {"image_show_mode": SHOW_OVERLAY},
+        ):
+            with self.subTest(changes=changes):
+                result = self.run_export(
+                    image_path="main.pdf",
+                    overlay_image_path="overlay.tif",
+                    overlay_rect=(0.0, 0.0, 0.0, 0.0),
+                    **changes,
+                )
+                self.assertTrue(result.success, result.error_message)
+                self.assertEqual(result.left_out_overlays, ())
+
     def test_a_picture_overlay_that_covers_the_page_is_exported_alone(self):
         for rect in ((0.0, 0.0, 144.0, 72.0), (0.0, 0.0, 0.0, 0.0)):
             with self.subTest(rect=rect):
@@ -5324,6 +5413,15 @@ class PdfRealExportRasterBackgroundTests(unittest.TestCase):
                 page_name="A"
             ),
         )
+        without_a_stored_size = self.run_export(
+            image_path="main.pdf",
+            overlay_image_path="main.pdf",
+            overlay_rect=(72.0, 0.0, 36.0, 36.0),
+            image_show_mode=SHOW_OVERLAY,
+            width_pts=0.0,
+            height_pts=0.0,
+        )
+        self.assertEqual(without_a_stored_size.error_message, result.error_message)
 
     def test_a_picture_drawing_that_cannot_be_opened_stops_the_export(self):
         output = self.dir / "out.pdf"
@@ -5772,6 +5870,133 @@ class PdfExportReplacesTheOldFileTests(unittest.TestCase):
             inactive_object_color=Config.DEFAULT_INACTIVE_OBJECT_COLOR,
             on_progress=on_progress,
         )
+
+    def _without_a_size(self, *names, width=0.0, height=0.0, **drawing):
+        return [
+            PageExportDto(
+                page=_overlay_export_support__page(
+                    uid=name,
+                    name=name,
+                    width_pts=width,
+                    height_pts=height,
+                    **{"image_path": None, **drawing},
+                )
+            )
+            for name in names
+        ]
+
+    def test_every_page_without_a_size_is_named_before_any_page_is_drawn(self):
+        output = self.folder / "export.pdf"
+        progress = []
+        usable, damaged = self._pages(0), self._pages(9)
+        for size in ({"width": 612.0}, {"height": 792.0}, {}, {"width": -1.0}):
+            for names in (("A1",), ("A1", "A2"), ("A1", "A2", "A3", "A4", "A5")):
+                pages = [
+                    *usable,
+                    *damaged,
+                    *self._without_a_size(*names, **size),
+                    *usable,
+                ]
+                message = (
+                    PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE.format(page_name="A1")
+                    if len(names) == 1
+                    else PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE.format(
+                        page_names=", ".join(names)
+                    )
+                )
+                for old in (None, b"older file"):
+                    with self.subTest(size=size, names=names, old=old):
+                        if old:
+                            output.write_bytes(old)
+                        else:
+                            output.unlink(missing_ok=True)
+                        result = self._export(
+                            output,
+                            pages=pages,
+                            on_progress=lambda *step: progress.append(step),
+                        )
+                        self.assertFalse(result.success)
+                        self.assertEqual(result.error_message, message)
+                        self.assertEqual(result.error_code, ExportErrorCode.UNEXPECTED)
+                        self.assertEqual(
+                            [path.read_bytes() for path in self.folder.iterdir()],
+                            [old] if old else [],
+                        )
+        self.assertEqual(progress, [])
+
+    def test_only_a_pdf_drawing_gives_a_page_its_size(self):
+        source = str(self.source)
+        for drawing in (
+            {},
+            {"image_path": "scan.tif"},
+            {"overlay_image_path": source, "image_show_mode": SHOW_OVERLAY},
+            {"image_path": "scan.tif", "overlay_image_path": source},
+        ):
+            with self.subTest(drawing=drawing):
+                result = self._export(
+                    self.folder / "export.pdf",
+                    pages=self._without_a_size("A1", **drawing),
+                )
+                self.assertEqual(
+                    result.error_message,
+                    PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE.format(page_name="A1"),
+                )
+                self.assertEqual(os.listdir(self.folder), [])
+
+    def test_a_page_smaller_than_a_point_still_has_a_size(self):
+        output = self.folder / "export.pdf"
+        result = self._export(
+            output, pages=self._without_a_size("A1", width=0.5, height=0.5)
+        )
+        self.assertTrue(result.success, result.error_message)
+        self.assertEqual(self._page_widths(output), [0.5])
+
+    def test_a_page_without_a_stored_size_takes_it_from_its_own_page_of_the_pdf(self):
+        output = self.folder / "export.pdf"
+        for size in ({"width": 612.0}, {"height": 792.0}, {}):
+            pages = [
+                page
+                for index in (2, 0, 1)
+                for page in self._without_a_size(
+                    f"A{index}", image_path=str(self.source), page_index=index, **size
+                )
+            ]
+            with self.subTest(size=size):
+                result = self._export(output, pages=pages)
+                self.assertTrue(result.success, result.error_message)
+                self.assertEqual(result.page_count, 3)
+                self.assertEqual(self._page_widths(output), [500.0, 300.0, 400.0])
+
+    def test_a_page_without_a_stored_size_whose_pdf_cannot_be_read_stops_the_export(
+        self,
+    ):
+        output = self.folder / "export.pdf"
+        damaged = self.root / "damaged.pdf"
+        damaged.write_bytes(b"not a PDF")
+        for path, index in (
+            (self.root / "missing.pdf", 0),
+            (damaged, 0),
+            (self.source, 3),
+        ):
+            with self.subTest(path=path.name, index=index):
+                output.write_bytes(b"older file")
+                result = self._export(
+                    output,
+                    pages=[
+                        *self._pages(0),
+                        *self._without_a_size(
+                            "A1", image_path=str(path), page_index=index
+                        ),
+                    ],
+                )
+                self.assertFalse(result.success)
+                self.assertEqual(
+                    result.error_message,
+                    PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING.format(
+                        page_name="A1"
+                    ),
+                )
+                self.assertEqual(output.read_bytes(), b"older file")
 
     def _page_widths(self, path):
         return [

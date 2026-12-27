@@ -67,6 +67,7 @@ _PAGE_BOUNDS = (0.0, 0.0, 612.0, 792.0)
 _DRAWING_TINT = (255, 80, 80)
 _OVERLAY_MARKER_COLOR = (40, 40, 230)
 _DRAWING_MARKER_COLOR = (220, 30, 30)
+_HALF_BRIGHT = 128
 
 
 def _page(**changes):
@@ -434,6 +435,17 @@ class PointOrderTests(_AlignFixture):
                 self.assertAlmostEqual(shown.x(), x * 2.0, places=4)
                 self.assertAlmostEqual(shown.y(), y * 2.0, places=4)
 
+    def test_a_marker_number_is_drawn_in_its_color_on_white_paper(self):
+        item = AlignmentMarkerItem("drawing", 2, _DRAWING_MARKER_COLOR)
+        image = QImage(100, 100, QImage.Format.Format_RGB32)
+        image.fill(QColor(255, 255, 255))
+        painter = QPainter(image)
+        painter.translate(50, 50)
+        item.paint(painter, None)
+        painter.end()
+        number = [image.pixelColor(x, y) for x in range(58, 78) for y in range(24, 41)]
+        self.assertTrue(any(color.green() < _HALF_BRIGHT for color in number))
+
 
 class RejectionTests(_AlignFixture):
     def test_an_overlay_point_outside_the_overlay_is_not_added(self):
@@ -705,6 +717,17 @@ class RemoveAndCancelTests(_AlignFixture):
         self.assertTrue(view.start_overlay_alignment())
         self.assertEqual(view._overlay_align_marker_items, [])
 
+    def test_removing_the_only_drawing_point_leaves_no_message(self):
+        view, _ = self._start_with_a_pair()
+        view.remove_last_overlay_alignment_point()
+        self.assertEqual(
+            view.overlay_alignment_status_text().split("\n"),
+            [
+                texts.PLAN_VIEW_ALIGN_STEP_DRAWING_POINT.format(number=1),
+                *texts.PLAN_VIEW_ALIGN_HINT.split("\n"),
+            ],
+        )
+
 
 class ApplyTests(_AlignFixture):
     def test_enter_without_a_pair_shows_a_validation_warning(self):
@@ -863,6 +886,23 @@ class ApplyTests(_AlignFixture):
         self.assertEqual(page.deskew_rotation_overlay, 0.0)
         self.assertTrue(view.project_overlay_placement("p1", (0, 0, 3, 4), 0.1))
         self.assertEqual(page.deskew_rotation_overlay, 0.0)
+
+    def test_a_scale_removed_during_an_alignment_ends_it_with_a_warning(self):
+        view, page = self._start_with_a_pair()
+        page.scale_factor1 = 0.0
+        self.assertIn(
+            texts.PLAN_VIEW_ALIGN_AVERAGE_ERROR_BELOW_A_SIXTEENTH,
+            view.overlay_alignment_status_text(),
+        )
+        with patch(_WARNING) as warning:
+            self.assertFalse(view.apply_overlay_alignment())
+        self.assertEqual(
+            warning.call_args[0][2],
+            texts.PLAN_VIEW_VIEW_MESSAGE_THE_OVERLAY_ALIGNMENT_COULD_NOT_BE_SAVED,
+        )
+        self.assertEqual(self.saved, [])
+        self.assertEqual(page.overlay_rect, _RECT)
+        self.assertEqual(view._cursor_mode, CURSOR_MODE_SELECT)
 
 
 class MouseTests(_AlignFixture):
@@ -1208,6 +1248,13 @@ class EdgeCaseTests(_AlignFixture):
             banner.palette().color(banner.foregroundRole()), QColor(240, 240, 240)
         )
         self.assertTrue(view.add_overlay_alignment_point((100.0, 100.0)))
+
+    def test_without_a_page_nothing_starts_or_changes(self):
+        view, _ = self._view()
+        view._current_page = None
+        self.assertFalse(view.start_overlay_alignment())
+        self.assertFalse(view.project_overlay_placement("p1", _RECT, 0.0))
+        self.assertFalse(view.overlay_alignment_active())
 
 
 class RotatedPageTests(_AlignFixture):

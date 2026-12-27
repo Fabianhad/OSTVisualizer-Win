@@ -1328,6 +1328,119 @@ class EmployeesDetailWindowTests(_EmployeesDialogTests):
                 self.assertEqual(saves, [["Night"]])
                 self.assertEqual(offered, [("pay-9", "Night")])
 
+    def test_a_list_that_cannot_be_read_again_leaves_the_rows_alone(self):
+        dialog = self._dialog(
+            sources={"database_id": "db", "reload_employees_fn": lambda: None}
+        )
+        dialog._on_master_data_changed("db", {"employees"})
+        self.assertEqual(self._numbers(dialog), ["1", "2", "3"])
+
+    def test_a_locked_window_stays_locked_when_a_row_is_chosen(self):
+        dialog = self._dialog(menu_mode=True)
+        dialog.set_interactive(False)
+        self._select(dialog, 1)
+        self.assertEqual(self._buttons(dialog), (False, False, False))
+
+    def test_the_detail_window_gets_the_use_of_the_pay_classes(self):
+        usage = Mock(return_value=set())
+        dialog = self._dialog(sources={"pay_class_usage_fn": usage})
+        used = []
+        self._select(dialog, 1)
+        self._in_detail(
+            dialog,
+            dialog.btn_change,
+            lambda form: used.append(form._pay_class_usage_fn) or form.result(),
+        )
+        self.assertEqual(used, [usage])
+
+    def test_a_new_employee_of_a_shared_database_waits_for_ok(self):
+        save = Mock(return_value={"new_0": "9"})
+        queue = Mock(return_value=True)
+        dialog = self._dialog(
+            menu_mode=True, sources={"save_fn": save, "save_async_fn": queue}
+        )
+
+        def fill(form):
+            form.edit_first_name.setText("Dana")
+            form.edit_last_name.setText("Lee")
+            form.edit_employee_no.setText("9")
+            form.btn_ok.click()
+            return form.result()
+
+        self._in_detail(dialog, dialog.btn_new, fill)
+        self.assertEqual(self._numbers(dialog), ["1", "2", "3", "9"])
+        save.assert_not_called()
+        queue.assert_not_called()
+
+    def test_a_new_employee_is_stored_alone(self):
+        save = Mock(return_value={"new_0": "9"})
+        dialog = self._dialog(sources={"save_fn": save})
+
+        def fill(form):
+            form.edit_first_name.setText("Dana")
+            form.edit_last_name.setText("Lee")
+            form.edit_employee_no.setText("9")
+            form.btn_ok.click()
+            return form.result()
+
+        self._in_detail(dialog, dialog.btn_new, fill)
+        (changes,) = save.call_args.args
+        self.assertEqual([row.first_name for row in changes["new"]], ["Dana"])
+        self.assertEqual((changes["updated"], changes["deleted_uids"]), ([], []))
+
+    def _sent(self):
+        sent = []
+        dialog = self._dialog(
+            menu_mode=True,
+            sources={
+                "save_async_fn": lambda _changes, completed: (
+                    sent.append(completed) or True
+                )
+            },
+        )
+        return dialog, sent
+
+    def test_the_own_stored_changes_need_no_review(self):
+        dialog, sent = self._sent()
+        self._select(dialog, 0)
+        with patch(
+            f"{_MODULE}.confirm_multi_delete", return_value=[("Ava Lee", "emp-1")]
+        ):
+            self._click(dialog.btn_delete)
+        dialog._employees[0].first_name = "Bea"
+        self._click(dialog.btn_select)
+        dialog.refresh_employees(
+            [
+                _employee(2, "Bea", home_phone="21", mobile_phone="22"),
+                self.employees[2],
+            ]
+        )
+        sent[0](True)
+        self.warning.assert_not_called()
+        self.assertFalse(dialog.isVisible())
+
+    def test_a_deleted_employee_another_user_changed_meanwhile_needs_a_review(self):
+        dialog, sent = self._sent()
+        self._select(dialog, 0)
+        with patch(
+            f"{_MODULE}.confirm_multi_delete", return_value=[("Ava Lee", "emp-1")]
+        ):
+            self._click(dialog.btn_delete)
+        self._click(dialog.btn_select)
+        dialog.refresh_employees([_employee(1, "Ann"), *self.employees[1:]])
+        sent[0](True, {})
+        self.warning.assert_called_once()
+        self.assertTrue(dialog.isVisible())
+
+    def test_an_answer_after_the_window_is_gone_is_ignored(self):
+        for gone in (lambda dialog: dialog.cleanup(), delete):
+            for success in (True, False):
+                dialog, sent = self._sent()
+                self._click(dialog.btn_select)
+                gone(dialog)
+                sent[0](success, {})
+                self.warning.assert_not_called()
+
 
 class EmployeesUnsavedChangesTests(_EmployeesDialogTests):
     CLOSES = (

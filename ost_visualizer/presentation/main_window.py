@@ -1420,7 +1420,8 @@ class MainWindow(QtWidgets.QMainWindow):
             label_text=PROGRESS_DIALOG_LABEL_DATABASE_SETUP,
         )
         try:
-            rc = progress.exec()
+            with self._saved_files_service.notices_held():
+                rc = progress.exec()
             if not isValid(progress):
                 return None
             result = progress.result
@@ -2763,11 +2764,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.show()
         waiting = manager.waiting_settings()
         if not waiting:
-            show_error(
-                self,
-                MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
-                MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
-            )
+            if manager.refused_while_closing():
+                show_error(
+                    self,
+                    MAIN_WINDOW_TITLE_SHUTDOWN_INCOMPLETE,
+                    MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT,
+                )
         elif count := self._close_guard.waiting_count():
             self._close_guard.ask(self, count, self._close_after_waiting_changes)
         elif self._close_guard.confirm_close_without_settings(self, waiting):

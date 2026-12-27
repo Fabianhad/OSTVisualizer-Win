@@ -3134,6 +3134,17 @@ class CoverSheetDialogImportedPageNamingTests(_DialogCoverSheetPathFixture):
         )
         self.assertEqual(self._names(dialog)[-2:], ["L" * 255, "A.pdf (2)"])
 
+    def test_equal_labels_give_equal_names_on_both_import_paths(self):
+        labelled = [(42.0, 30.0, "S-1"), (42.0, 30.0, "S\x00-1"), (42.0, 30.0, "S-1")]
+        imported = self._dialog()
+        imported._populate_imported_pages([("C:/Plans/A.pdf", labelled)])
+        self.assertEqual(self._names(imported)[-3:], ["S-1", "S-1", "S-1"])
+        expanded = self._dialog()
+        expanded._add_missing_multipage_rows(
+            expanded._page_items["p2"], "C:/Plans/E.pdf", labelled
+        )
+        self.assertEqual(self._names(expanded)[2:4], ["S-1", "S-1"])
+
     def test_a_multipage_expansion_follows_the_same_rule(self):
         dialog = self._dialog(["file_name"])
         dialog._add_missing_multipage_rows(
@@ -4063,6 +4074,42 @@ class CoverSheetDialogFormStateTests(_DialogCoverSheetPathFixture):
             self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
         finally:
             dialog.deleteLater()
+
+    def test_notes_with_a_character_that_cannot_be_stored_are_refused(self):
+        for create_mode in (False, True):
+            with self.subTest(create_mode=create_mode):
+                saved = []
+                dialog = self._dialog(
+                    create_mode=create_mode,
+                    sources=CoverSheetDialogSources(
+                        save_cover_sheet_fn=lambda updates, saved=saved: (
+                            saved.append(updates["notes"]) or True
+                        )
+                    ),
+                )
+                self.addCleanup(dialog.deleteLater)
+                dialog.edit_project_name.setFocus()
+                dialog.edit_notes.setPlainText("10 \u03a9")
+                with patch(
+                    "ost_visualizer.presentation.utils.annotation_text_refusal"
+                    ".show_warning"
+                ) as warning:
+                    dialog.ok_button.click()
+                warning.assert_called_once_with(
+                    dialog,
+                    "Notes",
+                    "The notes were not saved because this database cannot store the "
+                    'character "\u03a9" (U+03A9). Remove or replace that character, '
+                    "then try again.",
+                )
+                self.assertEqual(saved, [])
+                self.assertFalse(dialog._closed)
+                self.assertEqual(dialog.edit_notes.toPlainText(), "10 \u03a9")
+                self.assertIs(dialog.focusWidget(), dialog.edit_notes)
+                dialog.edit_notes.setPlainText("Cost 5 \u20ac")
+                dialog.ok_button.click()
+                self.assertEqual(saved, ["Cost 5 \u20ac"])
+                self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
 
     def test_async_save_not_started_keeps_dialog_open_and_interactive(self):
         submissions = []

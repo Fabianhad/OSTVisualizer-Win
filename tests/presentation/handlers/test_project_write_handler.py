@@ -21,6 +21,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.dtos.unread_tables import unread_records_message
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
     DatabaseWriteError,
 )
 from ost_visualizer.application.services.project_write_service import (
@@ -2971,6 +2972,25 @@ class ProjectWriteHandlerSecondPassCommandTests(unittest.TestCase):
             f"Failed to delete projects. {DB_LOCKED_HINT}",
         )
 
+    def test_a_project_delete_says_why_only_in_words_meant_for_the_user(self):
+        reason = unread_records_message("BidProjects")
+        for failure_reason, shown in (
+            (reason, reason),
+            ("[HY000] driver text (-1)", DB_LOCKED_HINT),
+        ):
+            with self.subTest(failure_reason=failure_reason):
+                harness = _SecondPassHierarchy(sql=False)
+                harness.script["delete_projects"] = WriteReloadResult(
+                    failure_reason=failure_reason
+                )
+                with harness.patched():
+                    harness.handler._delete_projects(["e1"], harness.DB)
+                harness.critical.assert_called_once_with(
+                    "window",
+                    PROJECT_WRITE_HANDLER_TITLE_DELETE_ERROR,
+                    f"Failed to delete projects. {shown}",
+                )
+
     def test_sql_project_delete_commit_applies_the_selection_fallback(self):
         harness = _SecondPassHierarchy(sql=True)
         harness.selected_projects = ["e1"]
@@ -4901,6 +4921,45 @@ class ProjectWriteHandlerSavedWithoutRefreshTests(unittest.TestCase):
                     "window", "Refresh Error", self.SAVED
                 )
 
+    def _uncertain_harness(self, name):
+        harness = _SecondPassHierarchy(sql=False)
+        harness.script[name] = DatabaseCommitError("HY000")
+        self.recovered = []
+        harness.handler._ui_event_coordinator.recover_uncertain_save = (
+            self.recovered.append
+        )
+        return harness
+
+    def test_an_uncertain_purge_does_not_go_on_with_the_other_bids(self):
+        harness = self._uncertain_harness("delete_bids")
+        harness.project_of = {"1": "1", "2": "a"}
+        with harness.patched():
+            harness.handler.delete_bids(
+                [BidRef(harness.DB, "1"), BidRef(harness.DB, "2")]
+            )
+        self.assertEqual(self.recovered, [harness.DB])
+        self.assertEqual(harness.names(), ["delete_bids"])
+        harness.confirm.assert_called_once()
+        harness.critical.assert_not_called()
+
+    def test_an_uncertain_rename_is_not_answered_as_refused(self):
+        harness = self._uncertain_harness("rename_project")
+        with harness.patched():
+            self.assertIs(harness.handler.rename_project("p9", "New", harness.DB), True)
+        self.assertEqual(self.recovered, [harness.DB])
+        harness.critical.assert_not_called()
+
+    def test_a_replaced_project_is_seen_when_another_database_is_listed_first(self):
+        harness = _SecondPassHierarchy(sql=True)
+        harness.loaded = {"C:/jobs/first.mdb": {}, harness.DB: {"e1": object()}}
+        harness.selected_projects = ["e1"]
+        harness.selected_project_file = harness.DB
+        with harness.patched():
+            harness.handler.delete_projects(harness.DB, ["e1"])
+        harness.loaded[harness.DB] = {"e1": object()}
+        harness.callbacks[0](harness.result())
+        self.assertEqual(harness.selection, [])
+
     def _commands(self):
         return (
             ("Move Error", "Failed to move bids.", lambda h, r: h.move_bids(r, "p9")),
@@ -4943,6 +5002,49 @@ class ProjectWriteHandlerSavedWithoutRefreshTests(unittest.TestCase):
                         "window", title, f"{text} {DB_LOCKED_HINT}"
                     )
                     harness.warning.assert_not_called()
+
+    def test_a_move_that_could_not_read_the_bid_names_what_was_not_read(self):
+        reason = unread_records_message("Bids")
+        unread = WriteReloadResult(failure_reason=reason)
+        for title, plain, command in self._commands():
+            for outcomes, text in (
+                ([unread], f"{plain} {reason}"),
+                (
+                    [
+                        WriteReloadResult(write_success=True, reload_success=True),
+                        unread,
+                    ],
+                    f"Bids moved: 2 of 3. The other bids were not moved. {reason}",
+                ),
+            ):
+                with self.subTest(text=text):
+                    harness, refs = self._harness_of_two_databases("a")
+                    harness.script["move_bid_groups"] = list(outcomes)
+                    with harness.patched():
+                        command(harness.handler, refs)
+                    harness.critical.assert_called_once_with("window", title, text)
+
+    def test_a_move_names_what_was_not_read_beside_a_failed_refresh(self):
+        reason = unread_records_message("Bids")
+        for title, plain, command in self._commands():
+            with self.subTest(plain=plain):
+                harness, refs = self._harness_of_two_databases("a")
+                harness.script["reload_database"] = False
+                harness.script["move_bid_groups"] = [
+                    WriteReloadResult(
+                        write_success=True, reload_success="Deleted" in plain
+                    ),
+                    WriteReloadResult(failure_reason=reason),
+                ]
+                with harness.patched():
+                    command(harness.handler, refs)
+                harness.critical.assert_called_once_with(
+                    "window",
+                    title,
+                    "Bids moved: 2 of 3. The other bids were not moved and the project "
+                    "tree could not be refreshed. Reopen the database to see the "
+                    f"change.\n\n{reason}",
+                )
 
     def test_a_failed_refresh_does_not_stop_the_move_in_the_next_database(self):
         harness = _SecondPassHierarchy(sql=False)

@@ -122,7 +122,6 @@ INPUT_SYNTAX_TOKENS = frozenset({"host,port"})
 SINGLE_QUOTED = re.compile(r"(?<![A-Za-z])'[A-Za-z][^'\n]*'(?![A-Za-z])")
 GENERATED_PLACEHOLDER = re.compile(r"^(value|text|arg)(_\d+)?$|_\d+$|^[a-z]$")
 NUMBER_WITHOUT_PERIOD = re.compile(r"(?<=\w )No(?![.\w])")
-FIELD_LABEL_CALLS = frozenset({"addRow"})
 COMMAND_KINDS = frozenset({"action", "button", "menu"})
 VIEWER_TEMPLATE = (
     PRESENTATION
@@ -357,14 +356,6 @@ def _argument_kind(call, index):
     return kind
 
 
-def _helper_parameter_slots(call, text_params):
-    name = ui_texts.helper_name(call, text_params)
-    return [
-        (name, parameter, argument)
-        for parameter, argument in ui_texts.helper_parameter_slots(call, text_params)
-    ]
-
-
 def parameter_kinds(trees, text_params):
     kinds = defaultdict(set)
     changed = True
@@ -391,7 +382,7 @@ def parameter_kinds(trees, text_params):
                         kind = _argument_kind(node, index)
                         if kind:
                             found.append(({kind}, argument))
-                    for callee, parameter, argument in _helper_parameter_slots(
+                    for callee, parameter, argument in ui_texts.helper_parameter_slots(
                         node, text_params
                     ):
                         found.append((kinds[(callee, parameter)], argument))
@@ -428,7 +419,7 @@ def usage_kinds(root=PRESENTATION, texts_path=TEXTS):
                     continue
                 for name in _upper_names(argument, resolve):
                     kinds[name].add(kind)
-            for callee, parameter, argument in _helper_parameter_slots(
+            for callee, parameter, argument in ui_texts.helper_parameter_slots(
                 call, text_params
             ):
                 for name in _upper_names(argument, resolve):

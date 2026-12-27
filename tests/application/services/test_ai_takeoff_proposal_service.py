@@ -1263,6 +1263,73 @@ class RegionScaleTests(ProposalTestCase):
         )
 
 
+class UnreadConditionFoldersTests(ProposalTestCase):
+    def proposed(self, **options):
+        return self.service_m1b.propose_element(
+            "slab",
+            "p1",
+            options=ElementOptions(
+                polygon_ost=ElementProposalTests.SQUARE,
+                thickness_in=8.0,
+                top_elev_in=0.0,
+                **options,
+            ),
+        )["data"]["changeset_id"]
+
+    def apply(self, uid):
+        return self.service_m1b.apply_changeset(uid)["status"]
+
+    def assert_refused(self, uid):
+        error = self.assert_error(
+            "condition_folders_unreadable", lambda: self.apply(uid)
+        )
+        self.assertEqual(
+            error.message,
+            "The condition folders could not be read when the bid was opened, so this "
+            "changeset cannot create its conditions. Open the bid again in OST "
+            "Visualizer, then call apply_changeset again.",
+        )
+
+    def test_new_conditions_are_not_sent_for_approval_until_the_folders_are_read(self):
+        uid = self.proposed()
+        self.project.folders_unread = True
+        self.assert_refused(uid)
+        self.assertEqual(self.proposals.get(uid).status, "proposed")
+        self.project.folders_unread = False
+        self.assertEqual(self.apply(uid), "pending_approval")
+        self.project.folders_unread = True
+        self.assert_refused(uid)
+        self.assertEqual(self.proposals.get(uid).status, "pending_approval")
+
+    def test_changesets_without_a_new_condition_do_not_need_the_folders(self):
+        self.project.folders_unread = True
+        scale = self.service_m1b.propose_scale("p1", [0, 0], [72, 0], real_in=96.0)
+        for uid in (
+            self.proposed(condition_uid="c1"),
+            scale["data"]["changeset_id"],
+        ):
+            self.assertEqual(self.apply(uid), "pending_approval")
+
+    def test_unread_folders_of_another_bid_or_database_refuse_nothing(self):
+        uid = self.proposed()
+        self.project.folders_unread = True
+        for other in (
+            BidRef(ACCESS_PATH, "{BID-2}"),
+            BidRef("sql:srv/ost", "{BID-1}"),
+            None,
+        ):
+            with self.subTest(other):
+                self.project.bid_ref = other
+                self.assertEqual(self.apply(uid), "pending_approval")
+
+    def test_a_shared_database_is_refused_only_while_its_own_folders_are_unread(self):
+        self.project.bid_ref = BidRef("sql:srv/ost", "{BID-1}")
+        uid = self.proposed()
+        self.assertEqual(self.apply(uid), "pending_approval")
+        self.project.folders_unread = True
+        self.assert_refused(uid)
+
+
 class SqlApplyTests(ProposalTestCase):
     def test_sql_bids_keep_proposals_but_cannot_be_applied(self):
         location = SqlServerDatabaseLocation(

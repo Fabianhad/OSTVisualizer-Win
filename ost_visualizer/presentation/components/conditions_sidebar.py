@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
@@ -78,6 +78,31 @@ _COL_NAME = 1
 _COL_QTY1 = 2
 _COL_QTY2 = 3
 _COL_QTY3 = 4
+_NAME_LOADED_PROPERTY = "name_loaded"
+_NAME_ENTERED_PROPERTY = "name_entered"
+
+
+class _TypedName(NamedTuple):
+    kind: str | None
+    uid: str
+    stored: str
+    text: str
+    anchor: int
+    cursor: int
+
+    def is_new(self) -> bool:
+        return self.text.strip() not in ("", self.stored.strip())
+
+
+class _NameDelegate(QtWidgets.QStyledItemDelegate):
+    def setEditorData(self, editor, index) -> None:
+        if not editor.property(_NAME_LOADED_PROPERTY):
+            super().setEditorData(editor, index)
+            editor.setProperty(_NAME_LOADED_PROPERTY, True)
+
+    def setModelData(self, editor, model, index) -> None:
+        editor.setProperty(_NAME_ENTERED_PROPERTY, True)
+        super().setModelData(editor, model, index)
 
 
 class _ConditionsTree(QtWidgets.QTreeWidget):
@@ -203,6 +228,7 @@ class ConditionsSidebar(ReadablePanel):
     create_folder_requested = Signal(str)
     folder_renamed = Signal(str, str)
     typed_name_lost = Signal()
+    typed_name_dropped = Signal()
     folder_delete_requested = Signal(list)
     condition_layer_change_requested = Signal(list, str)
     condition_type_change_requested = Signal(list, str)
@@ -247,6 +273,7 @@ class ConditionsSidebar(ReadablePanel):
         self._selected_folder_uids: list[str] = []
         self._pending_folder_edit_uid: str | None = None
         self._pending_condition_select_uid: str | None = None
+        self._open_type_group_keys: set[tuple[tuple[str, str], ...]] = set()
         self._block_item_changed: bool = False
         self._editing_folder: tuple[QtWidgets.QTreeWidgetItem, str, str] | None = None
         self._folder_editor_connected: bool = False
@@ -288,6 +315,7 @@ class ConditionsSidebar(ReadablePanel):
             QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
         )
         apply_condition_tree_style(self.tree)
+        self.tree.setItemDelegate(_NameDelegate(self.tree))
         self.tree.setAnimated(False)
         self.tree.setSortingEnabled(True)
         self.tree.setEditTriggers(
@@ -488,25 +516,72 @@ class ConditionsSidebar(ReadablePanel):
             self._block_item_changed = item_changes_blocked
         self._sync_button_states()
 
-    def _is_new_name_typed(self) -> bool:
+    def _name_column(self) -> int:
+        return _COL_NAME if self._editing_folder is None else _COL_NO
+
+    def _name_editor(self) -> QtWidgets.QLineEdit | None:
         item = self.tree.currentItem()
-        if item is None:
-            return False
-        column = _COL_NAME if self._editing_folder is None else _COL_NO
-        editor = self.tree.itemWidget(item, column)
-        return isinstance(
-            editor, QtWidgets.QLineEdit
-        ) and editor.text().strip() not in ("", item.text(column))
+        editor = self.tree.itemWidget(item, self._name_column()) if item else None
+        if editor is None or editor.property(_NAME_ENTERED_PROPERTY):
+            return None
+        return editor
+
+    def _typed_name(self) -> _TypedName | None:
+        editor = self._name_editor()
+        if editor is None:
+            return None
+        item = self.tree.currentItem()
+        cursor = editor.cursorPosition()
+        anchor = cursor
+        if editor.hasSelectedText():
+            start, end = editor.selectionStart(), editor.selectionEnd()
+            anchor = end if cursor == start else start
+        return _TypedName(
+            *self._item_kind_uid(item),
+            item.text(self._name_column()),
+            editor.text(),
+            anchor,
+            cursor,
+        )
+
+    def _continue_typed_name(self, typed: _TypedName) -> None:
+        is_folder = typed.kind == _TYPE_FOLDER
+        can_continue = (
+            typed.uid in self._folder_items
+            if is_folder
+            else self.is_condition_placeable(typed.uid)
+        )
+        if not can_continue:
+            self._drop_typed_name(typed)
+            return
+        if not (self._structure_edit_allowed if is_folder else self._edit_allowed):
+            if typed.is_new():
+                self.typed_name_lost.emit()
+            return
+        if is_folder:
+            self._open_folder_editor(typed.uid)
+        else:
+            self._open_name_editor(self._condition_items[typed.uid], _COL_NAME)
+        editor = self._name_editor()
+        if typed.text != typed.stored:
+            editor.setText(typed.text)
+        if editor.text() == typed.text:
+            editor.setSelection(typed.anchor, typed.cursor - typed.anchor)
+
+    def _drop_typed_name(self, typed: _TypedName | None) -> None:
+        if typed is not None and typed.is_new():
+            self.typed_name_dropped.emit()
 
     def _rebuild_tree(self, preserve_scroll: bool = True) -> None:
-        if self._is_new_name_typed():
-            self.typed_name_lost.emit()
+        typed_name = self._typed_name()
         self._tree_revision += 1
         self.tree.cancel_drag()
         self._cancel_folder_edit()
         had_tree = self.tree.topLevelItemCount() > 0
         preserve_tree_state = preserve_scroll and had_tree
-        expanded_keys = self._expanded_item_keys() if preserve_tree_state else set()
+        if not preserve_tree_state:
+            self._open_type_group_keys = set()
+        expanded_keys = self._expanded_item_keys() | self._open_type_group_keys
         scroll_value = self.tree.verticalScrollBar().value() if preserve_scroll else 0
         selected_conditions = (
             self._selected_condition_uids[:] if preserve_tree_state else []
@@ -552,7 +627,11 @@ class ConditionsSidebar(ReadablePanel):
             current_key,
             scroll_value if preserve_scroll else None,
         )
-        self._start_pending_folder_edit()
+        if typed_name is None:
+            self._start_pending_folder_edit()
+        else:
+            self._pending_folder_edit_uid = None
+            self._continue_typed_name(typed_name)
         self._sync_button_states()
 
     def _add_tree_root_item(self) -> _SortableItem:
@@ -668,9 +747,17 @@ class ConditionsSidebar(ReadablePanel):
         selected_conditions = self._selected_condition_uids[:]
         selected_folders = self._selected_folder_uids[:]
         self._group_by_type = enabled
+        if not enabled:
+            self._open_type_group_keys = {
+                key
+                for key in self._expanded_item_keys()
+                if key[-1][0] == _TYPE_CDN_TYPE
+            }
         if self._project_name or self._conditions or self._folders:
             self._rebuild_tree()
             self._restore_context_selection(selected_conditions, selected_folders)
+        if enabled:
+            self._open_type_group_keys = set()
         if notify:
             self.group_by_type_changed.emit(enabled)
 
@@ -949,7 +1036,7 @@ class ConditionsSidebar(ReadablePanel):
         self._block_selection_signal = True
         try:
             self.tree.clearSelection()
-            first = True
+            first = self._name_editor() is None
             for uid in ordered_uids:
                 item = self._condition_items.get(uid)
                 if item:
@@ -1027,10 +1114,14 @@ class ConditionsSidebar(ReadablePanel):
         condition_uid = data[1]
         condition = self._conditions[condition_uid]
         new_name = item.text(_COL_NAME).strip()
-        if not self._edit_allowed:
+        if not self._edit_allowed or not self.is_condition_placeable(condition_uid):
             self._restore_condition_item_name(item, condition.name)
             if new_name not in ("", condition.name):
-                self.typed_name_lost.emit()
+                (
+                    self.typed_name_dropped
+                    if self._edit_allowed
+                    else self.typed_name_lost
+                ).emit()
             return
         if not new_name:
             self._restore_condition_item_name(item, condition.name)
@@ -1597,15 +1688,22 @@ class ConditionsSidebar(ReadablePanel):
             return
         if self._editing_folder is not None:
             return
-        original_name = item.text(_COL_NO)
-        item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
-        self._editing_folder = (item, folder_uid, original_name)
-        self._connect_folder_editor_signal()
-        self.tree.scrollToItem(
-            item, QtWidgets.QAbstractItemView.ScrollHint.EnsureVisible
-        )
         self.tree.setCurrentItem(item)
-        self.tree.editItem(item, _COL_NO)
+        self._open_folder_editor(folder_uid)
+
+    def _open_folder_editor(self, folder_uid: str) -> None:
+        item = self._folder_items[folder_uid]
+        item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsEditable)
+        self._editing_folder = (item, folder_uid, item.text(_COL_NO))
+        self._connect_folder_editor_signal()
+        self._open_name_editor(item, _COL_NO)
+
+    def _open_name_editor(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
+        self.tree.scrollToItem(item)
+        self.tree.setCurrentItem(
+            item, column, QtCore.QItemSelectionModel.SelectionFlag.NoUpdate
+        )
+        self.tree.editItem(item, column)
 
     def _connect_folder_editor_signal(self) -> None:
         if self._folder_editor_connected:
@@ -1894,6 +1992,7 @@ class ConditionsSidebar(ReadablePanel):
             self.condition_folder_move_requested.emit(condition_uid, folder_uid)
 
     def clear(self) -> None:
+        typed_name = self._typed_name()
         self.set_unread(False)
         self._tree_revision += 1
         self.tree.cancel_drag()
@@ -1928,3 +2027,4 @@ class ConditionsSidebar(ReadablePanel):
         self._delete_btn.setEnabled(False)
         self._edit_btn.setEnabled(False)
         self._new_folder_btn.setEnabled(False)
+        self._drop_typed_name(typed_name)

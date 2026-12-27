@@ -7,6 +7,7 @@ from ost_visualizer.domain.entities.overlay import InitialOverlayPlacement
 from ost_visualizer.infrastructure.mdb.components import overlay_rect
 from ost_visualizer.infrastructure.mdb.components.overlay_rect import (
     EMPTY_OVERLAY_RECT,
+    StoredOverlayPage,
     full_page_overlay_rect,
     overlay_path_storage_identity,
     parse_overlay_rect_storage,
@@ -376,6 +377,22 @@ class OverlayConversionAndShowTypeTests(unittest.TestCase):
         # float("1" * 400) is inf (no OverflowError for text), so the finite check applies.
         with self.assertRaisesRegex(ValueError, "must be finite"):
             parse_overlay_rect_storage("0,0," + "1" * 400 + ",1")
+
+    def test_a_rectangle_that_cannot_be_worked_out_is_rejected_as_not_finite(self):
+        unknown_angle = float("nan")
+        for text, page in (
+            ("-1e308,0,1e308,10", StoredOverlayPage()),
+            ("0,-1e308,10,1e308", StoredOverlayPage()),
+            ("1,2,30,40", StoredOverlayPage(overlay_angle=unknown_angle)),
+            ("1,2,30,40", StoredOverlayPage(90, overlay_angle=unknown_angle)),
+        ):
+            with (
+                self.subTest(text=text, page=page),
+                self.assertRaisesRegex(
+                    ValueError, "^OverlayRect values must be finite$"
+                ),
+            ):
+                parse_overlay_rect_storage(text, page)
 
     def test_show_is_a_real_int_because_a_bool_is_stored_as_minus_one_by_access(self):
         shown_alone = replacement_overlay_storage_values(

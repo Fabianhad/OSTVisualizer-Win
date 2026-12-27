@@ -28,6 +28,9 @@ from ost_visualizer.application.dtos.remote_projection_dtos import (
     RemoteProjectionBarrier,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.use_cases.annotation_view.open_annotation_view_use_case import (
     OpenAnnotationViewUseCase,
 )
@@ -73,6 +76,7 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
     get_annotation_style_for_tool as _real_get_annotation_style_for_tool,
     set_annotation_style_for_tool as _real_set_annotation_style_for_tool,
 )
+from ost_visualizer.presentation.utils.uncertain_save import save_or_reload
 from ost_visualizer.presentation.windows.annotation_view_window import (
     AnnotationViewWindow,
 )
@@ -127,7 +131,7 @@ from ost_visualizer.presentation.texts import (
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
 )
-from tests.helpers.raised import Raised
+from tests.helpers.raised import Raised, fail_with
 
 _FOURTH_ATTEMPT = 4
 _THIRD_ATTEMPT = 3
@@ -3184,7 +3188,9 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             PlanSurfaceAccessState(can_edit_page_settings=True)
         )
         page_data = PageViewDto(page=Page(uid="page-1", name="Page 1"), bid_ref=bid_ref)
-        manager._window = SimpleNamespace(page_data=page_data)
+        manager._window = SimpleNamespace(
+            page_data=page_data, save_or_reload=lambda save: save()
+        )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_current_bid_ref=lambda: bid_ref)
         manager._refresh_window = lambda: calls.append("refresh")
@@ -3212,7 +3218,8 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._window = SimpleNamespace(
             page_data=PageViewDto(
                 page=Page(uid="page-1", name="Page 1"), bid_ref=bid_ref
-            )
+            ),
+            save_or_reload=lambda save: save(),
         )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_current_bid_ref=lambda: bid_ref)
@@ -3234,6 +3241,24 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
         manager._on_window_scale_changed("page-1", 0.25, 12.0)
         self.assertEqual(saves, [("file.mdb", "page-1", 0.25, 12.0)])
         self.assertEqual(refreshes, [])
+
+    def test_an_uncertain_detached_scale_save_shows_the_loaded_scale_again(self):
+        write_service = SimpleNamespace(
+            queue_page_setting_if_sql=lambda *_args, **_kwargs: None,
+            save_page_scale=lambda *_args: fail_with(DatabaseCommitError("HY000")),
+            locked_bid_refusal=lambda *_args: object(),
+        )
+        manager, _view, refreshes = self._scale_manager(write_service)
+        reloads = []
+        told_as_lost = []
+        manager._window.tell_lost_change = lambda *lost: told_as_lost.append(lost)
+        manager._window.save_or_reload = lambda save: save_or_reload(
+            save, lambda: reloads.append("reload")
+        )
+        with self.assertLogs("ost_visualizer", "WARNING"):
+            manager._on_window_scale_changed("page-1", 0.25, 12.0)
+        self.assertEqual((reloads, refreshes), (["reload"], ["refresh"]))
+        self.assertEqual(told_as_lost, [])
 
     def test_detached_scale_change_for_another_page_or_database_is_not_saved(self):
         write_service = SimpleNamespace(
@@ -3590,7 +3615,9 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
                     get_current_bid_ref=lambda *, current_ref=current_ref: current_ref
                 )
                 manager._ui_access_manager = self._real_access_manager(current_ref)
-                manager._window = SimpleNamespace(page_data=page_data)
+                manager._window = SimpleNamespace(
+                    page_data=page_data, save_or_reload=lambda save: save()
+                )
                 manager._write_service = write_service
                 manager._refresh_window = lambda: None
                 state = manager._get_access_state(view, page_data)
@@ -7135,7 +7162,10 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                     PlanSurfaceAccessState(can_edit_page_settings=True)
                 ),
                 "_window": SimpleNamespace(
-                    page_data=PageViewDto(page=Page(uid="5", name="P"), bid_ref=bid_ref)
+                    save_or_reload=lambda save: save(),
+                    page_data=PageViewDto(
+                        page=Page(uid="5", name="P"), bid_ref=bid_ref
+                    ),
                 ),
                 "repository": SimpleNamespace(get_active_view=lambda: view),
                 "project_data": SimpleNamespace(get_current_bid_ref=lambda: bid_ref),

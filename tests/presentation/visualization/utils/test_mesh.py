@@ -16,7 +16,9 @@ from ost_visualizer.presentation.visualization.utils.mesh import (
     get_slope_factor,
     get_triangle_mesh_edges,
     meshes_to_geometries,
+    outward_faces,
     prepare_vertices_for_shading,
+    signed_volume,
 )
 from tests.presentation.components.mesh_support import (
     FakeColorService as _mesh_support_FakeColorService,
@@ -79,11 +81,31 @@ class MeshConversionTests(unittest.TestCase):
         )[0]
         self.assertEqual(("#808080", 1.0), (defaulted.color, defaulted.opacity))
         self.assertEqual(("#102030", 1.0), (plain.color, plain.opacity))
-        for geometry in (defaulted, plain):
+        unnamed = meshes_to_geometries(
+            [_mesh_support_FakeSourceMesh()],
+            {"mesh_0": {"color": "#102030", "opacity": 1.0}},
+            service,
+        )[0]
+        for geometry in (defaulted, plain, unnamed):
             self.assertEqual(
                 ("", "", ""),
                 (geometry.page_uid, geometry.condition_uid, geometry.takeoff_uid),
             )
+
+    def test_buffers_keep_the_order_of_the_axes(self):
+        corners = [(500.0, 70.0, 11.0), (502.0, 69.0, 11.0), (502.0, 70.0, 10.0)]
+        (geometry,) = meshes_to_geometries(
+            [SimpleNamespace(vertices=corners, faces=[(0, 1, 2)])],
+            {},
+            _mesh_support_FakeColorService(),
+        )
+        self.assertEqual(
+            geometry.vertices, [value for corner in corners for value in corner]
+        )
+        for value, wanted in zip(
+            geometry.normals, [1 / 3, 2 / 3, 2 / 3] * 3, strict=True
+        ):
+            self.assertAlmostEqual(value, wanted)
 
     def test_faces_with_fewer_than_three_indices_are_dropped(self):
         vertices = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
@@ -184,14 +206,25 @@ class ShadingPreparationTests(unittest.TestCase):
             ((-40, 300, 20), (3, 2, 0), (0, 2, 1), (2 / 7, -3 / 7, 6 / 7)),
             ((10, 20, 300), (1, 2, 3), (3, -1, 2), (-third, -third, third)),
         ):
-            with self.subTest(normal=normal):
-                vertices = [
-                    tuple(map(float, first)),
-                    tuple(float(a + b) for a, b in zip(first, edge_1, strict=True)),
-                    tuple(float(a + b) for a, b in zip(first, edge_2, strict=True)),
-                ]
-                _, normals, _ = prepare_vertices_for_shading(vertices, [(0, 1, 2)])
-                self._assert_vectors(normals, [normal] * 3)
+            vertices = [
+                tuple(map(float, first)),
+                tuple(float(a + b) for a, b in zip(first, edge_1, strict=True)),
+                tuple(float(a + b) for a, b in zip(first, edge_2, strict=True)),
+            ]
+            for face in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+                with self.subTest(normal=normal, face=face):
+                    _, normals, _ = prepare_vertices_for_shading(vertices, [face])
+                    self._assert_vectors(normals, [normal] * 3)
+
+    def test_an_unused_vertex_keeps_its_place_before_the_used_ones(self):
+        square = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+        vertices = [(9.0, 9.0, 9.0), *square]
+        new_vertices, normals, faces = prepare_vertices_for_shading(
+            vertices, [(1, 2, 3), (1, 3, 4)]
+        )
+        self.assertEqual(new_vertices, vertices)
+        self.assertEqual(faces, [(1, 2, 3), (1, 3, 4)])
+        self.assertEqual(normals[1:], [(0.0, 0.0, 1.0)] * 4)
 
     def test_a_face_joins_a_smooth_group_by_the_average_of_the_group(self):
         across = (2 / 3, 1 / 3, 2 / 3)
@@ -302,6 +335,34 @@ def _signed_volume(vertices, faces):
     return total / 6.0
 
 
+class OutwardFaceTests(unittest.TestCase):
+    def test_only_an_inward_shell_is_turned_around(self):
+        outward = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]]
+        inward = [[a, c, b] for a, b, c in outward]
+        for origin, scale in (
+            ((0, 0, 0), 0.1),
+            ((5, 7, 11), 1.0),
+            ((-3, 13, -17), 1.0),
+        ):
+            with self.subTest(origin=origin):
+                x, y, z = origin
+                vertices = [
+                    (x, y, z),
+                    (x + 2 * scale, y, z),
+                    (x, y + 3 * scale, z),
+                    (x, y, z + 4 * scale),
+                ]
+                volume = 4.0 * scale**3
+                self.assertAlmostEqual(signed_volume(vertices, outward), volume)
+                self.assertAlmostEqual(signed_volume(vertices, inward), -volume)
+                self.assertEqual(outward_faces(vertices, outward), outward)
+                self.assertEqual(outward_faces(vertices, inward), outward)
+
+    def test_a_flat_surface_keeps_its_faces(self):
+        corners = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        self.assertEqual(outward_faces(corners, [[0, 1, 2]]), [[0, 1, 2]])
+
+
 class PrismTopologyTableTests(unittest.TestCase):
     """The face/edge tables must close every generated prism exactly once.
     Expected volume is the shoelace area of the bottom ring times the height,
@@ -327,10 +388,14 @@ class PrismTopologyTableTests(unittest.TestCase):
             _signed_volume(mesh.vertices, mesh.faces),
             places=9,
         )
-        face_edges = {frozenset(pair) for pair in directed}
-        self.assertEqual(len(edge_table), len({frozenset(e) for e in edge_table}))
-        for edge in edge_table:
-            self.assertIn(frozenset(edge), face_edges)
+        corners = range(ring_size)
+        bottom = [(index, (index + 1) % ring_size) for index in corners]
+        top = [(start + ring_size, end + ring_size) for start, end in bottom]
+        uprights = [(index, index + ring_size) for index in corners]
+        self.assertCountEqual(
+            [frozenset(edge) for edge in edge_table],
+            [frozenset(edge) for edge in (*bottom, *top, *uprights)],
+        )
 
     def test_box_tables_close_linear_and_count_boxes(self):
         linear = self.generator.generate_linear_mesh(0, 0, 10, 0, 5, 2)

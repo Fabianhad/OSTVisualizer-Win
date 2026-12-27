@@ -108,6 +108,19 @@ class TowerCraneSceneDataTests(unittest.TestCase):
         )
         self.assertEqual(data["placements"][0]["hover"], "Footing F9")
 
+    def test_a_crane_without_a_layer_an_area_or_a_name_has_blanks(self):
+        crane = _crane("t1", 0.0, 0.0, 0.0, 0.0)
+        for missing in ({}, {"layer_uid": None, "area_uid": None, "name": None}):
+            with self.subTest(missing=missing):
+                data = build_tower_crane_scene_data(
+                    [(_MESH, {"tower_crane": crane, **missing})]
+                )
+                (placement,) = data["placements"]
+                self.assertEqual(
+                    [placement[key] for key in ("layer_uid", "area_uid", "hover")],
+                    [""] * 3,
+                )
+
     def test_placements_use_the_export_frame_and_footing_keys(self):
         first = _crane("t1", -1200.0, 600.0, 48.0, -math.radians(30.0))
         second = _crane("t2", -300.0, 900.0, 12.0, 0.0, inactive=True)

@@ -492,7 +492,122 @@ class MeshFactoryWallAndDropStubGeometryTests(unittest.TestCase):
         self.assertGreater(min(v[0] for v in stub.vertices), 90.0)
 
 
+class MeshFactoryWallValueTests(unittest.TestCase):
+    straight = ([0, 0, 100, 0], -1)
+    curved = ([0, 0, 100, 0, 50, 20], 0)
+
+    @staticmethod
+    def _wall(position, curve, **values):
+        return MeshFactory(
+            _export_support__IdentityMeshCoordinateSystem()
+        ).create_mesh_for_takeoff(
+            Takeoff(uid="t", condition_uid="w", position=position, curve=curve),
+            Condition(uid="w", condition_type=Condition.TYPE_LINEAR, **values),
+        )
+
+    def test_a_wall_without_sizes_is_one_inch_high_and_thick_at_zero(self):
+        empty = dict.fromkeys(("height", "thickness", "z_value", "rise", "run"))
+        for position, curve, kind in (
+            (*self.straight, "linear"),
+            ([0, 0, 100, 0, 50, 0], 0, "curved"),
+        ):
+            for values in ({}, {"height": 0.25, "thickness": 0.25}, empty):
+                with self.subTest(kind=kind, values=values):
+                    mesh = self._wall(position, curve, **values)
+                    self.assertEqual(mesh.metadata["type"], kind)
+                    ys = [vertex[1] for vertex in mesh.vertices]
+                    zs = [vertex[2] for vertex in mesh.vertices]
+                    self.assertAlmostEqual(max(ys) - min(ys), 1.0)
+                    self.assertEqual((min(zs), max(zs)), (0.0, 1.0))
+
+    def test_only_a_curve_with_a_control_point_is_curved(self):
+        for position, curve, kind in (
+            (*self.curved, "curved"),
+            (self.curved[0], -1, "linear"),
+            (self.straight[0], 0, "linear"),
+        ):
+            with self.subTest(position=position, curve=curve):
+                self.assertEqual(self._wall(position, curve).metadata["type"], kind)
+
+    def test_a_drop_needs_both_the_switch_and_a_length(self):
+        for position, curve in (self.straight, self.curved):
+            for drop_run, drop_value in ((True, 0.0), (False, 4.0)):
+                with (
+                    self.subTest(curve=curve, drop_run=drop_run),
+                    patch(MeshFactoryDropStubUnionTests.union_target) as union,
+                ):
+                    self._wall(
+                        position, curve, drop_run=drop_run, drop_value=drop_value
+                    )
+                    union.assert_not_called()
+
+    def test_a_wall_slopes_only_with_both_a_rise_and_a_run(self):
+        for position, curve in (self.straight, self.curved):
+            for rise, run in ((0.0, 12.0), (5.0, 0.0)):
+                with self.subTest(curve=curve, rise=rise, run=run):
+                    mesh = self._wall(position, curve, height=2.0, rise=rise, run=run)
+                    self.assertEqual({v[2] for v in mesh.vertices}, {0.0, 2.0})
+
+    def test_an_unknown_condition_type_has_no_mesh(self):
+        mesh = MeshFactory(OSTCoordinateSystem()).create_mesh_for_takeoff(
+            Takeoff(uid="t", condition_uid="x", position=[0, 0, 100, 0]),
+            Condition(uid="x", condition_type=9),
+        )
+        self.assertIsNone(mesh)
+
+    def test_a_position_with_missing_or_extra_numbers_never_stops_the_scene(self):
+        slab = [0.0, 0.0, 6.0, 0.0, 6.0, 4.0]
+        for kind, position, whole in (
+            (Condition.TYPE_LINEAR, [5.0, 5.0], None),
+            (Condition.TYPE_LINEAR, [5.0, 5.0, 9.0], None),
+            (Condition.TYPE_COUNT, [5.0], None),
+            (Condition.TYPE_COUNT, [5.0, 6.0, 7.0], [5.0, 6.0]),
+            (Condition.TYPE_ATTACHMENT, [5.0, 6.0, 7.0], [5.0, 6.0]),
+            (Condition.TYPE_AREA, [*slab, 7.0], slab),
+        ):
+            with self.subTest(kind=kind, position=position):
+                condition = Condition(uid="c", condition_type=kind, width=2.0)
+                mesh, expected = (
+                    MeshFactory(OSTCoordinateSystem()).create_mesh_for_takeoff(
+                        Takeoff(uid="t", condition_uid="c", position=values), condition
+                    )
+                    for values in (position, whole or [])
+                )
+                if whole is None:
+                    self.assertIsNone(mesh)
+                else:
+                    self.assertTrue(mesh)
+                    self.assertEqual(mesh.vertices, expected.vertices)
+
+
 class MeshFactorySlabTests(unittest.TestCase):
+    outline = (0.0, 0.0, 6.0, 0.0, 6.0, 4.0, 0.0, 4.0)
+
+    @staticmethod
+    def _slab(position, holes=None, **values):
+        return MeshFactory(OSTCoordinateSystem()).create_mesh_for_takeoff(
+            Takeoff(uid="t", condition_uid="slab", position=list(position)),
+            Condition(uid="slab", condition_type=Condition.TYPE_AREA, **values),
+            holes,
+        )
+
+    def test_a_slab_without_values_is_one_inch_thick_at_zero(self):
+        for values in ({}, {"thickness": 0.25}, {"thickness": None, "z_value": None}):
+            with self.subTest(values=values):
+                mesh = self._slab(self.outline, **values)
+                self.assertEqual({v[2] for v in mesh.vertices}, {0.0, 1.0})
+
+    def test_a_hole_is_left_out_of_the_slab(self):
+        hole = [(1.0, 1.0), (3.0, 1.0), (3.0, 2.0), (1.0, 2.0)]
+        mesh = self._slab(self.outline, [hole], thickness=2.0)
+        self.assertAlmostEqual(_signed_volume(mesh), 2.0 * (24.0 - 2.0))
+
+    def test_a_triangle_is_a_slab_and_fewer_points_are_not(self):
+        self.assertAlmostEqual(_signed_volume(self._slab(self.outline[:6])), 12.0)
+        for count in (0, 2, 4, 5):
+            with self.subTest(coordinates=count):
+                self.assertIsNone(self._slab(self.outline[:count]))
+
     def test_a_slab_follows_its_elevation_top_anchor_slope_and_rotation(self):
         # The 3D x axis runs against the plan: x = 100 is the high end of the slope.
         flat = (7, 7, 7, 7)

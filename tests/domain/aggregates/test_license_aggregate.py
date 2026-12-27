@@ -1070,8 +1070,6 @@ class LicenseAggregateUpdateTests(_LicenseClockFixture):
         self.assertTrue(aggregate.has_valid_license())
 
     def test_non_canonical_hwid_or_version_is_rejected_before_anything_changes(self):
-        # Versions on both sides of "v1" ("v0" < "v1" < "v2" < "x") pin that the
-        # check is an exact match, not an ordering comparison.
         for changes in (
             {"hwid": "short"},
             {"hwid_version": "v0"},
@@ -1329,8 +1327,6 @@ class LicenseAggregateHwidAndSignatureHelperTests(_LicenseClockFixture):
                     )
 
     def test_a_provider_returning_none_is_refused_with_the_clear_message(self):
-        # is_canonical_hwid is a total boolean predicate (R4 resolution): None and
-        # other non-strings are non-canonical instead of leaking re's TypeError.
         aggregate = _aggregate(_ScriptedRepository(None), machine=lambda: None)
         for method in (aggregate.require_canonical_hwid, aggregate.ensure_hwid):
             with self.subTest(method=method.__name__):
@@ -1344,8 +1340,6 @@ class LicenseAggregateHwidAndSignatureHelperTests(_LicenseClockFixture):
     def test_a_cached_license_with_a_non_string_hwid_is_not_valid_instead_of_raising(
         self,
     ):
-        # License.from_dict does not type-check "hwid", so a corrupt cache can hold a
-        # truthy non-string (e.g. an int); validation must classify it, not crash.
         for bad in (12345, ["x"], {"a": 1}):
             with self.subTest(bad=bad):
                 cached = _valid_license(hwid=bad)

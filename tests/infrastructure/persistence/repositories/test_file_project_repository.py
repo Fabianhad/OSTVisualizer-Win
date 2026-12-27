@@ -8,6 +8,7 @@ from unittest.mock import call, create_autospec, patch
 
 import pyodbc
 
+from ost_visualizer.application.dtos.collaboration_dtos import DamagedRow
 from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.file_results import BidLoadResult, FileLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
@@ -67,7 +68,7 @@ class FakeMdbReaderWithLayerFailure:
     def get_bid_data(self, file_path, bid_uid):
         return ({}, [], {}, {}, {}, {}, [], {}, None, {}, None, None)
 
-    def get_bid_layers_for_sidebar(self, file_path, bid_uid):
+    def get_bid_layers_for_sidebar(self, file_path, bid_uid, damaged_rows):
         raise _bad_layer_sequence()
 
 
@@ -190,6 +191,20 @@ class MdbFileParserDelegationTests(unittest.TestCase):
         )
         build_pages.assert_called_once_with("page infos", "takeoffs")
         self.reader.get_bid_data.assert_called_once_with("a.mdb", "1")
+
+    def test_rows_left_out_of_an_opened_bid_are_handed_on_once_each(self):
+        nameless, numbered = DamagedRow("BidLayers", ""), DamagedRow("BidLayers", "0")
+
+        def read(_file_path, _bid_uid, damaged_rows):
+            damaged_rows.extend((nameless, numbered, nameless))
+            return []
+
+        self.reader.get_bid_data.return_value = (
+            FakeMdbReaderWithLayerFailure().get_bid_data("shared", "1")
+        )
+        self.reader.get_bid_layers_for_sidebar.side_effect = read
+        bid_data = self.parser.load_bid_data("shared", "1")
+        self.assertEqual(bid_data.damaged_shared_rows, (nameless, numbered))
 
     def test_a_bid_opens_without_layers_when_the_driver_refuses_them(self):
         self.reader.get_bid_data.return_value = (
@@ -701,7 +716,7 @@ class MdbFileParserTests(unittest.TestCase):
 
     def test_bid_load_does_not_swallow_unexpected_layer_failures(self):
         class _Reader(FakeMdbReaderWithLayerFailure):
-            def get_bid_layers_for_sidebar(self, file_path, bid_uid):
+            def get_bid_layers_for_sidebar(self, file_path, bid_uid, damaged_rows):
                 raise _unexpected_layer_failure()
 
         parser = MdbFileParser(parser=_Reader())

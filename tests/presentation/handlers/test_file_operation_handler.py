@@ -187,6 +187,9 @@ class _ListReadAtStart:
     def forget_files_read_late(self, database_ids):
         self.database_ids_read_late -= database_ids
 
+    def take_back(self, entries):
+        self.update_entries(entries)
+
 
 class FileOperationDeferredUnloadTests(unittest.TestCase):
     def setUp(self):
@@ -347,7 +350,7 @@ class FileOperationDeferredUnloadTests(unittest.TestCase):
             state.file_entries = list(entries)
             updates.append(list(entries))
 
-        state.update_entries = update_entries
+        state.update_entries = state.take_back = update_entries
         handler = WorkspaceFileOperationHandler(
             window=None,
             icon_provider=None,
@@ -2242,6 +2245,8 @@ class StartupDatabaseRestoreTests(unittest.TestCase):
             def update_entries(self, entries):
                 self.file_entries = list(entries)
 
+            take_back = update_entries
+
         state = _State()
         flushed = []
         drains = []
@@ -3654,6 +3659,26 @@ class _FlowState(_ListReadAtStart):
         self.file_entries = list(entries)
 
 
+class _ListInUse:
+    """The stored list of files; another program can hold it."""
+
+    def __init__(self, entries):
+        self.state = FileState(entries)
+        self.in_use = False
+        self.only_readable = False
+        self.saving_alone = contextlib.nullcontext
+
+    def load(self):
+        if self.in_use:
+            raise _disk_unavailable()
+        return FileState([*self.state.file_entries])
+
+    def save(self, state):
+        if self.only_readable:
+            raise _disk_unavailable()
+        self.state = state
+
+
 def _flow_dialog(selected, *, credential_ids=frozenset(), on_exec=None, log=None):
     class _FlowDialog:
         maintenance_requested = SimpleNamespace(connect=lambda _callback: None)
@@ -4267,6 +4292,252 @@ class FileOperationHandlerOpenFilesFlowTests(_FlowFixture):
                 )
             ],
         )
+
+    def open_files_after_a_waiting_reading(self, stored, selected, changed_elsewhere):
+        repository = _ListInUse(stored)
+        state = FileStateAggregate(repository)
+        repository.in_use = True
+
+        def set_free(_dialog):
+            repository.in_use = False
+            repository.state = FileState(changed_elsewhere)
+
+        self.open_files(self.handler(state), _flow_dialog(selected, on_exec=set_free))
+        return repository
+
+    def test_a_failed_load_keeps_the_check_mark_changed_in_the_other_copy(self):
+        other = FileEntry("C:/projects/other.mdb")
+        bad = FileEntry("C:/projects/bad.mdb")
+        self.files.load_file.side_effect = lambda _locator: FileLoadResultDto(
+            success=False, error_message="corrupt"
+        )
+        repository = self.open_files_after_a_waiting_reading(
+            [other], [other, bad], [other.with_checked(False)]
+        )
+        self.assertEqual(
+            repository.state.file_entries,
+            [other.with_checked(False), bad.with_checked(False)],
+        )
+
+    def test_a_finished_sql_unload_keeps_what_the_other_copy_changed(self):
+        other, removed = (
+            FileEntry("C:/projects/other.mdb"),
+            FileEntry("C:/projects/removed.mdb"),
+        )
+        loaded = _sql_entry("LOADED")
+        self.loaded.add(loaded.runtime_locator)
+        for left in ([loaded.with_checked(False)], []):
+            with self.subTest(left=len(left)):
+                self.drains.clear()
+                repository = self.open_files_after_a_waiting_reading(
+                    [other, removed, loaded],
+                    [other, removed, *left],
+                    [other.with_checked(False), loaded],
+                )
+                self.assertEqual(
+                    repository.state.file_entries, [other.with_checked(False), loaded]
+                )
+                ((_database_id, done),) = self.drains
+                done(True, "")
+                self.assertEqual(
+                    repository.state.file_entries, [other.with_checked(False), *left]
+                )
+
+    def test_a_chosen_connection_removed_in_the_other_copy_is_not_stopped(self):
+        chosen = _sql_entry("CHOSEN")
+        bad = FileEntry("C:/projects/bad.mdb")
+        self.files.load_file.side_effect = lambda _locator: FileLoadResultDto(
+            success=False, error_message="corrupt"
+        )
+        repository = self.open_files_after_a_waiting_reading(
+            [chosen], [chosen, bad], []
+        )
+        self.assertEqual(repository.state.file_entries, [bad.with_checked(False)])
+        self.assertEqual(self.stops, [])
+
+    def two_copies(self, stored, *, waiting):
+        repository = _ListInUse(stored)
+        here, other_copy = (
+            FileStateAggregate(repository),
+            FileStateAggregate(repository),
+        )
+        if waiting:
+            repository.in_use = True
+            here.reload()
+            repository.in_use = False
+        return repository, here, other_copy
+
+    def test_a_failed_unload_takes_back_only_its_own_check_mark(self):
+        database = FileEntry("C:/projects/database.mdb")
+        other = FileEntry("C:/projects/other.mdb")
+        removed = FileEntry("C:/projects/removed.mdb")
+        added = FileEntry("C:/projects/added.mdb")
+        self.unload_ok = False
+        for waiting in (False, True):
+            for own in ([database], []):
+                with self.subTest(waiting=waiting, own=len(own)):
+                    repository, here, other_copy = self.two_copies(
+                        [database, other, removed], waiting=waiting
+                    )
+                    changed = [other.with_checked(False), added]
+                    other_copy.update_entries([*own, *changed])
+                    self.handler(here).unload_file_path(database.runtime_locator)
+                    self.assertEqual(repository.state.file_entries, [*own, *changed])
+
+    def test_refused_credentials_keep_the_same_change_of_the_other_copy(self):
+        kept = FileEntry("C:/projects/kept.mdb")
+        removed = FileEntry("C:/projects/removed.mdb")
+        added = FileEntry("C:/projects/added.mdb")
+        for list_is in ("free", "read late", "not saved yet", "in use to the end"):
+            with self.subTest(list_is):
+                repository, here, other_copy = self.two_copies(
+                    [kept, removed], waiting=False
+                )
+                repository.in_use = list_is != "free"
+
+                def change_in_the_other_copy(
+                    _dialog,
+                    repository=repository,
+                    other_copy=other_copy,
+                    list_is=list_is,
+                ):
+                    repository.in_use = False
+                    other_copy.update_entries([kept, added])
+                    repository.in_use = list_is == "in use to the end"
+                    repository.only_readable = list_is == "not saved yet"
+
+                dialog = _flow_dialog([kept, added], on_exec=change_in_the_other_copy)
+                dialog.commit_credential_changes = Mock(
+                    side_effect=_credential_store_unavailable()
+                )
+                self.open_files(self.handler(here), dialog)
+                repository.in_use = repository.only_readable = False
+                here.save_kept_changes()
+                self.assertEqual(repository.state.file_entries, [kept, added])
+                here.reload()
+                self.assertEqual(here.file_entries, [kept, added])
+
+    def test_an_unload_that_fails_at_any_step_keeps_the_waiting_settings(self):
+        entry = _sql_entry("LOADED")
+        self.loaded.add(entry.runtime_locator)
+        self.unload_ok = False
+        for step, drained, fail_saves in (
+            ("drain", False, ()),
+            ("save of the list", True, {1}),
+            ("unload", True, ()),
+        ):
+            with self.subTest(step):
+                self.drains.clear()
+                self.deferred.keep_after_failed_unload.reset_mock()
+                state = _FlowState([entry], fail_saves=fail_saves)
+                self.handler(state).unload_file_path(entry.runtime_locator)
+                ((_database_id, done),) = self.drains
+                done(drained, "")
+                self.deferred.keep_after_failed_unload.assert_called_once_with(
+                    entry.runtime_locator
+                )
+                self.assertTrue(state.file_entries[0].is_checked)
+
+    def test_an_unload_after_a_drain_keeps_what_was_listed_meanwhile(self):
+        loaded, other = _sql_entry("LOADED"), FileEntry("C:/projects/other.mdb")
+        added, new = (
+            FileEntry("C:/projects/added.mdb"),
+            FileEntry("C:/projects/new.mdb"),
+        )
+        self.loaded.add(loaded.runtime_locator)
+        for unloads in (False, True):
+            with self.subTest(unloads=unloads):
+                self.unload_ok = unloads
+                self.drains.clear()
+                repository, here, other_copy = self.two_copies(
+                    [loaded, other], waiting=False
+                )
+                self.handler(here).unload_file_path(loaded.runtime_locator)
+                other_copy.update_entries([loaded, other.with_checked(False), added])
+                here.add_entry(new)
+                ((_database_id, done),) = self.drains
+                done(True, "")
+                self.assertEqual(
+                    repository.state.file_entries,
+                    [
+                        loaded.with_checked(not unloads),
+                        other.with_checked(False),
+                        added,
+                        new,
+                    ],
+                )
+
+    def test_refused_credentials_take_back_only_the_changes_of_the_dialog(self):
+        checked, other = (
+            FileEntry("C:/projects/checked.mdb"),
+            FileEntry("C:/projects/other.mdb"),
+        )
+        left_out = FileEntry("C:/projects/left_out.mdb")
+        removed = FileEntry("C:/projects/removed.mdb")
+        added = FileEntry("C:/projects/added.mdb")
+        edited, moved = _sql_entry("EDITED"), _sql_entry("MOVED")
+        edited_here, moved_elsewhere = (
+            FileEntry.for_descriptor(
+                DatabaseDescriptor.for_sql_server(
+                    replace(
+                        entry.descriptor.sql_location, connection_timeout_seconds=77
+                    ),
+                    schema_version=SQL_SCHEMA_V1.version,
+                )
+            )
+            for entry in (edited, moved)
+        )
+        self.assertEqual(edited_here.database_id, edited.database_id)
+        chosen = [
+            checked.with_checked(False),
+            other,
+            removed,
+            edited_here,
+            moved.with_checked(False),
+            _sql_entry("CREATED"),
+        ]
+        for waiting in (False, True):
+            with self.subTest(waiting=waiting):
+                repository, here, other_copy = self.two_copies(
+                    [checked, other, left_out, removed, edited, moved], waiting=False
+                )
+                repository.in_use = waiting
+
+                def change_in_the_other_copy(
+                    _dialog, repository=repository, other_copy=other_copy
+                ):
+                    repository.in_use = False
+                    other_copy.update_entries(
+                        [
+                            checked,
+                            other.with_checked(False),
+                            left_out,
+                            edited.with_checked(False),
+                            moved_elsewhere,
+                            added,
+                        ]
+                    )
+
+                dialog = _flow_dialog(chosen, on_exec=change_in_the_other_copy)
+                dialog.commit_credential_changes = Mock(
+                    side_effect=_credential_store_unavailable()
+                )
+                self.open_files(self.handler(here), dialog)
+                self.assertCountEqual(
+                    [
+                        (entry.descriptor, entry.is_checked)
+                        for entry in repository.state.file_entries
+                    ],
+                    [
+                        (checked.descriptor, True),
+                        (other.descriptor, False),
+                        (left_out.descriptor, True),
+                        (edited.descriptor, False),
+                        (moved_elsewhere.descriptor, True),
+                        (added.descriptor, True),
+                    ],
+                )
+                self.assertEqual(self.unloads, [])
 
     def test_a_checked_sql_entry_is_started_through_the_coordinator_not_loaded(self):
         entry = _sql_entry("NEW")

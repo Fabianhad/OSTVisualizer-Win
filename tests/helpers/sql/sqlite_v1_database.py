@@ -165,6 +165,10 @@ class _Cursor:
         return -1 if self._cursor is None else self._cursor.rowcount
 
     @property
+    def connection(self):
+        return _Lease(self._database)
+
+    @property
     def description(self):
         return None if self._cursor is None else self._cursor.description
 

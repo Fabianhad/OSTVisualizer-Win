@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from ost_visualizer.domain.entities.page import Page, build_pages_from_bid_data
 from ost_visualizer.domain.entities.page_info import BidPageInfo
@@ -107,6 +108,14 @@ class OverlayCoordinateContractTests(unittest.TestCase):
         self.assertEqual(page.effective_width_pts, 2160.0)
         self.assertEqual(page.effective_height_pts, 3024.0)
         self.assertEqual(page.overlay_rect_page_points(), (0.0, 0.0, 2160.0, 3024.0))
+
+    def test_the_overlay_frame_is_the_page_without_its_turn_and_mirroring(self):
+        for changes in ({"rotation": 90}, {"flip_x": True}, {"flip_y": True}):
+            with self.subTest(changes=changes):
+                stored = _page(CALIBRATED_96_RECT)
+                page = replace(stored, **changes)
+                self.assertEqual(page.overlay_frame(), stored)
+                self.assertEqual(page, replace(stored, **changes))
 
     def test_nonuniform_scale_and_negative_offsets_are_preserved(self):
         page = _page((-64.0, -32.0, 1344.0, 1280.0))

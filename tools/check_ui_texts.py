@@ -169,6 +169,7 @@ DISPLAY_COLLECTION = re.compile(
 )
 CONSTRUCTOR = "__init__"
 BASE_CONSTRUCTOR = "super().__init__"
+FURTHER_ARGUMENTS = "*"
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 _PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 
@@ -515,8 +516,10 @@ def _name_base_constructors(class_node):
     settled = [
         base
         for base in bases
-        if base in WIDGET_CONSTRUCTORS or base.endswith(("Error", "Exception"))
+        if base in WIDGET_CONSTRUCTORS or base in USER_EXCEPTION_TYPES
     ]
+    if not settled and all(base.endswith(("Error", "Exception")) for base in bases):
+        settled = bases
     if not settled and len(bases) != 1:
         return
     for member in class_node.body:
@@ -536,31 +539,37 @@ def parse_shown(source):
     return tree
 
 
-def helper_name(call, text_params):
+def _helper_names(call, text_params):
     name, owner = _call_name(call)
-    if name != BASE_CONSTRUCTOR:
-        return name
-    return owner if owner in text_params else CONSTRUCTOR
+    if name == BASE_CONSTRUCTOR:
+        name = owner if owner in text_params else CONSTRUCTOR
+    signatures = text_params.get(name, ((),))[0]
+    if any(FURTHER_ARGUMENTS in names for names in signatures):
+        return (name, CONSTRUCTOR)
+    return (name,)
 
 
 def helper_parameter_slots(call, text_params):
-    signatures, hits = text_params.get(
-        helper_name(call, text_params), ((), frozenset())
-    )
-    positional = [
-        (parameter, argument)
-        for index, argument in enumerate(call.args)
-        for parameter in sorted(
-            {names[index] for names in signatures if index < len(names)} & hits
+    slots = []
+    for helper in _helper_names(call, text_params):
+        signatures, hits = text_params.get(helper, ((), frozenset()))
+        slots.extend(
+            (helper, parameter, argument)
+            for index, argument in enumerate(call.args)
+            for parameter in sorted(
+                {names[index] for names in signatures if index < len(names)} & hits
+            )
         )
-    ]
-    return positional + [
-        (keyword.arg, keyword.value) for keyword in call.keywords if keyword.arg in hits
-    ]
+        slots.extend(
+            (helper, keyword.arg, keyword.value)
+            for keyword in call.keywords
+            if keyword.arg in hits
+        )
+    return slots
 
 
 def _helper_arguments(call, text_params):
-    return [argument for _name, argument in helper_parameter_slots(call, text_params)]
+    return [argument for *_name, argument in helper_parameter_slots(call, text_params)]
 
 
 def _functions(tree):
@@ -601,6 +610,10 @@ def text_parameters(trees):
                 hits = parameters & used
                 if not hits and name == function.name:
                     continue
+                if name != function.name and (
+                    function.args.vararg or function.args.kwarg
+                ):
+                    ordered.append(FURTHER_ARGUMENTS)
                 known = text_params.get(name, (frozenset(), frozenset()))
                 merged = (known[0] | {tuple(ordered)}, known[1] | hits)
                 if merged != known:

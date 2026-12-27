@@ -187,7 +187,7 @@ def _reloads_after_a_failed_commit(
     def decorate(edit: Callable) -> Callable:
         @wraps(edit)
         def run(window: "DetachedPageViewWindow", *changes) -> None:
-            window._save_or_reload(
+            window.save_or_reload(
                 lambda: edit(window, *changes),
                 None if restore is None else partial(restore, window, *changes),
             )
@@ -1740,7 +1740,7 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
             refused_local_save_result(db_path), [change[:2] for change in changes]
         )
 
-    def _save_or_reload(
+    def save_or_reload(
         self,
         save: Callable[[], object],
         restore: Callable[[], None] | None = None,
@@ -1785,10 +1785,10 @@ class DetachedPageViewWindow(QtWidgets.QMainWindow):
 
         self._undo_svc.push_local(
             LocalHistoryAction(
-                lambda: self._save_or_reload(undo, uncertain=True), refusal
+                lambda: self.save_or_reload(undo, uncertain=True), refusal
             ),
             LocalHistoryAction(
-                lambda: self._save_or_reload(redo, uncertain=True), refusal
+                lambda: self.save_or_reload(redo, uncertain=True), refusal
             ),
             annotation_targets=annotation_targets,
         )

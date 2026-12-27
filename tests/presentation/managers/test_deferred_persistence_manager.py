@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import permutations, product
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6 import QtWidgets
 from PySide6.QtTest import QTest
@@ -21,6 +21,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     PageSettingsPayload,
     QueuedMutationResult,
     ResourceRef,
+)
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
 )
 from ost_visualizer.presentation.managers import deferred_persistence_manager
 from ost_visualizer.presentation.managers.deferred_persistence_manager import (
@@ -748,6 +751,92 @@ class DeferredPersistenceManagerTests(_DeferredPersistenceManagerFixture):
                 ("page_area", "a.mdb", "452", "95", False),
             ],
         )
+
+
+class DeferredPersistenceManagerUncertainSaveTests(_DeferredPersistenceManagerFixture):
+    """A save whose commit failed is dropped, not repeated, and told as uncertain."""
+
+    def setUp(self):
+        super().setUp()
+        self.failures, self.uncertain, self.shown, self.settled = [], [], {}, []
+        self.manager.save_failed.connect(self.failures.append)
+        self.manager.save_uncertain.connect(self.uncertain.append)
+        self.writes = Mock(side_effect=DatabaseCommitError("HY000"))
+        self.service.save_page_bitonal = self.writes
+        self.service.save_page_overlay_placement_result = self.writes
+
+    def edit(self, db_path, page_uid):
+        self.shown[page_uid] = "new"
+        self.manager.schedule_page_bitonal(
+            db_path,
+            page_uid,
+            True,
+            restore_authoritative=lambda: self.shown.update({page_uid: "stored"}),
+        )
+
+    def assert_dropped(self, count):
+        self.assertEqual(self.writes.call_count, count)
+        self.assertEqual(self.failures, [])
+        self.assertEqual(self.manager.pending_count, 0)
+        self.assertEqual(self.manager._visual_states, {})
+        self.assertEqual(set(self.shown.values()), {"stored"})
+        self.assertIs(self.manager.flush(), True)
+        self.assertEqual(self.writes.call_count, count)
+
+    def test_every_file_is_told_once_after_its_saves(self):
+        self.edit("a.mdb", "p1")
+        self.edit("a.mdb", "p2")
+        self.edit("b.mdb", "p3")
+        self.logger.disabled = False
+        with self.assertLogs(self.logger, "WARNING") as logs:
+            self.assertIs(self.manager.flush(), True)
+        self.assertEqual(self.uncertain, ["a.mdb", "b.mdb"])
+        self.assertEqual(len(logs.output), 3)
+        self.assertIn("(HY000), so it may be stored", logs.output[0])
+        self.assert_dropped(3)
+        self.assertEqual(self.uncertain, ["a.mdb", "b.mdb"])
+
+    def test_the_reload_of_the_answer_can_save_what_still_waits(self):
+        self.edit("a.mdb", "p1")
+        self.manager.schedule_page_invert("a.mdb", "p2", True)
+        self.manager.save_uncertain.connect(
+            lambda db_path: self.settled.append(
+                (self.manager._flushing, self.manager.flush_for_file(db_path))
+            )
+        )
+        self.assertIs(self.manager.flush_for_file("a.mdb"), True)
+        self.assertEqual(self.settled, [(False, True)])
+        self.assertEqual(self.uncertain, ["a.mdb"])
+        self.assertEqual(self.service.calls, [("page_invert", "a.mdb", "p2", True)])
+        self.assert_dropped(1)
+
+    def test_the_undo_step_of_a_moved_overlay_ends_as_not_saved(self):
+        self.manager.schedule_page_overlay_placement(
+            "a.mdb",
+            "p1",
+            (1, 2, 3, 4),
+            0.5,
+            False,
+            0.0,
+            restore_authoritative=lambda: self.shown.update(p1="stored"),
+            on_settled=self.settled.append,
+        )
+        self.assertIs(self.manager.flush_for_file("a.mdb"), True)
+        self.assertEqual(self.settled, [False])
+        self.assertEqual(self.uncertain, ["a.mdb"])
+        self.assert_dropped(1)
+
+    def test_the_app_stays_open_once_so_the_user_reads_it(self):
+        self.edit("a.mdb", "p1")
+        self.manager.begin_shutdown()
+        self.manager.save_uncertain.connect(
+            lambda _db_path: self.settled.append(self.manager._shutdown_started)
+        )
+        self.assertIs(self.manager.prepare_shutdown(), False)
+        self.assertEqual((self.uncertain, self.settled), (["a.mdb"], [False]))
+        self.assertEqual(self.manager.lost_settings(), 1)
+        self.assert_dropped(1)
+        self.assertIs(self.manager.prepare_shutdown(), True)
 
 
 class DeferredPersistenceManagerHeldFileTests(_DeferredPersistenceManagerFixture):

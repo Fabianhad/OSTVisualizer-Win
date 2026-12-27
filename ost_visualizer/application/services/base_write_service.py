@@ -112,8 +112,8 @@ class BaseWriteService:
     def reload_database(self, file_path: str) -> bool:
         try:
             return self._reload_database(file_path)
-        except Exception:
-            self.logger.warning("Failed to reload database", exc_info=True)
+        except Exception as error:
+            self.logger.warning("Failed to reload database: %s", type(error).__name__)
             return False
 
     def notify_database_refreshed(

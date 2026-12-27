@@ -144,7 +144,9 @@ class ExportService:
             export_options = strategy.get_export_options(
                 config, self.project_data.get_page_area_selections()
             )
+            conditions = self.project_data.get_bid_conditions()
             if strategy.extension == HTML_EXTENSION:
+                conditions = self.project_data.get_bid_conditions_on_listed_layers()
                 layers = self.project_data.get_bid_layer_snapshot()
                 areas = self.project_data.get_bid_area_snapshot(result.takeoffs)
                 pages = self._page_metadata.build_pages(result.valid_page_uids)
@@ -166,7 +168,7 @@ class ExportService:
                         self._page_metadata.build_image_layer(result.valid_page_uids)
                     )
             success = strategy.execute_export(
-                self.project_data.get_bid_conditions(),
+                conditions,
                 result.takeoffs,
                 request.filename,
                 **export_options,

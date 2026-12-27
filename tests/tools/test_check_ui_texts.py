@@ -532,6 +532,10 @@ class UserTextDetectionTests(unittest.TestCase):
             ("Notice", 'parent, "Open"', ["Open"]),
             ("Unknown", 'parent, "Open"', ["Open"]),
             ("First, Second", 'parent, "Open"', ["Open"]),
+            ("OpenError, Notice", 'parent, "Open"', ["Open"]),
+            ("OpenError, QLabel", '"Open", parent', ["Open"]),
+            ("ValueError, DatabaseCatalogError", '"Open", 1', ["Open"]),
+            ("OpenError, ValueError", '"Bid not open", "Open"', []),
             ("", 'parent, "Open"', ["Open"]),
             ("Quiet", 'parent, "Open"', []),
             ("ValueError", '"Bid not open", "Open"', []),
@@ -543,6 +547,45 @@ class UserTextDetectionTests(unittest.TestCase):
                     f"    def __init__(self):\n        super().__init__({arguments})\n"
                 )
                 self.assertEqual(self.found(source), found)
+
+    def test_a_class_that_passes_its_arguments_on_does_not_hide_a_text(self):
+        for signature, passed, arguments in (
+            ("*args", "*args", 'parent, "Open"'),
+            ("*args, **options", "*args, **options", 'parent, "Open"'),
+            ("**options", "**options", 'message="Open"'),
+            ("key, *args", "*args", 'key, "Open"'),
+            ("message, *args", "*args", 'TITLE, "Open"'),
+        ):
+            source = f"""
+            class Notice:
+                def __init__(self, parent, message):
+                    label.setText(message)
+            class Forwarding(Notice):
+                def __init__(self, {signature}):
+                    super().__init__({passed})
+            """
+            shown = f"""
+            class Shown(Forwarding):
+                def __init__(self):
+                    super().__init__({arguments})
+            """
+            for use in (shown, f"Forwarding({arguments})\n"):
+                with self.subTest(signature=signature, use=use.strip()[:5]):
+                    self.assertEqual(
+                        self.found(textwrap.dedent(source) + textwrap.dedent(use)),
+                        ["Open"],
+                    )
+
+    def test_a_function_that_takes_any_arguments_is_no_constructor(self):
+        source = """
+        class Notice:
+            def __init__(self, parent, message):
+                label.setText(message)
+        def keep(text, *args):
+            label.setText(text)
+        keep(TITLE, "Open")
+        """
+        self.assertEqual(self.found(source), [])
 
     def test_only_the_constructor_of_the_base_class_is_read_as_such(self):
         for call in (
@@ -1795,8 +1838,31 @@ class CheckPartsTests(unittest.TestCase):
             'd = {"text": "Open"}\n',
             'd = {"tooltip": "Open"}\n',
             'confirm(p, message="Open")\n',
+            'x = ("toggle", "Snap")\n',
+            'found.extend(["The bid is not open."])\n',
+            'KIND_LABELS = frozenset(("Wall Area", ""))\n',
+            'KIND_LABELS = tuple(("Wall Area", ""))\n',
+            'KIND_LABELS = dict({"a": "Wall Area"})\n',
+            'KIND_LABELS = MappingProxyType({"a": "Wall Area"})\n',
+            'd.getOpenFileName(p, "Open file", "C folder")\n',
         ):
             self.assertSeen(source)
+
+    def test_each_connecting_word_between_two_values_is_read(self):
+        for word in (
+            "to",
+            "of",
+            "and",
+            "or",
+            "by",
+            "from",
+            "in",
+            "at",
+            "per",
+            "with",
+            "for",
+        ):
+            self.assertSeen(f'x = f"{{a}} {word} {{b}}"\n')
 
     def test_each_place_below_presentation_is_read(self):
         path = "ost_visualizer/domain/a.py"
@@ -1806,6 +1872,11 @@ class CheckPartsTests(unittest.TestCase):
             'raise XError("Bid not open.")\n',
             'TagWarning(1, 2, "two words")\n',
             'R(error=x or "Not available")\n',
+            'R(detail="The bid is not open.")\n',
+            'def lock_reason():\n    return "Locked by: "\n',
+            'def lock_error_text():\n    return "Locked by: "\n',
+            'def f(a="The bid is not open."): ...\n',
+            'def f(*, a="The bid is not open."): ...\n',
         ):
             self.assertSeen(source, path)
 
@@ -1842,6 +1913,37 @@ class CheckPartsTests(unittest.TestCase):
         )
         self.assertEqual(
             [path for path, *_rest in copied], ["ost_visualizer/domain/b.py"]
+        )
+
+    def test_the_log_the_copy_and_the_dialog_scan_read_the_files(self):
+        log = 'logger.info("The reload failed; old data stays")\n'
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(
+                repo / "ost_visualizer",
+                {
+                    "domain/a.py": log,
+                    "shared/z.py": log,
+                    "shared/texts.py": 'A = "The bid is locked"\n',
+                    "presentation/texts.py": 'B = "The bid is locked"\n',
+                    "presentation/a.py": "QMessageBox.warning(p, T, m)\n",
+                },
+            )
+            logs = guard.scan_log_texts(repo)
+            copies = guard.scan_cross_module_duplicates(repo)
+            dialogs = guard.scan_error_dialogs(
+                repo / "ost_visualizer" / "presentation", repo
+            )
+        self.assertEqual(
+            logs,
+            [
+                (f"ost_visualizer/{path}", 1, "The reload failed; old data stays")
+                for path in ("domain/a.py", "shared/z.py")
+            ],
+        )
+        self.assertEqual(copies, [(1, "The bid is locked", "B", "A")])
+        self.assertEqual(
+            dialogs, [("ost_visualizer/presentation/a.py", 1, "QMessageBox.warning")]
         )
 
     def test_each_log_method_is_read(self):

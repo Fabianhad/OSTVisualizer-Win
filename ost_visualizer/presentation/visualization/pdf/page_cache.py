@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from PySide6.QtGui import QImage
 
 from ....application.render_quality import (
+    RASTER_NATIVE_RENDER_SCALE,
     quantize_constrained_render_scale,
     quantize_render_frame_coordinate,
     truncate_constrained_render_scale,
@@ -356,7 +357,11 @@ class PageCache:
             width_pts,
             height_pts,
             desired_scale,
-            max_pixels=cls.BASE_RASTER_MAX_PIXELS,
+            max_pixels=(
+                None
+                if desired_scale == RASTER_NATIVE_RENDER_SCALE
+                else cls.BASE_RASTER_MAX_PIXELS
+            ),
             tinted=tinted,
         )
 

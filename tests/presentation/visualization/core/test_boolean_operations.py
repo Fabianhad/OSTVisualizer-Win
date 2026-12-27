@@ -118,6 +118,9 @@ class BooleanRuleContractTests(unittest.TestCase):
             )
         native.assert_called_once_with([(mesh, positive), (mesh, negative)])
 
+    def test_an_empty_batch_gives_an_empty_result(self):
+        self.assertEqual(apply_boolean_operations([]), [])
+
     def test_a_failed_cut_is_logged_and_keeps_every_positive_uncut(self):
         meshes = [
             MeshData(vertices=[(x, 0.0, 0.0)] * 3, faces=[(0, 1, 2)]) for x in range(3)
@@ -189,15 +192,16 @@ class UncutPositiveWindingTests(unittest.TestCase):
         )
 
     @staticmethod
-    def _touching_negative(mesh, condition_type):
-        x_max = max(vertex[0] for vertex in mesh.vertices)
+    def _touching_negative(mesh, condition_type, before=False):
+        x_values = [vertex[0] for vertex in mesh.vertices]
+        x0 = min(x_values) - 5.0 if before else max(x_values)
         y_values = [vertex[1] for vertex in mesh.vertices]
         z_values = [vertex[2] for vertex in mesh.vertices]
         y0, y1, z0, z1 = min(y_values), max(y_values), min(z_values), max(z_values)
         vertices = [
             (x, y, z)
             for z in (z0, z1)
-            for x, y in ((x_max, y0), (x_max + 5.0, y0), (x_max + 5.0, y1), (x_max, y1))
+            for x, y in ((x0, y0), (x0 + 5.0, y0), (x0 + 5.0, y1), (x0, y1))
         ]
         faces = [
             (0, 2, 1),
@@ -274,8 +278,14 @@ class UncutPositiveWindingTests(unittest.TestCase):
                     ),
                 ),
                 (
-                    "same type, touching",
+                    "same type, touching the end",
                     self._touching_negative(mesh, condition.condition_type),
+                ),
+                (
+                    "same type, touching the start",
+                    self._touching_negative(
+                        mesh, condition.condition_type, before=True
+                    ),
                 ),
             ):
                 with (
@@ -629,3 +639,34 @@ class SlabCutVolumeTests(unittest.TestCase):
                     mesh = self._slab(ring, part_holes, 0.0, (0, 0))
                     self.assertEqual(_open_edges(mesh), [])
                     self.assertGreater(_signed_volume(mesh), 0.0)
+
+    def test_every_slab_around_a_cut_one_is_kept_and_nothing_is_reported(self):
+        slab = self._slab(_SLAB, [], 0.0, (0, 0))
+        far = [(x + 500, y) for x, y in _SLAB]
+        farther = [(x + 900, y) for x, y in _SLAB]
+        opening = self._slab(_OPENING, [], 0.0, (0, 0), 8.0)
+        meshes = [
+            (
+                mesh,
+                {
+                    "IsNegativeQuantity": uid == "n",
+                    "condition_type": Condition.TYPE_AREA,
+                    "takeoff_uid": uid,
+                },
+            )
+            for uid, mesh in (
+                ("far", self._slab(far, [], 0.0, (0, 0))),
+                ("cut", slab),
+                ("farther", self._slab(farther, [], 0.0, (0, 0))),
+                ("n", opening),
+            )
+        ]
+        with self.assertNoLogs(
+            "ost_visualizer.presentation.visualization.core.boolean_operations",
+            level="WARNING",
+        ):
+            results = apply_boolean_operations(meshes)
+        self.assertEqual(
+            [meta["takeoff_uid"] for _, meta in results], ["far", "cut", "farther"]
+        )
+        self.assertLess(_signed_volume(results[1][0]), _signed_volume(slab))

@@ -158,6 +158,21 @@ class AppControllerEventTests(unittest.TestCase):
             controller.event_bus.publish(AppEvents.LICENSE_EXPIRED)
         close.assert_called_once_with()
 
+    def test_the_built_application_tells_which_list_could_not_be_read(self):
+        infrastructure = MagicMock()
+        reader = infrastructure.get_mdb_reader.return_value
+        reader.get_job_statuses.side_effect = OSError("in use")
+        controller = self._built_controller(infrastructure)
+        notices = []
+        controller.event_bus.subscribe(
+            AppEvents.STATUS_NOTICE,
+            lambda message, **_options: notices.append(message),
+        )
+        reads = controller.get_service("project_read_service")
+        with self.assertLogs(reads.logger, "WARNING"):
+            self.assertIsNone(reads.get_job_statuses("a.mdb"))
+        self.assertEqual(notices, ["The job statuses could not be read."])
+
     def test_the_shutdown_of_the_built_application_releases_its_connections(self):
         infrastructure = MagicMock()
         with patch.object(

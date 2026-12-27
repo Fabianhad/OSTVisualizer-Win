@@ -4,29 +4,38 @@ The audit is **not finished**. This file says where it stands and where the next
 
 Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
 
-## Commit of 2026-12-27: resume here
+## Second commit of 2026-12-27: resume here
 
-All work since `2fe0c38c` was committed on the owner's order. This section replaces the order in the sections below.
+All work since `19bcdd12` was committed on the owner's order. This section replaces the order in the sections below.
 
-- **Source of truth.** `tests/quality_review.json`: `resume_2026-12-24.queue_next_2026-12-27` (the next work, in order), `resume_2026-12-24.round2_defects` (defects), `owner_answers_2026-12-24` (answers word for word, `state_table_2026-12-26`, `open_questions_round2`) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
-- **Official figure.** 389 of 782 modules with 11,659 of 26,619 tests are `Verified` with matching hashes; 101 modules are Awaiting Verification, 40 are In Progress. Nothing without a check of its own counts.
-- **Partly built.** 251 (uncertain save on Access): not built for new bid, new project, Cover Sheet, page scale of a detached window and delayed settings; the driver text still reaches the log when the reload itself fails. Exact edits: note of 251 in the state table. 224: two messages. 202: a removed database can still come back in two rare cases.
-- **Order.** Finish 251, 224 and 202; add the ready tests; the defects the checks found; independent checks of the built answers; 250; 257 with 266 and 268; 270, 271; 204, 207, 213, 216, 218, 228, 237, 253; the older answers; 264; 242 low priority; 134 last. For 267 and 269 build nothing.
-- **Open questions.** 272 (3D view when the drawing has another size than the page), 273 (damaged row when a shared database is opened), 274 (right angle with the mouse snap angle), 275 (uninstall when `sa` was enabled again).
-- **Waiting for the owner's files.** The overlay convention on turned pages is inferred, not proven, until the owner has tested it with On-Screen Takeoff (90, 180, 270; resized or angled overlays; vertical flip; flipped and turned). Zoom on pages turned 270 and on mirrored pages. The text fields that are not in `test257.mdb`. The SQL server scripts wait for a Linux test server.
-- **Last validation.** Full suite forward 26,607 tests (59 skipped) and reversed 26,607 (59 skipped), all OK; native window modules not run separately; no live SQL Server. Details: `latest_validation.commit_2026-12-27`.
-- **Working folder.** `OSTV-quality-review` in the session scratch folder, with the reports and ready tests under `agents/`. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder; `run/full.py f|r <n>` runs the whole suite in parts.
+- **Source of truth.** `tests/quality_review.json`: `owner_answers_2026-12-24.state_table_2026-12-26` (state and exact stopping point of every answer), `resume_2026-12-24.queue_next_2026-12-27` (order), `resume_2026-12-24.round2_defects` (defects), `owner_answers_2026-12-24.by_number` (answers word for word) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
+- **Official figure.** 422 of 790 modules with 13,878 of 26,947 tests are `Verified` with matching hashes; 99 modules are Awaiting Verification, 15 are In Progress. Nothing without a check of its own counts.
+- **Built, not checked.** 66, 106, 109, 173, 175, 202, 209, 210, 234, 242, 245. Nobody else than the author has checked them completely; 175 is inferred, not proven, on turned pages.
+- **Partly built, with the stopping point.**
+  - 112: no test for GeneratorExit in the Access writer; item 8 without a mutant.
+  - 113: the DTO test is not moved, the duplicate groups and the `request_hash` write are still there, comments in `test_collaboration_dtos.py`.
+  - 216: undo of a deleted line, dimension, arrow or named view is built. Items deleted together with their takeoff, percent entries and links between takeoffs exist only as a patch outside the repository (`keep/undo_216.patch`).
+  - 228: delayed page and layer settings do not give the reason (`_on_delayed_save_failed`).
+  - 251: the layers windows, the .ost import, accepting and undoing an AI takeoff, and the reload after the first save of a new project (red tests: `keep/ready_251.py`, `keep/ready_251_ai.py`).
+  - 264 and 277: the Conditions panel is done; the Layers panel still drops a typed layer name.
+- **Queued, in order.** First the partly built ones and the checks above; then 68, 69, 83, 84, 99, 100, 108, 204, 218, 253; then 276, 278, 279, 280, 283, 284, 285, 286; then 134; last the answers of 2026-12-27 to 287 to 303 (287, 288, 289, 292, 293, 294, 296, 299, 300, 301, 302, 303). 288 gets its CHANGELOG line when it is built. 302: do not change the Undo histories.
+- **Open questions.** None. 290, 291, 295, 297 and 298 keep today's behavior.
+- **Waiting for the owner.** 175: turned pages against On-Screen Takeoff (180, 270; resized or angled overlays; vertical flip; flipped and turned). 257: eight text fields that are empty in `test257.mdb`. 241 and 100: a Linux test server for the SQL scripts. Set Scale and Adjust Images seen in the real window.
+- **Zoom is closed; do not ask the owner about it again.** Owner result of 2026-12-27, word for word in `owner_answers_2026-12-24.verbatim_zoom_closed_2026-12-27`. It covers the zoom part of 79 and 189, the page turned 270 degrees and the mirrored pages. Note: closed by owner result; proven only for the cases listed; not compared with On-Screen Takeoff: 90 or 270 degrees combined with one flip, other zoom levels. The 0.333 factor and all view code stay unchanged. The rewritten 97% test and the tests for the 16 turn and flip combinations are in `test_zoom_handler.py` and stay. The turned-page overlay is still open: inferred, not proven.
+- **Last validation.** Full suite forward 26,953 tests (59 skipped) and reversed 26,953 (59 skipped), native window modules 104 (1 skipped), all OK; no live SQL Server. Details: `latest_validation.commit_2026-12-27b`.
+- **Working folder.** `OSTV-quality-review` in the session scratch folder keeps only `keep/` (ready tests and the patch for 216), the small reports under `agents/` and the runner in `run/`. The copies and the baselines of the real files are deleted. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder; `run/full.py f|r <n>` runs the whole suite in parts.
 
-### Answers 54 to 271 and C1 to C6
+### Answers 54 to 303 and C1 to C6
 
-A partly finished answer has the state of its least finished part; 251 is partly built.
+A partly finished answer has the state of its least finished part.
 
 | State | Count | Answers |
 | --- | --- | --- |
-| built and checked | 148 | 54, 55, 56, 57, 59, 60, 61, 62, 63, 64, 65, 67, 70, 71, 72, 73, 74, 77, 80, 81, 82, 85, 86, 87, 88, 89, 90, 92, 96, 97, 98, 102, 103, 104, 110, 114, 115, 116, 117, 118, 119, 120, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 135, 136, 138, 139, 141, 142, 143, 144, 145, 146, 147, 148, 149, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 203, 205, 208, 214, 215, 217, 220, 221, 222, 223, 225, 226, 227, 229, 231, 232, 233, 241, 246, 247, 248, 249, 252, 255, 256, 258, 259, 260, 261, 262, 263, 265, C5 |
-| built, not checked | 25 | 58, 75, 76, 78, 79, 101, 107, 137, 140, 150, 173, 175, 189, 202, 206, 209, 210, 219, 224, 230, 234, 235, 236, 245, 251 |
-| queued | 36 | 66, 68, 69, 83, 84, 91, 93, 94, 95, 99, 100, 105, 106, 108, 109, 111, 112, 113, 121, 134, 204, 207, 213, 216, 218, 228, 237, 242, 250, 253, 257, 264, 266, 268, 270, 271 |
-| decision only, nothing to build | 15 | 211, 212, 238, 239, 240, 243, 244, 254, 267, 269, C1, C2, C3, C4, C6 |
+| built and checked | 186 | 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 67, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 101, 102, 103, 104, 105, 107, 110, 111, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 203, 205, 206, 207, 208, 213, 214, 215, 217, 219, 220, 221, 222, 223, 224, 225, 226, 227, 229, 230, 231, 232, 233, 235, 236, 237, 241, 246, 247, 248, 249, 250, 252, 255, 256, 257, 258, 259, 260, 261, 262, 263, 265, 266, 268, 270, 271, 272, 273, 274, 281, 282, C5 |
+| built, not checked | 11 | 66, 106, 109, 173, 175, 202, 209, 210, 234, 242, 245 |
+| partly built | 7 | 112, 113, 216, 228, 251, 264, 277 |
+| queued | 31 | 68, 69, 83, 84, 99, 100, 108, 134, 204, 218, 253, 276, 278, 279, 280, 283, 284, 285, 286, 287, 288, 289, 292, 293, 294, 296, 299, 300, 301, 302, 303 |
+| decision only, nothing to build | 21 | 211, 212, 238, 239, 240, 243, 244, 254, 267, 269, 275, 290, 291, 295, 297, 298, C1, C2, C3, C4, C6 |
 
 ## Continuation of 2026-12-24 and 2026-12-25 (older)
 
@@ -42,7 +51,7 @@ The round ended in the night of 2026-12-25 to 2026-12-26 with one commit that ho
   3. Independent checks of everything marked Awaiting Verification. Undo and Redo: include delete, undo, delete, undo, redo on an Access file.
   4. Ready tests: `saved_files_missing_tests`, `zoom_handler_missing_tests` and `zoom_97_percent_test` of the queue; the guard gaps; the export defects.
   5. The remaining groups B2 to B12, the KEEP pins and the second passes. Answer 134 last; the owner will decide it.
-- **Waiting for the owner.** 80 and 175 (tests in On-Screen Takeoff). The zoom part of 79 and 189 is answered: identical on a PDF page, the 0.333 stays; see `owner_answers_2026-12-24.zoom_check_2026-12-26`.
+- **Waiting for the owner.** 80 and 175 (tests in On-Screen Takeoff). The zoom part of 79 and 189 is closed: see `owner_answers_2026-12-24.zoom_closed_2026-12-27`.
 - **Not seen in the real window.** Set Scale and Adjust Images staying locked while On-Screen Takeoff runs.
 - **Native modules.** The C++ sources of `ost_geometry`, `ost_dxf` and `ost_pdf` changed; rebuild after pulling.
 - **Working folder and runner.** One folder for everything outside the repository, `OSTV-quality-review` in the session scratch folder, at most 3 GB, used by its real path; no drive mapping (Q: is gone, do not recreate it). Use the runner in its `run` folder, not an older copy: `SystemDrive` points into the sandbox and every write outside it is refused. Fixed there: leftovers whose names end in a dot or a space are deleted, and a refused temp file is no longer retried almost without end. Limit: native code and child programs are not covered by the block. Details: `working_folder_rules`.

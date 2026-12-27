@@ -26,6 +26,9 @@ from ost_visualizer.application.render_quality import (
     INTERACTIVE_PDF_RENDER_SCALE,
     baseline_render_scale,
 )
+from ost_visualizer.application.services.page_load_strategy_service import (
+    PageLoadStrategyService,
+)
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.entities.page import Page
 from ost_visualizer.presentation.components.plan_view.components.graphics_items import (
@@ -2180,6 +2183,65 @@ class PageLoadRequestTests(_PageLoadFixture):
                 )
                 self._answer(self._first_request())
                 self.assertTrue(cleared)
+
+    def test_a_failed_or_late_picture_is_answered_without_showing_anything(self):
+        for changes in ({}, _OVERLAY_ONLY, _BOTH):
+            for late in (False, True):
+                with self.subTest(changes, late=late):
+                    view, _ = self._load(**changes)
+                    call = self._first_request()
+                    if late:
+                        view._current_load_token = _FIXTURE_NEW_CREDENTIAL
+                    self._answer(call, success=late)
+                    self.assertIsNone(view._loaded_visual_kind)
+                    self.assertFalse(view._has_loaded_page_visual_items())
+
+    def test_the_paper_has_the_colour_of_the_page_settings(self):
+        for changes in ({"invert": True}, {"invert": True, "bitonal": True}, {}):
+            with self.subTest(changes):
+                view, _ = self._loaded(**_OVERLAY_ONLY, **changes)
+                self.assertEqual(
+                    view._white_canvas_item.brush().color(), view._page_canvas_color()
+                )
+
+    def _load_scan(self, size, **changes):
+        sizes = SimpleNamespace(get_page_size=lambda _path, _index: size)
+        return self._load(
+            load_coordinator=PageLoadStrategyService(sizes),
+            image_path="scan.tif",
+            width_pts=size[0],
+            height_pts=size[1],
+            **changes,
+        )
+
+    def test_a_reduced_picture_of_a_scan_is_stretched_over_the_whole_page(self):
+        for changes in ({}, _BOTH):
+            with self.subTest(changes):
+                view, _ = self._load_scan((7200.0, 6001.0), **changes)
+                self._answer(self._first_request(), _white_image(541, 451))
+                self.assertLess(view._base_raster_scale, 1.0)
+                self.assertEqual(
+                    view._background_item.sceneBoundingRect(),
+                    QtCore.QRectF(0.0, 0.0, 7200.0, 6001.0),
+                )
+
+    def test_a_scan_is_never_enlarged_when_high_resolution_is_off(self):
+        view, _ = self._load_scan((1728.0, 1296.0))
+        view._disable_high_resolution_images = True
+        self.assertEqual(view._target_base_raster_scale(1.0), 1.0)
+
+    def test_an_answer_without_a_picture_shows_nothing(self):
+        view, _ = self._load()
+        request_id, options = self._first_request()
+        options["callback"](RenderResult(request_id, True, None, None))
+        self.assertIsNone(view._background_item)
+        self.assertIsNone(view._pending_page_data)
+
+    def test_an_answer_after_the_load_was_dropped_shows_nothing(self):
+        view, _ = self._load()
+        view._pending_page_data = None
+        self._answer(self._first_request())
+        self.assertIsNone(view._background_item)
 
 
 class SharpFrameTests(_PageLoadFixture):

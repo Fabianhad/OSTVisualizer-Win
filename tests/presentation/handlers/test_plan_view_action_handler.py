@@ -19972,10 +19972,13 @@ class PlanViewActionHandlerSynchronousRejectionTests(_PlanViewActionHandlerFixtu
             self._place(write, history)
         self.assertTrue(history.can_undo())
 
-    def test_a_synchronous_bid_locked_rejection_is_silent(self):
+    def test_a_synchronous_bid_locked_rejection_is_told_once_and_not_logged(self):
         write = _SynchronousRejectionWriteService(bid_locked=True)
         with self.assertNoLogs(handler_module.logger, "INFO"):
-            _handler, data, plan_view, undo = self._place(write)
+            handler, data, plan_view, undo = self._place(write)
+        self.assertEqual(
+            _locked_bid_notices(handler._event_bus.events), [_BID_LOCKED_NOTICE]
+        )
         self.assertEqual(data.takeoffs, {})
         self.assertEqual(plan_view.pending_mutation_uids, set())
         self.assertEqual(undo.forward_mutations, [])
@@ -23269,6 +23272,26 @@ class PlanViewActionHandlerPasteGapTests(_PlanViewActionHandlerFixture):
             [("hl-new", "nv-new")],
         )
 
+    def test_cut_outs_alone_are_not_pasted_without_the_place_right(self):
+        allowed = set(Feature) - {Feature.PLACE_PLAN_ITEMS}
+        for name, annotations in (
+            ("alone", []),
+            ("with a note", [self._copied_annotation()]),
+        ):
+            for sql in (False, True):
+                with self.subTest(name, sql=sql):
+                    handler, plan_view, write, ann_write, _data, _undo = self._handler(
+                        sql=sql, allowed=allowed
+                    )
+                    handler._clipboard_svc = FakeClipboard(
+                        [self._hole(parent="not-copied")], annotations=annotations
+                    )
+                    handler.on_paste_requested()
+                    self.assertEqual(plan_view.paste_backout_calls, [])
+                    self.assertEqual(write.local_pastes, [])
+                    self.assertEqual(write.queued_pastes, [])
+                    self.assertEqual(ann_write.insert_calls, [])
+
 
 class PlanViewActionHandlerQueuedPasteGapTests(_PlanViewActionHandlerFixture):
     """Gaps found by the sp4 whole-module mutation sweep in the completion of a queued paste."""
@@ -25848,7 +25871,8 @@ class PlanViewActionHandlerReloadedEditTests(_PlanViewActionHandlerFixture):
                         self.edit(kind, number, number + 1)
                     self.show_page("p2")
                     for index in range(edits):
-                        self.answer(kind, index, _failed())
+                        with self.assertNoLogs(handler_module.logger, "ERROR"):
+                            self.answer(kind, index, _failed())
                     self.assertEqual(
                         (*self.data.takeoffs.values(), *self.data.annotations),
                         numbered_plan_items(0),
@@ -25865,7 +25889,8 @@ class PlanViewActionHandlerReloadedEditTests(_PlanViewActionHandlerFixture):
                 self.data.get_current_bid_ref = lambda: BidRef("bid.mdb", "8")
                 self.data.takeoffs = {"1": other[0]}
                 self.data.annotations = [other[1]]
-                self.answer(kind, 0, _failed())
+                with self.assertNoLogs(handler_module.logger, "ERROR"):
+                    self.answer(kind, 0, _failed())
                 self.assertEqual(other, numbered_plan_items(5))
 
     def test_undo_of_an_edit_made_over_a_refused_one_returns_to_the_stored_value(self):
@@ -26864,6 +26889,14 @@ class PlanViewActionHandlerUncertainSaveTests(_PlanViewActionHandlerFixture):
         )
         self.assertEqual(self._notices(handler), [self.NOTICE_WITH_CLEARED_UNDO])
         self.assertIs(undo.can_redo(), False)
+
+    def test_a_window_that_shows_the_message_itself_gets_it_and_no_notice(self):
+        handler, _undo, _data, (write, _ann_write) = self._session()
+        shown = []
+        handler.recover_uncertain_save("bid.mdb", show=shown.append)
+        self.assertEqual(shown, [self.NOTICE[1]["message"]])
+        self.assertEqual(self._notices(handler), [])
+        self.assertEqual(write.reloads, ["bid.mdb"])
 
 
 class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):

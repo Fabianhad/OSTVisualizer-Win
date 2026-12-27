@@ -42,3 +42,4 @@ class BidLoadResult:
     cover_sheet_data: CoverSheetData | None = None
     page_delete_content_uids: frozenset[str] | None = None
     unread_tables: frozenset[str] = frozenset()
+    damaged_shared_rows: tuple[Any, ...] = ()

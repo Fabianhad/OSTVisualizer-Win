@@ -442,6 +442,33 @@ class JobStatusesOrderAndLockTests(unittest.TestCase):
         )
         self.assertFalse(dialog.tree.isSortingEnabled())
 
+    def test_new_and_a_double_click_open_the_description_for_typing(self):
+        def add(dialog):
+            self._click(dialog.btn_new)
+
+        def rename(dialog):
+            dialog._on_item_double_clicked(dialog.tree.topLevelItem(0), 0)
+            self.assertIsNone(dialog.tree.findChild(QtWidgets.QLineEdit))
+            dialog._on_item_double_clicked(dialog.tree.topLevelItem(0), 1)
+
+        for start, names in (
+            (add, ["Open", "Hidden", "Open again", "Typed"]),
+            (rename, ["Typed", "Hidden", "Open again"]),
+        ):
+            with self.subTest(start=start.__name__):
+                dialog, _saves = self._dialog()
+                dialog.activateWindow()
+                self.app.processEvents()
+                start(dialog)
+                editor = dialog.tree.findChild(QtWidgets.QLineEdit)
+                self.assertIsNotNone(editor)
+                editor.setText("Typed")
+                QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(
+                    [status.name for status in dialog.get_result().items], names
+                )
+
 
 _DIALOG_MODULE = "ost_visualizer.presentation.utils.dialog"
 

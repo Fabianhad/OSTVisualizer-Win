@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+TAKEOFF_LINK_PROPERTIES = ("BidTakeoffFromUID", "BidTakeoffToUID")
+
 
 @dataclass
 class PasteRefRemap:
@@ -14,7 +16,7 @@ class PasteRefRemap:
         self, properties: Mapping[str, object]
     ) -> dict[str, object]:
         remapped_properties = dict(properties)
-        for key in ("BidTakeoffFromUID", "BidTakeoffToUID"):
+        for key in TAKEOFF_LINK_PROPERTIES:
             raw_uid = remapped_properties.get(key)
             if raw_uid in (None, "", "0", 0):
                 remapped_properties.pop(key, None)

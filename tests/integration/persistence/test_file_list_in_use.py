@@ -527,6 +527,127 @@ class FileListInUseTests(FileListTestCase):
                 else:
                     self.assertEqual(self.saved(), [("a", True), ("b", True)])
 
+    def test_a_damaged_or_deleted_list_never_brings_back_a_removed_file(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        for damage in (lambda: self.path.write_bytes(b"{broken"), self.path.unlink):
+            for read_again in (False, True):
+                with self.subTest(damage=damage, read_again=read_again):
+                    self.store(a, b)
+                    self.start()
+                    self.store(a)
+                    self.model.update_entries([a.with_checked(False), b])
+                    self.assertEqual(self.saved(), [("a", False)])
+                    damage()
+                    if read_again:
+                        self.model.add_entry(c)
+                    else:
+                        self.model.update_entries([a, b, c])
+                    self.assertEqual([name for name, _ in self.saved()], ["a", "c"])
+
+    def test_a_removed_file_stays_away_when_the_list_is_damaged_while_a_save_waits(
+        self,
+    ):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        for damage in (lambda: self.path.write_bytes(b"{broken"), self.path.unlink):
+            for then_in_use in (False, True):
+                with self.subTest(damage=damage, then_in_use=then_in_use):
+                    self.start_with_a_waiting_reading(a, b)
+                    self.store(a)
+                    reader = self.lock(SHARE_READING)
+                    with self.waits():
+                        self.model.update_entries([a, b, c])
+                    reader.let_go()
+                    if then_in_use:
+                        program = self.lock()
+                        with self.waits():
+                            self.model.update_entries([a, b, c])
+                        self.assertEqual(self.shown(), [("a", True), ("c", True)])
+                        program.let_go()
+                    damage()
+                    self.seconds_later += 2.5
+                    self.model.update_entries([a, b, c.with_checked(False)])
+                    self.assertEqual(self.saved(), [("a", True), ("c", False)])
+
+    def test_a_removed_file_added_by_hand_is_saved_over_a_damaged_list(self):
+        a, b = self.entry("a"), self.entry("b")
+        self.store(a, b)
+        self.start()
+        self.store(a)
+        self.model.update_entries([a.with_checked(False), b])
+        program = self.lock()
+        with self.waits():
+            self.model.add_entry(b)
+        program.let_go()
+        self.path.write_bytes(b"{broken")
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", False), ("b", True)])
+
+    def test_the_same_file_removed_in_both_copies_while_waiting_stays_removed(self):
+        a = self.entry("a")
+        self.change_while_waiting([a])
+        self.store(a)
+        self.model.update_entries([a.with_checked(False)])
+        self.assertEqual(self.saved(), [("a", False)])
+
+    def take_back_while_waiting(self, changed, before):
+        self.change_while_waiting(changed)
+        program = self.lock()
+        with self.waits():
+            self.model.take_back(before)
+        self.assertCountEqual(self.shown(), self.listed(before))
+        program.let_go()
+        self.seconds_later += 2.5
+
+    def test_a_removal_taken_back_while_waiting_removes_nothing(self):
+        a, b = self.entry("a"), self.entry("b")
+        self.take_back_while_waiting([a], [a, b])
+        self.model.save_kept_changes()
+        self.assertFalse(self.model.has_unsaved_changes)
+        self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_a_check_mark_taken_back_while_waiting_is_the_last_change(self):
+        a, b = self.entry("a"), self.entry("b")
+        self.take_back_while_waiting([a.with_checked(False), b], [a, b])
+        self.store(a.with_checked(False), b)
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
+    def test_a_file_changed_while_waiting_can_still_be_removed(self):
+        a, b = self.entry("a"), self.entry("b")
+        self.change_while_waiting([a, b.with_checked(False)])
+        self.model.save_kept_changes()
+        self.model.update_entries([a])
+        self.assertEqual(self.saved(), [("a", True)])
+
+    def test_a_removal_taken_back_brings_back_the_change_that_waited_before(self):
+        a, b, c = self.entry("a"), self.entry("b"), self.entry("c")
+        unchecked = b.with_checked(False)
+        self.change_while_waiting([a, unchecked, c], [a])
+        program = self.lock()
+        with self.waits():
+            self.model.take_back([a, unchecked, c])
+        self.assertEqual(self.shown(), [("a", True), ("b", False), ("c", True)])
+        program.let_go()
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("b", False), ("c", True)])
+
+    def test_a_new_file_waits_while_the_list_can_be_read_but_not_saved(self):
+        self.store(self.entry("a"))
+        self.start()
+        reports = []
+        self.model.on_changes_kept = lambda: reports.append(1)
+        reader = self.lock(SHARE_READING)
+        with self.waits():
+            self.model.add_entry(self.entry("b"))
+        self.assertEqual(self.shown(), [("a", True), ("b", True)])
+        self.assertEqual(reports, [1])
+        reader.let_go()
+        self.seconds_later += 2.5
+        self.model.save_kept_changes()
+        self.assertEqual(self.saved(), [("a", True), ("b", True)])
+
     def test_adding_a_listed_file_changes_nothing(self):
         text = self.store(self.entry("a", False), self.entry("b"))
         self.start()
@@ -534,6 +655,7 @@ class FileListInUseTests(FileListTestCase):
         with self.waits():
             self.model.add_entry(self.entry("a"))
         self.assertEqual(self.path.read_bytes(), text)
+        self.assertFalse(self.model.file_is_protected)
         self.assertEqual(self.shown(), [("a", False), ("b", True)])
 
     def test_adding_a_listed_file_while_the_list_is_in_use_keeps_its_check_mark(self):

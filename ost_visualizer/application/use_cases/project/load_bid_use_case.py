@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ....domain.aggregates.ost_aggregate import OstAggregate
@@ -9,7 +10,7 @@ from ....domain.entities.page import build_pages_from_bid_data
 from ....domain.entities.project_factory import build_bid
 from ....domain.services.file_manager_service import FileManager
 from ....domain.services.uom_service import normalize_condition_uoms_for_system
-from ...dtos.collaboration_dtos import ConcurrencyToken, ResourceRef
+from ...dtos.collaboration_dtos import ConcurrencyToken, DamagedRow, ResourceRef
 from ...dtos.user_workspace_state_dtos import UserBidWorkspaceState
 from ...errors import sql_bid_loads_must_run_through
 
@@ -37,6 +38,14 @@ class LoadBidUseCase:
         self.logger = logger or logging.getLogger(__name__)
         self._concurrency_tokens = concurrency_tokens
         self._sql_workspace = sql_workspace_state_service
+        self._name_damaged_rows: Callable[[str, tuple[DamagedRow, ...]], None] = (
+            lambda _database_id, _rows: None
+        )
+
+    def set_damaged_row_namer(
+        self, name_damaged_rows: Callable[[str, tuple[DamagedRow, ...]], None]
+    ) -> None:
+        self._name_damaged_rows = name_damaged_rows
 
     def execute(self, bid_ref: BidRef) -> bool:
         if not bid_ref.bid_uid:
@@ -145,4 +154,5 @@ class LoadBidUseCase:
             )
         self.model.last_selected_page_uid = selected_page_uid
         self.model.deselect_pages()
+        self._name_damaged_rows(bid_ref.file_path, bid_data.damaged_shared_rows)
         return True

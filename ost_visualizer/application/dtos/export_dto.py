@@ -30,6 +30,7 @@ class ExportResultDto:
     error_code: ExportErrorCode | None = None
     elevation_name_collisions: tuple[tuple[str, int], ...] = ()
     warnings: tuple[str, ...] = ()
+    left_out_overlays: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return self.success

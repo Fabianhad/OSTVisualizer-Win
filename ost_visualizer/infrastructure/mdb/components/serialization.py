@@ -10,7 +10,15 @@ from ...database.annotation_storage import ANNOTATION_TYPE_BY_TABLE
 
 POSITION_TEXT_ENCODING = "latin-1"
 TEXT_BLOB_ENCODING = "utf-8"
-ANNOTATION_TEXT_BLOB_TABLES = frozenset({"BidTexts", "BidCallOuts"})
+NOTE_BLOB_COLUMNS = (
+    ("Bids", "Notes"),
+    ("BidConditions", "Notes"),
+    ("BidZones", "Notes"),
+    ("BidComments", "Comment"),
+)
+WINDOWS_1252_BLOB_COLUMNS = frozenset(
+    {("BidTexts", "Name"), ("BidCallOuts", "Name"), *NOTE_BLOB_COLUMNS}
+)
 TEXT_POSITION_TABLES: frozenset[str] = frozenset(
     {
         "BidCallOuts",
@@ -64,11 +72,11 @@ def encode_text_blob(value: Any) -> Any:
     return value
 
 
-def decode_text_blob(value: Any) -> str:
+def decode_note_text(value: Any) -> str:
     if not value:
         return ""
     if isinstance(value, (bytes, bytearray)):
-        return bytes(value).decode(TEXT_BLOB_ENCODING, errors="replace")
+        return annotation_text_from_bytes(bytes(value))
     return str(value)
 
 

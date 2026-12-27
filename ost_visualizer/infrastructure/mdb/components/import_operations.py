@@ -26,7 +26,7 @@ from ..schema_contract import PAGE_SECTIONS, RAW_BID_TABLES
 from .constants import BID_TABLES_WRITE_ORDER, NUMERIC_TYPE_SUBSTRINGS
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import (
-    ANNOTATION_TEXT_BLOB_TABLES,
+    WINDOWS_1252_BLOB_COLUMNS,
     encode_annotation_text,
     encode_text_blob,
 )
@@ -620,7 +620,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
     def _convert_access_blob_value(value: str, table: str, column: str) -> Any:
         if not value or value == "":
             return None
-        if table in ANNOTATION_TEXT_BLOB_TABLES and column == "Name":
+        if (table, column) in WINDOWS_1252_BLOB_COLUMNS:
             return encode_annotation_text(value)
         return encode_text_blob(value)
 

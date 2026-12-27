@@ -19,6 +19,9 @@ from shiboken6 import delete
 from ost_visualizer.domain.entities.annotation import (
     BidAnnotation,
 )
+from ost_visualizer.domain.entities.condition import Condition
+from ost_visualizer.domain.entities.page import Page
+from ost_visualizer.domain.entities.takeoff import Takeoff
 from ost_visualizer.presentation.components.plan_view.view import TakeoffPlanView
 from ost_visualizer.presentation.config import TAB_INDEX_TAKEOFF
 from ost_visualizer.presentation.coordinators.toolbar_state_coordinator import (
@@ -41,6 +44,18 @@ from ost_visualizer.presentation.utils.annotation_defaults import (
 )
 from ost_visualizer.presentation.utils.annotation_style_controls import (
     create_annotation_style_button,
+)
+from ost_visualizer.presentation.visualization.core.geometry.linear_geometry import (
+    LinearGeometry,
+)
+from ost_visualizer.presentation.visualization.factories.coordinate_transformer_factory import (
+    CoordinateTransformerFactory,
+)
+from ost_visualizer.presentation.visualization.pdf.renderers.takeoff_renderer import (
+    TakeoffRenderer,
+)
+from ost_visualizer.presentation.visualization.services.color_service import (
+    ColorService,
 )
 from tests.presentation.components.plan_view.overlay_support import (
     FakeAnnotationRenderer,
@@ -239,6 +254,112 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
         view.cleanup()
         view.close()
 
+    def _view_with_labels(self):
+        colors = ColorService()
+        view = self._make_plan_view(
+            color_service=colors,
+            takeoff_renderer=TakeoffRenderer(
+                CoordinateTransformerFactory().create(), colors
+            ),
+            linear_geometry=LinearGeometry(),
+        )
+        self.page = Page(uid="page-1", name="P1", width_pts=3024.0, height_pts=2160.0)
+        self.conditions = {
+            "c1": Condition(
+                uid="c1",
+                name="Slab",
+                condition_type=Condition.TYPE_AREA,
+                display_name=True,
+                display_dimension=True,
+            )
+        }
+        view._current_page = self.page
+        view._current_bid_page_uid = self.page.uid
+        view._current_render_identity = view._build_render_identity(self.page, None)
+        self._refresh(view, [self._area("7"), self._area("8")], None)
+        self.saves = []
+        view.condition_text_properties_flushed.connect(self.saves.extend)
+        return view
+
+    @staticmethod
+    def _area(uid, **label):
+        left = float(uid) * 100.0
+        return Takeoff(
+            uid=uid,
+            page_uid="page-1",
+            condition_uid="c1",
+            position=[left, 2.0, left + 90.0, 2.0, left + 90.0, 80.0, left, 80.0],
+            **label,
+        )
+
+    def _refresh(self, view, takeoffs, changed):
+        self.assertIs(
+            view.refresh_current_page_overlays(
+                self.page,
+                takeoffs,
+                self.conditions,
+                {"c1": "#336699"},
+                annotations=[],
+                changed_takeoff_uids=changed,
+            ),
+            True,
+        )
+
+    def test_the_open_toolbar_follows_a_label_change_and_its_undo(self):
+        for kind, prefix in (
+            ("display_name", "name_font"),
+            ("display_dimension", "dimension_font"),
+        ):
+            with self.subTest(kind):
+                view = self._view_with_labels()
+                unchanged = view._condition_label_text_item("8", kind)
+                view._select_condition_text_label(
+                    view._condition_label_text_item("7", kind)
+                )
+                for bold in (True, False):
+                    if bold:
+                        view._condition_text_bold_btn.click()
+                    stored = self._area("7", **{f"{prefix}_bold": bold})
+                    self._refresh(view, [stored, self._area("8")], ["7"])
+                    self.assertIs(
+                        view._selected_text_item,
+                        view._condition_label_text_item("7", kind),
+                    )
+                    self.assertIs(view._selected_text_item.scene(), view._scene)
+                    self.assertFalse(view._condition_text_toolbar.isHidden())
+                    self.assertIs(view._condition_text_bold_btn.isChecked(), bold)
+                self.assertIs(view._condition_label_text_item("8", kind), unchanged)
+                view._condition_text_italic_btn.click()
+                self.assertEqual(len(self.saves), 2)
+                uid, saved_kind, _old, new = self.saves[-1]
+                self.assertEqual((uid, saved_kind), ("7", kind))
+                self.assertIs(new[f"{prefix}_bold"], False)
+                self.assertIs(new[f"{prefix}_italic"], True)
+
+    def test_the_toolbar_closes_when_the_takeoff_of_its_label_is_gone(self):
+        view = self._view_with_labels()
+        view._select_condition_text_label(
+            view._condition_label_text_item("7", "display_name")
+        )
+        self.assertFalse(view._condition_text_toolbar.isHidden())
+        self._refresh(view, [self._area("8")], ["7"])
+        self.assertTrue(view._condition_text_toolbar.isHidden())
+        self.assertIsNone(view._selected_text_item)
+
+    def test_a_change_of_another_takeoff_leaves_the_open_toolbar_alone(self):
+        view = self._view_with_labels()
+        label = view._condition_label_text_item("7", "display_name")
+        other = view._condition_label_text_item("8", "display_name")
+        view._select_condition_text_label(label)
+        requests = []
+        view.geometry_edit_lease_requested.connect(requests.append)
+        moved = self._area("8", name_font_bold=True)
+        self._refresh(view, [self._area("7"), moved], ["8"])
+        self.assertIsNot(view._condition_label_text_item("8", "display_name"), other)
+        self.assertIs(view._selected_text_item, label)
+        self.assertFalse(view._condition_text_toolbar.isHidden())
+        self.assertEqual(requests, [])
+
     def _add_text_annotation(
         self,
         view,
@@ -277,14 +398,22 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
         view._selection_enabled = True
         return annotation, item
 
-    def _make_plan_view(self, *, load_coordinator=None, annotation_renderer=None):
+    def _make_plan_view(
+        self,
+        *,
+        load_coordinator=None,
+        annotation_renderer=None,
+        color_service=None,
+        takeoff_renderer=None,
+        linear_geometry=None,
+    ):
         view = TakeoffPlanView(
-            color_service=FakeColorService(),
+            color_service=color_service or FakeColorService(),
             rendering_service=FakeRenderingService(),
             load_coordinator=load_coordinator or FakeLoadCoordinator(),
-            takeoff_renderer=FakeTakeoffRenderer(),
+            takeoff_renderer=takeoff_renderer or FakeTakeoffRenderer(),
             annotation_renderer=annotation_renderer or FakeAnnotationRenderer(),
-            linear_geometry=FakeLinearGeometry(),
+            linear_geometry=linear_geometry or FakeLinearGeometry(),
         )
         # Release test-owned windows before another test enters a native popup
         # loop. cleanup() releases services, but does not destroy the Qt widget.
@@ -305,3 +434,36 @@ class PlanInlineTextToolbarWorkflowTests(unittest.TestCase):
         # that contract explicitly.
         view.set_editing_enabled(True)
         return view
+
+    def test_the_open_toolbar_follows_the_label_when_a_cut_out_of_its_area_changes(
+        self,
+    ):
+        view = self._view_with_labels()
+
+        def hole(size):
+            return Takeoff(
+                uid="9",
+                page_uid="page-1",
+                condition_uid="c1",
+                parent_uid="7",
+                position=[
+                    710.0,
+                    10.0,
+                    710.0 + size,
+                    10.0,
+                    710.0 + size,
+                    30.0,
+                    710.0,
+                    30.0,
+                ],
+            )
+
+        areas = [self._area("7"), self._area("8")]
+        self._refresh(view, [*areas, hole(20.0)], ["9"])
+        label = view._condition_label_text_item("7", "display_name")
+        view._select_condition_text_label(label)
+        self._refresh(view, [*areas, hole(40.0)], ["9"])
+        drawn = view._condition_label_text_item("7", "display_name")
+        self.assertIsNot(drawn, label)
+        self.assertIs(view._selected_text_item, drawn)
+        self.assertFalse(view._condition_text_toolbar.isHidden())

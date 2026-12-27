@@ -355,7 +355,7 @@ class OverlayOnADrawingOfAnotherSizeTests(_OverlayExportHarness):
             self.assertIsNotNone(printed, mark)
             self.assertLess(math.dist(printed, point), _TOLERANCE_PTS, mark)
 
-    def _assert_in_place_in_every_turn(self, page, size):
+    def _assert_in_place_in_every_turn(self, page, size, *, size_alone=None):
         for overlay, show_mode, rotation, flip_x, flip_y in itertools.product(
             (self.overlay, self.overlay_scan),
             (SHOW_OVERLAY, SHOW_BOTH),
@@ -380,7 +380,7 @@ class OverlayOnADrawingOfAnotherSizeTests(_OverlayExportHarness):
                         flip_x=flip_x,
                         flip_y=flip_y,
                     ),
-                    size,
+                    size_alone if size_alone and show_mode == SHOW_OVERLAY else size,
                 )
 
     def test_a_full_page_overlay_keeps_its_stored_size_on_a_larger_drawing(self):
@@ -405,7 +405,9 @@ class OverlayOnADrawingOfAnotherSizeTests(_OverlayExportHarness):
     ):
         _write_tiff(self.scan, 400.0, 330.0, ())
         self._assert_in_place_in_every_turn(
-            replace(self.page, image_path=str(self.scan)), (_WIDTH, _HEIGHT)
+            replace(self.page, image_path=str(self.scan)),
+            (400.0, 330.0),
+            size_alone=(_WIDTH, _HEIGHT),
         )
 
     def test_an_overlay_as_large_as_the_drawing_keeps_its_place(self):

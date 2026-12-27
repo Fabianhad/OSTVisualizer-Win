@@ -451,6 +451,23 @@ class SetScaleDialogChoiceTests(unittest.TestCase):
         dialog._ok_btn.click()
         self.assertEqual([item.scale_factor2 for item in saved], [96.0, 1234567.0])
 
+    def test_a_custom_scale_opens_with_the_first_scale_style(self):
+        dialog = self._dialog(1.0, 1234567.0, [])
+        self.assertEqual(dialog._style_combo.currentData(), 1)
+        self.assertEqual(dialog._predefined_combo.itemText(0), SCALES_BY_STYLE[1][0][2])
+
+    def test_a_refused_value_gets_the_cursor(self):
+        for refused in ("", "x", "0"):
+            for index in range(2):
+                with self.subTest(refused=refused, index=index), patch(_WARNING):
+                    dialog = self._dialog(1.0, 1234567.0, [])
+                    dialog.show()
+                    fields = (dialog._custom_factor1_edit, dialog._custom_factor2_edit)
+                    fields[index].setText(refused)
+                    dialog._ok_btn.setFocus()
+                    dialog._ok_btn.click()
+                    self.assertIs(dialog.focusWidget(), fields[index])
+
 
 class SetScaleDialogQueuedSaveTests(unittest.TestCase):
     @classmethod

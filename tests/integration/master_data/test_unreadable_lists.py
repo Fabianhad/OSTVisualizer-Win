@@ -16,8 +16,12 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     EditLeaseResult,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.services.project_read_service import ProjectReadService
 from ost_visualizer.application.services.project_write_service import WriteReloadResult
+from ost_visualizer.domain.entities.cdn_type import CdnType
 from ost_visualizer.domain.entities.condition import Condition
 from ost_visualizer.domain.entities.cover_sheet import CoverSheetData, JobStatus
 from ost_visualizer.domain.entities.employee import Employee
@@ -60,11 +64,16 @@ from ost_visualizer.presentation.handlers.condition_action_handler import (
     ConditionActionHandler,
 )
 from ost_visualizer.presentation.main_window import MainWindow
+from ost_visualizer.presentation.utils.saved_entry_list import (
+    SavedEntryList,
+    created_condition_types,
+)
 from tests.helpers.mdb.import_export_support import (
     _SqliteConnection,
     _SqliteCursor,
 )
 from tests.helpers.mdb.operations import _SqliteSchema
+from tests.helpers.uncertain_save import RecordedSaves
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider,
@@ -77,6 +86,13 @@ AREAS_UNREAD = "The bid areas could not be read."
 EMPLOYEES_UNREAD = "The employees could not be read."
 STATUSES_UNREAD = "The job statuses could not be read."
 TYPES_UNREAD = ("Condition Types", "The condition types could not be read.")
+TYPES_NOT_REFRESHED = (
+    "Refresh Error",
+    (
+        "The condition type changes were saved, but the condition type list could not "
+        "be refreshed. Reopen the database to see the latest condition types."
+    ),
+)
 LAYERS_UNREAD = ("Layers", "The layers could not be read.")
 DEFAULT_LAYERS_UNREAD = ("Default Layers", "The layers could not be read.")
 EDITOR_UNREAD = {
@@ -85,6 +101,10 @@ EDITOR_UNREAD = {
     "CdnTypes": "The condition types could not be read.",
 }
 EMPTY_THE_TABLE = "DELETE FROM {table}"
+NEXT_UID = "SELECT MAX(UID) + 1 FROM {table}"
+ADD_A_ROW = "INSERT INTO {table} VALUES ({marks})"
+STORED_NAMES = "SELECT Name FROM {table} ORDER BY UID"
+DELETE_BY_NAME = "DELETE FROM {table} WHERE Name = ?"
 MENU_WINDOWS = {
     "areas": ("open_areas_dialog", BidAreasDialog, "BidAreas", AREAS_UNREAD),
     "employees": (
@@ -219,6 +239,102 @@ class UnreadableListTestCase(unittest.TestCase):
         ):
             yield
 
+    def store(self, table, *values):
+        """One more stored row, as another program or a successful save adds it."""
+        (uid,) = self.database.execute(NEXT_UID.format(table=table)).fetchone()
+        marks = ", ".join("?" * (len(values) + 1))
+        self.database.execute(
+            ADD_A_ROW.format(table=table, marks=marks), (uid, *values)
+        )
+        return str(uid)
+
+    def answer_saves(self, writes):
+        """The write service stores the entry; its reload fails with the file."""
+
+        def saved(value):
+            if self.uncertain:
+                raise DatabaseCommitError
+            return WriteReloadResult(
+                value, write_success=True, reload_success=not self.file.in_use
+            )
+
+        self.uncertain = False
+        writes.save_condition_types_result.side_effect = lambda _file, changes: saved(
+            {new["uid"]: self.store("CdnTypes", new["name"]) for new in changes["new"]}
+        )
+        writes.insert_layer_result.side_effect = lambda _file, bid, name, after: saved(
+            self.store("BidLayers", bid, name, -1, 0, 0, after + 1)
+        )
+        writes.insert_default_layer_result.side_effect = lambda _file, name, after: (
+            saved(self.store("BidLayers", None, name, -1, -1, -1, after + 1))
+        )
+
+    @staticmethod
+    def rows(window):
+        column = window.tree.columnCount() - 1
+        items = [
+            window.tree.topLevelItem(row)
+            for row in range(window.tree.topLevelItemCount())
+        ]
+        return [
+            (str(item.data(0, window._UID_ROLE)), item.text(column)) for item in items
+        ]
+
+    @staticmethod
+    def type_entry(window, name):
+        window._on_new()
+        item = window._pending_new_item
+        item.setText(window.tree.columnCount() - 1, name)
+        if window._pending_new_item is not None:
+            window._remove_pending_new_item()
+
+    def saved_entries(self, table):
+        """A Qt slot swallows a failed assertion, so it is raised after the window."""
+        failures = []
+
+        def during(window):
+            try:
+                self.use_saved_entries(window, table)
+            except AssertionError as failure:
+                failures.append(failure)
+
+        return during, failures
+
+    def use_saved_entries(self, window, table):
+        """Saves made while the list cannot be read, then a list that can be read."""
+
+        def stored():
+            return self.database.execute(STORED_NAMES.format(table=table)).fetchall()
+
+        def reload(*, readable):
+            self.file.in_use = not readable
+            window._reload_items()
+            self.file.in_use = False
+            return sorted(self.rows(window))
+
+        before = self.rows(window)
+        self.file.in_use = True
+        self.type_entry(window, "Later")
+        first = str(int(before[0][0]) + 1)
+        expected = [*before, (first, "Later")]
+        self.assertEqual(sorted(self.rows(window)), expected)
+        self.type_entry(window, " LATER ")
+        self.assertEqual(sorted(self.rows(window)), expected)
+        self.assertEqual(stored(), [("Stored",), ("Later",)])
+        self.uncertain = True
+        self.type_entry(window, "Uncertain")
+        self.uncertain = False
+        self.assertEqual(sorted(self.rows(window)), expected)
+        self.type_entry(window, "Last")
+        self.database.execute(DELETE_BY_NAME.format(table=table), ("Uncertain",))
+        last = str(int(first) + 2)
+        self.assertEqual(reload(readable=False), [*expected, (last, "Last")])
+        self.assertEqual(reload(readable=True), [*expected, (last, "Last")])
+        self.assertEqual(reload(readable=False), [*expected, (last, "Last")])
+        self.database.execute(DELETE_BY_NAME.format(table=table), ("Later",))
+        self.assertEqual(reload(readable=True), [*before, (last, "Last")])
+        self.assertEqual(reload(readable=False), [*before, (last, "Last")])
+
     @contextmanager
     def warnings(self):
         shown = []
@@ -228,6 +344,26 @@ class UnreadableListTestCase(unittest.TestCase):
             lambda _parent, title, message, *_options: shown.append((title, message)),
         ):
             yield shown
+
+
+class SavedEntryListTests(unittest.TestCase):
+    def test_a_refused_save_creates_no_condition_type(self):
+        changes = {"new": [{"uid": "new", "name": "Later"}]}
+        self.assertEqual(created_condition_types(changes, {}), [])
+        self.assertEqual(
+            created_condition_types(changes, {"new": 2}), [CdnType("2", "Later")]
+        )
+
+    def test_only_a_list_with_a_saved_entry_stands_in_for_an_unread_one(self):
+        answers = [None, None, ["stored"], None]
+        told = Mock()
+        entries = SavedEntryList(lambda: answers.pop(0), told, ["first"])
+        self.assertIsNone(entries.read())
+        entries.keep([*entries.entries, "saved"])
+        self.assertEqual(entries.read(), ["first", "saved"])
+        self.assertEqual(entries.read(), ["stored"])
+        self.assertIsNone(entries.read())
+        told.assert_called_once_with()
 
 
 class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
@@ -257,6 +393,8 @@ class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
             EditLeaseResult(True, handle=lease)
         )
         coordinator.end_collaboration_edit = lambda _handle: None
+        coordinator.recover_uncertain_save = RecordedSaves().recover_uncertain_save
+        self.answer_saves(self.writes)
         self.coordinator = coordinator
 
     def open(self, opener, during=None):
@@ -342,13 +480,9 @@ class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
         )
 
     def test_open_condition_types_keep_their_rows_when_they_cannot_be_read_again(self):
-        self.writes.save_condition_types_result.return_value = WriteReloadResult(
-            {"new_condition_type": "2"}, write_success=True, reload_success=True
-        )
         seen = []
 
         def add_two(dialog):
-            self.database.execute("INSERT INTO CdnTypes VALUES (2, 'Later')")
             for name, in_use in (("Later", False), ("Unseen", True)):
                 with patch.object(self.file, "in_use", in_use):
                     self.assertTrue(dialog.create_condition_type(name))
@@ -361,8 +495,27 @@ class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
 
         with self.warnings() as warnings:
             self.open("open_condition_types_dialog", add_two)
-        self.assertEqual(seen, [["Later", "Stored"]] * 2)
-        self.assertEqual(warnings, [TYPES_UNREAD])
+        self.assertEqual(seen, [["Later", "Stored"], ["Later", "Stored", "Unseen"]])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
+
+    def test_a_type_saved_while_the_list_cannot_be_read_is_shown(self):
+        with self.warnings():
+            self.open(
+                "open_condition_types_dialog",
+                lambda window: self.use_saved_entries(window, "CdnTypes"),
+            )
+        self.assertEqual(self.shown, [(ConditionTypesDialog, 1)])
+
+    def test_a_default_layer_saved_while_the_list_cannot_be_read_is_shown(self):
+        self.database.execute(
+            "UPDATE BidLayers SET BidUID = NULL, IsTemplate = -1, IsLocked = -1"
+        )
+        with self.warnings():
+            self.open(
+                "open_default_layers_dialog",
+                lambda window: self.use_saved_entries(window, "BidLayers"),
+            )
+        self.assertEqual(self.shown, [(LayersDialog, 1)])
 
     def test_the_default_layers_window_does_not_open_when_they_cannot_be_read(self):
         for case, options in {
@@ -406,9 +559,7 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
         super().setUp()
         self.writes = Mock(name="writes")
         self.writes.uses_sql_collaboration_mutations.return_value = False
-        self.writes.save_condition_types_result.return_value = WriteReloadResult(
-            {"new_condition_type": "2"}, write_success=True, reload_success=True
-        )
+        self.answer_saves(self.writes)
         bid = SimpleNamespace(measure_base=0)
         lease = EditLeaseHandle(FILE, "draft", 1, "edit", "condition-sidebar", ())
         self.condition = Condition(
@@ -428,6 +579,8 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
                 request_collaboration_edit=lambda _file, _resources, resolved, **_options: (
                     resolved(EditLeaseResult(True, handle=lease))
                 ),
+                recover_uncertain_save=RecordedSaves().recover_uncertain_save,
+                show_saved_layer=Mock(name="show_saved_layer"),
             ),
             project_write_service=self.writes,
             project_read_service=self.reads,
@@ -643,8 +796,67 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
         with self.warnings() as warnings:
             self.edit(lambda editor: self.open_types(editor, lose_the_file))
         self.assertEqual(self.shown, [1])
-        self.assertEqual(rows, [1])
-        self.assertEqual(warnings, [TYPES_UNREAD])
+        self.assertEqual(rows, [2])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
+
+    def test_a_type_saved_while_the_list_cannot_be_read_is_shown(self):
+        during, failures = self.saved_entries("CdnTypes")
+        with self.warnings():
+            self.edit(lambda editor: self.open_types(editor, during))
+        self.assertEqual(failures, [])
+        self.assertEqual(self.shown, [1])
+
+    def test_a_typed_type_saved_while_the_list_cannot_be_read_is_found_again(self):
+        def use(editor):
+            for typed, unreadable in (
+                ("Later", True),
+                (" LATER ", True),
+                ("later", False),
+            ):
+                self.file.in_use = unreadable
+                editor._type_edit.setText("")
+                editor._type_edit_identity_uid = None
+                editor._type_edit_identity_name = ""
+                editor._type_edit.setText(typed)
+                self.assertEqual(editor._resolve_condition_type_uid(), "2")
+            self.file.in_use = False
+            self.open_types(editor, lambda window: names.extend(self.rows(window)))
+
+        names = []
+        with (
+            self.warnings() as warnings,
+            patch.object(
+                edit_condition_dialog, "confirm_not_found", lambda *_a, **_k: True
+            ),
+        ):
+            self.edit(use)
+        self.assertEqual(sorted(names), [("1", "Stored"), ("2", "Later")])
+        self.assertEqual(warnings, [TYPES_NOT_REFRESHED, TYPES_UNREAD])
+        self.writes.save_condition_types_result.assert_called_once()
+
+    def test_a_layer_saved_while_the_list_cannot_be_read_is_shown(self):
+        during, failures = self.saved_entries("BidLayers")
+        with self.warnings():
+            self.edit(lambda editor: self.open_layers(editor, during))
+        self.assertEqual(failures, [])
+        self.assertEqual(self.shown, [1])
+        self.assertEqual(
+            [
+                call.args
+                for call in self.handler._coordinator.show_saved_layer.mock_calls
+            ],
+            [(BID, "4", "Later", 1), (BID, "6", "Last", 2)],
+        )
+
+    def test_a_layer_saved_and_read_again_is_not_told_to_the_panel(self):
+        with self.warnings() as warnings:
+            self.edit(
+                lambda editor: self.open_layers(
+                    editor, lambda window: self.type_entry(window, "Later")
+                )
+            )
+        self.assertEqual(warnings, [])
+        self.handler._coordinator.show_saved_layer.assert_not_called()
 
 
 class UnreadableListsFromTheCoverSheetTests(UnreadableListTestCase):

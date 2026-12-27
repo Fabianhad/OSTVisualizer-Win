@@ -172,6 +172,7 @@ from ..texts import (
     NOTES_TAG_WARNING_TITLE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
 )
+from ..utils.annotation_text_refusal import refuse_unstorable_notes
 from ..utils.button_policy import apply_no_highlight_button_policy
 from ..utils.dialog import closed_by_cancel_key
 from ..utils.messagebox import (
@@ -2086,6 +2087,9 @@ class EditConditionDialog(QtWidgets.QDialog):
     ) -> None:
         notes = self._notes_edit.toPlainText()
         notes_changed = notes != (cond.notes or "")
+        if notes_changed and refuse_unstorable_notes(self, notes):
+            self._notes_edit.setFocus()
+            raise _RejectedFieldError
         if notes_changed or ct != cond.condition_type:
             edited = Condition("", condition_type=ct, notes=notes)
             tag_warnings = edited.tower_crane_warnings(tower_crane_catalog())

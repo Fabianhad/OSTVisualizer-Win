@@ -307,6 +307,7 @@ class ProgressStepTests(unittest.TestCase):
             progress(STEP_B)
             self._report_progress(callback, STEP_C)
             reporter.report(STEP_D)
+            exporter.report(1, 2, STEP_H)
             _report(2, 4, STEP_E if ready else STEP_F)
             progress_callback(STEP_G)
             show_info(self, TITLE, MESSAGE)
@@ -314,7 +315,7 @@ class ProgressStepTests(unittest.TestCase):
         )
         self.assertEqual(
             wording.progress_step_names([source]),
-            {"STEP_A", "STEP_B", "STEP_C", "STEP_D", "STEP_E", "STEP_F", "STEP_G"},
+            {f"STEP_{letter}" for letter in "ABCDEFGH"},
         )
 
     def test_a_progress_step_that_starts_lowercase_is_caught(self):
@@ -757,6 +758,7 @@ class UsageKindTests(unittest.TestCase):
             menu.addAction(ACTION)
             ViewWindow(window_title=WINDOW)
             pick_color(dialog_title=COLOR_TITLE)
+            open_page(title=PAGE_TITLE)
             tree.setHeaderLabels([HEADER_A, HEADER_B])
             """
         )
@@ -768,6 +770,7 @@ class UsageKindTests(unittest.TestCase):
         self.assertEqual(kinds["ACTION"], {"action"})
         self.assertEqual(kinds["WINDOW"], {"title"})
         self.assertEqual(kinds["COLOR_TITLE"], {"title"})
+        self.assertEqual(kinds["PAGE_TITLE"], {"title"})
         self.assertEqual(kinds["HEADER_A"], {"header"})
         self.assertNotIn("INSIDE_TEXTS", kinds)
 
@@ -852,6 +855,24 @@ class UsageKindTests(unittest.TestCase):
         self.assertEqual(kinds["TIP"], {"tooltip"})
         self.assertEqual(kinds["CHECK"], {"option"})
 
+    def test_a_text_passed_on_by_a_forwarding_base_class_has_its_kind(self):
+        found = self.scan(
+            """
+            class Notice:
+                def __init__(self, parent, text):
+                    label.setToolTip(text)
+            class Forwarding(Notice):
+                def __init__(self, title, *args):
+                    super().__init__(*args)
+                    self.setWindowTitle(title)
+            class Shown(Forwarding):
+                def __init__(self, parent):
+                    super().__init__(HEAD, HINT)
+            """
+        )
+        self.assertEqual(found["HINT"], {"tooltip"})
+        self.assertIn("title", found["HEAD"])
+
     def test_a_dialog_and_a_result_give_their_texts_a_kind(self):
         kinds = self.scan(
             """
@@ -924,6 +945,35 @@ class CheckPartsTests(unittest.TestCase):
                     self.problems("PLAIN", "Page No missing", kinds={kind}),
                 )
 
+    def test_each_kind_of_text_has_its_case_rule(self):
+        for kind in ("title", "button", "action", "menu", "tab", "group", "header"):
+            with self.subTest(kind=kind):
+                self.assertIn(
+                    f"{kind} is not Title Case",
+                    self.problems("PLAIN", "Open the page", kinds={kind}),
+                )
+        self.assertIn(
+            "option is not sentence case",
+            self.problems("PLAIN", "Show The Wall", kinds={"option"}),
+        )
+        self.assertIn(
+            "tooltip is neither sentence case nor Title Case",
+            self.problems("PLAIN", "Show the Wall now", kinds={"tooltip"}),
+        )
+        for kind in ("tooltip", "option", "message"):
+            with self.subTest(running=kind):
+                self.assertIn(
+                    "capitalized 'Page' in running text",
+                    self.problems("PLAIN", "Open the Page now.", kinds={kind}),
+                )
+        for kind in ("action", "button", "menu"):
+            with self.subTest(command=kind):
+                self.assertTrue(
+                    wording.ellipsis_problems(
+                        {"A": ("Open",), "B": ("Open...",)}, {"A": {kind}, "B": {kind}}
+                    )
+                )
+
     def test_a_running_text_starts_at_four_words(self):
         problem = "capitalized 'Page' in running text"
         self.assertIn(problem, self.problems("PLAIN", "Open the Page now"))
@@ -936,9 +986,20 @@ class CheckPartsTests(unittest.TestCase):
             self.problems("A_LOG_X", "Fine text", "The path  is wrong"), first
         )
 
+    def test_each_rule_for_a_log_text_is_checked(self):
+        for text, problem in (
+            ("Bad {value} here", "placeholder {value} has no meaningful name"),
+            ("Bad {name here", "unbalanced placeholder braces"),
+            ("Bad name ", "leading or trailing space"),
+            ("Bad  name", "double space"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.problems("A_LOG_X", text), [problem])
+
     def test_a_title_starts_with_a_capital_even_on_a_small_word(self):
         self.assertFalse(wording.is_title_case("the Page"))
         self.assertTrue(wording.is_title_case("The Page"))
+        self.assertFalse(wording.is_title_case("Page Done. the Wall"))
 
     def test_the_command_pairs_are_part_of_the_check(self):
         texts = {"A": ("Open",), "B": ("Open...",)}
@@ -962,6 +1023,18 @@ class CheckPartsTests(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertIn("NAME: planted: 'text'", output)
 
+    def test_the_progress_scan_reads_the_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            write_files(repo, {"ost_visualizer/application/a.py": "progress(STEP)\n"})
+            with patch.object(
+                wording, "load_texts", return_value={"STEP": ("loading",)}
+            ):
+                found = wording.repository_progress_step_problems(repo)
+        self.assertEqual(
+            [(name, text) for name, text, _why in found], [("STEP", "loading")]
+        )
+
     def test_each_table_keeps_its_names(self):
         for word in _BRITISH_SPELLINGS:
             with self.subTest(word=word):
@@ -972,6 +1045,7 @@ class CheckPartsTests(unittest.TestCase):
                 self.assertTrue(wording.domain_noun_problems(f"The {noun} is here."))
         self.assertEqual(wording.INPUT_SYNTAX_TOKENS, {"host,port"})
         self.assertEqual(wording.SINK_KIND, _SINK_KINDS)
+        self.assertEqual(wording.name_kinds("A_STATUS_B"), {"status"})
 
     def test_a_finding_ends_the_script_with_a_failure(self):
         viewer = wording.VIEWER_TEMPLATE.relative_to(wording.REPO_ROOT).as_posix()

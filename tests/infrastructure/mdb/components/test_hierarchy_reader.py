@@ -830,7 +830,7 @@ class HierarchyRealSchemaTests(unittest.TestCase):
                 job_id="J10",
                 bid_no=2,
                 bid_date="2024-05-01",
-                notes="note te\ufffd",
+                notes="note te\u00fa",
                 status="Won",
                 status_uid="5",
                 estimator="Eve Estimator",

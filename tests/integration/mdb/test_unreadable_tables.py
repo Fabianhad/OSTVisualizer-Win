@@ -244,10 +244,17 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                     ("BidAreas", "areas"),
                     ("BidNamedViews", "Named Views"),
                     ("BidPageSettings", "page settings"),
+                    ("Settings", "database settings"),
+                    ("BidLaborActivity", "labor activities"),
+                    ("BidLaborCostCodes", "cost codes"),
+                    ("BidLaborCostCodeTotals", "cost code totals"),
+                    ("BidTypicalGroupTotals", "typical group totals"),
+                    ("BidNotes", "notes"),
+                    ("BidTimeCardStates", "time cards"),
                 )
                 for mode in ("columns", "rows")
             ]
-            + [("list", "BidLayers", _LIST)],
+            + [("columns", "CostCodes", "cost codes"), ("list", "BidLayers", _LIST)],
         )
         copy = self.execute(duplicate)
         raw = self.reader.get_raw_bid_data(self.database, copy)
@@ -264,6 +271,10 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
                 ("columns", "BidTakeoffs", "takeoffs"),
                 ("columns", "BidPageSettings", "page settings"),
                 ("columns", "BidHotLinks", "hotlinks"),
+                ("columns", "BidTakeoffTotals", "takeoff totals"),
+                ("columns", "BidPercents", "completion percentages"),
+                ("columns", "BidTimeCards", "time cards"),
+                ("columns", "BidTransactionsHistory", "transaction history"),
                 ("list", "BidLayers", _LIST),
             ],
         )
@@ -388,6 +399,19 @@ class UnreadableTablesStopAWriteTests(unittest.TestCase):
         self.assertEqual(
             len(repository.load_bid(self.bid, self.database).bid_takeoffs), 1
         )
+
+    def test_a_file_whose_projects_cannot_be_read_names_them(self):
+        for mode in ("columns", "rows"):
+            with self.subTest(mode=mode):
+                repository = FileProjectRepository(MdbFileParser(parser=self.reader))
+                with _unreadable(mode, "BidProjects") as hits:
+                    refused = repository.load_file(self.database)
+                self.assertTrue(hits)
+                self.assertFalse(refused.success)
+                self.assertEqual(
+                    refused.error_message, f"The projects could not be read. {_CLOSE}"
+                )
+                self.assertTrue(repository.load_file(self.database).success)
 
     def test_only_what_a_bid_needs_keeps_it_from_opening(self):
         repository = FileProjectRepository(MdbFileParser(parser=self.reader))

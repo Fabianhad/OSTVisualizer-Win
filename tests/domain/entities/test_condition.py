@@ -161,7 +161,6 @@ class ConditionTowerCraneTests(unittest.TestCase):
                     condition.tower_crane_warnings(CATALOG),
                     (NOT_A_COUNT_CONDITION_WARNING,),
                 )
-        # The old "(CRANE)" tag no longer means anything.
         for notes in ("", None, "crane", "CRANE pad", "(CRANE)", "( crane )"):
             with self.subTest(notes=notes):
                 condition = Condition(

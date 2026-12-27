@@ -203,6 +203,22 @@ UNREAD_TABLES_LABEL_PAY_CLASSES = "pay classes"
 UNREAD_TABLES_LABEL_ACCESS_LEVELS = "access levels"
 UNREAD_TABLES_LABEL_CONDITION_TYPES = "condition types"
 UNREAD_TABLES_LABEL_JOB_STATUSES = "job statuses"
+UNREAD_TABLES_LABEL_BID_SETTINGS = "bid settings"
+UNREAD_TABLES_LABEL_COMPLETION_PERCENTAGES = "completion percentages"
+UNREAD_TABLES_LABEL_CONDITION_DETAILS = "condition details"
+UNREAD_TABLES_LABEL_COST_CODE_TOTALS = "cost code totals"
+UNREAD_TABLES_LABEL_COST_CODES = "cost codes"
+UNREAD_TABLES_LABEL_DATABASE_SETTINGS = "database settings"
+UNREAD_TABLES_LABEL_LABOR_ACTIVITIES = "labor activities"
+UNREAD_TABLES_LABEL_MARKED_PAGES = "marked pages"
+UNREAD_TABLES_LABEL_NOTES = "notes"
+UNREAD_TABLES_LABEL_PLAN_ROOMS = "plan rooms"
+UNREAD_TABLES_LABEL_PROJECTS = "projects"
+UNREAD_TABLES_LABEL_TAKEOFF_TOTALS = "takeoff totals"
+UNREAD_TABLES_LABEL_TIME_CARDS = "time cards"
+UNREAD_TABLES_LABEL_TRANSACTION_HISTORY = "transaction history"
+UNREAD_TABLES_LABEL_TYPICAL_GROUP_TOTALS = "typical group totals"
+UNREAD_TABLES_LABEL_TYPICAL_GROUPS = "typical groups"
 # Application, module application.interfaces.i_html_renderer
 I_HTML_RENDERER_TITLE_3D_VISUALIZATION = "3D Visualization"
 # Application, module application.orchestrators.license_orchestrator
@@ -1368,6 +1384,11 @@ OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID = (
 OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED = (
     "The OST file is damaged or uses an unsupported format, so it cannot be imported."
 )
+OST_IMPORTER_MESSAGE_THE_OST_FILE_WAS_NOT_IMPORTED_BECAUSE_A_NOTE = (
+    "The OST file was not imported because this database cannot store the character "
+    '"{character}" ({code_point}) in a note or comment of the file. Remove or replace '
+    "that character, then try again."
+)
 OSP_IMPORTER_MESSAGE_THE_OSP_FILE_IS_DAMAGED = (
     "The OSP file is damaged or uses an unsupported format, so it cannot be imported."
 )
@@ -1857,6 +1878,10 @@ DATABASE_DESCRIPTOR_MESSAGE_SQL_SERVER_CONNECTION_DETAILS_CANNOT_CONTAIN = (
     "character without a database id."
 )
 # Application, module application.services.mcp_read_service
+MCP_READ_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE_READ = (
+    "The condition folders could not be read. The conditions are shown without "
+    "their folders."
+)
 MCP_READ_SERVICE_MESSAGE_THE_LIVE_SELECTION_CONTAINS_UNIQUE_TAKEOFF = (
     "The live selection contains {total_count} unique takeoff IDs; only the first "
     "{returned_count} were summarized."
@@ -1902,6 +1927,11 @@ FILE_ASSOCIATIONS_MESSAGE_WINDOWS_FILE_ASSOCIATIONS_CAN_ONLY_BE = (
     "Windows file associations can only be registered on Windows."
 )
 # Application, module application.services.ai_takeoff_proposal_service
+AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE = (
+    "The condition folders could not be read when the bid was opened, so this "
+    "changeset cannot create its conditions. Open the bid again in OST Visualizer, "
+    "then call apply_changeset again."
+)
 AI_TAKEOFF_PROPOSAL_SERVICE_LABEL_LEAK_CHECK_SKIPPED = "leak check skipped"
 AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THIS_REGION_WAS_NOT_CHECKED_FOR = (
     "This region was not checked for openings into neighboring areas because "

@@ -165,8 +165,13 @@ class MainViewKeepsItsViewportOnScaleChangeTests(ViewportHarness):
             self.publish_scale_event(main_first=True)
 
         self.detached._on_scale_changed = write_like_the_coordinator
-        self.detached._on_scale_changed(self.data.page.uid, 1.0, 144.0)
-        self.assertEqual(requested, [(self.data.page.uid, 1.0, 144.0)])
+        box = self.detached._scale_combo
+        index = next(
+            row for row in range(box.count()) if box.itemData(row) != box.currentData()
+        )
+        chosen = box.itemData(index)
+        box.activated.emit(index)
+        self.assertEqual(requested, [(self.data.page.uid, *chosen)])
         self.assert_same_viewport(before_main, self.viewport_of(self.main), "main")
         self.assert_same_viewport(before_side, self.viewport_of(self.side), "detached")
 
@@ -488,6 +493,15 @@ class LoadCycleViewStateTests(ViewportHarness):
         self.main._preserved_view_state = (9.0, 9.0, 9.0)
         self.begin(preserve=False)
         self.assertIsNone(self.main._preserved_view_state)
+
+    def test_a_zoom_before_the_start_view_is_shown_does_not_replace_it(self):
+        page = self.data.page
+        page.zoom_fac, page.current_x, page.current_y = 0.4, 100.0, 100.0
+        self.begin(preserve=False)
+        self.main.zoom_in()
+        self.assertNotAlmostEqual(self.main.get_view_state()[0], 0.4, places=3)
+        self.main._apply_loading_view_contract()
+        self.assertAlmostEqual(self.main.get_view_state()[0], 0.4, places=5)
 
     def test_an_unreadable_live_state_falls_back_to_the_stored_page_state(self):
         page = self.data.page

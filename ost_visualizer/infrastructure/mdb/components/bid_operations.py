@@ -46,7 +46,7 @@ from .constants import (
     TAKEOFF_REFERENCE_TABLES,
 )
 from .identity_allocation import AccessIdentityAllocationMixin
-from .serialization import coerce_binary_column_value, encode_text_blob
+from .serialization import coerce_binary_column_value, encode_annotation_text
 from .sql_helpers import placeholders
 
 _BID_SCOPED_PRE = (
@@ -734,7 +734,7 @@ class BidOperationsMixin(AccessIdentityAllocationMixin):
                 new_guid = "{" + str(uuid.uuid4()).upper() + "}"
                 now = dt.datetime.now().replace(second=0, microsecond=0)
                 notes_raw = updates.get("notes", "") or ""
-                notes_val = encode_text_blob(notes_raw)
+                notes_val = encode_annotation_text(notes_raw)
                 self._execute_insert_values(
                     cursor,
                     schema,

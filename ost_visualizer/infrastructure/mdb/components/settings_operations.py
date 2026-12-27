@@ -67,7 +67,7 @@ from .overlay_rect import (
     overlay_path_storage_identity,
     replacement_overlay_storage_values,
 )
-from .serialization import encode_text_blob
+from .serialization import encode_annotation_text
 
 _BLANK_REFERENCES = (None, "", 0, "0")
 _COVER_SHEET_BID_COLUMNS = {
@@ -371,7 +371,7 @@ class SettingsOperationsMixin(AccessIdentityAllocationMixin):
         if "measure_base" in updates:
             values["MeasureBase"] = int(updates["measure_base"])
         if "notes" in updates:
-            values["Notes"] = encode_text_blob(updates["notes"] or "")
+            values["Notes"] = encode_annotation_text(updates["notes"] or "")
         if "bid_date" in updates:
             values["BidDate"] = updates["bid_date"] or None
         if "bid_no" in updates:

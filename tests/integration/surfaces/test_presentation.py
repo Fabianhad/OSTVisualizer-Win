@@ -2653,6 +2653,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     {
                         "page_width": 64.0,
                         "page_height": 64.0,
+                        "scale_ratio": 72.0,
                         "width": 64.0,
                         "height": 64.0,
                         "pdf_page_index": 0,
@@ -3026,6 +3027,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     {
                         "page_width": 64.0,
                         "page_height": 64.0,
+                        "scale_ratio": 72.0,
                         "width": 64.0,
                         "height": 64.0,
                         "pdf_page_index": 0,
@@ -3269,6 +3271,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     {
                         "page_width": 64.0,
                         "page_height": 64.0,
+                        "scale_ratio": 72.0,
                         "width": 64.0,
                         "height": 64.0,
                         "pdf_page_index": 0,
@@ -3880,6 +3883,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
             stat = path.stat()
             page = self.data.page
             page.image_path = str(path)
+            page.width_pts = page.height_pts = 64.0
             cache = PageCache()
             self.addCleanup(cache.clear)
             unrelated_image = cache.get_page(str(unrelated), 0, 1.0, 0)
@@ -3892,6 +3896,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         {
                             "page_width": 64.0,
                             "page_height": 64.0,
+                            "scale_ratio": 72.0,
                             "width": 64.0,
                             "height": 64.0,
                             "pdf_page_index": 0,
@@ -4778,6 +4783,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                     {
                         "page_width": 64.0,
                         "page_height": 64.0,
+                        "scale_ratio": 72.0,
                         "width": 64.0,
                         "height": 64.0,
                         "pdf_page_index": 0,
@@ -5209,6 +5215,7 @@ class CrossSurfacePresentationTests(unittest.TestCase):
                         {
                             "page_width": 64.0,
                             "page_height": 64.0,
+                            "scale_ratio": 72.0,
                             "width": 64.0,
                             "height": 64.0,
                             "pdf_page_index": 0,

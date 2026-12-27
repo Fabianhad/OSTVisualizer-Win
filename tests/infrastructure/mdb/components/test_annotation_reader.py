@@ -423,6 +423,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             BidPageUID=133266,
             Name="12/S3.04",
             Color=None,
+            Origin=0,
             Position=encode_position(
                 [
                     1577.16,
@@ -453,28 +454,31 @@ class BidDimensionAnnotationTests(unittest.TestCase):
         self.assertEqual(named_views[0].layer_uid, "99")
         self.assertEqual(len(annotations), 1)
 
-    def test_named_view_query_selects_a_null_color_only_when_the_column_is_missing(
-        self,
-    ):
-        for has_color, expected_select in (
-            (False, "SELECT UID, BidPageUID, Name, NULL AS [Color], Position"),
-            (True, "SELECT UID, BidPageUID, Name, [Color], Position"),
+    def test_named_view_query_selects_null_only_for_the_columns_that_are_missing(self):
+        for has_color, has_origin, columns in (
+            (False, False, "NULL AS [Color], NULL AS [Origin]"),
+            (True, False, "[Color], NULL AS [Origin]"),
+            (True, True, "[Color], [Origin]"),
         ):
-            with self.subTest(has_color=has_color):
+            with self.subTest(has_color=has_color, has_origin=has_origin):
                 connection = _RecordingConnection({})
+                schema = _dimension_support__annotation_reader_schema(
+                    named_view_has_color=has_color
+                )
+                if has_origin:
+                    schema.columns_by_table["BidNamedViews"].add("Origin")
                 _dimension_support__Reader()._parse_bid_annotations_for_bid(
                     connection,
                     "731",
                     {},
-                    _dimension_support__annotation_reader_schema(
-                        named_view_has_color=has_color
-                    ),
+                    schema,
                 )
                 named_view_queries = [
                     query
                     for query, _params in connection.executions
                     if "FROM BidNamedViews" in query
                 ]
+                expected_select = f"SELECT UID, BidPageUID, Name, {columns}, Position"
                 self.assertEqual(
                     named_view_queries,
                     [f"{expected_select} FROM BidNamedViews WHERE BidUID = ?"],
@@ -753,6 +757,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             BidPageUID=6518,
             Name="SP3.02/9",
             Color=0x00AA00,
+            Origin=0,
             Position=encode_position(
                 [
                     494.708,
@@ -800,6 +805,7 @@ class BidDimensionAnnotationTests(unittest.TestCase):
             BidPageUID=133266,
             Name="12/S3.04",
             Color=None,
+            Origin=0,
             Position=encode_position(
                 [
                     1577.16,
@@ -916,7 +922,7 @@ _SQLITE_READER_DDL = {
         "FontBold, FontItalic, FontUnderline, TextAlign, Position"
     ),
     "BidHighlights": "UID, BidUID, BidPageUID, BidLayerUID, Color, Position",
-    "BidNamedViews": "UID, BidUID, BidPageUID, Name, Color, Position",
+    "BidNamedViews": "UID, BidUID, BidPageUID, Name, Color, Origin, Position",
     "BidHotLinks": (
         "UID, BidUID, BidPageUID, BidPageViewUID, BidLayerUID, Color, Position"
     ),
@@ -1078,6 +1084,7 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
             BidPageUID=7,
             Name="  View A  ",
             Color=0x00AA00,
+            Origin=3,
             Position=position,
         )
         self._insert(
@@ -1132,7 +1139,14 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
             "109": ("text", "50", True, "#ff0000", 0.0, text_properties),
             "110": ("callout", "50", True, "#ffff00", 6.0, text_properties),
             "111": ("highlight", "50", True, "#ffff00", 0.0, {}),
-            "112": ("namedview", "99", False, "#00aa00", 2.0, {"Text": "View A"}),
+            "112": (
+                "namedview",
+                "99",
+                False,
+                "#00aa00",
+                2.0,
+                {"Text": "View A", "Origin": 3},
+            ),
             "113": ("hotlink", "50", True, "#ff0000", 2.0, {"BidPageViewUID": "112"}),
         }
         self.assertEqual(set(by_uid), set(expected))
@@ -1302,7 +1316,7 @@ class SqliteBackedAnnotationReaderTests(unittest.TestCase):
             "9": (0.0, "#FF0000", text_defaults),
             "10": (2.0, "#FF0000", text_defaults),
             "11": (0.0, "#FF0000", {}),
-            "12": (2.0, "#008000", {"Text": ""}),
+            "12": (2.0, "#008000", {"Text": "", "Origin": None}),
             "13": (2.0, "#FF0000", {"BidPageViewUID": None}),
         }
         for uid, (width, color, props) in expected.items():

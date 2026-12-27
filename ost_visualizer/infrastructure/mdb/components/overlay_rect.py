@@ -136,11 +136,13 @@ def parse_overlay_rect_storage(
     width, height = abs(second_x - first_x), abs(second_y - first_y)
     right, bottom = page.first_corner_is_right_and_bottom()
     offset_x, offset_y = page.first_corner_offset(width, height)
-    return (
-        (max if right else min)(first_x, second_x) - offset_x,
-        (max if bottom else min)(first_y, second_y) - offset_y,
-        width,
-        height,
+    return overlay_rect_numbers(
+        (
+            (max if right else min)(first_x, second_x) - offset_x,
+            (max if bottom else min)(first_y, second_y) - offset_y,
+            width,
+            height,
+        )
     )
 
 

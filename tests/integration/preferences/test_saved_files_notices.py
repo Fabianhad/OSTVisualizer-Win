@@ -3,11 +3,16 @@
 import json
 import logging
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from PySide6 import QtWidgets
+
+from ost_visualizer.application.app_controller import AppController
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.services.config_service import ConfigService
 from ost_visualizer.application.services.saved_files_service import SavedFilesService
@@ -33,8 +38,13 @@ from ost_visualizer.infrastructure.persistence.repositories.json_file_state_repo
 from ost_visualizer.infrastructure.persistence.repositories.json_workspace_state_repository import (
     JsonWorkspaceStateRepository,
 )
+from ost_visualizer.presentation.components.status_panel import StatusPanel
+from ost_visualizer.presentation.coordinators.ui_event_coordinator import (
+    UIEventCoordinator,
+)
+from ost_visualizer.presentation.main_window import MainWindow
 from tests.helpers import skips
-from tests.helpers.file_in_use import SHARE_READING, OtherProgram
+from tests.helpers.file_in_use import SHARE_NOTHING, SHARE_READING, OtherProgram
 
 LIST_NOT_READ = (
     "The list of files could not be read. Your changes to it may be lost when you "
@@ -60,6 +70,10 @@ LAYOUT_DAMAGED = (
     "The window layout is damaged and no copy of it can be made. Changes to it may be "
     "lost when you close the program."
 )
+
+
+def _work_stopped() -> ValueError:
+    return ValueError("stopped")
 
 
 @skips.requires_windows
@@ -105,7 +119,7 @@ class SavedFilesTests(unittest.TestCase):
         return programs
 
     def start(self):
-        bus = EventBus()
+        self.bus = bus = EventBus()
         bus.subscribe(
             AppEvents.STATUS_NOTICE,
             lambda message, **_options: self.notices.append(message),
@@ -232,6 +246,75 @@ class SavedFilesTests(unittest.TestCase):
         self.start()
         self.files.update_entries([self.entry("new")])
         self.files.update_entries([self.entry("new"), self.entry("more")])
+        self.assertEqual(self.notices, [LIST_NOT_SAVED] * 2)
+
+    def new_database(self, name):
+        path = self.folder / f"{name}.mdb"
+
+        def create_database(_name, progress_callback=None):
+            path.write_bytes(b"new")
+            return path
+
+        controller = SimpleNamespace(
+            _working_directory_service=SimpleNamespace(create_database=create_database),
+            _file_state_model=self.files,
+            _database_descriptor_registry=None,
+            logger=self.logger,
+        )
+        window = MainWindow.__new__(MainWindow)
+        QtWidgets.QMainWindow.__init__(window)
+        self.addCleanup(window.deleteLater)
+        window._saved_files_service = self.service
+        window.app_controller = SimpleNamespace(
+            create_new_database=lambda name, progress_callback: (
+                AppController.create_new_database(controller, name, progress_callback)
+            )
+        )
+        return path, MainWindow._create_database_with_progress(window, name)
+
+    def test_a_new_database_that_cannot_be_listed_is_told_for_the_usual_time(self):
+        _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        for sharing in (SHARE_NOTHING, SHARE_READING):
+            with self.subTest(sharing=sharing):
+                self.start()
+                panel = StatusPanel()
+                self.addCleanup(panel.deleteLater)
+                coordinator = UIEventCoordinator.__new__(UIEventCoordinator)
+                coordinator._status_panel = panel
+                threads = []
+                self.bus.subscribe(
+                    AppEvents.STATUS_NOTICE,
+                    lambda threads=threads, **_notice: threads.append(
+                        threading.current_thread()
+                    ),
+                )
+                self.bus.subscribe(
+                    AppEvents.STATUS_NOTICE, coordinator._on_status_notice
+                )
+                (program,) = self.lock(self.list, sharing=sharing)
+                path, created = self.new_database(f"new{sharing}")
+                program.let_go()
+                self.seconds_later += 2.5
+                self.assertEqual(created, str(path))
+                self.assertEqual(self.notices, [LIST_NOT_SAVED])
+                self.assertEqual(threads, [threading.main_thread()])
+                self.assertEqual(panel.plan_edit_notice_label.text(), LIST_NOT_SAVED)
+                self.assertTrue(panel._lock_refusal_notice_timer.isActive())
+                panel._lock_refusal_notice_timer.timeout.emit()
+                self.assertEqual(panel.plan_edit_notice_label.text(), "")
+                self.files.save_kept_changes()
+                self.assertIn(path.stem, self.saved_files())
+                self.notices.clear()
+
+    def test_notices_are_held_only_until_the_work_ends_or_fails(self):
+        self.lock(self.list)
+        self.start()
+        with self.assertRaisesRegex(ValueError, "stopped"), self.service.notices_held():
+            self.files.update_entries([self.entry("new")])
+            self.assertEqual(self.notices, [])
+            raise _work_stopped()
+        self.assertEqual(self.notices, [LIST_NOT_SAVED])
+        self.files.update_entries([self.entry("other")])
         self.assertEqual(self.notices, [LIST_NOT_SAVED] * 2)
 
     def test_changes_kept_in_memory_are_saved_at_closing(self):

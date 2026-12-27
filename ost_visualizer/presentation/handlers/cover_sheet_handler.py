@@ -1,5 +1,7 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from types import SimpleNamespace
 
 from ...application.dtos.active_bid_locked_error import ActiveBidLockedError
@@ -131,6 +133,30 @@ class CoverSheetHandlerServices:
     config_service: object = None
 
 
+class _RecoveringCoverSheetContext(CoverSheetContext):
+    def __init__(
+        self, save_for_dialog: Callable[[str, Callable[[], object]], object], **services
+    ) -> None:
+        super().__init__(**services)
+        self._save_for_dialog = save_for_dialog
+
+    def save_job_statuses(self, changes):
+        save = partial(super().save_job_statuses, changes)
+        return self._save_for_dialog(self.file_path, save)
+
+    def save_employees(self, changes):
+        save = partial(super().save_employees, changes)
+        return self._save_for_dialog(self.file_path, save)
+
+    def save_pay_classes(self, changes):
+        save = partial(super().save_pay_classes, changes)
+        return self._save_for_dialog(self.file_path, save)
+
+    def save_bid_areas(self, changes):
+        save = partial(super().save_bid_areas, changes)
+        return self._save_for_dialog(self.file_path, save)
+
+
 class CoverSheetHandler:
     _sheet_lease_session: ModalEditLeaseSession | None = None
 
@@ -252,7 +278,8 @@ class CoverSheetHandler:
         data, bid_areas, pages_with_takeoffs, pages_requiring_delete_confirmation = (
             values
         )
-        context = CoverSheetContext(
+        context = _RecoveringCoverSheetContext(
+            self._save_for_dialog,
             project_read_service=self._read_service,
             project_write_service=self._write_service,
             bid_ref=bid_ref,
@@ -361,6 +388,7 @@ class CoverSheetHandler:
                 self._show_bid_locked(dialog)
                 return False
             return self._save_or_report(
+                file_path,
                 lambda: context.save_cover_sheet(updates, opens_locked_bid=opening),
                 COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
                 COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_COVER_SHEET_DATA,
@@ -986,19 +1014,31 @@ class CoverSheetHandler:
         if uses_sql_queue:
             return self._save_cover_sheet_async(bid_ref, updates, lambda _success: None)
         return self._save_or_report(
+            bid_ref.file_path,
             lambda: context.save_cover_sheet(updates),
             COVER_SHEET_HANDLER_TITLE_ADD_PAGE,
             COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_ADD_PAGE,
             self.window,
         )
 
-    def _save_or_report(self, save, title: str, failure_message: str, parent) -> bool:
+    def _save_for_dialog(self, file_path: str, save: Callable[[], object]) -> object:
+        return self._ui_event_coordinator.save_for_dialog(file_path, save)
+
+    def _save_or_report(
+        self, file_path: str, save, title: str, failure_message: str, parent
+    ) -> bool:
         message = failure_message.format(db_locked_hint=DB_LOCKED_HINT)
         try:
-            result = save()
+            result = self._ui_event_coordinator.save_or_reload(
+                file_path,
+                save,
+                show=lambda uncertain: show_warning(parent, title, uncertain),
+            )
         except Exception as exc:
             show_error(parent, title, user_error_message(exc, message), exc)
             return False
+        if result is None:
+            return True
         if result.refresh_failed:
             show_warning(
                 parent,
@@ -1036,6 +1076,7 @@ class CoverSheetHandler:
         if current == new:
             return True
         return self._save_or_report(
+            context.file_path,
             lambda: context.update_bid_job_status(new_status_uid),
             COVER_SHEET_HANDLER_TITLE_COVER_SHEET,
             COVER_SHEET_HANDLER_MESSAGE_FAILED_TO_SAVE_JOB_STATUS,

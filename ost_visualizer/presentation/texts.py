@@ -1038,6 +1038,7 @@ EXPORT_HANDLER_MESSAGE_CANNOT_SAVE_OVER_A_SELECTED_BASE = (
 )
 EXPORT_HANDLER_TITLE_EXPORT_COMPLETE = "Export Complete"
 EXPORT_HANDLER_TITLE_NO_DATA = "No Data"
+EXPORT_HANDLER_TITLE_OVERLAY_LEFT_OUT = "Overlay Left Out"
 EXPORT_HANDLER_TITLE_NO_BID_SELECTED = "No Bid Selected"
 EXPORT_HANDLER_MESSAGE_PLEASE_LOAD_A_DATABASE_AND_SELECT = (
     "Please load a database and select a bid before exporting."
@@ -1977,6 +1978,11 @@ LOCK_REFUSAL_MESSAGE_THE_NEWEST_CHANGES_HAD_NOT_ARRIVED = (
 )
 # Utils, module utils.annotation_text_refusal
 ANNOTATION_TEXT_REFUSAL_TITLE_ANNOTATION_TEXT = "Annotation Text"
+ANNOTATION_TEXT_REFUSAL_TITLE_NOTES = "Notes"
+ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_NOTES_WERE_NOT_SAVED = (
+    "The notes were not saved because this database cannot store the character "
+    '"{character}" ({code_point}). Remove or replace that character, then try again.'
+)
 ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
     "The annotation text was not saved because this database cannot store the "
     'character "{character}" ({code_point}). Remove or replace that character, '
@@ -2174,6 +2180,9 @@ TOOLBAR_STATE_COORDINATOR_TOOLTIP_NOT_AVAILABLE_WHILE_A_CHANGE_IS_WAITING = (
     "{action}\nNot available while a change is waiting to be saved."
 )
 # Coordinators, module coordinators.ui_event_coordinator
+UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING = (
+    "The name you were typing was not saved."
+)
 UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED = (
     "The operation could not be completed."
 )
@@ -2916,6 +2925,10 @@ PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE = (
     "Page {page_name} has no valid size. Leave the page out of the export, then try "
     "again."
 )
+PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE = (
+    "Pages {page_names} have no valid size. Leave these pages out of the export, then "
+    "try again."
+)
 PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED = (
     "The overlay drawing for page {page_name} is missing or cannot be opened. Check "
     "the page's overlay file, then try again."
@@ -2928,6 +2941,14 @@ PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE = (
 PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE = (
     "The overlay drawing for page {page_name} cannot be placed because it has an "
     "angle but no stored size. Use Reset Overlay Image on that page, then try again."
+)
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE = (
+    "The overlay on page {page_name} was left out of the PDF because it has no "
+    "stored size. Use Reset Overlay Image on that page, then export again."
+)
+PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE = (
+    "The overlay on page {page_name} was left out of the PDF because the page has "
+    "no valid scale. Use Set Scale on that page, then export again."
 )
 PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY = (
     "Page {page_name} was exported as a picture because its overlay could not be "

@@ -569,6 +569,7 @@ class McpSchemaSnapshotTests(unittest.TestCase):
                 "status",
                 "database_id",
                 "bid_uid",
+                "message",
                 "bid_name",
                 "project_uid",
                 "project_name",

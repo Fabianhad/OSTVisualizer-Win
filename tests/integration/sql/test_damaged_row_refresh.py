@@ -6,14 +6,15 @@ the v1 tables; client B commits to the shared model feed. No server is used.
 
 from __future__ import annotations
 
+import logging
 import tempfile
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import create_autospec
+from unittest.mock import create_autospec, patch
 
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
@@ -34,8 +35,10 @@ from ost_visualizer.application.services.remote_change_reconciliation_service im
 )
 from ost_visualizer.application.use_cases.project.load_bid_use_case import (
     LoadBidUseCase,
+    PreparedBidLoad,
 )
 from ost_visualizer.domain.aggregates.ost_aggregate import OstAggregate
+from ost_visualizer.domain.entities.file_results import BidLoadResult
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyBidInfo,
     HierarchyData,
@@ -46,6 +49,10 @@ from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.domain.repositories.i_project_repository import IProjectRepository
 from ost_visualizer.domain.services.file_manager_service import FileManager
 from ost_visualizer.domain.services.project_data_service import ProjectDataService
+from ost_visualizer.infrastructure.database.bid_owned_identity import (
+    MalformedBidOwnedUidError,
+)
+from ost_visualizer.infrastructure.logging.logger_factory import LoggerFactory
 from ost_visualizer.infrastructure.mdb.components.serialization import encode_position
 from ost_visualizer.infrastructure.persistence.repositories import (
     file_project_repository,
@@ -54,6 +61,7 @@ from ost_visualizer.infrastructure.persistence.repositories import (
 from ost_visualizer.infrastructure.sql.remote_change_reader import (
     SqlRemoteChangeReader,
 )
+from tests.helpers.app_composition import compose_isolated_application
 from tests.helpers.sql import sqlite_v1_database as v1
 from tests.helpers.sql.two_session_model import TwoSessionModel, entity
 
@@ -209,6 +217,7 @@ class _Refresh:
         real = RemoteChangeReconciliationService(
             self.data, a.events, a.tokens, a.drafts, ConflictResolutionService()
         )
+        self.loader.set_damaged_row_namer(real.name_damaged_shared_rows)
         real.local = {}
         a.reconciliation = real
         a.coordinator._reconciliation = real
@@ -754,6 +763,91 @@ class DamagedRowRefreshTests(unittest.TestCase):
                 self.reconnect(refresh)
                 self.assertEqual(len(refresh.notices), 2)
 
+    def open_the_app(self, *stored) -> _Refresh:
+        refresh = _Refresh()
+        self.addCleanup(refresh.close)
+        refresh.project.set_hierarchy(HierarchyData([]))
+        for sql in stored:
+            refresh.execute(sql)
+        refresh.a.coordinator.start_database(refresh.a.database_id)
+        refresh.rounds()
+        return refresh
+
+    def test_a_shared_database_with_a_damaged_row_opens_and_names_it(self):
+        for name, (damage, _repair, words) in _NOT_SHOWN.items():
+            with self.subTest(damage=name):
+                refresh = self.open_the_app(
+                    "INSERT INTO BidProjects (UID, Name) VALUES (5, 'P')",
+                    "INSERT INTO BidLayers (UID, IsTemplate, Name) VALUES (5, 1, 'L')",
+                    damage,
+                )
+                tables = ("Bids", "BidProjects", "BidLayers")
+                stored = [refresh.db.rows(table) for table in tables]
+                self.assert_connected(refresh)
+                self.assertEqual(self.shown_lists(refresh), (["P"], ["8", "9"], ["L"]))
+                for bid in ("8", "9"):
+                    refresh.open_bid(bid)
+                    refresh.rounds(4)
+                    self.assert_connected(refresh)
+                    self.assertEqual(
+                        [layer.uid for layer in refresh.project.bid_layers],
+                        [f"{bid}0"],
+                    )
+                    self.assertFalse(refresh.project.bid_layers_unread)
+                self.assertEqual(len(refresh.notices), 1)
+                self.assertIn(words, refresh.notices[0])
+                self.assertEqual(self.message(refresh), "")
+                self.assertEqual([refresh.db.rows(table) for table in tables], stored)
+
+    def test_a_layer_damaged_during_the_session_is_named_once_when_bids_open(self):
+        damage, repair, words = _NOT_SHOWN["locked default layer"]
+        refresh = self.start()
+        refresh.execute(damage)
+        for bid in ("9", "8", "9"):
+            refresh.open_bid(bid)
+            refresh.rounds(4)
+            self.assertEqual(
+                [layer.uid for layer in refresh.project.bid_layers], [f"{bid}0"]
+            )
+            self.assertEqual(len(refresh.notices), 1)
+        self.assertIn(words, refresh.notices[0])
+        self.assert_connected(refresh)
+        self.assertEqual(self.message(refresh), "")
+        for change, notices in ((None, 1), (repair, 1), (damage, 2)):
+            if change is not None:
+                refresh.execute(change)
+            self.reconnect(refresh)
+            self.assertEqual(len(refresh.notices), notices)
+        refresh.open_bid("8")
+        self.assertEqual(len(refresh.notices), 2)
+
+    def test_a_sound_locked_default_layer_stays_when_a_damaged_one_is_left_out(self):
+        refresh = self.open_the_app(
+            "INSERT INTO BidLayers (UID, IsTemplate, IsLocked, Name) "
+            "VALUES (5, 1, 1, 'L')",
+            _NOT_SHOWN["locked default layer"][0],
+        )
+        refresh.open_bid("8")
+        self.assertEqual(
+            {layer.uid for layer in refresh.project.bid_layers}, {"5", "80"}
+        )
+
+    def test_a_shared_database_whose_list_cannot_be_read_does_not_open(self):
+        for table in ("Bids", "BidProjects", "BidLayers"):
+            with self.subTest(table=table):
+                refresh = self.open_the_app(f"DROP TABLE {table}")
+                self.assertEqual(refresh.a.state(), SynchronizationState.DISCONNECTED)
+                self.assertEqual(refresh.data.get_hierarchy().loaded_files, [])
+                self.assertEqual(refresh.notices, [])
+
+    def test_a_bid_with_a_damaged_layer_of_its_own_does_not_open(self):
+        refresh = self.open_the_app(_DAMAGE["layer number"][1])
+        self.assert_connected(refresh)
+        with self.assertRaises(MalformedBidOwnedUidError):
+            refresh.open_bid("8")
+        refresh.open_bid("9")
+        self.assertEqual([layer.uid for layer in refresh.project.bid_layers], ["90"])
+
     def test_damaged_rows_of_no_bid_are_named_together(self):
         refresh = self.start()
         for name in ("bid 0", "bid -1", "project", "locked default layer"):
@@ -1056,6 +1150,42 @@ class DamagedRowRefreshTests(unittest.TestCase):
             self.assertEqual(len(refresh.a.replayed), 1)
             self.assertEqual(refresh.stored("81"), 7)
             self.assertEqual(refresh.notices, [])
+
+
+class ComposedAppTests(unittest.TestCase):
+    def test_the_app_names_a_row_left_out_of_an_opened_bid_once(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(LoggerFactory, "configure"))
+        stack.enter_context(
+            patch.object(
+                LoggerFactory,
+                "get_logger",
+                return_value=logging.getLogger("test.damaged_row"),
+            )
+        )
+        container = compose_isolated_application(stack, Path(folder.name))
+        self.addCleanup(container.get("app_controller").cleanup)
+        notices = []
+
+        def note(message="", **_event):
+            notices.append(message)
+
+        container.get("event_bus").subscribe(AppEvents.STATUS_NOTICE, note)
+        load_bid = container.get("load_bid_use_case")
+        load_bid.file_manager.register_loaded_hierarchy(
+            HierarchyFileEntry("shared", orphan_bids=[HierarchyBidInfo("8", "Bid 8")]),
+            {},
+        )
+        opened = PreparedBidLoad(
+            BidLoadResult(damaged_shared_rows=(DamagedRow("BidLayers", "0"),)), None
+        )
+        for _opening in range(2):
+            self.assertTrue(load_bid.apply_prepared(BidRef("shared", "8"), opened))
+            self.assertEqual(len(notices), 1)
+        self.assertIn("row 0 of the table BidLayers", notices[0])
 
 
 if __name__ == "__main__":

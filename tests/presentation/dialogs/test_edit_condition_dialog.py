@@ -1899,6 +1899,42 @@ class EditConditionSaveFidelityTests(unittest.TestCase):
         self.assertEqual(saved[0]["calc_type1"], target)
         self.assertEqual(saved[1], {"notes": "edited"})
 
+    def test_notes_with_a_character_that_cannot_be_stored_are_refused(self):
+        dialog, saved = self._dialog(self._condition(Condition.TYPE_COUNT))
+        for notes in ("10 \u03a9", "[crane mast=abc] \u03a9"):
+            dialog._name_edit.setFocus()
+            dialog._notes_edit.setPlainText(notes)
+            with (
+                self.subTest(notes=notes),
+                patch(
+                    "ost_visualizer.presentation.utils.annotation_text_refusal"
+                    ".show_warning"
+                ) as warning,
+                patch(
+                    "ost_visualizer.presentation.dialogs.edit_condition_dialog"
+                    ".confirm_save_with_warnings"
+                ) as confirm,
+            ):
+                dialog._ok_btn.click()
+                warning.assert_called_once_with(
+                    dialog,
+                    "Notes",
+                    "The notes were not saved because this database cannot store the "
+                    'character "\u03a9" (U+03A9). Remove or replace that character, '
+                    "then try again.",
+                )
+                confirm.assert_not_called()
+                self.assertEqual(saved, [])
+                self.assertNotEqual(
+                    dialog.result(), QtWidgets.QDialog.DialogCode.Accepted
+                )
+                self.assertEqual(dialog._notes_edit.toPlainText(), notes)
+                self.assertIs(dialog.focusWidget(), dialog._notes_edit)
+        dialog._notes_edit.setPlainText("Cost 5 \u20ac")
+        dialog._ok_btn.click()
+        self.assertEqual(saved, [{"notes": "Cost 5 \u20ac"}])
+        self.assertEqual(dialog.result(), QtWidgets.QDialog.DialogCode.Accepted)
+
     def test_a_notes_only_save_keeps_a_negative_rise_and_run(self):
         for condition_type in (Condition.TYPE_AREA, 7):
             with self.subTest(condition_type=condition_type):

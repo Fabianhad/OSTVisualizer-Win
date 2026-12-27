@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from ...domain.entities.ai_changeset import (
     ASSUMPTION_SUBJECTS,
+    ERROR_CONDITION_FOLDERS_UNREADABLE,
     ERROR_SQL_APPLY_UNAVAILABLE,
     IMPACT_HIGH,
     KIND_ELEMENTS,
@@ -103,6 +104,7 @@ from ...shared.texts import (
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_NO_STROKE_WIDTH_STANDS_CLEARLY_ABOVE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_ONE_TRACED_HOLE_CROSSED_THE_OUTLINE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_SCALE_PROPOSED_BY_THE_AI_FROM,
+    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_FILL_MAY_HAVE_CLOSED_OPENINGS,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_OUTLINE_WAS_CLOSED_ACROSS_A,
     AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_REGION_RUNS_THROUGH_A,
@@ -1207,6 +1209,13 @@ class AiTakeoffProposalService:
             blocked = self._apply_blocked(changeset.database_id)
             if blocked:
                 raise AiTakeoffRequestError(ERROR_SQL_APPLY_UNAVAILABLE, blocked)
+            if changeset.conditions and self._read_service.are_condition_folders_unread(
+                changeset.database_id, changeset.bid_uid
+            ):
+                raise AiTakeoffRequestError(
+                    ERROR_CONDITION_FOLDERS_UNREADABLE,
+                    AI_TAKEOFF_PROPOSAL_SERVICE_MESSAGE_THE_CONDITION_FOLDERS_COULD_NOT_BE,
+                )
             changeset = self._proposals.request_apply(uid, drawings)
         except ChangesetError as exc:
             raise _request_error(exc) from exc

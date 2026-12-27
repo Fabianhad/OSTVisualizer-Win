@@ -626,7 +626,6 @@ class ServiceBuilderArgumentWiringTests(unittest.TestCase):
         self.assertIs(service._database_descriptor_registry, self.provider.registry)
         self.assertIs(service._callback_bridge, self.provider.bridge)
         self.assertIs(service._visualization_provider, self.provider.visualization)
-        # The scene notifier is both stored and handed the service's handlers.
         self.assertIs(service._scene_notifier, self.notifier)
         self.assertEqual(
             set(self.notifier.handlers), {"on_scene_ready", "on_full_refresh"}

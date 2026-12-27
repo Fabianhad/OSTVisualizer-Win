@@ -28,7 +28,7 @@ from ...database.bid_owned_identity import (
 )
 from ...database.sql_text import bracketed
 from ...errors import unsupported_annotation_type
-from .constants import hex_to_color_int
+from .constants import TAKEOFF_ANNOTATION_REFERENCE_COLUMNS, hex_to_color_int
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_annotation_text, serialize_position_for_table
 
@@ -372,6 +372,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                 page_uids: list[object] = []
                 layer_uids: list[object] = []
                 hotlink_target_uids: list[object] = []
+                kept_link_uids: list[object] = []
                 namedview_remap = ref_remap.namedview_uids if ref_remap else {}
                 for spec in specs:
                     table = self._ANNOTATION_TABLE.get(spec.annotation_type)
@@ -380,6 +381,11 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     page_uids.append(spec.page_uid)
                     if spec.layer_uid and schema.column_exists(table, "BidLayerUID"):
                         layer_uids.append(spec.layer_uid)
+                    if spec.is_restored:
+                        kept_link_uids.extend(
+                            spec.properties.get(column)
+                            for column in TAKEOFF_ANNOTATION_REFERENCE_COLUMNS
+                        )
                     if spec.annotation_type == ANNOTATION_TYPE_HOTLINK:
                         target_uid = spec.properties.get("BidPageViewUID")
                         if target_uid not in (None, "", "0", 0):
@@ -394,6 +400,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                 )
                 require_existing_bid_scoped_uid_matches(
                     cursor, "BidNamedViews", hotlink_target_uids, bid_uid
+                )
+                kept_remap = self._remap_of_kept_links(
+                    cursor, bid_uid, kept_link_uids, ref_remap
                 )
                 allocation_counts: dict[str, int] = {}
                 for table in annotation_tables:
@@ -416,7 +425,9 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     )
                     color = spec.color
                     width = spec.width
-                    properties = spec.properties
+                    properties = dict(spec.properties)
+                    if not spec.is_restored:
+                        properties.pop("Origin", None)
                     layer_uid = spec.layer_uid
                     position_val = serialize_position_for_table(table, position)
                     color_int = hex_to_color_int(color)
@@ -438,7 +449,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                             width_int,
                             properties,
                         ),
-                        ref_remap=ref_remap,
+                        ref_remap=kept_remap if spec.is_restored else ref_remap,
                     )
                     new_uids.append(str(new_uid))
         except Exception as exc:
@@ -447,6 +458,27 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
             self.logger.exception("Failed to bulk insert annotations in %s", db_path)
             return []
         return new_uids
+
+    def _remap_of_kept_links(
+        self,
+        cursor,
+        bid_uid: str,
+        link_uids: list[object],
+        ref_remap: PasteRefRemap | None,
+    ) -> PasteRefRemap:
+        remap = ref_remap or PasteRefRemap()
+        linked = {
+            str(uid): str(remap.takeoff_uids.get(str(uid), uid))
+            for uid in link_uids
+            if uid not in (None, "", "0", 0)
+        }
+        existing = self._existing_takeoff_uids(cursor, bid_uid, linked.values())
+        return PasteRefRemap(
+            takeoff_uids={
+                uid: target for uid, target in linked.items() if int(target) in existing
+            },
+            namedview_uids=remap.namedview_uids,
+        )
 
     def _execute_annotation_insert(
         self,
@@ -611,7 +643,7 @@ class AnnotationOperationsMixin(AccessIdentityAllocationMixin):
                     "Name": self._named_view_name_value(row.properties),
                     "Position": row.position_val,
                     "Color": row.color_int,
-                    "Origin": 0,
+                    "Origin": row.properties.get("Origin", 0),
                 },
                 ("UID", "BidUID", "BidPageUID", "Name", "Position"),
                 "insert_namedview_annotation",

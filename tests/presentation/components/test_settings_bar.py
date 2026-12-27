@@ -6,7 +6,7 @@ from typing import ClassVar
 from unittest.mock import Mock, call, patch
 
 from PySide6 import QtCore, QtWidgets
-from shiboken6 import delete
+from shiboken6 import delete, isValid
 
 from ost_visualizer.domain.entities.area import BidArea
 from ost_visualizer.domain.entities.identity_refs import BidRef
@@ -21,11 +21,14 @@ from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.texts import (
     AREA_COMBO_LABEL_AREAS_NOT_READ,
+    SCALE_TOOLTIP,
     SETTINGS_BAR_CHOICE_CUSTOM_SCALE,
+    SETTINGS_BAR_LABEL_AREA,
     SETTINGS_BAR_MESSAGE_THE_AREAS_WERE_SAVED_BUT_COULD,
     SETTINGS_BAR_MESSAGE_THE_BID_AREAS_COULD_NOT_BE,
     SETTINGS_BAR_TITLE_BID_AREAS,
     SETTINGS_BAR_TITLE_BID_AREAS_UNAVAILABLE,
+    SETTINGS_BAR_TOOLTIP_AREA,
 )
 from tests.presentation.dialogs.master_data_support import (
     FakeIconProvider as _master_data_support_FakeIconProvider,
@@ -259,6 +262,12 @@ class SettingsBarScaleDisplayTests(unittest.TestCase):
         self.bar.load_page("custom", 0.26, 12.0, "")
         self.assertEqual(self.bar.scale_combo.currentText(), '0.26" = 1\' 0"')
 
+    def test_the_first_scale_of_the_list_is_shown_as_itself(self):
+        combo = self.bar.scale_combo
+        label = combo.itemText(0)
+        self.bar.load_page("page", *combo.itemData(0), "")
+        self.assertEqual((combo.currentIndex(), combo.currentText()), (0, label))
+
     def test_programmatic_area_updates_preserve_existing_qt_signal_block(self):
         self.bar.area_combo.blockSignals(True)
         try:
@@ -399,6 +408,26 @@ class SettingsBarControlStateTests(unittest.TestCase):
     def _items(self):
         return self.bar.area_combo._area_items
 
+    def test_the_bar_shows_the_scale_list_and_the_named_area_list(self):
+        bar = self.bar
+        layout = bar.layout()
+        placed = [layout.itemAt(index).widget() for index in range(layout.count())]
+        scale, label, area, browse = [widget for widget in placed if widget]
+        self.assertEqual(
+            (scale, area, browse),
+            (bar.scale_combo, bar.area_combo, bar.area_browse_btn),
+        )
+        self.assertEqual(label.text(), SETTINGS_BAR_LABEL_AREA)
+        self.assertEqual(browse.text(), "...")
+        self.assertEqual(scale.toolTip(), SCALE_TOOLTIP)
+        self.assertEqual(area.toolTip(), SETTINGS_BAR_TOOLTIP_AREA)
+        self.assertEqual((scale.width(), area.width()), (120, 120))
+
+    def test_a_new_bar_cannot_be_used_before_editing_is_allowed(self):
+        self.bar.load_bid_areas(self.bid_ref)
+        self.bar.load_page("page", 1.0, 1.0, None)
+        self.assertEqual(self._usable(), (False, False, False))
+
     def test_the_controls_can_be_used_only_on_an_editable_page(self):
         bar = self.bar
         self.assertEqual(self._usable(), (False, False, False))
@@ -528,6 +557,43 @@ class SettingsBarControlStateTests(unittest.TestCase):
             combo.setCurrentIndex(index)
             combo.activated.emit(index)
         self.assertEqual(combo.currentIndex(), chosen)
+
+    def test_a_scale_can_be_chosen_after_the_custom_entry(self):
+        bar = self.bar
+        bar.load_bid_areas(self.bid_ref)
+        bar.load_page("page", 1.0, 1.0, None)
+        bar.set_interactive(True)
+        requests = Mock()
+        bar.scale_change_requested.connect(requests)
+        combo = bar.scale_combo
+        chosen = combo.findText('1/8" = 1\' 0"')
+        for index in (combo.count() - 1, chosen):
+            combo.activated.emit(index)
+        requests.assert_called_once_with("db.mdb", "page", 0.125, 12.0)
+
+    def test_no_entry_of_the_scale_list_requests_nothing(self):
+        bar = self.bar
+        bar.load_bid_areas(self.bid_ref)
+        bar.load_page("page", 1.0, 1.0, None)
+        bar.set_interactive(True)
+        requests = Mock()
+        bar.scale_change_requested.connect(requests)
+        bar.custom_scale_requested.connect(requests)
+        bar._on_scale_activated(-1)
+        requests.assert_not_called()
+
+    def test_an_area_can_be_chosen_after_unread_areas_are_read_again(self):
+        bar = self.bar
+        requests = Mock()
+        bar.area_change_requested.connect(requests)
+        stored, self.stored = self.stored, None
+        bar.load_bid_areas(self.bid_ref)
+        self.stored = stored
+        bar.load_bid_areas(self.bid_ref)
+        bar.load_page("page", 1.0, 1.0, None)
+        bar.set_interactive(True)
+        bar.area_combo._on_tree_clicked(self._items()["area-1"].index())
+        requests.assert_called_once_with("db.mdb", "page", "area-1")
 
     def test_new_takeoffs_go_to_no_area_when_all_areas_are_shown(self):
         bar = self.bar
@@ -680,6 +746,11 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = _master_data_support__app()
 
+    def setUp(self):
+        warning = patch(f"{SettingsBar.__module__}.show_warning")
+        self.warning = warning.start()
+        self.addCleanup(warning.stop)
+
     def tearDown(self):
         self.app.processEvents()
 
@@ -794,6 +865,7 @@ class MasterDataDialogButtonModeTests(unittest.TestCase):
             finally:
                 settings_bar.BidAreaPickerDialog = old_dialog
                 settings_bar.exec_with_ost_blocking = old_exec
+            self.warning.assert_not_called()
             self.assertEqual(len(save_calls), 1)
             self.assertEqual(save_calls[0][:2], ("db.mdb", "bid-1"))
             self.assertEqual(
@@ -1261,7 +1333,10 @@ class _AreaPickerStub:
             save_fn=save_fn,
             save_async_fn=save_async_fn,
             on_saved_fn=on_saved_fn,
+            used_uids=used_uids,
             used_uids_fn=used_uids_fn,
+            bid_ref=bid_ref,
+            parent=parent,
         )
 
     def get_selected_uid(self):
@@ -1278,6 +1353,9 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
     def setUp(self):
         _master_data_support__app()
         _AreaPickerStub.captured = {}
+        warning = patch(f"{SettingsBar.__module__}.show_warning")
+        self.warning = warning.start()
+        self.addCleanup(warning.stop)
         self.area_events = []
         self.event_bus = EventBus()
         self.event_bus.subscribe(
@@ -1683,3 +1761,136 @@ class SettingsBarAreaPickerBranchTests(unittest.TestCase):
         self.assertEqual(
             _AreaPickerStub.captured["used_uids_fn"](), {"area-1", "area-2"}
         )
+
+    def test_the_area_window_gets_the_bid_and_its_areas_in_use(self):
+        bid_ref = BidRef("database", "bid-1")
+        bar = self._bar(
+            bid_ref,
+            area_callbacks=_area_callbacks(
+                load=lambda *_args: [], save_areas_fn=lambda *_args: None
+            ),
+            refresh_areas_fn=lambda *_args: [],
+        )
+        bar.update_area_usage({"area-1"})
+        self._browse(bar, lambda *_args: QtWidgets.QDialog.DialogCode.Rejected)
+        self.assertIs(_AreaPickerStub.captured["parent"], bar)
+        self.assertEqual(_AreaPickerStub.captured["bid_ref"], bid_ref)
+        self.assertEqual(_AreaPickerStub.captured["used_uids"], {"area-1"})
+
+    def test_areas_in_use_are_bold_after_the_window_closes(self):
+        area = BidArea("area-1", "bid-1", "", "Area 1", 1)
+        for saved in (True, False):
+            with self.subTest(saved=saved):
+                bar, _changes = self._bar_with_stored_area(lambda: [area])
+                bar.update_area_usage({"area-1"})
+
+                def exec_picker(_picker, _event_bus, saved=saved):
+                    if saved:
+                        _AreaPickerStub.captured["on_saved_fn"]()
+                    return QtWidgets.QDialog.DialogCode.Rejected
+
+                self._browse(bar, exec_picker)
+                self.assertTrue(bar.area_combo._area_items["area-1"].font().bold())
+
+    def test_an_area_marked_in_a_cancelled_window_is_not_chosen(self):
+        areas = [
+            BidArea("area-1", "bid-1", "", "Area 1", 1),
+            BidArea("area-2", "bid-1", "", "Area 2", 2),
+        ]
+        bar, changes = self._bar_with_stored_area(lambda: areas)
+        with patch.object(
+            _AreaPickerStub, "get_selected_uid", lambda _picker: "area-2"
+        ):
+            self._browse(bar, lambda *_args: QtWidgets.QDialog.DialogCode.Rejected)
+        self.assertEqual(changes, [])
+        self.assertEqual(bar.get_selected_area_uid(), "area-1")
+
+    def test_an_area_is_not_applied_to_another_bid_or_page(self):
+        area = BidArea("area-1", "bid-1", "", "Area 1", 1)
+
+        def other_bid(bar):
+            bar.load_bid_areas(BidRef("db.mdb", "bid-2"), areas=[area], selected_uid="")
+
+        def no_bid(bar):
+            bar.clear_bid()
+            bar.load_page("page-1", 1.0, 1.0, "")
+
+        def other_page(bar):
+            bar.load_page("page-2", 1.0, 1.0, "")
+
+        for replace in (other_bid, no_bid, other_page):
+            for closing in (False, True):
+                with self.subTest(change=replace.__name__, closing=closing):
+                    bar, changes = self._bar_with_stored_area(lambda: [area])
+
+                    def exec_picker(*_args, bar=bar, closing=closing, replace=replace):
+                        if not closing:
+                            replace(bar)
+                        return QtWidgets.QDialog.DialogCode.Accepted
+
+                    def cleanup(_picker, bar=bar, closing=closing, replace=replace):
+                        if closing:
+                            replace(bar)
+
+                    with patch.multiple(
+                        _AreaPickerStub,
+                        get_selected_uid=lambda _picker: "area-1",
+                        cleanup=cleanup,
+                    ):
+                        self._browse(bar, exec_picker)
+                    self.assertEqual(changes, [])
+                    self.assertEqual(bar.get_selected_area_uid(), "")
+
+    def test_a_closed_area_window_is_deleted(self):
+        bar, _changes = self._bar_with_stored_area(list)
+        pickers = []
+
+        def exec_picker(picker, _event_bus):
+            pickers.append(picker)
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with patch(f"{SettingsBar.__module__}.exec_with_ost_blocking", exec_picker):
+            bar._on_area_browse()
+        QtCore.QCoreApplication.sendPostedEvents(
+            None, QtCore.QEvent.Type.DeferredDelete
+        )
+        self.assertEqual([isValid(picker) for picker in pickers], [False])
+
+    def test_a_bar_that_cannot_read_areas_is_empty_and_opens_no_window(self):
+        bar = self._bar(
+            BidRef("database", "bid-1"),
+            area_callbacks=SettingsBarAreaCallbacks(save_areas_fn=lambda *_args: None),
+            refresh_areas_fn=lambda *_args: [],
+        )
+        self.assertEqual(set(bar.area_combo._area_items), {"", "0"})
+        self.assertFalse(bar.is_unread)
+        opened = Mock()
+        self._browse(bar, opened)
+        opened.assert_not_called()
+        self.warning.assert_not_called()
+
+    def test_a_page_without_a_bid_requests_nothing(self):
+        bar = self._bar(
+            BidRef("database", "bid-1"),
+            area_callbacks=_area_callbacks(
+                load=lambda *_args: [], save_areas_fn=lambda *_args: None
+            ),
+            refresh_areas_fn=lambda *_args: [],
+        )
+        bar.clear_bid()
+        bar.load_page("page-1", 1.0, 1.0, "")
+        requests = Mock()
+        for signal in (
+            bar.scale_change_requested,
+            bar.custom_scale_requested,
+            bar.area_change_requested,
+        ):
+            signal.connect(requests)
+        for index in (0, bar.scale_combo.count() - 1):
+            bar._on_scale_activated(index)
+        bar._on_area_activated("area-1")
+        opened = Mock()
+        self._browse(bar, opened)
+        requests.assert_not_called()
+        opened.assert_not_called()
+        self.warning.assert_not_called()

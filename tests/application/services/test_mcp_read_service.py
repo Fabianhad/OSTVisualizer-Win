@@ -991,6 +991,39 @@ class McpReadServiceTests(unittest.TestCase):
             ["Level One Deck", "Nested Area"],
         )
 
+    def test_the_summary_says_that_the_condition_folders_could_not_be_read(self):
+        bid = self.repo.bid_data
+        folders = dict(bid.bid_condition_folders)
+        self.assertEqual(self.service.get_summary("db-1", "bid-1").message, "")
+        bid.bid_condition_folders = {}
+        self.assertEqual(self.service.get_summary("db-1", "bid-1").message, "")
+        bid.condition_folders_unread = True
+        summary = self.service.get_summary("db-1", "bid-1")
+        self.assertEqual(summary.status, "ok")
+        self.assertEqual(
+            summary.message,
+            "The condition folders could not be read. The conditions are shown "
+            "without their folders.",
+        )
+        nodes = self._summary_nodes(summary.nodes)
+        self.assertIn("cond-1", [node.condition_uid for node in nodes])
+        self.assertNotIn(SUMMARY_NODE_FOLDER, [node.kind for node in nodes])
+        bid.bid_condition_folders = folders
+        bid.condition_folders_unread = False
+        summary = self.service.get_summary("db-1", "bid-1")
+        self.assertEqual((summary.message, summary.nodes[0].label), ("", "Foundation"))
+
+    def test_the_summary_of_a_bid_outside_every_project_has_an_empty_project_name(self):
+        entry = self.repo.hierarchy.loaded_files[0]
+        entry.orphan_bids.append(entry.bid_projects.pop("project-1").bids[0])
+        summary = self.service.get_summary("db-1", "bid-1")
+        self.assertEqual((summary.project_uid, summary.project_name), (None, ""))
+
+    def test_the_summary_says_nothing_about_layers_that_could_not_be_read(self):
+        self.repo.bid_data.bid_layers_unread = True
+        summary = self.service.get_summary("db-1", "bid-1")
+        self.assertEqual((summary.status, summary.message), ("ok", ""))
+
     def test_structured_summary_reports_empty_and_truncated_results(self):
         self.repo.bid_data.bid_takeoffs.clear()
         empty = self.service.get_summary("db-1", "bid-1")

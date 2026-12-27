@@ -124,6 +124,7 @@ class DeferredLayerVisibilityWorkflowTests(unittest.TestCase):
         coordinator.project_data = SimpleNamespace(
             is_image_layer_uid=is_page_layer_uid,
             update_layer_visibility=update_layer_visibility,
+            get_layer_uids_shown_as=lambda layer_uid: [layer_uid],
             update_all_layer_visibility=update_all_layer_visibility,
             set_bid_layer_visibility=lambda _layers: None,
             get_hidden_layer_uids=set,

@@ -1,6 +1,6 @@
 from collections.abc import Callable, Iterable
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ...domain.aggregates.ost_aggregate import OstAggregate
 from ...domain.entities.area import (
@@ -40,6 +40,7 @@ from ..entities.layer import (
     is_shared_template_layer,
     merge_layers_for_bid,
     normalize_layer_name,
+    with_saved_layer,
 )
 from ..errors import (
     annotation_layer_lookup_requires_the_current,
@@ -347,6 +348,7 @@ class ProjectDataService:
             for condition in conditions.values():
                 normalize_condition_uoms_for_system(condition, metric)
         self.model.bid_conditions = dict(conditions)
+        self._synchronize_unlisted_layers(self._unlisted_layer_uids())
         self.model.bid_condition_folders = dict(folders)
         self.model.condition_folders_unread = False
         return True
@@ -512,8 +514,11 @@ class ProjectDataService:
             for page in self.model.get_all_pages():
                 page.takeoffs = list(takeoffs_by_page.get(str(page.uid), ()))
         if layers_changed:
-            self.model.stored_layer_names = {}
-            self._replace_bid_layer_visibility_state(bid_data.bid_layers)
+            self._replace_bid_layer_visibility_state(
+                bid_data.bid_layers, keep_stored_names=False
+            )
+        elif "pages" in families:
+            self._synchronize_unlisted_layers(self._unlisted_layer_uids())
         if annotations_changed or layers_changed:
             self._synchronize_annotation_visibility()
         return True
@@ -535,28 +540,116 @@ class ProjectDataService:
                 continue
             annotation.visible = visibility.visible
 
-    def _replace_bid_layer_visibility_state(self, layers: Iterable[BidLayer]) -> None:
+    def _replace_bid_layer_visibility_state(
+        self, layers: Iterable[BidLayer], *, keep_stored_names: bool = True
+    ) -> None:
         layer_list = list(layers)
+        unlisted_before = self._unlisted_layer_uids()
+        if not keep_stored_names:
+            self.model.stored_layer_names = {}
         self.model.bid_layers = layer_list
         self.model.bid_layers_unread = False
         self.model.bid_layer_visibility = {}
         self.model.bid_layer_names_by_uid = {}
         self.model.bid_layer_visibility_by_name = {}
         for layer in layer_list:
-            if not layer.uid:
-                continue
-            layer_uid = str(layer.uid)
-            layer_name = normalize_layer_name(layer.name)
-            visible = bool(layer.show)
-            self.model.stored_layer_names[layer_uid] = layer.name or ""
-            self.model.bid_layer_visibility[layer_uid] = visible
-            if layer_name:
-                self.model.bid_layer_names_by_uid[layer_uid] = layer_name
-                self.model.bid_layer_visibility_by_name[layer_name] = visible
+            if layer.uid:
+                self.model.stored_layer_names[str(layer.uid)] = layer.name or ""
+        listed_layers = self._listed_layers_by_name()
+        for layer in (*listed_layers.values(), *layer_list):
+            if layer.uid:
+                self._record_layer_visibility(str(layer.uid), layer)
+        for layer_uid, listed_layer in self._listed_layers_by_uid().items():
+            self._record_layer_visibility(layer_uid, listed_layer)
+        self._synchronize_unlisted_layers(unlisted_before | self._unlisted_layer_uids())
+
+    def _listed_layers_by_name(self) -> dict[str, BidLayer]:
+        return {
+            normalize_layer_name(layer.name): layer
+            for layer in merge_layers_for_bid(self.model.bid_layers)
+            if not is_comments_layer_name(layer.name)
+        }
+
+    def _record_layer_visibility(self, layer_uid: str, layer: BidLayer) -> None:
+        layer_name = normalize_layer_name(layer.name)
+        visible = bool(layer.show)
+        self.model.bid_layer_visibility[layer_uid] = visible
+        if layer_name:
+            self.model.bid_layer_names_by_uid[layer_uid] = layer_name
+            self.model.bid_layer_visibility_by_name[layer_name] = visible
+
+    def _listed_layers_by_uid(self) -> dict[str, BidLayer]:
+        listed_layers = self._listed_layers_by_name()
+        return {
+            layer_uid: listed_layers[normalize_layer_name(stored_name)]
+            for layer_uid, stored_name in self.model.stored_layer_names.items()
+            if normalize_layer_name(stored_name) in listed_layers
+        }
+
+    def _unlisted_layer_uids(self) -> set[str]:
+        return {
+            layer_uid
+            for layer_uid, listed_layer in self._listed_layers_by_uid().items()
+            if str(listed_layer.uid) != layer_uid
+        }
+
+    def _synchronize_unlisted_layers(self, layer_uids: set[str]) -> None:
+        visibility = self.model.bid_layer_visibility
+        for condition in self.model.bid_conditions.values():
+            layer_uid = str(condition.layer_uid or "")
+            if layer_uid in layer_uids and layer_uid in visibility:
+                condition.layer_visible = visibility[layer_uid]
+        image_uids = [uid for uid in layer_uids if self.is_image_layer_uid(uid)]
+        if image_uids:
+            for page in self.model.get_all_pages():
+                page.layer_visible = visibility[image_uids[0]]
+
+    def get_layer_uids_shown_as(self, layer_uid: str) -> list[str]:
+        layer_key = str(layer_uid)
+        stored_names = self.model.stored_layer_names
+        if layer_key not in stored_names:
+            return [layer_key]
+        layer_name = normalize_layer_name(stored_names[layer_key])
+        return [
+            layer_key,
+            *(
+                uid
+                for uid, stored_name in stored_names.items()
+                if uid != layer_key and normalize_layer_name(stored_name) == layer_name
+            ),
+        ]
+
+    def get_bid_conditions_on_listed_layers(self) -> dict[str, Condition]:
+        listed_layers = self._listed_layers_by_uid()
+        conditions = dict(self.model.bid_conditions)
+        for uid, condition in conditions.items():
+            listed_layer = listed_layers.get(str(condition.layer_uid or ""))
+            if listed_layer is not None:
+                conditions[uid] = replace(condition, layer_uid=str(listed_layer.uid))
+        return conditions
 
     def set_bid_layer_visibility(self, layers: Iterable[BidLayer]) -> None:
         self._replace_bid_layer_visibility_state(layers)
         self._synchronize_annotation_visibility()
+
+    def add_saved_layer(
+        self, bid_ref: BidRef, layer_uid: str, name: str, after_sequence: int
+    ) -> None:
+        layers = self.model.bid_layers
+        if (
+            self.model.current_bid_ref != bid_ref
+            or self.model.bid_layers_unread
+            or any(str(layer.uid) == layer_uid for layer in layers)
+        ):
+            return
+        saved = BidLayer(
+            uid=layer_uid,
+            bid_uid=bid_ref.bid_uid,
+            name=name,
+            show=True,
+            sequence=after_sequence + 1,
+        )
+        self.set_bid_layer_visibility(with_saved_layer(layers, saved))
 
     def get_stored_layer_name(self, layer_uid: str) -> str:
         return self.model.stored_layer_names.get(str(layer_uid), "")
@@ -707,15 +800,17 @@ class ProjectDataService:
         changed_pages: list[str] = []
         layer_key = str(layer_uid)
         visible = bool(show)
-        self.model.bid_layer_visibility[layer_key] = visible
+        shown_uids = {*self.get_layer_uids_shown_as(layer_key)}
+        for shown_uid in shown_uids:
+            self.model.bid_layer_visibility[shown_uid] = visible
         self._set_named_layer_visibility(layer_key, visible)
         for condition in self.model.bid_conditions.values():
-            if str(condition.layer_uid or "") == layer_key:
+            if str(condition.layer_uid or "") in shown_uids:
                 condition.layer_visible = visible
         for layer in self.model.bid_layers or []:
             if str(layer.uid) == layer_key:
                 layer.show = visible
-        self._synchronize_annotation_visibility({layer_key})
+        self._synchronize_annotation_visibility(shown_uids)
         if self.is_image_layer_uid(layer_key):
             for page in self.model.get_all_pages():
                 page.layer_visible = visible
@@ -727,9 +822,10 @@ class ProjectDataService:
         if current_bid_ref is None:
             return set()
         return {
-            str(layer.uid)
-            for layer in self.model.bid_layers or []
+            shown_uid
+            for layer in merge_layers_for_bid(self.model.bid_layers)
             if is_shared_template_layer(layer, current_bid_ref.bid_uid)
+            for shown_uid in self.get_layer_uids_shown_as(layer.uid)
         }
 
     def update_all_layer_visibility(self, show: bool) -> list[str]:

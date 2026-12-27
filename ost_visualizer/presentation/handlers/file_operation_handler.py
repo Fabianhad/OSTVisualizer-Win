@@ -216,7 +216,7 @@ class FileOperationHandler:
                         reconfigured_database_ids = dialog.commit_credential_changes()
                     except OSError as exc:
                         try:
-                            self._file_state_model.update_entries(original_entries)
+                            self._take_back_changes(original_entries, selected_entries)
                         except OSError as rollback_error:
                             show_warning(
                                 self.window,
@@ -449,7 +449,7 @@ class FileOperationHandler:
                 {},
             )
             return
-        interim_entries = list(file_entries)
+        interim_entries = list(self._file_state_model.file_entries)
         for entry in sql_unloads.values():
             self._restore_entry(interim_entries, entry)
         try:
@@ -529,7 +529,7 @@ class FileOperationHandler:
             entry.database_id: entry for entry in file_entries if entry.is_checked
         }
         files_to_unload = old_checked_files.keys() - new_checked_entries.keys()
-        final_entries = list(file_entries)
+        final_entries = self._current_entries(file_entries, files_to_unload)
         state_needs_update = any(
             old_checked_files[database_id].backend == DatabaseBackend.SQL_SERVER
             and self._file_loading_service.is_loaded(
@@ -586,8 +586,20 @@ class FileOperationHandler:
                 descriptor_changed or database_id in reconfigured_database_ids
             ):
                 self._restart_sql_connection(database_id)
-        retained_ids = {entry.database_id for entry in final_entries}
+        retained_ids = {entry.database_id for entry in (*file_entries, *final_entries)}
         self._cleanup_removed_entries(original_entries, retained_ids)
+
+    def _current_entries(
+        self, file_entries: list[FileEntry], files_to_unload: set[str]
+    ) -> list[FileEntry]:
+        chosen_ids = {entry.database_id for entry in file_entries}
+        entries = []
+        for entry in self._file_state_model.file_entries:
+            if entry.database_id not in files_to_unload:
+                entries.append(entry)
+            elif entry.database_id in chosen_ids:
+                entries.append(entry.with_checked(False))
+        return entries
 
     def _unload_unchecked_entry(
         self,
@@ -843,6 +855,30 @@ class FileOperationHandler:
                 return
         entries.append(original_entry.with_checked(True))
 
+    def _take_back_changes(
+        self, before: list[FileEntry], changed: list[FileEntry]
+    ) -> None:
+        own = {entry.database_id: entry for entry in changed}
+        current = {
+            entry.database_id: entry for entry in self._file_state_model.file_entries
+        }
+        entries = []
+        for entry in before:
+            mine = own.get(entry.database_id)
+            now = current.get(entry.database_id)
+            if mine is None:
+                entries.append(entry)
+            elif now is not None:
+                same_connection = mine.descriptor == entry.descriptor
+                same_mark = mine.is_checked == entry.is_checked
+                entries.append(
+                    FileEntry.for_descriptor(
+                        now.descriptor if same_connection else entry.descriptor,
+                        is_checked=now.is_checked if same_mark else entry.is_checked,
+                    )
+                )
+        self._file_state_model.take_back(entries)
+
     def _cleanup_removed_entries(self, original_entries, retained_ids) -> None:
         for entry in original_entries:
             if entry.database_id in retained_ids:
@@ -1012,13 +1048,11 @@ class FileOperationHandler:
             self._warn_file_operation_pending()
             return
         selected_entry = None
-        original_entries: list[FileEntry] = []
         if file_path:
-            original_entries = self._file_state_model.file_entries
             selected_entry = next(
                 (
                     entry
-                    for entry in original_entries
+                    for entry in self._file_state_model.file_entries
                     if entry.runtime_locator == file_path
                 ),
                 None,
@@ -1028,7 +1062,7 @@ class FileOperationHandler:
                 and selected_entry.backend == DatabaseBackend.SQL_SERVER
             )
             if is_sql and not self._file_loading_service.is_loaded(file_path):
-                self._complete_file_unload(file_path, selected_entry, original_entries)
+                self._complete_file_unload(file_path, selected_entry)
                 return
             if not self._saves_settled_before_unload(
                 selected_entry or FileEntry(file_path)
@@ -1042,7 +1076,6 @@ class FileOperationHandler:
                         lambda success, message: self._complete_sql_file_unload(
                             file_path,
                             selected_entry,
-                            original_entries,
                             operation_token,
                             success,
                             message,
@@ -1052,20 +1085,18 @@ class FileOperationHandler:
                     self._complete_sql_file_unload(
                         file_path,
                         selected_entry,
-                        original_entries,
                         operation_token,
                         False,
                         FILE_OPERATION_HANDLER_MESSAGE_AN_UNEXPECTED_ERROR_STOPPED_THE_UNLOAD,
                         exc,
                     )
                 return
-        self._complete_file_unload(file_path, selected_entry, original_entries)
+        self._complete_file_unload(file_path, selected_entry)
 
     def _complete_sql_file_unload(
         self,
         file_path: str,
         selected_entry: FileEntry,
-        original_entries: list[FileEntry],
         operation_token: int,
         success: bool,
         message: str,
@@ -1088,19 +1119,19 @@ class FileOperationHandler:
                     self.window, FILE_OPERATION_HANDLER_TITLE_UNLOAD_FILE, shown, exc
                 )
             return
-        self._complete_file_unload(file_path, selected_entry, original_entries)
+        self._complete_file_unload(file_path, selected_entry)
 
     def _complete_file_unload(
         self,
         file_path,
         selected_entry,
-        original_entries: list[FileEntry],
     ) -> None:
         is_sql = (
             selected_entry is not None
             and selected_entry.backend == DatabaseBackend.SQL_SERVER
         )
         if file_path:
+            original_entries = self._file_state_model.file_entries
             entries = [
                 (
                     entry.with_checked(False)
@@ -1136,7 +1167,7 @@ class FileOperationHandler:
             if file_path:
                 self._deferred_persistence.keep_after_failed_unload(file_path)
                 try:
-                    self._file_state_model.update_entries(original_entries)
+                    self._take_back_changes(original_entries, entries)
                 except OSError as exc:
                     show_warning(
                         self.window,

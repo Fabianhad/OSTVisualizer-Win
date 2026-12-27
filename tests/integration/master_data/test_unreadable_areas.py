@@ -130,6 +130,16 @@ class AreasOfAnOpenBidTests(PanelsOfABidTestCase):
         self.assertEqual(self.open_bid(), [])
         self.assert_on()
 
+    def test_an_area_can_be_chosen_again_once_the_areas_are_read(self):
+        with self.failing("BidAreas"):
+            self.open_bid()
+        self.open_bid()
+        chosen = []
+        self.bar.area_change_requested.connect(lambda *change: chosen.append(change))
+        box = self.bar.area_combo
+        box._on_tree_clicked(box._area_items["1"].index())
+        self.assertEqual(chosen, [(FILE, "1", "1")])
+
     def test_the_bid_before_leaves_neither_its_areas_nor_its_block(self):
         self.open_bid("7")
         with self.failing("BidAreas"):

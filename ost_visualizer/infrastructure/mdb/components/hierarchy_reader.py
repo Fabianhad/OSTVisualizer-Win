@@ -17,7 +17,7 @@ from ...database.bid_owned_identity import (
 from ...database.master_data_identity import require_unique_master_data_uids
 from ...database.schema_inspector_contract import IDatabaseSchemaInspector
 from ...parsers.utils.parser import decode_value, parse_float, remove_empty_folders
-from .serialization import decode_text_blob
+from .serialization import decode_note_text
 
 if TYPE_CHECKING:
     import pyodbc
@@ -176,7 +176,7 @@ class HierarchyReaderMixin:
                 job_id=decode_value(bid_row.JobID),
                 bid_no=bid_row.BidNo,
                 bid_date=bid_row.BidDate,
-                notes=decode_text_blob(bid_row.Notes),
+                notes=decode_note_text(bid_row.Notes),
                 status=status_value,
                 status_uid=raw_status_uid,
                 estimator=estimator_value,

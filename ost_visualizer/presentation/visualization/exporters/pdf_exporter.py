@@ -84,6 +84,7 @@ from ...texts import (
     PDF_EXPORTER_MESSAGE_ONE_TAKEOFF_OR_ANNOTATION_ON_PAGE_WAS_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE,
     PDF_EXPORTER_MESSAGE_PAGE_WAS_EXPORTED_AS_A_PICTURE_BECAUSE_OVERLAY,
+    PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE,
     PDF_EXPORTER_MESSAGE_SOME_CHARACTERS_ON_PAGE_WERE_DRAWN_AS,
     PDF_EXPORTER_MESSAGE_TAKEOFFS_OR_ANNOTATIONS_ON_PAGE_WERE_LEFT_OUT,
     PDF_EXPORTER_MESSAGE_THE_DRAWING_FILE_FOR_PAGE_IS_MISSING,
@@ -91,6 +92,8 @@ from ...texts import (
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_CANNOT_BE_OPENED,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_SIZE,
     PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE,
+    PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE,
 )
 from ...utils.image_show_mode import mode_to_flags
 from ..core.geometry.ost_linear_geom import (
@@ -217,8 +220,10 @@ def _native_pdf_page_geometry_is_unavailable(
     )
 
 
-def _page_has_no_valid_size(page_uid, message) -> _SourcePageUnavailable:
-    return _SourcePageUnavailable(f"Page {page_uid} has no valid size", message)
+def _pages_have_no_valid_size(page_uids, message) -> _SourcePageUnavailable:
+    return _SourcePageUnavailable(
+        f"Pages without a valid size: {', '.join(page_uids)}", message
+    )
 
 
 def _native_pdf_page_geometry_is_invalid(
@@ -525,7 +530,7 @@ class PDFExporter:
         on_progress: ExportProgressCallback | None = None,
     ) -> ExportResultDto:
         try:
-            _refuse_a_drawing_as_output(output_path, pages_data)
+            self._refuse_an_impossible_export(output_path, pages_data)
             with tempfile.TemporaryDirectory(prefix="ost_pdf_export_") as temp_dir:
                 total = len(pages_data)
                 page_exports = []
@@ -643,6 +648,11 @@ class PDFExporter:
                     format_name="PDF",
                     page_count=len(page_exports),
                     warnings=tuple(warnings),
+                    left_out_overlays=tuple(
+                        message
+                        for _export_data, page, page_info in layered_pages
+                        for message in self._left_out_overlay_warnings(page, page_info)
+                    ),
                 )
         except _SourcePageUnavailable as exc:
             _log_stopped_export(exc)
@@ -705,6 +715,18 @@ class PDFExporter:
         main_visible = bool(page.image_path and page.layer_visible and show_original)
         overlay_visible = bool(page.overlay_image_path and show_overlay)
         return main_visible, overlay_visible
+
+    def _left_out_overlay_warnings(
+        self, page: Page, page_info: PageRenderInfo
+    ) -> tuple[str, ...]:
+        export_page = self._page_with_export_geometry(page, page_info)
+        if page.overlay_units_per_sheet_inch is None:
+            message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SCALE
+        elif min(export_page.overlay_rect_page_points()[2:]) <= 0.0:
+            message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_ON_PAGE_WAS_LEFT_OUT_NO_SIZE
+        else:
+            return ()
+        return (message.format(page_name=self._page_display_name(page)),)
 
     def _configure_page_background(
         self,
@@ -827,7 +849,8 @@ class PDFExporter:
     def _overlay_is_unusable(
         self, page: Page, page_info: PageRenderInfo
     ) -> _SourcePageUnavailable:
-        rect = page.overlay_rect_page_points()
+        export_page = self._page_with_export_geometry(page, page_info)
+        rect = export_page.overlay_rect_page_points()
         if page.overlay_units_per_sheet_inch is None:
             message = PDF_EXPORTER_MESSAGE_THE_OVERLAY_FOR_PAGE_HAS_NO_VALID_SCALE
         elif (
@@ -1158,7 +1181,12 @@ class PDFExporter:
         writer.setResolution(_PDF_POINTS_PER_INCH)
         writer.setPageLayout(
             QPageLayout(
-                QPageSize(QSizeF(page_width, page_height), QPageSize.Unit.Point),
+                QPageSize(
+                    QSizeF(page_width, page_height),
+                    QPageSize.Unit.Point,
+                    "",
+                    QPageSize.SizeMatchPolicy.ExactMatch,
+                ),
                 QPageLayout.Orientation.Portrait,
                 QMarginsF(0.0, 0.0, 0.0, 0.0),
                 QPageLayout.Unit.Point,
@@ -1347,6 +1375,43 @@ class PDFExporter:
         except (TypeError, ValueError):
             return "left"
 
+    def _shown_picture_height(self, page: Page) -> float:
+        show_original, _show_overlay = mode_to_flags(page.image_show_mode)
+        if not page.image_path or not show_original:
+            return page.height_pts
+        width, height = self._export_page_cache.get_page_size(
+            page.image_path, page.page_index
+        )
+        if width <= 0.0 or height <= 0.0:
+            return page.height_pts
+        return page.width_pts * height / width
+
+    def _refuse_an_impossible_export(
+        self, output_path: str, pages_data: list[PageExportData]
+    ) -> None:
+        _refuse_a_drawing_as_output(output_path, pages_data)
+        self._refuse_pages_without_a_size(pages_data)
+
+    def _refuse_pages_without_a_size(self, pages_data: list[PageExportData]) -> None:
+        pages = [
+            page_data.page
+            for page_data in pages_data
+            if not is_pdf_suffix(page_data.page.image_path)
+            and (page_data.page.width_pts <= 0.0 or page_data.page.height_pts <= 0.0)
+        ]
+        if not pages:
+            return
+        names = [self._page_display_name(page) for page in pages]
+        if len(names) == 1:
+            message = PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE.format(
+                page_name=names[0]
+            )
+        else:
+            message = PDF_EXPORTER_MESSAGE_PAGES_HAVE_NO_VALID_SIZE.format(
+                page_names=", ".join(names)
+            )
+        raise _pages_have_no_valid_size([page.uid for page in pages], message)
+
     def _build_page_info(self, page: Page) -> _PDFExportPageInfo:
         page_width_pts = page.width_pts
         page_height_pts = page.height_pts
@@ -1381,13 +1446,8 @@ class PDFExporter:
             else:
                 page_width_pts = native_width
                 page_height_pts = native_height
-        elif page_width_pts <= 0.0 or page_height_pts <= 0.0:
-            raise _page_has_no_valid_size(
-                page.uid,
-                PDF_EXPORTER_MESSAGE_PAGE_HAS_NO_VALID_SIZE.format(
-                    page_name=self._page_display_name(page)
-                ),
-            )
+        else:
+            page_height_pts = self._shown_picture_height(page)
         user_rotation = int(page.rotation) % 360
         if user_rotation in (90, 270):
             export_width = page_height_pts

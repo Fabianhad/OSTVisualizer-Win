@@ -27,7 +27,12 @@ from ...application.dtos.update_condition_dto import (
     UpdateConditionResultDto,
 )
 from ...domain.entities.condition import Condition
-from ...domain.entities.layer import Layer, normalize_layer_name
+from ...domain.entities.layer import (
+    BidLayer,
+    Layer,
+    normalize_layer_name,
+    with_saved_layer,
+)
 from ...domain.entities.pattern import TRANSPARENT as PAT_TRANSPARENT
 from ...domain.services.dimension_format_service import mm_to_inches
 from ...shared.texts import (
@@ -102,6 +107,7 @@ from ..texts import (
     COVER_SHEET_DIALOG_LABEL_NEW_FOLDER,
     EDIT_CONDITION_DIALOG_TITLE_EDIT_CONDITION_PROPERTIES,
     LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+    LAYERS_DIALOG_TITLE_LAYERS,
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
 )
 from ..utils.lock_refusal import (
@@ -121,6 +127,7 @@ from ..utils.messagebox import (
 from ..utils.ost_blocking import exec_with_ost_blocking
 from ..utils.plan_edit_preparation import PlanEditPreparation
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.saved_entry_list import SavedEntryList, created_condition_types
 from ..utils.uncertain_save import raise_uncertain_save, save_or_reload
 
 logger = logging.getLogger(__name__)
@@ -425,6 +432,33 @@ class ConditionActionHandler:
     def _layer_dialog_callbacks(self, bid_ref, write_service) -> dict:
         uses_sql_queue = self._uses_sql_queue(bid_ref)
 
+        shown_layers = SavedEntryList(
+            self._loaded_bid_layers
+            if uses_sql_queue
+            else lambda: self._read_service.read_bid_layers_to_edit(
+                bid_ref.file_path, bid_ref.bid_uid
+            ),
+            lambda: self._warn_list_unread(
+                LAYERS_DIALOG_TITLE_LAYERS,
+                LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+            ),
+        )
+
+        def insert_layer(name, after_sequence):
+            layer_uid = self._insert_layer_from_dialog(
+                bid_ref, write_service, name, after_sequence
+            )
+            if layer_uid:
+                saved = BidLayer(
+                    uid=layer_uid,
+                    bid_uid=bid_ref.bid_uid,
+                    name=name,
+                    show=True,
+                    sequence=after_sequence + 1,
+                )
+                shown_layers.keep(with_saved_layer(shown_layers.entries, saved))
+            return layer_uid
+
         def update_layer_visibility_deferred(layer_uid, show):
             return self._coordinator.update_layer_visibility_deferred(layer_uid, show)
 
@@ -432,13 +466,7 @@ class ConditionActionHandler:
             return self._coordinator.update_all_layers_visibility_deferred(show)
 
         callbacks = {
-            "layer_reload_fn": (
-                self._loaded_bid_layers
-                if uses_sql_queue
-                else lambda: self._read_service.read_bid_layers_to_edit(
-                    bid_ref.file_path, bid_ref.bid_uid
-                )
-            ),
+            "layer_reload_fn": shown_layers.read,
             "stored_layer_name_fn": self._project_data.get_stored_layer_name,
             "layer_used_uids_fn": (
                 self._project_data.get_layer_uids_in_use
@@ -447,11 +475,7 @@ class ConditionActionHandler:
                     bid_ref.file_path, bid_ref.bid_uid
                 )
             ),
-            "layer_insert_fn": lambda name, after_sequence: (
-                self._insert_layer_from_dialog(
-                    bid_ref, write_service, name, after_sequence
-                )
-            ),
+            "layer_insert_fn": insert_layer,
             "layer_delete_many_fn": lambda layer_uids: self._save_for_dialog(
                 bid_ref,
                 lambda: write_service.delete_layers(bid_ref.file_path, layer_uids),
@@ -576,20 +600,18 @@ class ConditionActionHandler:
         if not result.write_success or not result.value:
             return None
         if result.refresh_failed:
-            self._warn_layer_refresh_failed()
+            self._warn_list_unread(
+                CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
+                CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
+            )
+            self._coordinator.show_saved_layer(
+                bid_ref, str(result.value), name, after_sequence
+            )
         return str(result.value)
 
-    def _warn_layer_refresh_failed(self) -> None:
-        parent = (
-            self._coordinator.conditions_sidebar.window()
-            if self._coordinator.conditions_sidebar
-            else None
-        )
-        show_warning(
-            parent,
-            CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
-            CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
-        )
+    def _warn_list_unread(self, title: str, message: str) -> None:
+        sidebar = self._coordinator.conditions_sidebar
+        show_warning(sidebar.window() if sidebar else None, title, message)
 
     def _save_condition_types_from_dialog(self, bid_ref, write_service, changes):
         if not self._flush_deferred_for_bid(bid_ref):
@@ -693,20 +715,33 @@ class ConditionActionHandler:
         return cdn_types, layers
 
     def _condition_type_dialog_callbacks(
-        self, bid_ref, write_service, uses_sql_queue: bool
+        self, bid_ref, write_service, uses_sql_queue: bool, condition_types=()
     ) -> dict:
-        def save_condition_types(changes):
-            return self._save_condition_types_from_dialog(
-                bid_ref, write_service, changes
-            )
-
-        def reload_condition_types():
+        def read_condition_types():
             values = (
                 self._project_data.get_cdn_types()
                 if uses_sql_queue
                 else self._read_service.read_cdn_types(bid_ref.file_path)
             )
             return None if values is None else list(values.values())
+
+        shown_types = SavedEntryList(
+            read_condition_types,
+            lambda: self._warn_list_unread(
+                CONDITION_ACTION_HANDLER_TITLE_CONDITION_TYPES,
+                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
+            ),
+            condition_types,
+        )
+
+        def save_condition_types(changes):
+            created_uids = self._save_condition_types_from_dialog(
+                bid_ref, write_service, changes
+            )
+            created = created_condition_types(changes, created_uids or {})
+            if created:
+                shown_types.keep([*shown_types.entries, *created])
+            return created_uids
 
         blocked_condition_type_delete_uids = (
             (lambda _uids: set())
@@ -737,7 +772,7 @@ class ConditionActionHandler:
                 if uses_sql_queue
                 else None
             ),
-            "condition_type_reload_fn": reload_condition_types,
+            "condition_type_reload_fn": shown_types.read,
             "condition_type_blocked_delete_uids_fn": blocked_condition_type_delete_uids,
             "condition_type_delete_fn": delete_condition_types,
         }
@@ -776,7 +811,7 @@ class ConditionActionHandler:
             return
         cdn_types, all_layers = lists
         condition_type_callbacks = self._condition_type_dialog_callbacks(
-            bid_ref, write_service, uses_sql_queue
+            bid_ref, write_service, uses_sql_queue, cdn_types.values()
         )
         layers = {
             bl.uid: Layer(uid=bl.uid, name=bl.name, visible=bl.show)
@@ -2389,7 +2424,7 @@ class ConditionActionHandler:
             return None
         cdn_types, all_bid_layers = lists
         condition_type_callbacks = self._condition_type_dialog_callbacks(
-            bid_ref, request.write_service, uses_sql_queue
+            bid_ref, request.write_service, uses_sql_queue, cdn_types.values()
         )
         layers = {
             bl.uid: Layer(uid=bl.uid, name=bl.name, visible=bl.show)

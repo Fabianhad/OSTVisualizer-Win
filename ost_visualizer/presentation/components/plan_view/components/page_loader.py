@@ -13,6 +13,7 @@ from .....application.interfaces.i_page_rendering_service import RenderFrame
 from .....application.render_quality import (
     CONSTRAINED_RENDER_SCALE_FLOOR,
     INTERACTIVE_PDF_RENDER_SCALE,
+    RASTER_NATIVE_RENDER_SCALE,
     RENDER_SCALE_DECIMAL_PLACES,
     ZOOM_PDF_RENDER_SCALE_MIN,
     align_rendered_frame_origin,
@@ -272,10 +273,10 @@ class PageLoaderMixin:
     def _target_base_raster_scale(
         self, default_scale: float, view_m11: float | None = None
     ) -> float:
-        if self._disable_high_resolution_images:
-            return self._cache_aware_base_raster_scale(INTERACTIVE_PDF_RENDER_SCALE)
         if not self._can_zoom_rerender:
             return self._cache_aware_base_raster_scale(default_scale)
+        if self._disable_high_resolution_images:
+            return self._cache_aware_base_raster_scale(INTERACTIVE_PDF_RENDER_SCALE)
         view_transform_scale = (
             view_m11 if view_m11 and view_m11 > 0 else self.transform().m11()
         )
@@ -377,6 +378,13 @@ class PageLoaderMixin:
         self, data: dict, result: RenderResult
     ) -> tuple[float, float]:
         if not self._uses_pdf_base_raster(data):
+            canvas = self._white_canvas_item
+            if (
+                canvas is not None
+                and data.get("base_raster_scale", RASTER_NATIVE_RENDER_SCALE)
+                < RASTER_NATIVE_RENDER_SCALE
+            ):
+                return canvas.rect().width(), canvas.rect().height()
             return float(result.image.width()), float(result.image.height())
         width, height = self._rendered_pdf_page_dimensions(
             pdf_width_pts=data["pdf_width_pts"],

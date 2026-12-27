@@ -51,7 +51,7 @@ from .overlay_rect import (
     StoredOverlayPage,
     parse_overlay_rect_storage,
 )
-from .serialization import decode_text_blob, parse_position_storage
+from .serialization import decode_note_text, parse_position_storage
 
 if TYPE_CHECKING:
     from ....application.dtos.collaboration_dtos import DamagedRow
@@ -693,10 +693,17 @@ class BidDataReaderMixin:
         return result
 
     def get_bid_layers_for_sidebar(
-        self, file_path: str, bid_uid: str
+        self,
+        file_path: str,
+        bid_uid: str,
+        damaged_default_layers: "list[DamagedRow] | None" = None,
     ) -> list[BidLayer]:
+        left_out = [] if damaged_default_layers is None else damaged_default_layers
         with self._connection(file_path) as connection:
-            return self._parse_bid_layers_for_sidebar(connection, bid_uid)
+            shared_database = self._hydrates_bid_navigation_snapshots()
+            return self._parse_bid_layers_for_sidebar(
+                connection, bid_uid, left_out if shared_database else None
+            )
 
     def get_bid_layers_to_edit(self, file_path: str, bid_uid: str) -> list[BidLayer]:
         with self._connection(file_path) as connection, column_read_errors_raised():
@@ -1028,7 +1035,7 @@ class BidDataReaderMixin:
                     if row.BidConditionFolderUID is not None
                     else None
                 )
-                notes = decode_text_blob(row.Notes)
+                notes = decode_note_text(row.Notes)
                 round_quantity = (
                     bool(row.RoundQuantity) if row.RoundQuantity is not None else False
                 )

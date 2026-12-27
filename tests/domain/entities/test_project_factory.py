@@ -128,8 +128,6 @@ class ProjectFactoryHierarchyTests(unittest.TestCase):
         self.assertEqual([b.uid for b in loaded[1].orphan_bids], ["o2"])
 
     def test_built_bid_containers_are_not_shared_with_the_hierarchy_data(self):
-        # Mutating the built (domain) bid's folder/page containers must not change
-        # the hierarchy snapshot it was built from (a shared list/dict would).
 
         hierarchy = self.hierarchy()
         info = hierarchy.loaded_files[0].bid_projects["p1"].bids[0]

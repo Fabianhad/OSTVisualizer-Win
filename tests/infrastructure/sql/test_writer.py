@@ -9265,7 +9265,7 @@ class WriterVerifierReworkTests(unittest.TestCase):
         for table, column in (
             ("BidTexts", "Other"),
             ("BidLayers", "Name"),
-            ("BidConditions", "Notes"),
+            ("BidNotes", "Notes"),
         ):
             self.assertEqual(
                 convert(word, "varbinary", table=table, column=column),
@@ -9276,7 +9276,11 @@ class WriterVerifierReworkTests(unittest.TestCase):
         for table, column, expected in (
             ("BidTexts", "Name", b"caf\xe9"),
             ("BidCallOuts", "Name", b"caf\xe9"),
-            ("BidConditions", "Notes", b"caf\xc3\xa9"),
+            ("Bids", "Notes", b"caf\xe9"),
+            ("BidConditions", "Notes", b"caf\xe9"),
+            ("BidZones", "Notes", b"caf\xe9"),
+            ("BidComments", "Comment", b"caf\xe9"),
+            ("BidNotes", "Notes", b"caf\xc3\xa9"),
         ):
             with self.subTest(table=table, column=column):
                 connection = _ScriptedConnection(lambda _sql, _params: [(41,)])

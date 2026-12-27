@@ -17,6 +17,10 @@ class _AnnotationOps(BidDataReaderMixin, _SqliteAnnotationOps):
     def _record_caught_mutation_error(_exc):
         return True
 
+    @staticmethod
+    def _hydrates_bid_navigation_snapshots():
+        return False
+
 
 class _TransactionConnection(_SqliteConnectionWrapper):
     def commit(self):

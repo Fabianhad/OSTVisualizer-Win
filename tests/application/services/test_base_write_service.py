@@ -757,8 +757,12 @@ class BaseWriteRefreshTests(unittest.TestCase):
                     with self.assertLogs("test.reload", level="WARNING") as logged:
                         self.assertIs(service.reload_and_notify("db.mdb"), False)
                         self.assertIs(service.reload_database("db.mdb"), False)
-                    self.assertTrue(all(r.exc_info for r in logged.records))
-                    self.assertEqual(len(logged.records), 2)
+                    # What the driver says can hold a user's data.
+                    self.assertNotIn("read failed", "\n".join(logged.output))
+                    self.assertEqual(
+                        [record.getMessage() for record in logged.records],
+                        ["Failed to reload database: OSError"] * 2,
+                    )
                 else:
                     self.assertIs(service.reload_and_notify("db.mdb"), False)
                     self.assertIs(service.reload_database("db.mdb"), False)
@@ -802,8 +806,7 @@ class BaseWriteRefreshTests(unittest.TestCase):
             "ost_visualizer.application.services.base_write_service", level="WARNING"
         ) as logged:
             self.assertIs(raising_service.reload_database("db.mdb"), False)
-        self.assertIn("Failed to reload database", logged.output[0])
-        self.assertIn("OSError: read failed", logged.output[0])
+        self.assertIn("Failed to reload database: OSError", logged.output[0])
 
 
 class MutationRequestConstructionTests(_BoundaryFixture):

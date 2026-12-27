@@ -3304,6 +3304,7 @@ class BidLockPermissionTests(unittest.TestCase):
         coordinator = SimpleNamespace(
             conditions_sidebar=None,
             flush_deferred_for_file=lambda _file_path: True,
+            show_saved_layer=lambda *_saved: None,
         )
         write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _database_id: False,
@@ -4462,6 +4463,9 @@ class _SecondPassConditions:
                 harness.events.append(("flush", file_path))
                 return harness.flush_ok
 
+            def show_saved_layer(self, *saved):
+                harness.events.append(("show_saved_layer", *saved))
+
             def highlight_sidebar(self, uids, reveal=True):
                 harness.events.append(("highlight", set(uids), reveal))
 
@@ -5079,6 +5083,10 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
         self.assertEqual(
             harness.call("insert_layer_result")[0],
             (("database", "7", "Streets", 3), {}),
+        )
+        self.assertEqual(
+            [event for event in harness.events if event[0] == "show_saved_layer"],
+            [("show_saved_layer", harness.selected, "42", "Streets", 3)],
         )
 
     def test_the_layer_refresh_warning_has_no_parent_without_a_sidebar(self):

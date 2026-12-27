@@ -214,6 +214,9 @@ def configure_application(log_dir: Path | None = None) -> ServiceContainer:
         local_drafts,
         conflict_resolution,
     )
+    container.get("load_bid_use_case").set_damaged_row_namer(
+        reconciliation.name_damaged_shared_rows
+    )
     remote_change_reader = SqlRemoteChangeReader(
         descriptor_registry, credential_store, sql_connections
     )

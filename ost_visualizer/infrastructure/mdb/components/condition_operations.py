@@ -29,7 +29,7 @@ from .constants import (
     TAKEOFF_SELF_REFERENCE_COLUMNS,
 )
 from .identity_allocation import AccessIdentityAllocationMixin
-from .serialization import coerce_binary_column_value, encode_text_blob
+from .serialization import coerce_binary_column_value, encode_annotation_text
 
 _LOAD_CONDITION_ROWS_SQL = (
     "SELECT {select_cols} FROM [BidConditions] WHERE [BidUID] = ? AND {where_sql}"
@@ -409,7 +409,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                         continue
                     val = raw_value
                     if col == "Notes":
-                        val = encode_text_blob(raw_value) if raw_value else None
+                        val = encode_annotation_text(raw_value) if raw_value else None
                     elif col in ("CdnTypeUID", "BidLayerUID", "BidConditionFolderUID"):
                         val = int(raw_value) if raw_value else None
                     values_by_col[col] = val
@@ -758,7 +758,7 @@ class ConditionOperationsMixin(AccessIdentityAllocationMixin):
                         continue
                     val = raw_value
                     if col_name == "Notes":
-                        val = encode_text_blob(raw_value) if raw_value else None
+                        val = encode_annotation_text(raw_value) if raw_value else None
                     elif col_name == "CdnTypeUID" or col_name in (
                         "BidLayerUID",
                         "BidConditionFolderUID",

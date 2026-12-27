@@ -5035,10 +5035,8 @@ class TakeoffPlanView(
         page = self._current_page
         if page is None or not page.image_path:
             return
-        scale = (
-            self._cache_aware_base_raster_scale(INTERACTIVE_PDF_RENDER_SCALE)
-            if is_pdf_suffix(page.image_path)
-            else self._base_raster_scale or self._scene_scale
+        scale = self._cache_aware_base_raster_scale(
+            baseline_render_scale(is_pdf=is_pdf_suffix(page.image_path))
         )
         weak_self = weakref.ref(self)
 
@@ -5086,6 +5084,10 @@ class TakeoffPlanView(
             "rotation": self._current_rotation,
         }
         scene_width, scene_height = self._logical_page_scene_dimensions(data, result)
+        if not self._uses_pdf_base_raster(data):
+            page_width = self._pdf_width_pts * self._scene_scale
+            scene_height *= page_width / scene_width
+            scene_width = page_width
         old_item = self._overlay_move_preview_base_item
         if (
             old_item is not None
@@ -6889,6 +6891,7 @@ class TakeoffPlanView(
             self._remove_unused_overlay_items(built)
             return False
         new_items, uid_to_items = built
+        label_target = self._selected_condition_text_label_target()
         saved = self._capture_overlay_selection()
         self._remove_annotation_overlay_items(affected_current_uids)
         self._adopt_incoming_overlay_state(
@@ -6915,11 +6918,22 @@ class TakeoffPlanView(
             or saved.selected_uids & changed_uids
         ):
             self.update_selection_visuals()
+        if label_target is not None and label_target[0] in affected_current_uids:
+            self._move_text_toolbar_to_rebuilt_label(*label_target)
         self._invalidate_snap_index()
         self._cancel_backout_if_invalid()
         self._restore_rotate_tool_after_overlay_refresh()
         self._update_cursor()
         return True
+
+    def _move_text_toolbar_to_rebuilt_label(
+        self, takeoff_uid: str, label_kind: str
+    ) -> None:
+        item = self._condition_label_text_item(takeoff_uid, label_kind)
+        if item is None:
+            self._clear_text_toolbar_target()
+            return
+        self._show_text_toolbar_for_item(item, annotation_uid=None)
 
     @staticmethod
     def _takeoff_change_is_isolated(

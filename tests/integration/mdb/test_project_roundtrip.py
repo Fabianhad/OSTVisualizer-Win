@@ -343,13 +343,13 @@ class CrossSystemMdbWorkflowTests(unittest.TestCase):
                 source,
                 project.bid,
                 conditions["Opening"],
-                UpdateConditionDto({"width": 3, "notes": "Résumé / 東京"}),
+                UpdateConditionDto({"width": 3, "notes": "Résumé / “5 €”"}),
             )
         )
         self.assertTrue(writer.save_page_name(source, project.page_a, "Plan A revised"))
         edited = reload()
         self.assertEqual(edited[0][conditions["Opening"]].width, 3)
-        self.assertEqual(edited[0][conditions["Opening"]].notes, "Résumé / 東京")
+        self.assertEqual(edited[0][conditions["Opening"]].notes, "Résumé / “5 €”")
         self.assertEqual(edited[3][project.page_a].name, "Plan A revised")
         self.assert_summary(edited)
         return edited

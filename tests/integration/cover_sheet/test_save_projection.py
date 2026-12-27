@@ -42,6 +42,7 @@ from ost_visualizer.presentation.handlers.cover_sheet_handler import (
 from ost_visualizer.presentation.texts import (
     PROJECT_WRITE_HANDLER_MESSAGE_THE_CHANGE_WAS_SAVED_BUT_THE,
 )
+from tests.helpers.uncertain_save import RecordedSaves
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
 )
@@ -255,6 +256,7 @@ class SaveProjectionCoverSheetPathTests(unittest.TestCase):
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        handler.set_ui_event_coordinator(RecordedSaves())
 
         with (
             mock.patch.object(module, "CoverSheetDialog", FakeDialog),
@@ -351,7 +353,10 @@ class _AccessCoverSheet:
                 workspace_state_model=make_workspace_state_model(),
             ),
         )
+        self.saves = RecordedSaves()
+        self.handler.set_ui_event_coordinator(self.saves)
         menu = MenuController.__new__(MenuController)
+        menu.handlers = SimpleNamespace(ui_event=self.saves)
         menu.window = self.window
         menu.icon_provider = _path_support__FakeIconProvider()
         menu.ui_access_manager = access

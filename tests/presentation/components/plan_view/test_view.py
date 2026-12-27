@@ -11997,12 +11997,9 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         view, page = self._view()
         page.image_path = "base.png"
         view._base_raster_scale = 3.5
-        view._request_overlay_move_base_preview(1)
-        self.assertEqual(view._rendering_service.page_requests[-1][1]["scale"], 3.5)
-        view._base_raster_scale = 0.0
         view._scene_scale = 2.25
         view._request_overlay_move_base_preview(1)
-        self.assertEqual(view._rendering_service.page_requests[-1][1]["scale"], 2.25)
+        self.assertEqual(view._rendering_service.page_requests[-1][1]["scale"], 1.0)
 
     def test_base_preview_request_needs_a_page_with_a_base_image(self):
         view, page = self._view()
@@ -12068,7 +12065,7 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         self.assertIsNone(view._overlay_move_preview_base_request_id)
         self.assertEqual(self.activations, ["transform", True])
 
-    def test_loaded_raster_base_preview_keeps_the_image_size(self):
+    def test_loaded_raster_base_preview_spans_the_page_in_its_own_shape(self):
         view, page = self._loaded_base_view()
         page.image_path = "base.png"
         view._on_overlay_move_base_preview_loaded(
@@ -12079,7 +12076,7 @@ class TakeoffPlanViewOverlayMoveVisualTests(_TakeoffPlanViewOverlayRefreshFixtur
         )
         self.assertEqual(
             view._overlay_move_preview_base_item.boundingRect(),
-            QtCore.QRectF(0.0, 0.0, 300.0, 200.0),
+            QtCore.QRectF(0.0, 0.0, 612.0 * 2.0, 816.0),
         )
 
     def test_loaded_base_preview_starts_hidden_until_normal_visuals_are_hidden(self):

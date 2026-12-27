@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from ...domain.aggregates.file_state_aggregate import FileStateAggregate
 from ...domain.aggregates.workspace_state_aggregate import WorkspaceStateAggregate
 from ...shared.texts import (
@@ -28,6 +31,7 @@ class SavedFilesService:
         self._workspace_state_model = workspace_state_model
         self._event_bus = event_bus
         self._list_damage_was_reported = False
+        self._held_messages: list[str] | None = None
         file_state_model.on_changes_kept = self._report_unsaved_list
 
     def report_files_not_read(self) -> None:
@@ -75,7 +79,20 @@ class SavedFilesService:
         for message in self._list_messages():
             self._publish(message)
 
+    @contextmanager
+    def notices_held(self) -> Iterator[None]:
+        held = self._held_messages = []
+        try:
+            yield
+        finally:
+            self._held_messages = None
+            for message in held:
+                self._publish(message)
+
     def _publish(self, message: str) -> None:
+        if self._held_messages is not None:
+            self._held_messages.append(message)
+            return
         self._event_bus.publish(AppEvents.STATUS_NOTICE, message=message)
 
     def save_kept_changes(self) -> None:

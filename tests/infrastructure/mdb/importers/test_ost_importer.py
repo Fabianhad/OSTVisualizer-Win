@@ -2536,6 +2536,50 @@ class OstImportResultTests(unittest.TestCase):
                 self.assertEqual(writer.calls, [])
                 self.assertEqual(self._queued_message(xml), message)
 
+    def test_a_note_or_comment_that_cannot_be_stored_refuses_the_import(self):
+        source = """
+            <XML_ROOT>
+              <Bid UID="1" Notes="{Bids}">
+                <BidConditions>
+                  <BidCondition UID="9" BidUID="1"/>
+                  <BidCondition UID="10" BidUID="1" Notes="{BidConditions}"/>
+                </BidConditions>
+                <BidZones><BidZone UID="11" BidUID="1" Notes="{BidZones}"/></BidZones>
+                <BidPages>
+                  <BidPage UID="20" BidUID="1" Name="{other}">
+                    <BidComments>
+                      <BidComment UID="30" BidUID="1" BidPageUID="20"
+                                  Comment="{BidComments}"/>
+                    </BidComments>
+                  </BidPage>
+                </BidPages>
+              </Bid>
+            </XML_ROOT>
+            """
+        fields = ("Bids", "BidConditions", "BidZones", "BidComments")
+        storable = dict.fromkeys((*fields, "other"), "Cost 5 \u20ac")
+        writer = _RecordingImportWriter()
+        result = OstImporter(writer).import_ost(
+            self._write(source.format(**{**storable, "other": "\u03a9"})), "target.mdb"
+        )
+        self.assertTrue(result)
+        self.assertEqual(len(writer.calls), 1)
+        for field in fields:
+            with self.subTest(field=field):
+                xml = source.format(**{**storable, field: "10 \u03a9 \u2265"})
+                writer = _RecordingImportWriter()
+                result = self._local(xml, writer)
+                message = (
+                    "The OST file was not imported because this database cannot store "
+                    'the character "\u03a9" (U+03A9) in a note or comment of the file. '
+                    "Remove or replace that character, then try again."
+                )
+                self.assertEqual(
+                    (result.status, result.message), (ImportStatus.UNEXPECTED, message)
+                )
+                self.assertEqual(writer.calls, [])
+                self.assertEqual(self._queued_message(xml), message)
+
     def test_an_unexpected_failure_has_no_sentence_of_its_own(self):
 
         source = '<XML_ROOT><Bid UID="1"/></XML_ROOT>'

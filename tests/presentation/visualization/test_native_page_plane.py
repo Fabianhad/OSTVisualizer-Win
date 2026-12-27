@@ -76,7 +76,9 @@ class NativePageImagePlaneTests(unittest.TestCase):
         elevations=None,
     ):
         project_data = _BidRefProjectData(page)
-        cache = cache or _native_plane_support_FakePageCache(image)
+        if cache is None:
+            cache = _native_plane_support_FakePageCache(image)
+            cache.page_size = (page.width_pts, page.height_pts)
         provider = NativePageImagePlaneProvider(
             project_data,
             SimpleNamespace(active_page_uid=page.uid),
@@ -233,6 +235,7 @@ class NativePageImagePlaneTests(unittest.TestCase):
         cache = _native_plane_support_FakePageCache(
             _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
         )
+        cache.page_size = (3024.0, 2160.0)
         project_data = _BidRefProjectData(page)
         provider = NativePageImagePlaneProvider(
             project_data,
@@ -409,6 +412,8 @@ class NativePageImagePlaneTests(unittest.TestCase):
         )
         data = self.build(page, _rgba_image(2, 1, a, b))
         self.assertEqual((data.width_px, data.height_px), (1, 2))
+        self.assertEqual((data.page_width, data.page_height), (0.5, 1.0))
+        self.assertEqual((data.plane_x, data.plane_y), (-0.25, 0.5))
         # Counter-clockwise quarter turn: the right pixel ends up on top.
         self.assertEqual(data.pixels_rgba, bytes(b.getRgb()) + bytes(a.getRgb()))
 
@@ -423,9 +428,45 @@ class NativePageImagePlaneTests(unittest.TestCase):
         cache = _native_plane_support_FakePageCache(
             _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
         )
+        cache.page_size = (9000.0, 6000.0)
         data = self.build(page, cache.image, cache=cache)
         self.assertIsNotNone(data)
         self.assertAlmostEqual(cache.calls[0][2], 4096.0 / 9000.0, places=12)
+
+    def test_render_scale_is_bounded_by_the_size_of_the_drawing(self):
+        page = Page(
+            uid="page-1",
+            name="A1",
+            image_path=self.make_source_file(),
+            overlay_image_path=self.make_source_file(),
+            width_pts=72.0,
+            height_pts=36.0,
+        )
+        image = _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 4))
+        cache = _native_plane_support_FakePageCache(image)
+        cache.page_size = (9000.0, 6000.0)
+        self.build(page, image, cache=cache)
+        self.assertAlmostEqual(cache.calls[0][2], 4096.0 / 9000.0, places=12)
+        page.image_show_mode = 1
+        composite = _FakeCompositeRenderer(image)
+        self.build(page, image, cache=cache, composite=composite)
+        self.assertEqual(composite.calls[0][2], PLAN_BASE_MAX_RENDER_SCALE)
+
+    def test_a_drawing_of_unknown_size_takes_the_stored_page_size(self):
+        page = Page(
+            uid="page-1",
+            name="A1",
+            image_path=self.make_source_file(),
+            width_pts=72.0,
+            height_pts=36.0,
+        )
+        image = _rgba_image(2, 1, QtGui.QColor(1, 2, 3, 4))
+        for size in ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0)):
+            with self.subTest(size=size):
+                cache = _native_plane_support_FakePageCache(image)
+                cache.page_size = size
+                data = self.build(page, image, cache=cache)
+                self.assertEqual((data.page_width, data.page_height), (1.0, 0.5))
 
     def test_bitonal_effect_clamps_paper_white_in_the_texture(self):
         page = Page(
@@ -466,6 +507,20 @@ class NativePageImagePlaneTests(unittest.TestCase):
             "zero page size": Page(
                 uid="page-1", name="A", image_path=source, width_pts=0.0, height_pts=0.0
             ),
+            "zero page width": Page(
+                uid="page-1", name="A", image_path=source, width_pts=0.0, height_pts=9.0
+            ),
+            "zero page height": Page(
+                uid="page-1", name="A", image_path=source, width_pts=9.0, height_pts=0.0
+            ),
+            "negative scale": Page(
+                uid="page-1",
+                name="A",
+                image_path=source,
+                width_pts=72.0,
+                height_pts=72.0,
+                scale_factor2=-1.0,
+            ),
         }
         for name, page in cases.items():
             with self.subTest(name):
@@ -476,6 +531,14 @@ class NativePageImagePlaneTests(unittest.TestCase):
             uid="page-1", name="A", image_path=source, width_pts=72.0, height_pts=72.0
         )
         self.assertIsNotNone(self.build(positive, image))
+
+    def test_a_drawing_the_page_cache_cannot_render_supplies_no_plane(self):
+        self.assertIsNone(self.build(self._page(), None))
+
+    def test_a_scene_without_checked_pages_supplies_no_plane(self):
+        self.assertIsNone(
+            self.build(self._page(), None, scene_page_uids=[], elevations={})
+        )
 
     def test_null_rendered_image_supplies_no_plane(self):
         page = Page(
@@ -609,6 +672,25 @@ class NativePageImagePlaneTests(unittest.TestCase):
 
     def test_the_first_page_of_a_file_is_the_tile_source_of_its_plane(self):
         self.assertEqual(self._tile_source(self._page(page_index=0)).page_index, 0)
+
+    def test_the_plane_and_its_tiles_take_the_size_of_the_shown_page_of_the_file(self):
+        page = self._page(page_index=1)
+        cache = _native_plane_support_FakePageCache(
+            _rgba_image(1, 1, QtGui.QColor(1, 2, 3, 255))
+        )
+        sizes = {(page.image_path, 1): (792.0, 396.0)}
+        cache.get_page_size = lambda path, index=0: sizes.get(
+            (path, index), (144.0, 72.0)
+        )
+        data = self.build(page, None, cache=cache)
+        self.assertEqual((data.page_width, data.page_height), (11.0, 5.5))
+        self.assertEqual(
+            (
+                data.tile_source.unrotated_width_pts,
+                data.tile_source.unrotated_height_pts,
+            ),
+            (792.0, 396.0),
+        )
 
     def test_overlay_and_composite_planes_have_no_tile_source(self):
         overlay = self.make_source_file()

@@ -61,7 +61,11 @@ from ...domain.entities.condition import Condition
 from ...domain.entities.cover_sheet import resolve_bid_status_lock
 from ...domain.entities.file_state import normalize_path
 from ...domain.entities.identity_refs import BidRef
-from ...domain.entities.layer import is_shared_template_layer
+from ...domain.entities.layer import (
+    BidLayer,
+    is_shared_template_layer,
+    with_saved_layer,
+)
 from ...domain.entities.loaded_file import LoadedFile
 from ...domain.entities.named_view import NamedView, build_named_view_from_annotation
 from ...domain.entities.page import Page
@@ -182,6 +186,7 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYERS_WERE_DELETED_BUT_THE,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
     UI_EVENT_COORDINATOR_MESSAGE_THE_OPERATION_COULD_NOT_BE_COMPLETED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_CHANGE_WAS_SAVED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAGE_SCALE_COULD_NOT_BE,
@@ -252,6 +257,7 @@ from ..utils.overlay_context_menu import (
 )
 from ..utils.qt_callback_bridge import QtVoidCallback
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.saved_entry_list import SavedEntryList, created_condition_types
 from ..utils.uncertain_save import raise_uncertain_save, save_or_reload
 from ..utils.view_context_menu import build_selected_takeoff_context_state
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
@@ -746,6 +752,7 @@ class UIEventCoordinator:
             )
             sidebar.folder_renamed.connect(self._condition_handler.on_folder_renamed)
             sidebar.typed_name_lost.connect(self._tell_change_stopped_by_bid_lock)
+            sidebar.typed_name_dropped.connect(self._tell_typed_name_dropped)
             sidebar.read_again_requested.connect(self._read_condition_folders_again)
             sidebar.folder_delete_requested.connect(
                 self._condition_handler.on_folder_delete_requested
@@ -1438,6 +1445,13 @@ class UIEventCoordinator:
         self._status_panel = panel
         panel.reload_requested.connect(self._on_status_reload_requested)
         self._deferred_persistence.save_failed.connect(self._on_delayed_save_failed)
+        self._deferred_persistence.save_uncertain.connect(
+            self._on_delayed_save_uncertain
+        )
+
+    def _on_delayed_save_uncertain(self, database_id: str) -> None:
+        if not self._is_cleaning_up:
+            self.recover_uncertain_save(database_id)
 
     def _on_delayed_save_failed(self, result: QueuedMutationResult | None) -> None:
         if self._is_cleaning_up:
@@ -1481,6 +1495,13 @@ class UIEventCoordinator:
             )
         ):
             self.tell_bid_locked_before_the_save()
+
+    def _tell_typed_name_dropped(self) -> None:
+        self._on_status_notice(
+            UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING,
+            unsaved_change=True,
+            repeated=True,
+        )
 
     def _tell_if_refused_by_bid_lock(self, result: QueuedMutationResult) -> bool:
         if result.rejection_reason != MutationRejectionReason.BID_LOCKED:
@@ -3054,14 +3075,21 @@ class UIEventCoordinator:
                     condition_types = values
                 return condition_types
 
+            def save_condition_types(changes):
+                nonlocal condition_types
+                created_uids = self._save_master_condition_types(file_path, changes)
+                condition_types = [
+                    *condition_types,
+                    *created_condition_types(changes, created_uids or {}),
+                ]
+                return created_uids
+
             return ConditionTypesDialog(
                 self._icon_provider,
                 parent=self.main_window,
                 condition_types=condition_types,
                 callbacks=ConditionTypesDialogCallbacks(
-                    save_fn=lambda changes: self._save_master_condition_types(
-                        file_path, changes
-                    ),
+                    save_fn=save_condition_types,
                     save_async_fn=(
                         lambda changes, completed: lease_session.submit_mutation(
                             lambda handle, lease_completed: (
@@ -3227,17 +3255,40 @@ class UIEventCoordinator:
                     LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
                 )
                 return None
+            shown_layers = SavedEntryList(
+                reload_layers,
+                lambda: show_warning(
+                    self.main_window,
+                    UI_EVENT_COORDINATOR_TITLE_DEFAULT_LAYERS,
+                    LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
+                ),
+                layers,
+            )
+
+            def insert_layer(name, after_sequence):
+                layer_uid = self._insert_default_layer_from_dialog(
+                    file_path, name, after_sequence
+                )
+                if layer_uid:
+                    saved = BidLayer(
+                        uid=layer_uid,
+                        bid_uid="",
+                        name=name,
+                        show=True,
+                        sequence=after_sequence + 1,
+                        is_template=True,
+                        is_locked=True,
+                    )
+                    shown_layers.keep(with_saved_layer(shown_layers.entries, saved))
+                return layer_uid
+
             return LayersDialog(
                 self._icon_provider,
                 parent=self.main_window,
                 layers=layers,
                 callbacks=LayersDialogCallbacks(
-                    reload_fn=reload_layers,
-                    insert_fn=lambda name, after_sequence: (
-                        self._insert_default_layer_from_dialog(
-                            file_path, name, after_sequence
-                        )
-                    ),
+                    reload_fn=shown_layers.read,
+                    insert_fn=insert_layer,
                     delete_many_fn=lambda layer_uids: (
                         self._delete_default_layers_from_dialog(file_path, layer_uids)
                     ),
@@ -7734,9 +7785,11 @@ class UIEventCoordinator:
         ):
             return True
         image_layer = self.project_data.is_image_layer_uid(layer_uid)
-        condition_layer = self._layer_has_condition_rows(layer_uid)
+        shown_uids = self.project_data.get_layer_uids_shown_as(layer_uid)
+        condition_layer = any(map(self._layer_has_condition_rows, shown_uids))
         if not show and not image_layer:
-            self._suspend_active_layer_tool(layer_uid)
+            for shown_uid in shown_uids:
+                self._suspend_active_layer_tool(shown_uid)
         changed_page_uids = self.project_data.update_layer_visibility(layer_uid, show)
         if image_layer:
             self._update_native_page_textures()
@@ -7752,7 +7805,8 @@ class UIEventCoordinator:
         if sidebar:
             sidebar.set_layer_visible(layer_uid, show)
         if condition_layer:
-            self._refresh_conditions_sidebar_layer_visibility_from_memory(layer_uid)
+            for shown_uid in shown_uids:
+                self._refresh_conditions_sidebar_layer_visibility_from_memory(shown_uid)
         self._apply_layer_visibility_to_current_plan_view(
             layer_uid,
             show,
@@ -7764,7 +7818,8 @@ class UIEventCoordinator:
             )
         self._update_export_menu_state()
         if show and not image_layer:
-            self._restore_suspended_layer_tool(layer_uid)
+            for shown_uid in shown_uids:
+                self._restore_suspended_layer_tool(shown_uid)
         return True
 
     def _apply_layer_visibility_to_current_plan_view(
@@ -7794,8 +7849,9 @@ class UIEventCoordinator:
         conditions = self.project_data.get_bid_conditions()
         if all_layers and self.plan_view.apply_all_layer_visibility(show, conditions):
             return
-        if not all_layers and self.plan_view.apply_layer_visibility(
-            layer_uid, show, conditions
+        if not all_layers and all(
+            self.plan_view.apply_layer_visibility(shown_uid, show, conditions)
+            for shown_uid in self.project_data.get_layer_uids_shown_as(layer_uid)
         ):
             return
         self._update_plan_view(active_page_uid)
@@ -7828,6 +7884,8 @@ class UIEventCoordinator:
                         bid_ref,
                         bid_owner,
                         result,
+                        name,
+                        after_sequence,
                     ),
                 )
             except ActiveBidLockedError:
@@ -7855,7 +7913,7 @@ class UIEventCoordinator:
                     UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
                     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
                 )
-                return
+                self.show_saved_layer(bid_ref, str(result.value), name, after_sequence)
             sidebar.set_pending_selection(str(result.value))
         except Exception:
             logger.warning("Failed to insert layer", exc_info=True)
@@ -7864,12 +7922,22 @@ class UIEventCoordinator:
                 bid_ref, ("layers_collection", bid_ref.bid_uid)
             )
 
+    def show_saved_layer(
+        self, bid_ref: BidRef, layer_uid: str, name: str, after_sequence: int
+    ) -> None:
+        if self.ui_state_manager.get_selected_bid_ref() != bid_ref:
+            return
+        self.project_data.add_saved_layer(bid_ref, layer_uid, name, after_sequence)
+        self._sidebar.load_bid_layers_sidebar_from_memory()
+
     def _on_queued_layer_insert_complete(
         self,
         sidebar,
         bid_ref: BidRef,
         bid_owner,
         result: QueuedMutationResult,
+        name: str,
+        after_sequence: int,
     ) -> None:
         current_owner = self.project_data.get_bid(bid_ref)
         owns_current_sidebar = bool(
@@ -7888,6 +7956,14 @@ class UIEventCoordinator:
         if not told:
             logger.warning("Queued SQL layer insertion failed: %s", result.message)
         if not self._is_cleaning_up and owns_current_sidebar:
+            if (
+                result.outcome_status
+                == MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED
+                and result.created_resource_ids
+            ):
+                self.project_data.add_saved_layer(
+                    bid_ref, result.created_resource_ids[0], name, after_sequence
+                )
             self._sidebar.load_bid_layers_sidebar_from_memory()
             if not told:
                 self.present_queued_mutation_error(

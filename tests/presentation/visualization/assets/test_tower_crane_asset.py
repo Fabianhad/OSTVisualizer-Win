@@ -560,7 +560,14 @@ class TowerCraneKitMetadataTests(unittest.TestCase):
 
     def test_unreadable_or_mismatched_kits_are_refused(self):
         plain_model = _json_glb({"asset": {"version": "2.0"}, "nodes": [{"mesh": 0}]})
-        for data in (b"", b"not a glb", b"glTF" + bytes(20), plain_model):
+        other_format = b"XXXX" + self.data[4:]
+        for data in (
+            b"",
+            b"not a glb",
+            b"glTF" + bytes(20),
+            plain_model,
+            other_format,
+        ):
             with (
                 self.subTest(data=data[:8]),
                 self.assertRaisesRegex(ValueError, "tower crane kit"),

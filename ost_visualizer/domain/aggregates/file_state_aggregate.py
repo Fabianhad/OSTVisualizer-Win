@@ -10,7 +10,7 @@ from ..repositories.i_file_state_repository import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,7 @@ class FileStateAggregate:
         self._damaged_file_has_no_copy = False
         self._stored_keys: frozenset[str] = frozenset()
         self._changes: dict[str, _EntryChange | None] = {}
+        self._changes_before_update: dict[str, _EntryChange | None] = {}
         self._keys_not_shown_yet: frozenset[str] = frozenset()
         self._removed_elsewhere: dict[str, FileEntry] = {}
         self._database_ids_read_late: frozenset[str] = frozenset()
@@ -126,6 +127,14 @@ class FileStateAggregate:
         if not self._file_is_protected:
             self._state = stored
             return
+        self._keep_added_in_both(
+            stored,
+            [
+                key
+                for key, change in self._changes.items()
+                if change and change.added and key not in self._stored_keys
+            ],
+        )
         known = _keys(self._state.file_entries)
         late = [
             entry for entry in stored.file_entries if entry.identity_key not in known
@@ -200,15 +209,32 @@ class FileStateAggregate:
             ]
         )
         if self._file_is_protected:
+            before = self._last_known_entries()
+            stored_before = self._stored_keys
+            self._changes_before_update = dict(self._changes)
             self._remember_changes(state)
-            self._state = state
+            self._state = self._without_removed_elsewhere(state)
             self.save_kept_changes()
             self._remember_removed_elsewhere(state, self._state)
+            gone = stored_before - self._stored_keys - given
+            for key in before.keys() & gone:
+                self._removed_elsewhere[key] = before[key]
             if self._changes and self.on_changes_kept is not None:
                 self.on_changes_kept()
             return
         self._save_into_stored_list(state)
         self._state = state
+
+    def take_back(self, file_entries: list[FileEntry]) -> None:
+        known = _keys(self._state.file_entries)
+        for entry in file_entries:
+            key = entry.identity_key
+            if key not in known and key in self._changes:
+                del self._changes[key]
+                if earlier := self._changes_before_update.get(key):
+                    self._changes[key] = earlier
+                self._state = FileState([*self._state.file_entries, entry])
+        self.update_entries(file_entries)
 
     def add_entry(self, entry: FileEntry) -> None:
         self.reload()
@@ -219,7 +245,11 @@ class FileStateAggregate:
         added = entries.setdefault(key, entry)
         if self._file_is_protected:
             self._changes[key] = _EntryChange(added)
-        self.update_entries(list(entries.values()))
+        try:
+            self.update_entries(list(entries.values()))
+        except OSError:
+            self._protect_file()
+            self.update_entries(list(entries.values()))
 
     def _save_into_stored_list(self, state: FileState) -> None:
         try:
@@ -233,12 +263,15 @@ class FileStateAggregate:
         try:
             stored_state = self.repository.load()
         except FileNotFoundError:
-            return state
+            return self._without_removed_elsewhere(state)
         except ValueError as exc:
             self._log_invalid_state(exc)
-            return state
+            return self._without_removed_elsewhere(state)
         stored = _by_key(stored_state.file_entries)
         before = self._last_known_entries()
+        self._keep_added_in_both(
+            stored_state, _keys(state.file_entries) - before.keys()
+        )
         self._remember_removed_elsewhere(self._state, stored_state)
         merged = [
             _EntryChange.between(before.get(key), entry).applied_to(stored[key])
@@ -250,6 +283,18 @@ class FileStateAggregate:
         known = _keys([*self._state.file_entries, *state.file_entries])
         added_elsewhere = [entry for key, entry in stored.items() if key not in known]
         return FileState([*merged, *added_elsewhere])
+
+    def _keep_added_in_both(self, stored: FileState, added: "Iterable[str]") -> None:
+        self._keys_not_shown_yet |= _keys(stored.file_entries).intersection(added)
+
+    def _without_removed_elsewhere(self, state: FileState) -> FileState:
+        return FileState(
+            [
+                entry
+                for entry in state.file_entries
+                if entry.identity_key not in self._removed_elsewhere
+            ]
+        )
 
     def _last_known_entries(self) -> dict[str, FileEntry]:
         return self._removed_elsewhere | _by_key(self._state.file_entries)
@@ -284,6 +329,7 @@ class FileStateAggregate:
             )
 
     def reload(self) -> None:
+        self._state = self._without_removed_elsewhere(self._state)
         self._load_state()
         self._keys_not_shown_yet = frozenset()
         self._removed_elsewhere.clear()

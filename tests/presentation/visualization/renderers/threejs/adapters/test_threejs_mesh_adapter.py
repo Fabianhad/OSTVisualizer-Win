@@ -306,6 +306,63 @@ class ThreejsExportLayerTests(unittest.TestCase):
         )
         # Extents below one unit are framed as one unit.
         self.assertEqual(tiny["camera"]["position"], [0.25, 0.25 + 1.5, -0.25 - 1.0])
+        for longest, bounds in (
+            ("y", (10.0, 14.0, 20.0, 60.0, 5.0, 9.0)),
+            ("z", (10.0, 14.0, 20.0, 30.0, 5.0, 45.0)),
+        ):
+            with self.subTest(longest=longest):
+                camera = adapter.build_scene_data([], bounds, "Camera")["camera"]
+                x, height, z = camera["target"]
+                self.assertEqual(camera["position"], [x, height + 60.0, z - 40.0])
+
+    def test_a_mesh_without_ids_is_listed_in_no_group(self):
+        keys = (
+            "takeoff_uid",
+            "page_uid",
+            "condition_uid",
+            "area_uid",
+            "layer_uid",
+            "cdn_type_uid",
+        )
+        for metadata in ({}, dict.fromkeys(keys)):
+            with self.subTest(metadata=metadata):
+                scene = ThreejsMeshAdapter(ColorService()).build_scene_data(
+                    [(_triangle(), metadata)], (0.0, 1.0, 0.0, 1.0, 0.0, 1.0), "Blank"
+                )
+                self.assertNotIn("conditions", scene)
+                self.assertNotIn("areas", scene)
+                (geometry,) = scene["geometries"]
+                self.assertEqual({geometry[key] for key in keys}, {""})
+
+    def test_a_condition_without_details_is_listed_with_blanks(self):
+        keys = ("name", "layer_uid", "cdn_type_uid", "condition_color")
+        for details in ({}, {**dict.fromkeys(keys), "condition_ref_no": None}):
+            with self.subTest(details=details):
+                scene = ThreejsMeshAdapter(ColorService()).build_scene_data(
+                    [(_triangle(), {"condition_uid": "c", **details})],
+                    (0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
+                    "Blank",
+                )
+                (condition,) = scene["conditions"]
+                self.assertEqual(
+                    [
+                        condition[key]
+                        for key in ("name", "layer_uid", "cdn_type_uid", "color")
+                    ],
+                    [""] * 4,
+                )
+                self.assertEqual(condition["ref_no"], 0)
+
+    def test_a_page_image_layer_without_an_id_is_not_listed(self):
+        for image in ({"name": "Image"}, {"uid": "", "name": "Image"}):
+            with self.subTest(image=image):
+                scene = ThreejsMeshAdapter(ColorService()).build_scene_data(
+                    [(_triangle(), _metadata())],
+                    (0.0, 1.0, 0.0, 1.0, 0.0, 1.0),
+                    "Page image",
+                    page_image_layer=image,
+                )
+                self.assertNotIn("layers", scene)
 
     def test_threejs_adapter_convert_mesh_splits_creased_vertices_and_defaults_metadata(
         self,

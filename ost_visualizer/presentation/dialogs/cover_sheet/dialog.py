@@ -117,6 +117,7 @@ from ...texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_JOB_STATUS_CHANGES_WERE_SAVED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED,
 )
+from ...utils.annotation_text_refusal import refuse_unstorable_notes
 from ...utils.button_policy import apply_no_highlight_button_policy
 from ...utils.combo_identity import (
     AmbiguousComboIdentityError,
@@ -1552,6 +1553,9 @@ class CoverSheetDialog(QtWidgets.QDialog):
                     self, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message, validation=True
                 )
                 return
+        if refuse_unstorable_notes(self, self.edit_notes.toPlainText()):
+            self.edit_notes.setFocus()
+            return
         blank_folder = self._blank_folder_item()
         if blank_folder is not None:
             self._tab_widget.setCurrentIndex(0)

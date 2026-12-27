@@ -359,13 +359,21 @@ class RemoteChangeReconciliationService:
 
     def _name_damaged_shared_rows(self, hydrated: HydratedDatabaseChangeBatch) -> None:
         database_id = hydrated.batch.database_id
-        named = self._named_shared_rows.get(database_id, set())
         found = hydrated.damaged_shared_rows
         read = _tables_read_whole(hydrated)
         self._named_shared_rows[database_id] = {
-            row for row in named if row.table not in read
-        }.union(found)
+            row
+            for row in self._named_shared_rows.get(database_id, set())
+            if row.table not in read or row in found
+        }
+        self.name_damaged_shared_rows(database_id, found)
+
+    def name_damaged_shared_rows(
+        self, database_id: str, found: tuple[DamagedRow, ...]
+    ) -> None:
+        named = self._named_shared_rows.setdefault(database_id, set())
         new = [row for row in found if row not in named]
+        named.update(new)
         if new:
             self._event_bus.publish(
                 AppEvents.STATUS_NOTICE,

@@ -6,8 +6,8 @@ from typing import Any
 from ...domain.services.annotation_text_storage import annotation_text_from_bytes
 from ...domain.services.ost_text_values import format_ost_datetime, format_ost_decimal
 from ..mdb.components.serialization import (
-    ANNOTATION_TEXT_BLOB_TABLES,
     TEXT_BLOB_ENCODING,
+    WINDOWS_1252_BLOB_COLUMNS,
 )
 
 _MAX_INTEGER_FORMATTED_FLOAT = 1e15
@@ -54,7 +54,7 @@ def serialize_row(
         value = row[i]
         decode = (
             annotation_text_from_bytes
-            if table in ANNOTATION_TEXT_BLOB_TABLES and col_name == "Name"
+            if (table, col_name) in WINDOWS_1252_BLOB_COLUMNS
             else _decode_text_blob
         )
         result[col_name] = serialize_value(value, col_type, decode=decode)

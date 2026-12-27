@@ -186,6 +186,9 @@ class _ProjectData:
     def get_bid_conditions(self):
         return self.conditions
 
+    def get_bid_conditions_on_listed_layers(self):
+        return self.conditions
+
 
 class ExportServiceFailureBoundaryTests(unittest.TestCase):
     def setUp(self):

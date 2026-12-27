@@ -13,6 +13,9 @@ from PySide6 import QtGui, QtWidgets
 from shiboken6 import delete, isValid
 
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.services.project_write_service import (
     WriteReloadResult,
 )
@@ -70,11 +73,16 @@ from ost_visualizer.presentation.texts import (
 )
 from ost_visualizer.presentation.utils.dock_items import DOCK_TOOLBARS
 from ost_visualizer.presentation.utils.messagebox import DB_LOCKED_HINT
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.helpers.call_recorder import bound_call_options
+from tests.helpers.raised import fail_with
 from tests.helpers.sql.database_foundation_support import (
     _app as _database_foundation_support__app,
     _IconProvider as _database_foundation_support__IconProvider,
 )
+from tests.helpers.uncertain_save import RecordedSaves
 from tests.helpers.workspace_state import make_workspace_state_model
 from tests.presentation.dialogs.options.preference_support import (
     _app as _preferences_support__app,
@@ -290,6 +298,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 pass
 
         controller = MenuController.__new__(MenuController)
+        controller.handlers = SimpleNamespace(ui_event=RecordedSaves())
         controller._resolve_project_tree_file_path = lambda: "projects.mdb"
         controller._resolve_target_project_uid = lambda: "project-1"
         target_identity = (object(), object())
@@ -406,7 +415,9 @@ class MenuControllerPreferenceTests(unittest.TestCase):
             controller._new_project()
         self.assertEqual(continued, [])
 
-    def _run_access_new_project(self, *, result, create_result=None, during_exec=None):
+    def _run_access_new_project(
+        self, *, result, create_result=None, during_exec=None, commit_error=None
+    ):
         """Run the Access new-project flow against a live window and dialog."""
         window = QtWidgets.QWidget()
         self.addCleanup(window.deleteLater)
@@ -428,6 +439,7 @@ class MenuControllerPreferenceTests(unittest.TestCase):
                 return {"job_name": "Accepted"}
 
         controller = MenuController.__new__(MenuController)
+        controller.handlers = SimpleNamespace(ui_event=RecordedSaves())
         controller._resolve_project_tree_file_path = lambda: state["file_path"]
         controller._resolve_target_project_uid = lambda: state["project_uid"]
         controller.project_data = SimpleNamespace(
@@ -451,8 +463,12 @@ class MenuControllerPreferenceTests(unittest.TestCase):
         )
         controller._project_write_service = SimpleNamespace(
             uses_sql_collaboration_mutations=lambda _file_path: False,
-            create_bid_result=lambda file_path, project_uid, updates: (
-                created.append((file_path, project_uid, updates)) or create_result
+            create_bid_result=mock.Mock(
+                side_effect=lambda file_path, project_uid, updates: (
+                    (created.append((file_path, project_uid, updates)) or create_result)
+                    if commit_error is None
+                    else fail_with(commit_error)
+                )
             ),
         )
         controller._project_read_service = SimpleNamespace(
@@ -499,7 +515,24 @@ class MenuControllerPreferenceTests(unittest.TestCase):
             controller._new_project()
         run.warning = warning
         run.critical = critical
+        run.reloads = controller.handlers.ui_event.reloads
         return run
+
+    def test_access_new_project_of_a_failed_commit_is_told_and_closes(self):
+        with self.assertLogs("ost_visualizer", "WARNING"):
+            run = self._run_access_new_project(
+                result=QtWidgets.QDialog.DialogCode.Accepted,
+                commit_error=DatabaseCommitError("HY000"),
+            )
+        # An open window would create the same bid once more.
+        self.assertEqual(run.may_close, [True])
+        self.assertEqual(run.reloads, ["projects.mdb"])
+        run.critical.assert_not_called()
+        run.warning.assert_called_once_with(
+            run.dialog,
+            "New Project",
+            UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+        )
 
     def test_access_new_project_creates_the_bid_before_the_dialog_closes(self):
         run = self._run_access_new_project(
@@ -1271,7 +1304,7 @@ class ExportMenuStateTests(unittest.TestCase):
         controller = _controller(_UiState(bid_ref), project_data)
         self.assertTrue(controller._should_enable_pdf_export())
 
-    def test_pdf_export_disables_without_a_valid_selected_page(self):
+    def test_pdf_export_is_offered_for_pages_without_a_stored_size(self):
         bid_ref = BidRef("db.mdb", "bid-1")
         project_data = _ProjectData(bid_ref)
         pages = {
@@ -1283,6 +1316,8 @@ class ExportMenuStateTests(unittest.TestCase):
         project_data.selected_page_uids = ["zero-width", "zero-height", "missing"]
         project_data.get_page = pages.get
         controller = _controller(_UiState(bid_ref), project_data)
+        self.assertTrue(controller._should_enable_pdf_export())
+        project_data.selected_page_uids = ["missing"]
         self.assertFalse(controller._should_enable_pdf_export())
         project_data.selected_page_uids = []
         self.assertFalse(controller._should_enable_pdf_export())
@@ -1850,6 +1885,7 @@ class BidLockPermissionTests(unittest.TestCase):
         criticals = []
         renames = []
         controller = MenuController.__new__(MenuController)
+        controller.handlers = SimpleNamespace(ui_event=RecordedSaves())
         controller.window = SimpleNamespace(
             project_view=SimpleNamespace(
                 schedule_rename=lambda uid, file_path: renames.append((uid, file_path))
@@ -1901,6 +1937,7 @@ class BidLockPermissionTests(unittest.TestCase):
     def test_new_folder_schedules_rename_with_target_database(self):
         renames = []
         controller = MenuController.__new__(MenuController)
+        controller.handlers = SimpleNamespace(ui_event=RecordedSaves())
         controller.window = SimpleNamespace(
             project_view=SimpleNamespace(
                 schedule_rename=lambda uid, file_path: renames.append((uid, file_path))
@@ -1931,9 +1968,40 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertEqual(controller._deferred_persistence.flushes, ["db.mdb"])
         self.assertEqual(renames, [("project-new", "db.mdb")])
 
+    def test_new_folder_of_a_failed_commit_is_told_as_uncertain(self):
+        renames = []
+        controller = MenuController.__new__(MenuController)
+        saves = RecordedSaves()
+        controller.handlers = SimpleNamespace(ui_event=saves)
+        controller.window = SimpleNamespace(
+            project_view=SimpleNamespace(schedule_rename=lambda *a: renames.append(a))
+        )
+        controller.ui_access_manager = SimpleNamespace(
+            can_create_project=lambda _file_path: True
+        )
+        controller._deferred_persistence = _permissions__FakeDeferredPersistence()
+        create = mock.Mock(side_effect=DatabaseCommitError("HY000"))
+        controller._project_write_service = SimpleNamespace(
+            uses_sql_collaboration_mutations=lambda _database_id: False,
+            create_project_result=create,
+        )
+        module = "ost_visualizer.presentation.controllers.menu_controller"
+        with (
+            self.assertLogs("ost_visualizer", "WARNING"),
+            patch(f"{module}.show_error") as critical,
+        ):
+            controller.new_folder_in("db.mdb")
+        create.assert_called_once()
+        critical.assert_not_called()
+        self.assertEqual((saves.reloads, renames), (["db.mdb"], []))
+        self.assertEqual(
+            saves.notices, [UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE]
+        )
+
     def test_new_folder_reports_write_failure_without_scheduling_rename(self):
         renames = []
         controller = MenuController.__new__(MenuController)
+        controller.handlers = SimpleNamespace(ui_event=RecordedSaves())
         controller.window = SimpleNamespace(
             project_view=SimpleNamespace(
                 schedule_rename=lambda uid, file_path: renames.append((uid, file_path))
@@ -2387,6 +2455,7 @@ class _RealMenuHarness:
         self.handlers.ui_event.refresh_backout_action = lambda: (
             self.backout_refreshes.append(1)
         )
+        self.handlers.ui_event.save_or_reload = RecordedSaves().save_or_reload
         self.handlers.ui_event.can_renumber_conditions = lambda: self.env.can_renumber
         self.handlers.ui_event.can_delete_current_page = lambda: (
             self.env.can_delete_page
@@ -2988,7 +3057,7 @@ class MenuControllerRealMenuProjectionTests(unittest.TestCase):
             (
                 "Page without size",
                 _real_menu_scenario_zero_size_page,
-                {"export_as_pdf"},
+                set(),
                 True,
             ),
         ]
@@ -3948,10 +4017,10 @@ class MenuControllerSecondPassResolverTests(unittest.TestCase):
         project_data.page.height_pts = 0.5
         self.assertIs(controller._should_enable_pdf_export(), True)
         project_data.page.width_pts = 0
-        self.assertIs(controller._should_enable_pdf_export(), False)
+        self.assertIs(controller._should_enable_pdf_export(), True)
         project_data.page.width_pts = 612
         project_data.page.height_pts = 0
-        self.assertIs(controller._should_enable_pdf_export(), False)
+        self.assertIs(controller._should_enable_pdf_export(), True)
         project_data.current_bid_ref = BidRef("db.mdb", "other")
         self.assertIsNone(controller._active_selected_bid_ref())
         self.assertIs(controller._should_enable_export(), False)
@@ -4352,7 +4421,8 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
                 create_new_bid_lease_session=lambda *args: (
                     log.append(("lease_session", args)) or lease_session
                 )
-            )
+            ),
+            ui_event=RecordedSaves(),
         )
         executed = []
 
@@ -4597,6 +4667,36 @@ class MenuControllerNewProjectContractTests(unittest.TestCase):
                 ("save_pay_classes", "db.mdb", "ch-3"),
             ],
         )
+
+    def test_the_lists_of_the_dialog_say_that_a_failed_commit_is_uncertain(self):
+        def drive(controller, dialog):
+            write, saves = controller._project_write_service, controller.handlers
+            sources = dialog.kwargs["sources"]
+            for save, name in (
+                (sources.save_job_statuses_fn, "save_job_statuses"),
+                (sources.save_employees_fn, "save_employees_result"),
+                (sources.save_pay_classes_fn, "save_pay_classes"),
+            ):
+                failed = mock.Mock(side_effect=DatabaseCommitError("HY000"))
+                setattr(write, name, failed)
+                saves.ui_event.reloads.clear()
+                with (
+                    self.subTest(name),
+                    self.assertLogs("ost_visualizer", "WARNING"),
+                    self.assertRaises(RuntimeError) as uncertain,
+                ):
+                    save({"new": ["x"]})
+                self.assertEqual(
+                    str(uncertain.exception),
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                )
+                failed.assert_called_once_with("db.mdb", {"new": ["x"]})
+                self.assertEqual(saves.ui_event.reloads, ["db.mdb"])
+            shown.append(dialog)
+
+        shown = []
+        self._launch(during_exec=drive)
+        self.assertEqual(len(shown), 1)
 
     def test_dialog_saves_need_edit_permission_and_a_successful_deferred_flush(self):
         for case, allowed, flush_ok, expect_write in (
@@ -5558,6 +5658,7 @@ class MenuControllerSecondPassResidualTests(unittest.TestCase):
     def test_new_folder_schedules_the_rename_with_the_text_of_the_created_uid(self):
         renames = []
         controller = MenuController.__new__(MenuController)
+        controller.handlers = SimpleNamespace(ui_event=RecordedSaves())
         controller.window = SimpleNamespace(
             project_view=SimpleNamespace(
                 schedule_rename=lambda uid, path: renames.append((uid, path))

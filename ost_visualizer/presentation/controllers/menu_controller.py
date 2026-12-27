@@ -798,10 +798,7 @@ class MenuController:
         if not self._active_selected_bid_ref():
             return False
         selected_pages = self.project_data.get_selected_page_uids()
-        return any(
-            page and page.width_pts > 0 and page.height_pts > 0
-            for page in (self.project_data.get_page(uid) for uid in selected_pages)
-        )
+        return any(self.project_data.get_page(uid) for uid in selected_pages)
 
     def _should_enable_summary_csv_export(self) -> bool:
         return bool(
@@ -1008,9 +1005,17 @@ class MenuController:
             ):
                 result = WriteReloadResult()
             else:
-                result = self._project_write_service.create_bid_result(
-                    file_path, target_project_uid, updates
+                result = self.handlers.ui_event.save_or_reload(
+                    file_path,
+                    lambda: self._project_write_service.create_bid_result(
+                        file_path, target_project_uid, updates
+                    ),
+                    show=lambda message: show_warning(
+                        dialog, MENU_CONTROLLER_TITLE_NEW_PROJECT, message
+                    ),
                 )
+                if result is None:
+                    return True
             return self._report_created_bid(result, dialog)
 
         dialog = CoverSheetDialog(
@@ -1033,7 +1038,12 @@ class MenuController:
                 save_job_statuses_fn=lambda ch: (
                     self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
                     and self._flush_deferred_for_file(file_path)
-                    and self._project_write_service.save_job_statuses(file_path, ch)
+                    and self.handlers.ui_event.save_for_dialog(
+                        file_path,
+                        lambda: self._project_write_service.save_job_statuses(
+                            file_path, ch
+                        ),
+                    )
                 ),
                 save_job_statuses_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
@@ -1061,12 +1071,22 @@ class MenuController:
                 save_employees_fn=lambda ch: (
                     self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
                     and self._flush_deferred_for_file(file_path)
-                    and self._project_write_service.save_employees_result(file_path, ch)
+                    and self.handlers.ui_event.save_for_dialog(
+                        file_path,
+                        lambda: self._project_write_service.save_employees_result(
+                            file_path, ch
+                        ),
+                    )
                 ),
                 save_pay_classes_fn=lambda ch: (
                     self.ui_access_manager.is_allowed(Feature.EDIT_MASTER_DATA)
                     and self._flush_deferred_for_file(file_path)
-                    and self._project_write_service.save_pay_classes(file_path, ch)
+                    and self.handlers.ui_event.save_for_dialog(
+                        file_path,
+                        lambda: self._project_write_service.save_pay_classes(
+                            file_path, ch
+                        ),
+                    )
                 ),
                 save_employees_async_fn=(
                     lambda changes, completed: lease_session.submit_mutation(
@@ -1231,9 +1251,14 @@ class MenuController:
                 ),
             )
             return
-        create_result = self._project_write_service.create_project_result(
-            file_path, COVER_SHEET_HANDLER_TITLE_NEW_PROJECT
+        create_result = self.handlers.ui_event.save_or_reload(
+            file_path,
+            lambda: self._project_write_service.create_project_result(
+                file_path, COVER_SHEET_HANDLER_TITLE_NEW_PROJECT
+            ),
         )
+        if create_result is None:
+            return
         if create_result.refresh_failed:
             show_warning(
                 self.window,

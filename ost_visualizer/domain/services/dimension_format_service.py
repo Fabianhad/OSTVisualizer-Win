@@ -12,6 +12,7 @@ _EIGHTHS_FRACTIONS = {
     7: "7/8",
 }
 MM_PER_INCH = 25.4
+MM_PER_METRE = 1000.0
 
 
 def mm_to_inches(mm: float) -> float:
@@ -97,8 +98,12 @@ def display_to_mm(text: str) -> float | None:
     text = text.strip()
     if not text:
         return 0.0
-    cleaned = text.rstrip("m").rstrip("M").strip()
-    return _finite_float(cleaned)
+    number_text = text.rstrip("m").rstrip("M")
+    number = _finite_float(number_text.strip())
+    if number is None:
+        return None
+    is_metres = len(text) - len(number_text) == 1
+    return _finite_float(number * MM_PER_METRE) if is_metres else number
 
 
 def _match_sign(match: re.Match) -> int:
