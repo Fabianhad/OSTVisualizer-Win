@@ -303,7 +303,7 @@ class LayersSidebarInteractionTests(unittest.TestCase):
             sidebar.close()
             sidebar.deleteLater()
 
-    def test_layers_sidebar_reload_cancels_pending_new_layer_editor(self):
+    def test_layers_sidebar_reload_keeps_the_new_layer_and_the_earlier_selection(self):
         sidebar = BidLayersSidebar(None)
         layer = self._layer("layer-1", "Layer 1", 1)
         sidebar.load_layers([layer])
@@ -313,13 +313,14 @@ class LayersSidebarInteractionTests(unittest.TestCase):
             self.assertIsNotNone(sidebar._pending_new_item)
             self.assertTrue(sidebar._pending_new_editor_connected)
             sidebar.load_layers([layer])
+            self.assertIsNotNone(sidebar._pending_new_item)
+            self.assertTrue(sidebar._pending_new_editor_connected)
+            self.assertEqual(sidebar._table.topLevelItemCount(), 2)
+            sidebar._on_editor_closed()
             self.assertIsNone(sidebar._pending_new_item)
             self.assertFalse(sidebar._pending_new_editor_connected)
             self.assertEqual(sidebar._selected_uid, layer.uid)
             self.assertEqual(sidebar._table.topLevelItemCount(), 1)
-            sidebar._on_add_clicked()
-            self.assertIsNotNone(sidebar._pending_new_item)
-            self.assertEqual(sidebar._table.topLevelItemCount(), 2)
         finally:
             sidebar.clear()
             sidebar.close()
@@ -416,7 +417,7 @@ class LayersSidebarInteractionTests(unittest.TestCase):
             sidebar.close()
             sidebar.deleteLater()
 
-    def test_a_name_typed_when_the_list_closes_or_reloads_is_reported_lost(self):
+    def test_a_name_typed_when_the_list_closes_is_reported_lost(self):
         layers = [self._layer("1", "Old", 1), self._layer("2", "Other", 2)]
 
         def finish(sidebar, editor):
@@ -424,34 +425,27 @@ class LayersSidebarInteractionTests(unittest.TestCase):
             delegate.commitData.emit(editor)
             delegate.closeEditor.emit(editor)
 
-        def close(sidebar, editor):
-            sidebar.set_interactive(False)
-            finish(sidebar, editor)
+        for typed, lost in (("New", 1), ("Old", 0), ("  ", 0)):
+            with self.subTest(typed=typed):
+                sidebar = BidLayersSidebar(None)
+                self.addCleanup(delete, sidebar)
+                reported, renamed = [], []
+                sidebar.typed_name_lost.connect(lambda r=reported: r.append(1))
+                sidebar.layer_renamed.connect(lambda *args, r=renamed: r.append(1))
+                sidebar.load_layers(layers)
+                sidebar._start_edit(0)
+                editor = sidebar.table.itemWidget(sidebar.table.currentItem(), 1)
+                editor.setText(typed)
+                sidebar.set_interactive(False)
+                finish(sidebar, editor)
+                self.assertEqual((len(reported), renamed), (lost, []))
+                self.assertEqual(sidebar.table.topLevelItem(0).text(1), "Old")
 
-        def reload(sidebar, _editor):
-            sidebar.load_layers(layers)
-
-        for name, end in (("close", close), ("reload", reload)):
-            for typed, lost in (("New", 1), ("Old", 0), ("  ", 0)):
-                with self.subTest(name, typed=typed):
-                    sidebar = BidLayersSidebar(None)
-                    self.addCleanup(delete, sidebar)
-                    reported, renamed = [], []
-                    sidebar.typed_name_lost.connect(lambda r=reported: r.append(1))
-                    sidebar.layer_renamed.connect(lambda *args, r=renamed: r.append(1))
-                    sidebar.load_layers(layers)
-                    sidebar._start_edit(0)
-                    editor = sidebar.table.itemWidget(sidebar.table.currentItem(), 1)
-                    editor.setText(typed)
-                    end(sidebar, editor)
-                    self.assertEqual((len(reported), renamed), (lost, []))
-                    self.assertEqual(sidebar.table.topLevelItem(0).text(1), "Old")
-
-    def test_a_new_layer_row_removed_by_closing_or_reloading_is_reported_lost(self):
+    def test_a_new_layer_row_removed_by_closing_is_reported_lost(self):
         layers = [self._layer("1", "Old", 1)]
         for name, end, lost in (
             ("close", lambda sidebar: sidebar.set_interactive(False), 1),
-            ("reload", lambda sidebar: sidebar.load_layers(layers), 1),
+            ("reload", lambda sidebar: sidebar.load_layers(layers), 0),
             ("stay open", lambda sidebar: sidebar.set_interactive(True), 0),
             ("user leaves", lambda sidebar: sidebar._on_editor_closed(), 0),
         ):
@@ -916,14 +910,16 @@ class LayersSidebarRowActionTests(unittest.TestCase):
         self.assertIsNone(sidebar.selected_layer_uid())
         self.assertNotIn("move_up", self._enabled(sidebar))
 
-    def test_a_reload_while_the_first_layer_is_typed_leaves_an_empty_list(self):
+    def test_a_reload_while_the_first_layer_is_typed_keeps_only_its_row(self):
         sidebar = self._sidebar()
         sidebar.load_layers([])
         sidebar._on_add_clicked()
         self.app.processEvents()
         sidebar.load_layers([])
-        self.assertEqual(sidebar.table.topLevelItemCount(), 0)
+        self.assertEqual(sidebar.table.topLevelItemCount(), 1)
         self.assertEqual(self._enabled(sidebar), ["add"])
+        sidebar._on_editor_closed()
+        self.assertEqual(sidebar.table.topLevelItemCount(), 0)
 
     def test_a_cleared_list_keeps_nothing_of_the_closed_bid(self):
         for wish in (None, "5"):
@@ -952,3 +948,162 @@ class LayersSidebarRowActionTests(unittest.TestCase):
         sidebar.show_unread()
         sidebar.clear()
         self.assertFalse(sidebar.is_unread)
+
+
+class TypedLayerNameTests(unittest.TestCase):
+    """A name being typed survives a refresh, or the user is told that it is lost."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _master_data_support__app()
+
+    def load(self, sidebar, *, walls=True, bid="7", locked=False, name="Walls"):
+        sidebar.load_layers(
+            [
+                BidLayer(uid, bid, text, True, rank, is_locked=locked)
+                for rank, (uid, text) in enumerate(
+                    (("1", name), ("2", "Doors"), ("3", "Roof")), 1
+                )
+                if walls or uid != "1"
+            ]
+        )
+
+    def typing(self, kind, text=None):
+        sidebar = BidLayersSidebar(None)
+        self.addCleanup(delete, sidebar)
+        self.addCleanup(sidebar.close)
+        self.load(sidebar)
+        sidebar.set_interactive(True)
+        sidebar.resize(300, 300)
+        sidebar.show()
+        self.app.processEvents()
+        told = []
+        sidebar.typed_name_lost.connect(lambda: told.append("lost"))
+        sidebar.typed_name_dropped.connect(lambda: told.append("dropped"))
+        sidebar.layer_renamed.connect(lambda *args: told.append(args))
+        sidebar.layer_added.connect(lambda *args: told.append(args))
+        if kind == "new":
+            sidebar.set_pending_selection("2")
+            sidebar._on_add_clicked()
+        else:
+            sidebar._start_edit(0)
+        if text is not None:
+            self.editor(sidebar).setText(text)
+        return sidebar, told
+
+    def editor(self, sidebar):
+        self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        editors = [
+            editor
+            for editor in sidebar.table.viewport().findChildren(QtWidgets.QLineEdit)
+            if editor.isVisible()
+        ]
+        self.assertLessEqual(len(editors), 1)
+        return editors[0] if editors else None
+
+    def names(self, sidebar):
+        table = sidebar.table
+        return [
+            table.topLevelItem(row).text(1) for row in range(table.topLevelItemCount())
+        ]
+
+    def test_a_refresh_keeps_the_field_the_text_and_the_cursor(self):
+        for kind in ("new", "rename"):
+            for text, anchor, cursor in (
+                ("New \U0001f600 name", 2, 9),
+                ("New \U0001f600 name", 9, 2),
+                ("New name", 5, 5),
+                ("New name", 0, 8),
+                ("", 0, 0),
+                (" ", 1, 1),
+            ):
+                with self.subTest(kind, text=text, anchor=anchor, cursor=cursor):
+                    sidebar, told = self.typing(kind, text)
+                    self.editor(sidebar).setSelection(anchor, cursor - anchor)
+                    for _refresh in range(2):
+                        self.load(sidebar)
+                    editor = self.editor(sidebar)
+                    self.assertEqual(editor.text(), text)
+                    self.assertEqual(editor.cursorPosition(), cursor)
+                    self.assertEqual(editor.selectionLength(), abs(cursor - anchor))
+                    self.assertIs(self.app.focusWidget(), editor)
+                    self.assertEqual(told, [])
+
+    def test_a_kept_name_is_saved_by_enter_and_given_up_by_escape(self):
+        for kind, saved in (("new", ("New name", 2)), ("rename", ("1", "New name"))):
+            for key, requested in (
+                (QtCore.Qt.Key.Key_Return, [saved]),
+                (QtCore.Qt.Key.Key_Escape, []),
+            ):
+                with self.subTest(kind, key=key):
+                    sidebar, told = self.typing(kind, "New name")
+                    self.load(sidebar, name="By Bob")
+                    QTest.keyClick(self.editor(sidebar), key)
+                    self.app.processEvents()
+                    self.assertEqual(told, requested)
+                    self.assertIsNone(self.editor(sidebar))
+                    self.assertEqual(len(self.names(sidebar)), 3)
+                    if not requested:
+                        self.assertEqual(self.names(sidebar)[0], "By Bob")
+
+    def test_a_refresh_by_the_save_itself_does_not_open_the_field_again(self):
+        for kind, signal in (("new", "layer_added"), ("rename", "layer_renamed")):
+            with self.subTest(kind):
+                sidebar, told = self.typing(kind, "New name")
+                getattr(sidebar, signal).connect(
+                    lambda *_args, panel=sidebar: self.load(panel)
+                )
+                QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertIsNone(self.editor(sidebar))
+                self.assertEqual(len(told), 1)
+                self.assertEqual(self.names(sidebar), ["Walls", "Doors", "Roof"])
+
+    def test_a_field_nobody_typed_in_shows_the_new_stored_name(self):
+        sidebar, told = self.typing("rename")
+        self.load(sidebar, name="By Bob")
+        self.assertEqual(self.editor(sidebar).text(), "By Bob")
+        self.assertEqual(self.editor(sidebar).selectedText(), "By Bob")
+        QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertEqual(told, [])
+
+    def test_a_name_whose_layer_can_not_be_edited_any_more_is_told_once(self):
+        cases = (
+            ("deleted", {"walls": False}, "dropped"),
+            ("locked", {"locked": True}, "dropped"),
+            ("another bid", {"bid": "8"}, "dropped"),
+            ("right lost", {}, "lost"),
+        )
+        for name, change, signal in cases:
+            for text, lost in (("New", [signal]), ("  ", []), (None, [])):
+                with self.subTest(name, text=text):
+                    sidebar, told = self.typing("rename", text)
+                    if name == "right lost":
+                        sidebar.set_interactive(False)
+                    self.load(sidebar, **change)
+                    self.assertEqual(told, lost)
+                    self.assertIsNone(self.editor(sidebar))
+                    self.load(sidebar)
+                    self.assertEqual(told, lost)
+
+    def test_a_new_layer_never_moves_to_another_bid(self):
+        sidebar, told = self.typing("new", "New name")
+        self.load(sidebar, bid="8")
+        self.assertEqual(told, ["dropped"])
+        self.assertIsNone(self.editor(sidebar))
+        self.assertEqual(self.names(sidebar), ["Walls", "Doors", "Roof"])
+
+    def test_an_emptied_or_unread_panel_tells_once_that_the_name_is_lost(self):
+        for end in (BidLayersSidebar.clear, BidLayersSidebar.show_unread):
+            for kind in ("new", "rename"):
+                for text, lost in (("New", ["dropped"]), ("  ", []), (None, [])):
+                    with self.subTest(end.__name__, kind=kind, text=text):
+                        sidebar, told = self.typing(kind, text)
+                        end(sidebar)
+                        end(sidebar)
+                        self.assertEqual(self.names(sidebar), [])
+                        self.load(sidebar)
+                        self.app.processEvents()
+                        self.assertEqual(told, lost)
+                        self.assertIsNone(self.editor(sidebar))

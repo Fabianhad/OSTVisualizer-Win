@@ -14,6 +14,9 @@ from ....application.dtos.import_result import (
     ImportResult,
     ImportStatus,
 )
+from ....application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ....domain.entities.file_extensions import OSP_IMAGE_EXTENSIONS
 from ....domain.services.file_names import bid_name_for_filename
 from ....presentation.visualization.exporters import ost_cab
@@ -275,6 +278,8 @@ class OspImporter:
                 return self._ost_importer.import_ost(
                     str(ost_path), target_db_path, target_project_uid
                 )
+        except DatabaseCommitError:
+            raise
         except _OspFormatError as exc:
             _log_refused_osp(osp_file_path, exc)
             return _DAMAGED_OSP

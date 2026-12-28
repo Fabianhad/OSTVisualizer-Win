@@ -1457,6 +1457,7 @@ class MdbConnectionManagerHandleHealthTests(unittest.TestCase):
             SystemExit,
             _Abort,
             asyncio.CancelledError,
+            GeneratorExit,
         ):
             with self.subTest(exception=exception_type.__name__):
                 manager = MdbConnectionManager()

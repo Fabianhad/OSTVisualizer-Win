@@ -1,7 +1,7 @@
 import logging
 import uuid
 from collections.abc import Callable
-from typing import TypedDict, Unpack
+from typing import TypedDict, TypeVar, Unpack
 
 from ...application.dtos.ai_changeset_write_dtos import (
     AiChangesetCommit,
@@ -47,6 +47,7 @@ from ...domain.services.uom_service import (
 )
 from ...shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from ..texts import (
     AI_CHANGESET_APPLIER_LABEL_AI_PAGE_SCALE,
@@ -70,14 +71,18 @@ from ..texts import (
     LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ,
 )
 from ..utils.keyword_options import reject_unknown_options
+from ..utils.uncertain_save import save_or_reload
 from .ai_changeset_approval import ApplyOutcome
 from .undo_redo_service import UndoRedoService
+
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 ERROR_FEATURE_DENIED = "feature_denied"
 ERROR_LOCKED_BID = "locked_bid"
 ERROR_LEASE_CONFLICT = "lease_conflict"
 ERROR_APPLY_FAILED = "apply_failed"
+ERROR_UNCERTAIN_SAVE = "uncertain_save"
 AI_SLAB_COLOR = 33023
 _COMMITTED = {
     MutationOutcomeStatus.COMMITTED,
@@ -116,11 +121,17 @@ def _ignore_undo_refusal(
     return None
 
 
+def _tell_uncertain_save(_database_id: str, show: Callable[[str], None] | None) -> None:
+    if show is not None:
+        show(UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE)
+
+
 class AiChangesetApplierHooks(TypedDict, total=False):
     audit: Callable[[str, dict], None]
     record_assumptions: Callable[[tuple[Assumption, ...]], None]
     apply_blocked: Callable[[str], str]
     undo_refused: Callable[[str, str, Callable[[], bool]], None]
+    recover_uncertain_save: Callable[[str, Callable[[str], None] | None], None]
 
 
 class AiChangesetApplier:
@@ -154,6 +165,9 @@ class AiChangesetApplier:
         self._record_assumptions = hooks.get("record_assumptions", _ignore_assumptions)
         self._apply_blocked = hooks.get("apply_blocked", _never_blocked)
         self._undo_refused = hooks.get("undo_refused", _ignore_undo_refusal)
+        self._recover_uncertain_save = hooks.get(
+            "recover_uncertain_save", _tell_uncertain_save
+        )
         self._session_folders: dict[tuple[str, str], str] = {}
         self._undo_entries: dict[str, object] = {}
 
@@ -235,10 +249,37 @@ class AiChangesetApplier:
             self._audit("undone", {"changeset_id": uid})
             done(ApplyOutcome(True, record))
 
+        def recover() -> None:
+            self._recover_uncertain_save(changeset.database_id, None)
+            self._undo_entries.pop(uid, None)
+            done(
+                ApplyOutcome(
+                    False,
+                    None,
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                    ERROR_UNCERTAIN_SAVE,
+                )
+            )
+
         if changeset.kind == KIND_SCALE:
-            self._run_scale_undo(changeset, record, finished)
+            self._run_scale_undo(changeset, record, finished, recover)
         else:
-            self._run_elements_undo(changeset, record, finished)
+            self._run_elements_undo(changeset, record, finished, recover)
+
+    def _recover_uncertain_apply(self, changeset: AiChangeset, done: Done) -> None:
+        messages: list[str] = []
+        self._recover_uncertain_save(changeset.database_id, messages.append)
+        done(ApplyOutcome(False, None, "\n".join(messages), ERROR_UNCERTAIN_SAVE))
+
+    @staticmethod
+    def _save_local(
+        save: Callable[[], T],
+        finished: Callable[[T], None],
+        recover: Callable[[], None],
+    ) -> None:
+        saved = save_or_reload(lambda: (save(),), recover)
+        if saved is not None:
+            finished(*saved)
 
     def _apply_elements(self, changeset: AiChangeset, done: Done) -> None:
         conditions = changeset.resolved_conditions()
@@ -331,10 +372,12 @@ class AiChangesetApplier:
                 lambda result: finished(_commit_from_queue(result)),
             )
             return
-        finished(
-            self._write.execute_ai_changeset_local(
+        self._save_local(
+            lambda: self._write.execute_ai_changeset_local(
                 changeset.database_id, str(changeset.bid_uid), plan
-            )
+            ),
+            finished,
+            lambda: self._recover_uncertain_apply(changeset, done),
         )
 
     def _unread_for_new_conditions(self) -> str:
@@ -409,12 +452,14 @@ class AiChangesetApplier:
                 ),
             )
             return
-        finished(
-            bool(
+        self._save_local(
+            lambda: bool(
                 self._write.save_page_scale(
                     changeset.database_id, scale.page_uid, scale.sf1, scale.sf2
                 )
-            )
+            ),
+            finished,
+            lambda: self._recover_uncertain_apply(changeset, done),
         )
 
     def _run_elements_undo(
@@ -422,6 +467,7 @@ class AiChangesetApplier:
         changeset: AiChangeset,
         record: AppliedChangeset,
         finished: Callable[[AiChangesetCommit], None],
+        recover: Callable[[], None],
     ) -> None:
         folder_uid = None
         if record.created_folder and record.folder_uid:
@@ -450,10 +496,12 @@ class AiChangesetApplier:
                 lambda result: finished(_commit_from_queue(result)),
             )
             return
-        finished(
-            self._write.execute_ai_changeset_undo_local(
+        self._save_local(
+            lambda: self._write.execute_ai_changeset_undo_local(
                 changeset.database_id, str(changeset.bid_uid), plan
-            )
+            ),
+            finished,
+            recover,
         )
 
     def _run_scale_undo(
@@ -461,6 +509,7 @@ class AiChangesetApplier:
         changeset: AiChangeset,
         record: AppliedChangeset,
         finished: Callable[[AiChangesetCommit], None],
+        recover: Callable[[], None],
     ) -> None:
         previous = record.previous_scale or (0.0, 0.0)
         plan = AiScaleUndoPlan(
@@ -476,10 +525,12 @@ class AiChangesetApplier:
                 callback=lambda result: finished(_commit_from_queue(result)),
             )
             return
-        finished(
-            self._write.execute_ai_scale_undo_local(
+        self._save_local(
+            lambda: self._write.execute_ai_scale_undo_local(
                 changeset.database_id, str(changeset.bid_uid), plan
-            )
+            ),
+            finished,
+            recover,
         )
 
     def _persist_assumptions(self, changeset: AiChangeset) -> None:
@@ -518,7 +569,7 @@ class AiChangesetApplier:
                         changeset.database_id, outcome.success, outcome.message
                     )
                 )
-                if not outcome.success:
+                if not outcome.success and outcome.code != ERROR_UNCERTAIN_SAVE:
                     self._undo_refused(
                         label, outcome.message, lambda: self.discard_undo_entry(uid)
                     )

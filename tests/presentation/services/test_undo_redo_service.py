@@ -1589,6 +1589,60 @@ class RemoteChangeHistoryTests(unittest.TestCase):
         self.assertFalse(self.history.can_undo())
 
 
+class LinkedTakeoffHistoryTests(unittest.TestCase):
+    """A takeoff that a step links to again is followed, but is not part of the step."""
+
+    def setUp(self):
+        self.history = UndoRedoService()
+        self.history.set_active_bid(_HISTORY_BID)
+
+    def test_a_linked_takeoff_is_followed_whichever_way_the_step_was_added(self):
+        for push in ("push", "push_for_bid", "push_local"):
+            with self.subTest(push=push):
+                linked = TakeoffHistoryTarget(_HISTORY_BID, "20", "10")
+                deleted = TakeoffHistoryTarget(_HISTORY_BID, "20", "10")
+                bid = (_HISTORY_BID,) if push == "push_for_bid" else ()
+                getattr(self.history, push)(
+                    *bid, lambda *_: True, lambda *_: True, linked_takeoffs=(linked,)
+                )
+                suspended = self.history.suspend_deleted_takeoffs(
+                    _HISTORY_BID, (deleted,)
+                )
+                self.assertFalse(linked.available)
+                self.history.rebind_restored_takeoffs(
+                    _HISTORY_BID, {("20", "10"): "50"}, suspended
+                )
+                self.assertEqual((linked.uid, linked.available), ("50", True))
+                self.history.clear()
+                self.assertFalse(linked.available)
+
+    def test_a_linked_takeoff_of_an_undone_step_is_followed_too(self):
+        linked = TakeoffHistoryTarget(_HISTORY_BID, "20", "10")
+        self.history.push_local(lambda: True, lambda: True, linked_takeoffs=(linked,))
+        self.history.undo()
+        self.assertTrue(self.history.can_redo())
+        deleted = TakeoffHistoryTarget(_HISTORY_BID, "20", "10")
+        suspended = self.history.suspend_deleted_takeoffs(_HISTORY_BID, (deleted,))
+        self.assertFalse(linked.available)
+        self.history.rebind_restored_takeoffs(
+            _HISTORY_BID, {("20", "10"): "50"}, suspended
+        )
+        self.assertEqual((linked.uid, linked.available), ("50", True))
+
+    def test_a_remote_change_of_a_linked_takeoff_keeps_the_step(self):
+        self.history.push_local(
+            lambda: True,
+            lambda: True,
+            takeoff_targets=(TakeoffHistoryTarget(_HISTORY_BID, "20", "11"),),
+            linked_takeoffs=(TakeoffHistoryTarget(_HISTORY_BID, "20", "10"),),
+        )
+        changed = (("takeoff", "10"),)
+        self.assertEqual(
+            self.history.invalidate_remote_changes(_HISTORY_BID, changed), 0
+        )
+        self.assertTrue(self.history.can_undo())
+
+
 class RefusedHistoryTransitionTests(unittest.TestCase):
     """Phase B: an undo or redo the server refuses because its item changed in another
     session first drops only that entry; the older entries stay usable. The refusal's

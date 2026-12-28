@@ -21,6 +21,8 @@ from ....shared.texts import (
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_PENDING_DATABASE_CHANGES_COULD_NOT_BE,
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_IMPORTED,
     IMPORT_PROJECT_FILES_FROM_ARGS_USE_CASE_MESSAGE_THE_FILE_COULD_NOT_BE_QUEUED,
+    UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from ...dtos.collaboration_dtos import MutationOutcomeStatus, QueuedMutationResult
 from ...dtos.file_import_args import (
@@ -29,6 +31,7 @@ from ...dtos.file_import_args import (
     ProjectFileArgs,
     RejectedProjectFileArg,
 )
+from ...interfaces.i_database_mutation_executor import DatabaseCommitError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -69,6 +72,14 @@ class ProjectFileImportBatchResult:
     @property
     def succeeded(self) -> int:
         return sum(1 for result in self.results if result.success)
+
+    @property
+    def may_have_changed_the_database(self) -> bool:
+        return any(
+            result.success
+            or result.outcome_status == MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+            for result in self.results
+        )
 
     @property
     def failed(self) -> int:
@@ -153,7 +164,6 @@ class ImportProjectFilesFromArgsUseCase:
     ) -> ProjectFileImportBatchResult:
         before_uids = self._project_uids_for_file(target.file_path)
         results = [self._import_file(item, target) for item in args.files]
-        success_count = sum(1 for result in results if result.success)
         selected_project_uid = target.project_uid
         batch = ProjectFileImportBatchResult(
             results=results,
@@ -163,10 +173,10 @@ class ImportProjectFilesFromArgsUseCase:
             import_as_orphaned_due_to_deleted_target=(
                 target.import_as_orphaned_due_to_deleted_target
             ),
-            refresh_pending=bool(success_count),
             project_uids_before=frozenset(before_uids),
         )
-        if refresh_after_import and success_count:
+        batch = replace(batch, refresh_pending=batch.may_have_changed_the_database)
+        if refresh_after_import and batch.refresh_pending:
             return self.refresh_import_result(batch)
         return batch
 
@@ -286,13 +296,15 @@ class ImportProjectFilesFromArgsUseCase:
             return replace(result, refresh_pending=False)
         success_count = result.succeeded
         selected_project_uid = result.selected_project_uid
+        if result.may_have_changed_the_database and (
+            not self._import_service.reload_and_notify(result.target_db_path)
+        ):
+            return replace(
+                result,
+                results=self._mark_successes_refresh_failed(result.results),
+                refresh_pending=False,
+            )
         if success_count:
-            if not self._import_service.reload_and_notify(result.target_db_path):
-                return replace(
-                    result,
-                    results=self._mark_successes_refresh_failed(result.results),
-                    refresh_pending=False,
-                )
             if not result.import_as_orphaned_due_to_deleted_target:
                 selected_project_uid = (
                     selected_project_uid
@@ -339,6 +351,16 @@ class ImportProjectFilesFromArgsUseCase:
                     target.project_uid,
                     refresh=False,
                 )
+        except DatabaseCommitError as error:
+            self._logger.warning(
+                UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED.format(error=error)
+            )
+            return ProjectFileImportResult(
+                source_path=item.path,
+                success=False,
+                message=UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+            )
         except Exception:
             self._logger.exception("Project file import failed for %s", item.path)
             return ProjectFileImportResult(

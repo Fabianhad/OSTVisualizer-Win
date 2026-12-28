@@ -7,12 +7,13 @@ from ...application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
 )
 from ...domain.entities.file_state import normalize_path
+from ...domain.services.file_error_reasons import user_failure_message
 from ...shared.texts import (
+    UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED,
     UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
     UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
 )
 from ..errors import uncertain_save
-from ..texts import UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -20,6 +21,11 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
+
+_UNCERTAIN_SAVE_MESSAGES = {
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
+}
 
 
 def save_or_reload(
@@ -33,6 +39,13 @@ def save_or_reload(
         )
     recover()
     return uncertain
+
+
+def save_failure_message(error: BaseException, fallback: str) -> str:
+    message = str(error)
+    if message in _UNCERTAIN_SAVE_MESSAGES:
+        return message
+    return user_failure_message(error, fallback)
 
 
 def raise_uncertain_save(message: str) -> NoReturn:

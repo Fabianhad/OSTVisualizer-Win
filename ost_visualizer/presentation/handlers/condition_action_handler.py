@@ -70,6 +70,7 @@ from ..texts import (
     CONDITION_ACTION_HANDLER_MESSAGE_THE_ACTIVE_BID_OR_EDIT_ACCESS,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_COMMITTED_CONDITION_RESULT_WAS_INCOMPLETE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
+    CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_CREATED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DELETED_BUT_THE,
     CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_WAS_DUPLICATED_BUT_THE_CONDITIONS,
@@ -625,7 +626,11 @@ class ConditionActionHandler:
         if not result.write_success:
             return None
         if result.refresh_failed:
-            self._warn_condition_type_refresh_failed()
+            self._warn_condition_type_refresh_failed(
+                CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE
+                if changes.get("new")
+                else CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED
+            )
         return result.value
 
     def _save_condition_types_async_from_dialog(
@@ -653,7 +658,10 @@ class ConditionActionHandler:
             lambda _result: completed(False, None),
         )
 
-    def _warn_condition_type_refresh_failed(self) -> None:
+    def _warn_condition_type_refresh_failed(
+        self,
+        message: str = CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
+    ) -> None:
         parent = (
             self._coordinator.conditions_sidebar.window()
             if self._coordinator.conditions_sidebar
@@ -662,7 +670,7 @@ class ConditionActionHandler:
         show_warning(
             parent,
             CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR,
-            CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
+            message,
         )
 
     def _blocked_condition_type_delete_uids_from_dialog(

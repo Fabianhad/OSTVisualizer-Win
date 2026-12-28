@@ -972,7 +972,7 @@ class MdbWriterSqliteTransactionTests(_SqliteWriterCase):
     def test_any_baseexception_rolls_back_and_is_reraised_at_either_depth(self):
         # The policy covers every non-Exception BaseException (CancelledError,
         # custom aborts), not only KeyboardInterrupt/SystemExit.
-        for exception_type in (_Abort, asyncio.CancelledError):
+        for exception_type in (_Abort, asyncio.CancelledError, GeneratorExit):
             with self.subTest(exception=exception_type.__name__, depth="outermost"):
                 writer, database, manager, _schema = self.writer_for(self.DDL)
                 abort = exception_type()

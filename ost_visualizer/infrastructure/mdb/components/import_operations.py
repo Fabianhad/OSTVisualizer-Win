@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from typing import Any
 
+import pyodbc
+
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.services.ost_text_values import parse_ost_datetime
 from ...database.connection_wrapper import ConnectionWrapper
@@ -58,6 +60,7 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
         ],
         target_project_uid: str | None = None,
     ) -> bool:
+        commit_started = False
         try:
             with self._connection(db_path) as conn:
                 max_uid = self._get_max_uid(conn)
@@ -87,10 +90,13 @@ class ImportOperationsMixin(AccessIdentityAllocationMixin):
                 else:
                     remapped.bid_row["BidProjectUID"] = None
                 self._write_to_db(conn, remapped)
+                commit_started = True
                 return True
         except MdbReadError:
             raise
-        except Exception:
+        except Exception as exc:
+            if commit_started and isinstance(exc, pyodbc.Error):
+                raise self._failed_commit(db_path, exc) from None
             self.logger.exception("Failed to write imported OST data to %s", db_path)
             return False
 

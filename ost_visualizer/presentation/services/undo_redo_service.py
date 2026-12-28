@@ -131,6 +131,7 @@ class MutationHistoryEntry:
     forward_sequence: int | None = None
     takeoff_targets: tuple[TakeoffHistoryTarget, ...] = ()
     annotation_targets: tuple[AnnotationHistoryTarget, ...] = ()
+    linked_takeoffs: tuple[TakeoffHistoryTarget, ...] = ()
     label: str = ""
     dependencies: tuple[tuple[str, str], ...] = ()
     tells_refusals: bool = False
@@ -236,6 +237,7 @@ class UndoRedoService:
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
         dependencies: tuple[tuple[str, str], ...] = (),
+        linked_takeoffs: tuple[TakeoffHistoryTarget, ...] = (),
     ) -> None:
         bid_ref = self._active_bid_ref
         if not bid_ref:
@@ -248,6 +250,7 @@ class UndoRedoService:
             annotation_targets,
             label,
             dependencies,
+            linked_takeoffs,
         )
 
     def push_for_bid(
@@ -260,6 +263,7 @@ class UndoRedoService:
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
         dependencies: tuple[tuple[str, str], ...] = (),
+        linked_takeoffs: tuple[TakeoffHistoryTarget, ...] = (),
         tells_refusals: bool = False,
     ) -> MutationHistoryEntry | None:
         if bid_ref != self._active_bid_ref:
@@ -272,6 +276,7 @@ class UndoRedoService:
             annotation_targets,
             label,
             dependencies,
+            linked_takeoffs,
         )
         entry.tells_refusals = tells_refusals
         return entry
@@ -326,6 +331,7 @@ class UndoRedoService:
         annotation_targets: tuple[AnnotationHistoryTarget, ...],
         label: str = "",
         dependencies: tuple[tuple[str, str], ...] = (),
+        linked_takeoffs: tuple[TakeoffHistoryTarget, ...] = (),
     ) -> MutationHistoryEntry:
         entry = MutationHistoryEntry(
             bid_ref,
@@ -335,6 +341,7 @@ class UndoRedoService:
             annotation_targets=annotation_targets,
             label=label,
             dependencies=tuple(dependencies),
+            linked_takeoffs=tuple(linked_takeoffs),
         )
         self._undo_stack.append(entry)
         if len(self._undo_stack) > self._max_size:
@@ -352,6 +359,7 @@ class UndoRedoService:
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         label: str = "",
         dependencies: tuple[tuple[str, str], ...] = (),
+        linked_takeoffs: tuple[TakeoffHistoryTarget, ...] = (),
     ) -> None:
         def submit(
             action: Callable[[], bool],
@@ -408,6 +416,7 @@ class UndoRedoService:
             annotation_targets,
             label,
             dependencies,
+            linked_takeoffs,
         )
         entry.local = True
 
@@ -513,7 +522,7 @@ class UndoRedoService:
                 target
                 for entry in (*self._undo_stack, *self._redo_stack)
                 if entry.bid_ref == bid_ref
-                for target in entry.takeoff_targets
+                for target in (*entry.takeoff_targets, *entry.linked_takeoffs)
             ),
         ]
         suspended = []
@@ -539,7 +548,7 @@ class UndoRedoService:
             id(target)
             for entry in (*self._undo_stack, *self._redo_stack)
             if entry.bid_ref == bid_ref
-            for target in entry.takeoff_targets
+            for target in (*entry.takeoff_targets, *entry.linked_takeoffs)
         }
         replacements = [
             (target, restored[(target.page_uid, target.uid)])
@@ -794,7 +803,11 @@ class UndoRedoService:
             self._undo_stack or self._redo_stack or self._forward_mutations
         )
         for entry in (*self._undo_stack, *self._redo_stack):
-            for target in (*entry.takeoff_targets, *entry.annotation_targets):
+            for target in (
+                *entry.takeoff_targets,
+                *entry.annotation_targets,
+                *entry.linked_takeoffs,
+            ):
                 target.available = False
         self._history_generation += 1
         self._undo_stack.clear()

@@ -17193,6 +17193,7 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
             layer_moved=_Sig(),
             layer_renamed=_Sig(),
             typed_name_lost=_Sig(),
+            typed_name_dropped=_Sig(),
             read_again_requested=_Sig(),
             set_used_layer_uids=Mock(),
         )
@@ -17219,6 +17220,10 @@ class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
         self.assertEqual(
             sidebar.typed_name_lost.callbacks,
             [coordinator._tell_change_stopped_by_bid_lock],
+        )
+        self.assertEqual(
+            sidebar.typed_name_dropped.callbacks,
+            [coordinator._tell_typed_name_dropped],
         )
         self.assertEqual(
             sidebar.read_again_requested.callbacks,
@@ -19173,7 +19178,16 @@ class Sp3a5bWiringTests(unittest.TestCase):
         )
         cases = (
             ("access", None, [general]),
-            ("refused", failed(message="refused"), [general]),
+            (
+                "refused",
+                failed(message="refused"),
+                [
+                    LOCK_REFUSAL_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED.format(
+                        reason="refused"
+                    )
+                ],
+            ),
+            ("refused without a reason", failed(), [general]),
             (
                 "lock held",
                 failed(message="Alice has it", lock_holder=LockHolder("Alice", "PC")),
@@ -24290,9 +24304,8 @@ class Sp3a5dSyncMasterDataSaveTests(unittest.TestCase):
                     env.window,
                     "Refresh Error",
                     (
-                        "The default layer was saved, but the default layer list could "
-                        "not be refreshed. Reopen the database to see the latest "
-                        "default layers."
+                        "The default layer was created and is shown in the list, but "
+                        "the rest of the list could not be refreshed."
                     ),
                 )
             ],
@@ -37400,8 +37413,8 @@ class Sp3a5iLayerAddTests(unittest.TestCase):
         warning.assert_called_once_with(
             coordinator.main_window,
             "Refresh Error",
-            "The layer was created, but the layer list could not be refreshed. "
-            "Reopen the database to see the new layer.",
+            "The layer was created and is shown in the list, but the rest of the list "
+            "could not be refreshed.",
         )
         self.assertEqual(
             coordinator.log[-2:],
@@ -39964,6 +39977,16 @@ class A1fLockRefusalAndFailureTextTests(unittest.TestCase):
             "The condition type changes were saved, but the condition type list "
             "could not be refreshed. Reopen the database to see the latest "
             "condition types.",
+        )
+        with patch(f"{_UEC}.show_warning") as warning:
+            coordinator._save_master_condition_types(
+                "db.ost", {"new": [{"uid": "t1", "name": "Slab"}], "updated": []}
+            )
+        warning.assert_called_once_with(
+            "window",
+            "Refresh Error",
+            "The condition type was created and is shown in the list, but the rest of "
+            "the list could not be refreshed.",
         )
 
     def test_a_failed_direct_page_delete_clears_the_stage_and_explains_why(self):

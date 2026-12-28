@@ -57,6 +57,12 @@ from ..utils.condition_tree_style import (
 from ..utils.messagebox import show_warning
 from ..utils.qt_lifecycle import exec_transient_menu
 from ..utils.theme import get_app_disabled_text_color
+from ..utils.typed_name import (
+    NameDelegate,
+    TypedText,
+    open_name_editor,
+    typed_text,
+)
 from .readable_panel import ReadablePanel
 
 if TYPE_CHECKING:
@@ -78,31 +84,12 @@ _COL_NAME = 1
 _COL_QTY1 = 2
 _COL_QTY2 = 3
 _COL_QTY3 = 4
-_NAME_LOADED_PROPERTY = "name_loaded"
-_NAME_ENTERED_PROPERTY = "name_entered"
 
 
 class _TypedName(NamedTuple):
     kind: str | None
     uid: str
-    stored: str
-    text: str
-    anchor: int
-    cursor: int
-
-    def is_new(self) -> bool:
-        return self.text.strip() not in ("", self.stored.strip())
-
-
-class _NameDelegate(QtWidgets.QStyledItemDelegate):
-    def setEditorData(self, editor, index) -> None:
-        if not editor.property(_NAME_LOADED_PROPERTY):
-            super().setEditorData(editor, index)
-            editor.setProperty(_NAME_LOADED_PROPERTY, True)
-
-    def setModelData(self, editor, model, index) -> None:
-        editor.setProperty(_NAME_ENTERED_PROPERTY, True)
-        super().setModelData(editor, model, index)
+    field: TypedText
 
 
 class _ConditionsTree(QtWidgets.QTreeWidget):
@@ -315,7 +302,7 @@ class ConditionsSidebar(ReadablePanel):
             QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection
         )
         apply_condition_tree_style(self.tree)
-        self.tree.setItemDelegate(_NameDelegate(self.tree))
+        self.tree.setItemDelegate(NameDelegate(self.tree))
         self.tree.setAnimated(False)
         self.tree.setSortingEnabled(True)
         self.tree.setEditTriggers(
@@ -520,29 +507,13 @@ class ConditionsSidebar(ReadablePanel):
         return _COL_NAME if self._editing_folder is None else _COL_NO
 
     def _name_editor(self) -> QtWidgets.QLineEdit | None:
-        item = self.tree.currentItem()
-        editor = self.tree.itemWidget(item, self._name_column()) if item else None
-        if editor is None or editor.property(_NAME_ENTERED_PROPERTY):
-            return None
-        return editor
+        return open_name_editor(self.tree, self._name_column())
 
     def _typed_name(self) -> _TypedName | None:
-        editor = self._name_editor()
-        if editor is None:
+        field = typed_text(self.tree, self._name_column())
+        if field is None:
             return None
-        item = self.tree.currentItem()
-        cursor = editor.cursorPosition()
-        anchor = cursor
-        if editor.hasSelectedText():
-            start, end = editor.selectionStart(), editor.selectionEnd()
-            anchor = end if cursor == start else start
-        return _TypedName(
-            *self._item_kind_uid(item),
-            item.text(self._name_column()),
-            editor.text(),
-            anchor,
-            cursor,
-        )
+        return _TypedName(*self._item_kind_uid(self.tree.currentItem()), field)
 
     def _continue_typed_name(self, typed: _TypedName) -> None:
         is_folder = typed.kind == _TYPE_FOLDER
@@ -555,21 +526,17 @@ class ConditionsSidebar(ReadablePanel):
             self._drop_typed_name(typed)
             return
         if not (self._structure_edit_allowed if is_folder else self._edit_allowed):
-            if typed.is_new():
+            if typed.field.is_new():
                 self.typed_name_lost.emit()
             return
         if is_folder:
             self._open_folder_editor(typed.uid)
         else:
             self._open_name_editor(self._condition_items[typed.uid], _COL_NAME)
-        editor = self._name_editor()
-        if typed.text != typed.stored:
-            editor.setText(typed.text)
-        if editor.text() == typed.text:
-            editor.setSelection(typed.anchor, typed.cursor - typed.anchor)
+        typed.field.put_back(self._name_editor())
 
     def _drop_typed_name(self, typed: _TypedName | None) -> None:
-        if typed is not None and typed.is_new():
+        if typed is not None and typed.field.is_new():
             self.typed_name_dropped.emit()
 
     def _rebuild_tree(self, preserve_scroll: bool = True) -> None:

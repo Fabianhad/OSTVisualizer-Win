@@ -62,6 +62,7 @@ from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.persistent_header import PersistentHeaderController
 from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.uncertain_save import save_failure_message
 from ..utils.windows import PersistentDialogWindowState
 
 _LAYER_NAME_COLUMN = 2
@@ -511,7 +512,7 @@ class LayersDialog(QtWidgets.QDialog):
             success = bool(result)
         except Exception as exc:
             failure = exc
-            failure_message = user_failure_message(exc, failure_message)
+            failure_message = save_failure_message(exc, failure_message)
             success = False
         if success:
             self._reload_items(select_uid=layer.uid)
@@ -576,7 +577,7 @@ class LayersDialog(QtWidgets.QDialog):
             show_warning(
                 self,
                 LAYERS_DIALOG_TITLE_NEW_LAYER,
-                user_failure_message(exc, LAYERS_DIALOG_MESSAGE_FAILED_TO_CREATE_LAYER),
+                save_failure_message(exc, LAYERS_DIALOG_MESSAGE_FAILED_TO_CREATE_LAYER),
                 exc,
             )
             self._remove_pending_new_item()
@@ -713,7 +714,7 @@ class LayersDialog(QtWidgets.QDialog):
                 failure_message = result.user_message
         except Exception as exc:
             failure = exc
-            failure_message = user_failure_message(exc, failure_message)
+            failure_message = save_failure_message(exc, failure_message)
             success = False
         if success:
             self._set_layer_show_locally(layer_uid, checked)
@@ -746,7 +747,7 @@ class LayersDialog(QtWidgets.QDialog):
                 failure_message = result.user_message
         except Exception as exc:
             failure = exc
-            failure_message = user_failure_message(exc, failure_message)
+            failure_message = save_failure_message(exc, failure_message)
             success = False
         if success:
             self._set_all_show_locally(show)
@@ -829,7 +830,7 @@ class LayersDialog(QtWidgets.QDialog):
         show_warning(
             self,
             LAYERS_DIALOG_TITLE_MOVE_LAYER,
-            user_failure_message(failure, LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER),
+            save_failure_message(failure, LAYERS_DIALOG_MESSAGE_FAILED_TO_MOVE_LAYER),
             failure,
         )
 

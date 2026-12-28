@@ -13,7 +13,7 @@ from ...application.dtos.collaboration_dtos import (
 from ...application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
 )
-from ..texts import UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED
+from ...shared.texts import UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED
 
 _MIN_RESOURCE_KEY_LENGTH = 3
 _KEY_BID_INDEX = 2

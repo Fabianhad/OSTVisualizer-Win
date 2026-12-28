@@ -89,8 +89,8 @@ TYPES_UNREAD = ("Condition Types", "The condition types could not be read.")
 TYPES_NOT_REFRESHED = (
     "Refresh Error",
     (
-        "The condition type changes were saved, but the condition type list could not "
-        "be refreshed. Reopen the database to see the latest condition types."
+        "The condition type was created and is shown in the list, but the rest of the "
+        "list could not be refreshed."
     ),
 )
 LAYERS_UNREAD = ("Layers", "The layers could not be read.")

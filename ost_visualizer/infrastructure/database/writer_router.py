@@ -15,7 +15,6 @@ from ...application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ...application.interfaces.i_database_mutation_executor import (
-    DatabaseCommitError,
     DatabaseWriteError,
 )
 from ...domain.entities.database_descriptor import DatabaseBackend
@@ -147,7 +146,7 @@ class DatabaseProjectWriter(SqlProjectWriter):
                 )
             except pyodbc.Error as exc:
                 if commit_started:
-                    raise DatabaseCommitError(exc.args[0] if exc.args else "") from None
+                    raise self._failed_commit(request.database_id, exc) from None
                 raise DatabaseWriteError(str(exc)) from exc
             return DatabaseMutationResult(
                 operation_id=request.operation_id,

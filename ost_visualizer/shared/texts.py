@@ -2530,6 +2530,9 @@ SAVED_FILES_SERVICE_MESSAGE_THE_WINDOW_LAYOUT_IS_DAMAGED = (
     "lost when you close the program."
 )
 # Uncertain save, module utils.uncertain_save
+UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED = (
+    "The commit of a change failed ({error}), so it may be stored"
+)
 UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE = (
     "It is not certain that your change was saved, because the database failed at the "
     "last step of saving. Check the change before you continue."

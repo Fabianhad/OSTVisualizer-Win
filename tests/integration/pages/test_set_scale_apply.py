@@ -768,7 +768,13 @@ class _TwoSessions:
         rows = _TwoSessionRows(client)
         rows.writer = writer
         use_cases = {
-            name: SimpleNamespace(execute=getattr(writer, name, None))
+            name: SimpleNamespace(
+                execute=getattr(writer, name, None),
+                removed_rows=getattr(writer, "removed_takeoff_rows", None),
+                restore_removed_rows=getattr(
+                    writer, "restore_removed_takeoff_rows", None
+                ),
+            )
             for name in (
                 *ProjectWriteUseCases.__dataclass_fields__,
                 *AnnotationWriteUseCases.__dataclass_fields__,

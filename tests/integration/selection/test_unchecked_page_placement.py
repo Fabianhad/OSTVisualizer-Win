@@ -1175,6 +1175,7 @@ class FakeUndoService:
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
@@ -1191,6 +1192,7 @@ class FakeUndoService:
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
@@ -1208,6 +1210,7 @@ class FakeUndoService:
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
         self.push(
             undo_submit,

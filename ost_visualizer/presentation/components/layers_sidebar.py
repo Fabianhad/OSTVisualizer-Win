@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import NamedTuple
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import Signal
@@ -18,7 +19,18 @@ from ..texts import (
 from ..utils.condition_tree_style import apply_tree_indentation
 from ..utils.messagebox import confirm_all_or_nothing_delete, show_warning
 from ..utils.tree_widget import set_tree_item_row_height
+from ..utils.typed_name import (
+    NameDelegate,
+    TypedText,
+    open_name_editor,
+    typed_text,
+)
 from .readable_panel import ReadablePanel
+
+
+class _TypedLayerName(NamedTuple):
+    layer: BidLayer | None
+    field: TypedText
 
 
 class _LayerVisibilityCheckBox(QtWidgets.QCheckBox):
@@ -43,6 +55,7 @@ class BidLayersSidebar(ReadablePanel):
     layer_moved = Signal(str, int)
     layer_renamed = Signal(str, str)
     typed_name_lost = Signal()
+    typed_name_dropped = Signal()
 
     def __init__(self, parent: QtWidgets.QWidget):
         super().__init__(parent, LAYERS_DIALOG_MESSAGE_THE_LAYERS_COULD_NOT_BE_READ)
@@ -99,6 +112,7 @@ class BidLayersSidebar(ReadablePanel):
         button_bar.addWidget(self._move_up_btn)
         button_bar.addWidget(self._move_down_btn)
         self._table = QtWidgets.QTreeWidget(self)
+        self._table.setItemDelegate(NameDelegate(self._table))
         self._table.setColumnCount(2)
         self._table.setHeaderLabels(
             [LAYERS_SIDEBAR_HEADER_SHOW, LAYERS_SIDEBAR_HEADER_LAYER]
@@ -213,8 +227,13 @@ class BidLayersSidebar(ReadablePanel):
     def load_layers(
         self, layers: list[BidLayer], used_uids: set[str] | None = None
     ) -> None:
-        if self._pending_new_item is not None or self._is_new_name_typed():
-            self.typed_name_lost.emit()
+        typed = self._typed_name()
+        previous = self._layers
+        self._show_layers(layers, used_uids)
+        if typed is not None:
+            self._continue_typed_name(typed, previous)
+
+    def _show_layers(self, layers: list[BidLayer], used_uids: set[str] | None) -> None:
         self.set_unread(False)
         self._used_uids = used_uids or set()
         pending_new_prev_uid = self._pending_new_prev_uid
@@ -259,12 +278,55 @@ class BidLayersSidebar(ReadablePanel):
         self._sync_top_buttons()
         self._refresh_selection_buttons()
 
-    def _is_new_name_typed(self) -> bool:
+    def _typed_name(self) -> _TypedLayerName | None:
+        field = typed_text(self._table, 1)
+        if field is None:
+            return None
         item = self._table.currentItem()
-        editor = self._table.itemWidget(item, 1) if item else None
-        return isinstance(
-            editor, QtWidgets.QLineEdit
-        ) and editor.text().strip() not in ("", item.text(1))
+        if item is self._pending_new_item:
+            return _TypedLayerName(None, field)
+        return _TypedLayerName(
+            self._layers[self._table.indexOfTopLevelItem(item)], field
+        )
+
+    def _continue_typed_name(
+        self, typed: _TypedLayerName, previous: list[BidLayer]
+    ) -> None:
+        row = -1
+        if typed.layer is None:
+            can_continue = not self._layers_of_another_bid(previous)
+        else:
+            row = self._editable_row(typed.layer)
+            can_continue = row >= 0
+        if not can_continue:
+            self._tell_typed_name_dropped(typed)
+            return
+        if not self._interactive:
+            if typed.field.is_new():
+                self.typed_name_lost.emit()
+            return
+        if typed.layer is None:
+            self._on_add_clicked()
+        else:
+            self._start_edit(row)
+        typed.field.put_back(open_name_editor(self._table, 1))
+
+    def _layers_of_another_bid(self, previous: list[BidLayer]) -> bool:
+        shown, before = (
+            {layer.bid_uid for layer in layers if not layer.is_template}
+            for layers in (self._layers, previous)
+        )
+        return bool(shown and before) and shown.isdisjoint(before)
+
+    def _editable_row(self, typed: BidLayer) -> int:
+        for row, layer in enumerate(self._layers):
+            if (layer.bid_uid, layer.uid) == (typed.bid_uid, typed.uid):
+                return -1 if layer.is_template or layer.is_locked else row
+        return -1
+
+    def _tell_typed_name_dropped(self, typed: _TypedLayerName | None) -> None:
+        if typed is not None and typed.field.is_new():
+            self.typed_name_dropped.emit()
 
     def _top_visible_layer_key(self) -> tuple[str, str] | None:
         top_item = self._table.itemAt(1, 1)
@@ -579,10 +641,13 @@ class BidLayersSidebar(ReadablePanel):
         return max(layer.sequence for layer in self._layers)
 
     def show_unread(self) -> None:
-        self.load_layers([])
+        typed = self._typed_name()
+        self._show_layers([], None)
         self.set_unread(True)
+        self._tell_typed_name_dropped(typed)
 
     def clear(self) -> None:
+        typed = self._typed_name()
         self.set_unread(False)
         self._table.clear()
         self._table.setHeaderLabels(
@@ -602,3 +667,4 @@ class BidLayersSidebar(ReadablePanel):
         self._unselect_all_btn.setEnabled(False)
         self._move_up_btn.setEnabled(False)
         self._move_down_btn.setEnabled(False)
+        self._tell_typed_name_dropped(typed)

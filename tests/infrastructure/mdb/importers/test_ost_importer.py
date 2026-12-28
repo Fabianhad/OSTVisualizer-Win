@@ -13,6 +13,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     ResourceRef,
 )
 from ost_visualizer.application.dtos.import_result import ImportResult, ImportStatus
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.domain.dtos.raw_bid_data_dto import RawBidData
 from ost_visualizer.infrastructure.mdb.importers import (
     ost_importer as ost_importer_module,
@@ -1542,6 +1545,15 @@ class OstImporterFailurePathTests(unittest.TestCase):
             logs.records[0].getMessage(), f"Failed to import OST file {source}"
         )
         self.assertIs(logs.records[0].exc_info[0], RuntimeError)
+
+    def test_a_failed_commit_reaches_the_caller(self):
+        source = self._write('<XML_ROOT><Bid UID="1"/></XML_ROOT>')
+        writer = _RecordingImportWriter(error=DatabaseCommitError("HY000"))
+        with (
+            self.assertNoLogs(_OST_LOGGER),
+            self.assertRaises(DatabaseCommitError),
+        ):
+            OstImporter(writer).import_ost(source, "t.mdb")
 
     def test_import_ost_rejects_unreadable_or_malformed_files_before_the_writer(self):
         with tempfile.TemporaryDirectory() as folder:

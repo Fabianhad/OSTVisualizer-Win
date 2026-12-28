@@ -35,8 +35,8 @@ DOORS = ("12", "Doors", 3)
 NOT_REFRESHED = (
     "Refresh Error",
     (
-        "The layer was created, but the layer list could not be refreshed. "
-        "Reopen the database to see the new layer."
+        "The layer was created and is shown in the list, but the rest of the list "
+        "could not be refreshed."
     ),
 )
 

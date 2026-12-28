@@ -329,6 +329,12 @@ class MdbConnectionManager:
             self._writer_read_paths.discard(abs_path)
             self._raise_close_errors(errors)
 
+    def discard_database(self, db_path: str) -> None:
+        try:
+            self.close_database(db_path)
+        except (pyodbc.Error, ExceptionGroup) as exc:
+            _log_eviction_close_failure(exc)
+
     def close(self) -> None:
         with self._lock:
             paths = set(self._read_conns) | set(self._write_conns)

@@ -19,6 +19,9 @@ from ost_visualizer.presentation.texts import (
     LAYERS_DIALOG_TITLE_MOVE_LAYER,
     LAYERS_DIALOG_TITLE_RENAME_LAYER,
 )
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.helpers.workspace_state import make_workspace_state_model
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -56,6 +59,10 @@ from tests.presentation.dialogs.master_data_support import (
 )
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _uncertain_save() -> RuntimeError:
+    return RuntimeError(UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE)
 
 
 def _database_write_rejected() -> RuntimeError:
@@ -1411,6 +1418,36 @@ class LayersDialogStoredRowsTests(unittest.TestCase):
         self.addCleanup(dialog.close)
         dialog.show()
         return dialog
+
+    def test_a_direct_save_that_raises_shows_the_reason_meant_for_the_user(self):
+        def fail(*_args):
+            raise _uncertain_save()
+
+        def rename(dialog):
+            dialog.tree.topLevelItem(1).setText(2, "Other")
+
+        def move(dialog):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+            dialog._move_selected(1)
+
+        for name, act in (
+            ("insert_fn", lambda dialog: self._type_new(dialog, "New")),
+            ("update_name_fn", rename),
+            (
+                "update_show_fn",
+                lambda dialog: dialog._on_show_changed("layer-1", False),
+            ),
+            ("update_all_show_fn", lambda dialog: dialog._set_all_show(False)),
+            ("move_fn", move),
+        ):
+            with self.subTest(callback=name):
+                self.warning.reset_mock()
+                act(self._dialog(_StoredLayers(), **{name: fail}))
+                self.warning.assert_called_once()
+                self.assertEqual(
+                    self.warning.call_args.args[2],
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                )
 
     def _click(self, button):
         QTest.mouseClick(button, QtCore.Qt.MouseButton.LeftButton)

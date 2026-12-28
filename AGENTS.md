@@ -2172,8 +2172,9 @@ infrastructure ----------|
   dropped edits, other short notices, the refused-gesture notice. A long notice
   ends in an ellipsis with the full text as its tooltip and never widens the
   window. A page or layer setting skipped before its delayed save because the
-  bid was locked says so (`ProjectWriteService.locked_bid_refusal`); any other
-  reason uses the general sentence.
+  bid was locked says so (`ProjectWriteService.locked_bid_refusal`). A delayed
+  setting refused by a shared database shows the reason of the result; the general
+  sentence is only for a refusal without a reason.
 - Stale write rule (decided 2026-12-18): a write refused for a stale
   revision (an optimistic-concurrency conflict) is DROPPED, never retried or
   replayed, because a replay could overwrite the other person's change.
@@ -2965,13 +2966,14 @@ says something else, these win.
   (`is_bid_locked_refusal`, `utils/lock_refusal.py`). No dialog; the log names no
   value. Condition, folder and layer writes and a name that was being typed
   (`typed_name_lost`) are told as well; resolve the bid lock before rebuilding
-  these lists. The Conditions panel keeps the open name field over a rebuild (text,
-  cursor and selection: `_TypedName`, `_continue_typed_name`), so there the lock is
-  told at Enter. `typed_name_dropped` means that the panel was emptied or the row
-  can no longer be edited, and is always told. `_NameDelegate` fills an open field
-  once and marks it when its value is entered, so the save's own rebuild does not
-  open it again. The Layers panel still drops the name on a refresh, and without a
-  message when it is emptied.
+  these lists. The Conditions and Layers panels keep the open name field over a
+  rebuild (text, cursor and selection: `presentation/utils/typed_name.py`,
+  `_continue_typed_name`). In the Conditions panel the lock is told at Enter; the
+  Layers panel cannot open the field on a locked bid, so it is told at the rebuild.
+  `typed_name_dropped` means that the panel was emptied, shows another bid or the
+  row can no longer be edited, and is always told. `NameDelegate` fills an open
+  field once and marks it when its value is entered, so the save's own rebuild does
+  not open it again.
 - Waiting changes file in use: `WaitingSqlChangeKeeper` treats an `OSError` from
   the journal as in use and only a `ValueError` as damaged (kept aside as
   `.unreadable-`). A file in use is never moved, written or deleted; changes stay
@@ -3014,8 +3016,9 @@ says something else, these win.
   Conditions panel.
 - A layer or condition type that was saved for certain stays in the open list when
   that list cannot be read again (`SavedEntryList`,
-  `UIEventCoordinator.show_saved_layer`). Never keep an entry after an uncertain
-  commit. The next successful read replaces the list.
+  `UIEventCoordinator.show_saved_layer`), and the message says that it is shown.
+  Only a rename or delete still asks to reopen the database. Never keep an entry
+  after an uncertain commit. The next successful read replaces the list.
 - Cover Sheet and New Project stay open when their edit lock is lost
   (`ModalEditLeaseSession(loss_recovery=...)`): OK asks for the lock again and
   compares with the versions captured at opening. On Access the save runs before
@@ -3072,11 +3075,23 @@ check (state in `tests/quality_review.json`).
   its commit (rolled back). A failed commit is `DatabaseCommitError` and must not
   be called "not saved": slots answer it with `save_or_reload` or
   `_reloads_after_a_failed_commit`, callbacks of a data window with
-  `save_for_dialog` (`presentation/utils/uncertain_save.py`). Not done yet: adding,
-  renaming and moving a layer in the layers windows, the .ost import, accepting or
-  undoing an AI takeoff, and the reload after the first save of a new project.
+  `save_for_dialog` (`presentation/utils/uncertain_save.py`). The failed commit also
+  closes the connections of that database (`MdbWriter._failed_commit`), so the
+  reload reads what the file holds. The importers and `import_ost_data` pass it on;
+  a file given at the start becomes `COMMIT_STATUS_UNKNOWN` and is still read again.
+  An uncertain AI takeoff is told in the review window, an uncertain Undo of it in
+  the status bar (`AiChangesetApplierHooks.recover_uncertain_save`), never as a
+  refused Undo.
   Page writes catch `DatabaseWriteError` in
   `ProjectWriteService` and answer False.
+- Undo of a deleted takeoff brings back what the delete removed or cleared:
+  `removed_takeoff_rows` reads its percent entries and the links between takeoffs in
+  the delete's own transaction, `RemovedTakeoffRows` goes into the paste payload, and
+  `restore_removed_takeoff_rows` writes them with the new numbers. A link changed
+  since then or a deleted target is left as it is. Lines, dimensions and
+  arrows linked to the takeoff are deleted and restored with it.
+  `MutationHistoryEntry.linked_takeoffs` follows a linked takeoff that has a new
+  number, inside one history only; nothing is shared between two windows.
 - Refused page changes and refused Access layer changes are told through
   `UIEventCoordinator._tell_if_not_queued_by_bid_lock` and
   `_tell_refused_access_save`, in a detached window through `tell_lost_change`; an

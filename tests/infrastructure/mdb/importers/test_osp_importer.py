@@ -9,6 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from ost_visualizer.application.dtos.import_result import ImportStatus
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.infrastructure.mdb.importers import (
     osp_importer as osp_importer_module,
 )
@@ -2756,6 +2759,23 @@ class OspImporterLongPathTests(unittest.TestCase):
         self.assertEqual(len(str(created / name)), _WINDOWS_PATH_LIMIT - 1)
         with self.assertRaises(osp_importer_module._TempFolderTooLongError):
             create((name + "x",))
+
+
+class OspImporterFailedCommitTests(unittest.TestCase):
+    def test_a_failed_commit_reaches_the_caller_and_the_folder_is_removed(self):
+        fake_cab = _import_workflow_FakeOspCab()
+
+        class FailedCommitImporter:
+            def import_ost(self, *_args):
+                raise DatabaseCommitError
+
+        with (
+            patch.object(osp_importer_module, "ost_cab", fake_cab),
+            self.assertNoLogs(osp_importer_module.logger),
+            self.assertRaises(DatabaseCommitError),
+        ):
+            OspImporter(FailedCommitImporter()).import_osp("in.osp", "target.mdb")
+        self.assertFalse(fake_cab.root.exists())
 
 
 class OspImporterHostileXmlTests(unittest.TestCase):

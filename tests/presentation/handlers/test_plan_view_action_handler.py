@@ -57,6 +57,7 @@ from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
 from ost_visualizer.application.dtos.queue_submission_failure import (
     queue_submission_failure_result,
 )
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ost_visualizer.application.dtos.write_reload_result import WriteReloadResult
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
@@ -1079,11 +1080,13 @@ class FakeWriteService:
         self.local_deletes.append(
             (database_id, bid_uid, list(takeoff_uids), list(annotations), options)
         )
-        if takeoff_uids:
-            self.delete_takeoffs(
-                database_id,
-                list(takeoff_uids),
-                publish_database_refreshed_after_write=False,
+        if takeoff_uids and not self.delete_takeoffs(
+            database_id,
+            list(takeoff_uids),
+            publish_database_refreshed_after_write=False,
+        ):
+            return MutationExecutionResult(
+                outcome_status=MutationOutcomeStatus.REJECTED
             )
         if annotations:
             self.local_annotation_delete_calls.append(
@@ -1511,7 +1514,9 @@ class FakeUndoService:
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
+        self.linked_takeoffs = linked_takeoffs
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
         self.dependencies.append(tuple(dependencies))
@@ -1527,7 +1532,9 @@ class FakeUndoService:
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
+        self.linked_takeoffs = linked_takeoffs
         self.takeoff_targets.extend(takeoff_targets)
         self.annotation_targets.extend(annotation_targets)
         self.dependencies.append(tuple(dependencies))
@@ -1544,6 +1551,7 @@ class FakeUndoService:
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
         self.push(
             undo_submit,
@@ -1551,6 +1559,7 @@ class FakeUndoService:
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
             dependencies=dependencies,
+            linked_takeoffs=linked_takeoffs,
         )
 
     def notify_annotation_deletion(self, bid_ref, identities):
@@ -18624,11 +18633,12 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
         )
         self.assertEqual(record[4]["publish_database_refreshed_after_write"], False)
 
-    def test_only_a_lone_takeoff_with_supported_extras_takes_the_fast_local_path(self):
-        handler, _, write, data, _ = self._handler()
-        handler.on_elements_deleted(["S"])
-        self.assertEqual(write.local_deletes, [])
-        self.assertEqual(write.delete_calls, [("bid.mdb", ["S"], False)])
+    def test_every_takeoff_delete_goes_through_the_path_that_keeps_its_links(self):
+        for uid in ("S", "H"):
+            handler, _, write, data, _ = self._handler()
+            handler.on_elements_deleted([uid])
+            self.assertEqual([call[2] for call in write.local_deletes], [[uid]])
+            self.assertEqual(write.delete_calls, [("bid.mdb", [uid], False)])
         handler, _, write, data, _ = self._handler()
         data.extras["S"] = {"UnsupportedColumn": "x"}
         handler.on_elements_deleted(["S"])
@@ -18636,24 +18646,20 @@ class PlanViewActionHandlerDeleteScopeTests(_PlanViewActionHandlerFixture):
         handler, _, write, data, _ = self._handler()
         handler.on_elements_deleted(["P"])
         self.assertEqual(len(write.local_deletes), 1)
-        handler, _, write, data, _ = self._handler()
-        handler.on_elements_deleted(["H"])
-        self.assertEqual(write.local_deletes, [])
-        self.assertEqual(write.delete_calls, [("bid.mdb", ["H"], False)])
         handler, _plan_view, write, data, _undo = self._handler()
         handler.on_elements_deleted(["S", "H"])
-        self.assertEqual(write.local_deletes, [])
+        self.assertEqual(len(write.local_deletes), 1)
         ((database_id, takeoff_uids, publishes),) = write.delete_calls
         self.assertEqual(
             (database_id, sorted(takeoff_uids), publishes),
             ("bid.mdb", ["H", "S"], False),
         )
 
-    def test_a_child_with_no_parent_uid_is_deleted_alone_on_the_fast_path(self):
+    def test_a_child_with_no_parent_uid_is_deleted_alone(self):
         handler, _plan_view, write, data, _undo = self._handler()
         data.takeoffs["H"].parent_uid = None
         handler.on_elements_deleted(["H"])
-        self.assertEqual(write.local_deletes, [])
+        self.assertEqual([call[2] for call in write.local_deletes], [["H"]])
         self.assertEqual(write.delete_calls, [("bid.mdb", ["H"], False)])
 
     def test_the_insert_fast_path_reports_nothing_when_no_identity_comes_back(self):
@@ -20823,28 +20829,6 @@ class PlanViewActionHandlerHelperContractTests(_PlanViewActionHandlerFixture):
             ],
         )
 
-    def test_fast_delete_eligibility_is_a_strict_bool(self):
-        handler, _write, _data = self._handler()
-        parent = Takeoff(
-            uid="P", condition_uid="c1", page_uid="p1", position=[0.0, 0.0]
-        )
-        child = Takeoff(
-            uid="H",
-            condition_uid="c1",
-            page_uid="p1",
-            position=[0.0, 0.0],
-            parent_uid="P",
-        )
-        self.assertIs(handler._takeoffs_allow_fast_delete([child], {}), True)
-        self.assertIs(handler._takeoffs_allow_fast_delete([parent, child], {}), False)
-        self.assertIs(
-            handler._takeoffs_allow_fast_delete([child], {"H": {"FontName": "Arial"}}),
-            True,
-        )
-        self.assertIs(
-            handler._takeoffs_allow_fast_delete([child], {"H": {"Unlisted": 1}}), False
-        )
-
     def test_a_refused_local_property_write_returns_false_and_projects_nothing(self):
         handler, write, data = self._handler()
         data.takeoffs["t1"] = Takeoff(
@@ -22575,6 +22559,7 @@ class _RecordingHistory(FakeUndoService):
         takeoff_targets=(),
         annotation_targets=(),
         dependencies=(),
+        linked_takeoffs=(),
     ):
         self.submits = (undo_submit, redo_submit)
         super().push_for_bid(
@@ -22584,6 +22569,7 @@ class _RecordingHistory(FakeUndoService):
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
             dependencies=dependencies,
+            linked_takeoffs=linked_takeoffs,
         )
 
     def notify_annotation_deletion(self, bid_ref, identities):
@@ -24521,6 +24507,62 @@ class PlanViewActionHandlerDeleteOutcomeTests(_PlanItemsFixture):
         )
         self.assertIs(session.undo.undo(), True)
         self.assertEqual(session.plan_view.selected, {"user-choice"})
+
+    def test_a_linked_item_and_the_stored_links_of_a_deleted_takeoff_come_back(self):
+        removed = RemovedTakeoffRows(({"UID": 5, "BidTakeoffUID": 1},))
+        line = BidAnnotation(
+            uid="a9",
+            annotation_type="line",
+            page_uid="p1",
+            position=[0.0, 0.0, 5.0, 5.0],
+            properties={"BidTakeoffFromUID": "t1"},
+        )
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._session(sql=sql)
+                session.data.takeoffs["t1"] = self._takeoff("t1")
+                session.data.annotations = [line, self._rect("a1")]
+                write = session.write
+                real_delete = write.execute_plan_items_delete_local
+
+                def delete(*args, real_delete=real_delete, **options):
+                    result = real_delete(*args, **options)
+                    return replace(
+                        result,
+                        authoritative_result=replace(
+                            result.authoritative_result, removed_takeoff_rows=removed
+                        ),
+                    )
+
+                write.execute_plan_items_delete_local = delete
+                session.handler.on_elements_deleted(["t1"])
+                deletes = write.queued_deletes if sql else write.local_deletes
+                self.assertEqual(
+                    (list(deletes[0][2]), list(deletes[0][3])),
+                    (["t1"], [("a9", "line")]),
+                )
+                if sql:
+                    result = _committed()
+                    deletes[0][-1](
+                        replace(
+                            result,
+                            authoritative_result=AuthoritativeMutationResult(
+                                removed_takeoff_rows=removed
+                            ),
+                        )
+                    )
+                session.undo.undo()
+                pastes = write.queued_pastes if sql else write.local_pastes
+                payload = pastes[0][1]
+                self.assertEqual(payload.removed_takeoff_rows, removed)
+                self.assertEqual(payload.takeoff_source_uids, ("t1",))
+                self.assertEqual(
+                    [
+                        spec.properties["BidTakeoffFromUID"]
+                        for spec in payload.annotation_specs
+                    ],
+                    ["t1"],
+                )
 
     def test_a_redo_takes_along_the_history_added_since_the_undo(self):
         for sql in (False, True):
@@ -26984,6 +27026,12 @@ class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):
         "FlipX": True,
         "GridRotation": 30.0,
     }
+    RESTORED: ClassVar = {
+        **STORED,
+        "TypGroupTakeoffUID": None,
+        "TypPageTakeoffUID": None,
+        "TypGroupMarkerUID": None,
+    }
 
     def _undo_twice(self, spec_fields=None, *, with_annotation=False):
         data = FakeProjectData()
@@ -27020,12 +27068,12 @@ class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):
             )
         return restored
 
-    def test_every_undo_of_a_delete_returns_all_stored_columns(self):
+    def test_every_undo_of_a_delete_returns_all_stored_columns_but_the_links(self):
         for with_annotation in (False, True):
             with self.subTest(with_annotation=with_annotation):
                 self.assertEqual(
                     self._undo_twice(with_annotation=with_annotation),
-                    [self.STORED, self.STORED],
+                    [self.RESTORED, self.RESTORED],
                 )
 
     def test_a_takeoff_pasted_from_another_bid_keeps_no_number_of_that_bid(self):
@@ -27039,9 +27087,9 @@ class PlanViewActionHandlerDeletedLabelTests(_PlanViewActionHandlerFixture):
             "TypGroupMarkerUID": None,
         }
         for source_bid_uid, expected in (
-            (None, self.STORED),
-            ("7", self.STORED),
-            (7, self.STORED),
+            (None, self.RESTORED),
+            ("7", self.RESTORED),
+            (7, self.RESTORED),
             ("8", without_numbers),
         ):
             with self.subTest(source_bid_uid=source_bid_uid):

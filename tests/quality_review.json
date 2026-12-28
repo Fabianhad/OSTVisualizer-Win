@@ -61215,6 +61215,23 @@
       "real_files": "hashes the same as in the baseline of 12:46 before and after",
       "sql": "no live SQL Server; the live tests are skipped",
       "official_figure": "422 modules, 13878 tests Verified with matching hashes, of 790 modules and 26947 tests"
+    },
+    "commit_2026-12-28": {
+      "full_suite_forward": {
+        "tests_run": 26992,
+        "skips": 59,
+        "result": "one failure in test_import_handler (a progress window that fails to close after a stored import asked to import again, caused by the work on 251); fixed, one test added, the whole part and every import module run again forward: OK"
+      },
+      "full_suite_reversed": {
+        "tests_run": 26993,
+        "skips": 59,
+        "result": "OK"
+      },
+      "how": "contiguous parts of 26 modules, one process each, ten at a time, test_network_drop in a process of its own; reversed inside each part; offscreen",
+      "native_window_modules": "not run again; no view code changed, last run in commit_2026-12-27b",
+      "real_files": "hashes the same as in the baseline of 2026-12-28",
+      "sql": "no live SQL Server; the live tests are skipped",
+      "official_figure": "401 modules, 11822 tests Verified with matching hashes, of 793 modules and 26976 tests"
     }
   },
   "skip_observations": [
@@ -62701,7 +62718,7 @@
     "modules": {
       "tests/infrastructure/sql/test_writer.py": {
         "auditor": "A1",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier": "V1",
         "status_before_wave4": "Verified",
         "wave4_2026-11-07": {
@@ -62957,7 +62974,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "16 hand faults on this difference, agents/me/hand/notes.py; no new full sweep",
           "summary": "full verdict on record; the difference judged: notes stored as Windows-1252 (257, 266, 268): five expected bytes in the test"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/infrastructure/sql/test_schema_definition.py": {
         "auditor": "A1",
@@ -63182,7 +63201,7 @@
       },
       "tests/presentation/managers/test_deferred_persistence_manager.py": {
         "auditor": "A2",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "note": "V2 failed first pass (#397 hash-seed-dependent, #638 misclassified); A2 added V2s two tests, V2 must re-run multi-seed sweep",
         "mutation": {
           "total": 855,
@@ -63377,7 +63396,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "625 mutants in the changed functions of all 251 modules: 606 killed, 15 survived without a real gap, 4 timed out",
           "summary": "full verdict on record; the difference judged: changes of answer 251 judged"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/presentation/handlers/test_file_operation_handler.py": {
         "auditor": "A2",
@@ -63791,7 +63812,7 @@
       },
       "tests/application/services/test_project_write_service.py": {
         "auditor": "A2",
-        "status": "In Progress",
+        "status": "Awaiting Verification",
         "verifier": "V2",
         "mutation": {
           "total": 2992,
@@ -64561,9 +64582,11 @@
           "summary": "difference since the earlier verdict: owner answers 54, 56, 57, 61, 62, 114, 115, 125, 126, 135 as far as they touch this module. Limits: no live SQL Server; on Access the check while saving misses changes of about the last 4 seconds (E1, in work)",
           "evidence": "agents/VE_bid/verify_cs11.json, verify_cs12.json, agents/VE_deferred/verify_a54b.json (scratch)"
         },
-        "outstanding": "resume here: REWORK (N_write 2026-12-26): one missing test, ready: agents/N_write/ready_test_boolean_edit.py (except Exception in _execute_boolean_edit calls a failed commit not saved); then an independent check",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: REWORK (N_write 2026-12-26): one missing test, ready: agents/N_write/ready_test_boolean_edit.py (except Exception in _execute_boolean_edit calls a failed commit not saved); then an independent check",
         "status_before_round2_2026-12-26": "Awaiting Verification",
-        "outstanding_before_round2_2026-12-26": "resume here: built by A_access 2026-12-24/25, forward and reversed OK by the author: missing tests 4a to 4c; needs an independent check"
+        "outstanding_before_round2_2026-12-26": "resume here: built by A_access 2026-12-24/25, forward and reversed OK by the author: missing tests 4a to 4c; needs an independent check",
+        "status_before_round5_2026-12-28": "In Progress",
+        "outstanding_before_round5_2026-12-28": "resume here: REWORK (N_write 2026-12-26): one missing test, ready: agents/N_write/ready_test_boolean_edit.py (except Exception in _execute_boolean_edit calls a failed commit not saved); then an independent check"
       },
       "tests/presentation/components/test_page_combo.py": {
         "auditor": "A3",
@@ -65553,9 +65576,11 @@
           "summary": "whole module earlier; overlay image and 10-minute reason by VE_main (verify3.json), one log text by VE_action1",
           "evidence": "agents/VE_action1/verify4.json and verify5.json"
         },
-        "outstanding": "resume here: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_notice 2026-12-26): two ready tests in agents/N_notice (test_first_bid_unread_panels, test_bid_areas_commit_without_result), Employees double message; author B_notice; then an independent check; the unchanged rest of the file was not swept",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_notice 2026-12-26): two ready tests in agents/N_notice (test_first_bid_unread_panels, test_bid_areas_commit_without_result), Employees double message; author B_notice; then an independent check; the unchanged rest of the file was not swept",
         "status_before_round2_2026-12-26": "Awaiting Verification",
-        "outstanding_before_round2_2026-12-26": "resume here: built by A_notices and A_state 2026-12-24/25, forward and reversed OK by the author: D4, G5, G6 and answer 172; needs an independent check"
+        "outstanding_before_round2_2026-12-26": "resume here: built by A_notices and A_state 2026-12-24/25, forward and reversed OK by the author: D4, G5, G6 and answer 172; needs an independent check",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_notice 2026-12-26): two ready tests in agents/N_notice (test_first_bid_unread_panels, test_bid_areas_commit_without_result), Employees double message; author B_notice; then an independent check; the unchanged rest of the file was not swept"
       },
       "tests/presentation/windows/components/test_window.py": {
         "auditor": "A3",
@@ -65908,7 +65933,7 @@
       },
       "tests/presentation/test_main_window.py": {
         "auditor": "A3",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "note": "V3 failed first pass; all V3 corrections applied by A3, not yet re-verified",
         "mutation": {
           "total": 1758,
@@ -66136,7 +66161,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "625 mutants in the changed functions of all 251 modules: 606 killed, 15 survived without a real gap, 4 timed out",
           "summary": "full verdict on record; the difference judged: changes of answer 251 judged"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/presentation/handlers/test_plan_view_action_handler.py": {
         "auditor": "A3",
@@ -66331,14 +66358,16 @@
           "mutation": "see the report of the verifier",
           "summary": "Difference since commit 4af5c4bb (checked by V_undo on c7) judged on copy c16; the preparation of plan edits in full. Report: agents/V_plan/report.json"
         },
-        "outstanding": "resume here: K_plan: changed tests right, 2 weak tests made stronger; owed mutants 46-55,63-111,115-379,1892-1902,2334-2384,2399-2522,2533-2583,2587-2666,2808-2835,2865-2891,2897-2931,2995-3007 2026-12-27 | earlier: ready tests of K_plan added by F_plan 2026-12-27; check K_plan on c37; 2774 mutants of unchanged handler functions owed (agents/K_plan/owed.json)",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: K_plan: changed tests right, 2 weak tests made stronger; owed mutants 46-55,63-111,115-379,1892-1902,2334-2384,2399-2522,2533-2583,2587-2666,2808-2835,2865-2891,2897-2931,2995-3007 2026-12-27 | earlier: ready tests of K_plan added by F_plan 2026-12-27; check K_plan on c37; 2774 mutants of unchanged handler functions owed (agents/K_plan/owed.json)",
         "note_commit_2026-12-26": "answer 229: the difference was judged sound by a separate agent with hand mutants, no full check",
         "status_before_checkpoint_2026-12-26": "Awaiting Verification",
         "outstanding_before_checkpoint_2026-12-26": "resume here: independent check (Reset Overlay is drawn at once)",
         "status_before_round2_2026-12-26": "Awaiting Verification",
         "outstanding_before_round2_2026-12-26": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
         "status_before_round4_2026-12-27": "Awaiting Verification",
-        "outstanding_before_round4_2026-12-27": "resume here: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_action 2026-12-26): agents/N_action/ready_paste.py, ready_owner.py; answer 80 edit agents/N_notes/handler_edit.md; defect of answer 140; author B_handler; then an independent check with a whole re-read"
+        "outstanding_before_round4_2026-12-27": "resume here: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_action 2026-12-26): agents/N_action/ready_paste.py, ready_owner.py; answer 80 edit agents/N_notes/handler_edit.md; defect of answer 140; author B_handler; then an independent check with a whole re-read",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: K_plan: changed tests right, 2 weak tests made stronger; owed mutants 46-55,63-111,115-379,1892-1902,2334-2384,2399-2522,2533-2583,2587-2666,2808-2835,2865-2891,2897-2931,2995-3007 2026-12-27 | earlier: ready tests of K_plan added by F_plan 2026-12-27; check K_plan on c37; 2774 mutants of unchanged handler functions owed (agents/K_plan/owed.json)"
       },
       "tests/presentation/components/plan_view/test_view.py": {
         "auditor": "A3",
@@ -70914,13 +70943,15 @@
           ]
         },
         "status_before_round_2026-12-26": "Verified",
-        "outstanding": "resume here: W_read 2026-12-27: difference right (answer 221); ost_importer.py itself differs from the version of the last full verdict or is not hashed in that report: difference of ost_importer.py due",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: W_read 2026-12-27: difference right (answer 221); ost_importer.py itself differs from the version of the last full verdict or is not hashed in that report: difference of ost_importer.py due",
         "status_before_round2_2026-12-26": "Awaiting Verification",
-        "outstanding_before_round2_2026-12-26": "resume here: difference check against the last verified hashes: ost_visualizer/infrastructure/mdb/importers/ost_importer.py changed after the check"
+        "outstanding_before_round2_2026-12-26": "resume here: difference check against the last verified hashes: ost_visualizer/infrastructure/mdb/importers/ost_importer.py changed after the check",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: W_read 2026-12-27: difference right (answer 221); ost_importer.py itself differs from the version of the last full verdict or is not hashed in that report: difference of ost_importer.py due"
       },
       "tests/infrastructure/mdb/importers/test_osp_importer.py": {
         "auditor": "A5b",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier_wave7_8": "V3h round 4 (F8 rework; V3h round 2 earlier)",
         "mutation": {
           "total": 966,
@@ -71191,11 +71222,13 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "44 mutants, 43 killed, 1 equivalent",
           "summary": "full verdict on record; the difference judged: answer 246"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/infrastructure/mdb/components/test_import_operations.py": {
         "auditor": "A5b",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier_wave7_8": "V8a round 3",
         "mutation": {
           "ast": {
@@ -71463,7 +71496,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "16 hand faults on this difference, agents/me/hand/notes.py; no new full sweep",
           "summary": "full verdict on record; the difference judged: notes stored as Windows-1252 (257, 266, 268)"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/infrastructure/mdb/exporters/test_ost_exporter.py": {
         "auditor": "A5b",
@@ -71945,7 +71980,7 @@
       },
       "tests/infrastructure/mdb/test_mdb_writer.py": {
         "auditor": "A5b",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier_wave7_8": "V9b round 2 (V3f round 2 earlier)",
         "mutation": {
           "wave8_changed_functions": {
@@ -72118,7 +72153,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "agents/N_write/report.json",
           "summary": "full verdict on record; the difference judged: refused writes, failed commits, page and settings writes"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/infrastructure/mdb/test_database_creator.py": {
         "auditor": "A5b",
@@ -72343,7 +72380,7 @@
         }
       },
       "tests/infrastructure/mdb/test_connection_manager.py": {
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "auditor": "W3-CONN",
         "verifier": "V3-CONN",
         "second_pass": {
@@ -72536,7 +72573,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "agents/N_read/report.json",
           "summary": "full verdict on record; the difference judged: failed reads, import and export"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/infrastructure/mdb/test_mdb_reader.py": {
         "auditor": "A5b",
@@ -73459,7 +73498,7 @@
       },
       "tests/infrastructure/mdb/components/test_takeoff_operations.py": {
         "auditor": "A5b",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "mutation": {
           "total": 344,
           "killed": 316,
@@ -73504,7 +73543,9 @@
           "not_checked": [
             "real Access/ODBC and SQL Server: the tests use sqlite and fakes, and sqlite column affinity hides the removed int()/float() conversions"
           ]
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/infrastructure/mdb/components/test_hierarchy_reader.py": {
         "auditor": "A5b",
@@ -80315,7 +80356,7 @@
       },
       "tests/application/dtos/test_collaboration_dtos.py": {
         "auditor": "A12b",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "verifier": "V12b",
         "mutation": {
           "total": 924,
@@ -80660,7 +80701,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "none: a field with a default",
           "summary": "full verdict on record; the difference judged: one field added"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/application/dtos/test_collaboration_resource_catalog.py": {
         "auditor": "A7",
@@ -82274,7 +82317,7 @@
       },
       "tests/integration/selection/test_condition_objects.py": {
         "auditor": "A7",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-22": "view.py 5130-5136 survivors (pending overlay identities, update_selection_visuals) not killed; 1600 survivors are the _placement/_nav None guards (defensive).; 26 original tests not individually re-read.",
         "continuous_unverified_2026-12-22": {
           "date": "2026-12-22",
@@ -82414,7 +82457,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "14 hand faults, agents/me/hand/side.py, 13 red",
           "summary": "full verdict on record; the difference judged: conditions_sidebar.py: kept name field and open type groups (242, 264, 277); not used by these tests"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/integration/surfaces/test_presentation.py": {
         "auditor": "A7",
@@ -84804,7 +84849,7 @@
       },
       "tests/presentation/services/test_ai_changeset_applier.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: AU_main round 6 done (agents/AU_main/report6.json); VE_action1 checks on a frozen copy (agents/VE_action1/verify5.json).",
         "continuous_2026-12-23_earlier_verdict": {
           "date": "2026-12-24",
@@ -84879,7 +84924,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c24, whole files swept. Report: agents/V_layers/report.json"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/application/services/test_active_bid_write_guard.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -85169,7 +85216,7 @@
       },
       "tests/integration/sql/test_waiting_change_journal.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "continuous_2026-12-23_earlier_verdict": {
           "date": "2026-12-24",
           "verdict": "Verified",
@@ -85318,7 +85365,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see agents/K_sql/report.json",
           "summary": "full verdict on record; the difference judged: difference since 4af5c4bb read, green both orders"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/presentation/components/plan_view/components/test_graphics_items.py": {
         "status_before_continuous_2026-12-23": "Verified",
@@ -86008,7 +86057,7 @@
       },
       "tests/application/use_cases/project/test_import_project_files_from_args_use_case.py": {
         "status_before_continuous_2026-12-23": "In Progress",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: second pass by VE_usecases: REWORK. Missing tests: [\"execute with one good and one rejected file: rejected is in the batch, failed == 1\", \"two successful imports into a selected project keep their own project names\", \"one failed and one good import, reload fails: the failed file keeps its own message\"]. Survivors and probes in agents/VE_usecases/verify1.json. Next: an author, then a verifier.",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -86029,7 +86078,9 @@
           "mutation": "312 of 321 killed; the rest low value, equivalent or covered elsewhere",
           "summary": "second pass, whole module, with the missing tests added",
           "evidence": "C:/Users/fabia/AppData/Local/Temp/claude/s/027310291622/scratchpad/q1/agents/VE_usecases/verify2.json"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/application/use_cases/project/test_insert_condition_use_case.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -87096,11 +87147,13 @@
       "tests/presentation/handlers/test_condition_action_handler.py": {
         "status_before_continuous_2026-12-23": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: close question, locked-bid messages and answer 153 written (A_notices 2026-12-24), forward and reversed OK by the author; independent check on frozen copy s7 running",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: close question, locked-bid messages and answer 153 written (A_notices 2026-12-24), forward and reversed OK by the author; independent check on frozen copy s7 running",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: VE_usecases round 2: REWORK. [\"test_condition_type_delete_helpers_validate_and_delete_through_the_service: answer the blocked check with failure_reason 'condition_type_in_use' (as the real service does) and expect the blocked uids, no exception. Now the stand-in leaves failure_reason None, so a helper that raises for in-use types too passes\"] (agents/VE_usecases/verify2.json). Author AU_usecases round 3.",
         "note_2026-12-24": "V_notices2 (copy s7): changed part of answer 153 checked, no gap; the unchanged part still needs a full sweep",
         "note_2026-12-26": "author change: the sidebars are deleted in the main thread at the end of the test (see latest_validation.checkpoint_commit_2026-12-26); not independently checked",
-        "note_commit_2026-12-26": "answer 214: the difference was judged sound by a separate agent with hand mutants, no full check"
+        "note_commit_2026-12-26": "answer 214: the difference was judged sound by a separate agent with hand mutants, no full check",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: close question, locked-bid messages and answer 153 written (A_notices 2026-12-24), forward and reversed OK by the author; independent check on frozen copy s7 running"
       },
       "tests/presentation/dialogs/test_condition_types_dialog.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -87627,7 +87680,7 @@
       },
       "tests/presentation/services/test_undo_redo_service.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: AU_main round 6 done (agents/AU_main/report6.json); VE_action1 checks on a frozen copy (agents/VE_action1/verify5.json).",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -87686,7 +87739,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Difference since commit 4af5c4bb (checked by V_undo on c7) judged on copy c16; the preparation of plan edits in full. Report: agents/V_plan/report.json"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/presentation/utils/test_plan_edit_saves.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
@@ -87768,7 +87823,7 @@
       },
       "tests/integration/history/test_annotation_family_replay.py": {
         "status_before_continuous_2026-12-23": "not tracked",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: 2026-12-24: crashed when run alone since a shared test helper builds a real status bar and no QApplication exists; author AU_action2 round 5. Whole second pass still open.",
         "outstanding_before_round_2026-12-26": "resume here: 2026-12-24: runs alone again (QApplication; agents/AU_action2/report5.json). Whole second pass still open.",
         "status_before_round_2026-12-26": "In Progress",
@@ -87846,7 +87901,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "1266 of 4040 handler mutants (all changed functions): 62 survived, 2 real gaps go to the handler's own module",
           "summary": "full verdict on record; the difference judged: plan handler difference"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/infrastructure/persistence/repositories/test_json_pending_sql_operation_repository.py": {
         "status_before_continuous_2026-12-23": "Verified",
@@ -90310,7 +90367,7 @@
       },
       "tests/presentation/handlers/test_import_handler.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_continuous_2026-12-23": "resume here: REWORK (V_ready1 round 2, copy s8; whole file 194 of 206 killed): production right; one test missing (G7): a refused import whose dialog cleanup fails must read as a failed import; author A_ready, then check that one test",
         "continuous_2026-12-23": {
           "date": "2026-12-24",
@@ -90343,7 +90400,9 @@
             "survivors": "7 log text, 1 extra log line, 1 equivalent, 3 unreachable; the one gap found by hand (G7) has its test"
           },
           "summary": "full check, then both differences; an error after a saved import is told as saved, before it as failed; each fault applied again in memory"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/presentation/handlers/test_export_handler.py": {
         "status_before_continuous_2026-12-23": "Awaiting Verification",
@@ -91992,8 +92051,10 @@
       },
       "tests/presentation/dialogs/test_layers_dialog.py": {
         "status_before_continuous_2026-12-23": "not tracked",
-        "status": "In Progress",
-        "outstanding": "resume here: REWORK (S_dialogs 2026-12-25, copy s1): ready tests in agents/S_dialogs/new; author pastes them, then an independent check"
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: REWORK (S_dialogs 2026-12-25, copy s1): ready tests in agents/S_dialogs/new; author pastes them, then an independent check",
+        "status_before_round5_2026-12-28": "In Progress",
+        "outstanding_before_round5_2026-12-28": "resume here: REWORK (S_dialogs 2026-12-25, copy s1): ready tests in agents/S_dialogs/new; author pastes them, then an independent check"
       },
       "tests/presentation/dialogs/test_license_dialog.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -94467,11 +94528,13 @@
       "tests/integration/master_data/test_unreadable_lists.py": {
         "status_before_continuous_2026-12-23": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: K_start: no gap found; owed sweeps, see agents/K_start/report.json 2026-12-27 | earlier: difference right (N_read); last lines unread, dialogs not mutated; no full verdict",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: K_start: no gap found; owed sweeps, see agents/K_start/report.json 2026-12-27 | earlier: difference right (N_read); last lines unread, dialogs not mutated; no full verdict",
         "status_before_round2_2026-12-26": "Awaiting Verification",
         "outstanding_before_round2_2026-12-26": "resume here: built by A_state 2026-12-24/25, forward and reversed OK by the author: new module, answer 172; needs an independent check",
         "status_before_round4_2026-12-27": "Awaiting Verification",
-        "outstanding_before_round4_2026-12-27": "resume here: difference right (N_read); last lines unread, dialogs not mutated; no full verdict"
+        "outstanding_before_round4_2026-12-27": "resume here: difference right (N_read); last lines unread, dialogs not mutated; no full verdict",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: K_start: no gap found; owed sweeps, see agents/K_start/report.json 2026-12-27 | earlier: difference right (N_read); last lines unread, dialogs not mutated; no full verdict"
       },
       "tests/integration/geometry/test_overlay_storage_calibration.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -94590,7 +94653,7 @@
         "outstanding": "resume here: new or changed in the quality review of 2026-12-23 to 2026-12-25; needs an independent check"
       },
       "tests/integration/history/test_action_chaos.py": {
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_round_2026-12-26": "resume here: new or changed in the quality review of 2026-12-23 to 2026-12-25; needs an independent check",
         "status_before_round_2026-12-26": "Awaiting Verification",
         "round_2026-12-26": {
@@ -94667,10 +94730,12 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "1266 of 4040 handler mutants (all changed functions): 62 survived, 2 real gaps go to the handler's own module",
           "summary": "full verdict on record; the difference judged: plan handler difference"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/integration/history/test_annotation_lifetimes.py": {
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_round_2026-12-26": "resume here: new or changed in the quality review of 2026-12-23 to 2026-12-25; needs an independent check",
         "status_before_round_2026-12-26": "Awaiting Verification",
         "round_2026-12-26": {
@@ -94747,7 +94812,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "1266 of 4040 handler mutants (all changed functions): 62 survived, 2 real gaps go to the handler's own module",
           "summary": "full verdict on record; the difference judged: plan handler difference"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/integration/native/test_boolean_geometry.py": {
         "status": "Verified",
@@ -94856,7 +94923,7 @@
         "outstanding": "resume here: difference check against the last verified hashes: ost_visualizer/presentation/coordinators/ui_event_coordinator.py changed"
       },
       "tests/integration/selection/test_unchecked_page_placement.py": {
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "outstanding_before_round_2026-12-26": "resume here: new or changed in the quality review of 2026-12-23 to 2026-12-25; needs an independent check",
         "status_before_round_2026-12-26": "Awaiting Verification",
         "round_2026-12-26": {
@@ -94914,7 +94981,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "1266 of 4040 handler mutants (all changed functions): 62 survived, 2 real gaps go to the handler's own module",
           "summary": "full verdict on record; the difference judged: plan handler difference"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       },
       "tests/integration/surfaces/test_page_scale_viewport.py": {
         "status": "Awaiting Verification",
@@ -95338,7 +95407,7 @@
       },
       "tests/integration/mdb/test_compaction_acceptance.py": {
         "status_before_round_2026-12-26": "not tracked",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "round_2026-12-26": {
           "date": "2026-12-26",
           "verdict": "Verified",
@@ -95359,11 +95428,13 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c23, in full; code in Access child processes by hand mutants. Report: agents/V_mdb/report.json"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/integration/mdb/test_maintenance_workflow.py": {
         "status_before_round_2026-12-26": "not tracked",
-        "status": "Verified",
+        "status": "Awaiting Verification",
         "round_2026-12-26": {
           "date": "2026-12-26",
           "verdict": "Verified",
@@ -95388,7 +95459,9 @@
           "hash_rule": "sha256 of the file text with LF line endings",
           "mutation": "see the report of the verifier",
           "summary": "Copy c23, in full; code in Access child processes by hand mutants. Report: agents/V_mdb/report.json"
-        }
+        },
+        "status_before_round5_2026-12-28": "Verified",
+        "outstanding": "resume here: its production file changed on 2026-12-28 (partly built answers); the tests pass; judge the production difference"
       },
       "tests/integration/mdb/test_relationship_catalog.py": {
         "status_before_round_2026-12-26": "not tracked",
@@ -95571,12 +95644,14 @@
       "tests/integration/pages/test_set_scale_apply.py": {
         "status_before_continuous_2026-12-23": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: difference right (N_action 2026-12-26); module as a whole never judged",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: difference right (N_action 2026-12-26); module as a whole never judged",
         "outstanding_before_continuous_2026-12-23": "resume here: answer 175 and the turned-page overlay defect (owner_answers_2026-12-24.build_175_2026-12-26) changed the overlay format and drawing on 2026-12-26; an independent check of the new tests and a mutation round are due",
         "status_before_checkpoint_2026-12-26": "Awaiting Verification",
         "outstanding_before_checkpoint_2026-12-26": "resume here: answer 175: corrected after the first independent check of 2026-12-26 (owner_answers_2026-12-24.build_175_2026-12-26); the check of the corrections and a mutation round are due",
         "status_before_round2_2026-12-26": "Awaiting Verification",
-        "outstanding_before_round2_2026-12-26": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes"
+        "outstanding_before_round2_2026-12-26": "resume here: answer 175 and the overlay defects of 2026-12-26: differences were looked at by separate agents (build_175_2026-12-26, check_1 to check_7), the module as a whole was not judged with the final hashes",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: difference right (N_action 2026-12-26); module as a whole never judged"
       },
       "tests/integration/mdb/test_overlay_corner_storage.py": {
         "status_before_continuous_2026-12-23": "not tracked",
@@ -95701,10 +95776,12 @@
       "tests/integration/persistence/test_driver_refusals.py": {
         "status_before_round2_2026-12-26": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: K_251: the layers windows are not covered, ready tests agents/K_251/ready_251.py 2026-12-27 | earlier: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_write 2026-12-26): what the user sees after a failed commit is not tested; agents/N_write/ready_test_failed_commit.py is red in 8 cases until answer 251 is built",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: K_251: the layers windows are not covered, ready tests agents/K_251/ready_251.py 2026-12-27 | earlier: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_write 2026-12-26): what the user sees after a failed commit is not tested; agents/N_write/ready_test_failed_commit.py is red in 8 cases until answer 251 is built",
         "outstanding_before_round2_2026-12-26": "resume here: REWORK (N_write 2026-12-26): what the user sees after a failed commit is not tested; agents/N_write/ready_test_failed_commit.py is red in 8 cases until answer 251 is built",
         "status_before_round4_2026-12-27": "Awaiting Verification",
-        "outstanding_before_round4_2026-12-27": "resume here: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_write 2026-12-26): what the user sees after a failed commit is not tested; agents/N_write/ready_test_failed_commit.py is red in 8 cases until answer 251 is built"
+        "outstanding_before_round4_2026-12-27": "resume here: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_write 2026-12-26): what the user sees after a failed commit is not tested; agents/N_write/ready_test_failed_commit.py is red in 8 cases until answer 251 is built",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: K_251: the layers windows are not covered, ready tests agents/K_251/ready_251.py 2026-12-27 | earlier: changed by C_commit 2026-12-27 (251, 256, 263, 265); no mutation sweep; independent check due | earlier: REWORK (N_write 2026-12-26): what the user sees after a failed commit is not tested; agents/N_write/ready_test_failed_commit.py is red in 8 cases until answer 251 is built"
       },
       "tests/integration/mdb/test_annotation_text_characters.py": {
         "status_before_round2_2026-12-26": "not tracked",
@@ -95908,9 +95985,11 @@
       "tests/presentation/components/test_layers_sidebar.py": {
         "status_before_round2_2026-12-26": "not tracked",
         "status": "Awaiting Verification",
-        "outstanding": "resume here: K_sidebars: 8 ready tests missing (ready_layers.py), not added because of the stop order; F_layers changed the module for 207 and 213 afterwards 2026-12-27 | earlier: K_sidebars: REWORK, 8 ready tests missing (agents/K_sidebars/ready_layers.py), 676 mutants: 493 killed, 43 real gaps; F_side adds them after F_layers, then check 2026-12-27 | earlier: REWORK (W_sidebar 2026-12-27): new code right; add the 7 tests of agents/W_sidebar/ready_layers.py; owed layers mutants 96-131, 231-334, 460-518, 545-675",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference | earlier: K_sidebars: 8 ready tests missing (ready_layers.py), not added because of the stop order; F_layers changed the module for 207 and 213 afterwards 2026-12-27 | earlier: K_sidebars: REWORK, 8 ready tests missing (agents/K_sidebars/ready_layers.py), 676 mutants: 493 killed, 43 real gaps; F_side adds them after F_layers, then check 2026-12-27 | earlier: REWORK (W_sidebar 2026-12-27): new code right; add the 7 tests of agents/W_sidebar/ready_layers.py; owed layers mutants 96-131, 231-334, 460-518, 545-675",
         "status_before_round4_2026-12-27": "In Progress",
-        "outstanding_before_round4_2026-12-27": "resume here: REWORK (W_sidebar 2026-12-27): new code right; add the 7 tests of agents/W_sidebar/ready_layers.py; owed layers mutants 96-131, 231-334, 460-518, 545-675"
+        "outstanding_before_round4_2026-12-27": "resume here: REWORK (W_sidebar 2026-12-27): new code right; add the 7 tests of agents/W_sidebar/ready_layers.py; owed layers mutants 96-131, 231-334, 460-518, 545-675",
+        "status_before_round5_2026-12-28": "Awaiting Verification",
+        "outstanding_before_round5_2026-12-28": "resume here: K_sidebars: 8 ready tests missing (ready_layers.py), not added because of the stop order; F_layers changed the module for 207 and 213 afterwards 2026-12-27 | earlier: K_sidebars: REWORK, 8 ready tests missing (agents/K_sidebars/ready_layers.py), 676 mutants: 493 killed, 43 real gaps; F_side adds them after F_layers, then check 2026-12-27 | earlier: REWORK (W_sidebar 2026-12-27): new code right; add the 7 tests of agents/W_sidebar/ready_layers.py; owed layers mutants 96-131, 231-334, 460-518, 545-675"
       },
       "tests/integration/native/test_osp_cab.py": {
         "status_before_round2_2026-12-26": "not tracked",
@@ -96007,6 +96086,31 @@
         "status_before_round4_2026-12-27": "not tracked",
         "status": "Awaiting Verification",
         "outstanding": "resume here: difference judged right by K_251 2026-12-27 on c35 (2026-12-27); no full verdict on record: whole module due"
+      },
+      "tests/integration/persistence/test_deleted_plan_items_return.py": {
+        "status_before_round5_2026-12-28": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
+      },
+      "tests/integration/visibility/test_saved_layer_in_unread_panel.py": {
+        "status_before_round5_2026-12-28": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
+      },
+      "tests/integration/ai_takeoff/test_uncertain_save.py": {
+        "status_before_round5_2026-12-28": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
+      },
+      "tests/integration/cover_sheet/test_bid_date_text.py": {
+        "status_before_round5_2026-12-28": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
+      },
+      "tests/integration/persistence/test_undo_of_delete_restores_links.py": {
+        "status_before_round5_2026-12-28": "not tracked",
+        "status": "Awaiting Verification",
+        "outstanding": "resume here: changed on 2026-12-28 for the partly built answers (112, 113, 216, 228, 251, 264, 277) or the message of 207; judge the difference"
       }
     },
     "not_started": {
@@ -101375,9 +101479,8 @@
       "made": "2026-12-26, at the stop ordered by the owner",
       "counts": {
         "built and checked": 186,
-        "built, not checked": 11,
+        "built, not checked": 18,
         "queued": 31,
-        "partly built": 7,
         "decision only, nothing to build": 21
       },
       "answers": {
@@ -101759,18 +101862,20 @@
           "changed": "round4_2026-12-27"
         },
         "112": {
-          "state": "partly built",
+          "state": "built, not checked",
           "belongs_to": "B7, B11, KEEP",
-          "note": "F_pins 2026-12-27: items 1 to 4, 5, 10 to 14 done (10 and 11 answered as 159). Stopping point: item 6, no test for GeneratorExit in the Access writer, not tried in the connection manager and the SQL writer; item 8, app and test match, no mutant run",
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. Items 6 and 8: GeneratorExit is tested in the Access writer, the connection manager and the SQL writer; a fault in the uid conversion of the position saves turns the characterisation red. Items 1 to 5 and 10 to 14 as noted on 2026-12-27.",
           "answer_at": "owner_answers_2026-12-24.by_number.112",
-          "changed": "round4_2026-12-27"
+          "changed": "round5_2026-12-28",
+          "note_before_round5_2026-12-28": "F_pins 2026-12-27: items 1 to 4, 5, 10 to 14 done (10 and 11 answered as 159). Stopping point: item 6, no test for GeneratorExit in the Access writer, not tried in the connection manager and the SQL writer; item 8, app and test match, no mutant run"
         },
         "113": {
-          "state": "partly built",
+          "state": "built, not checked",
           "belongs_to": "B12",
           "answer_at": "owner_answers_2026-12-24.by_number.113",
-          "note": "F_pins 2026-12-27: 22 explanatory comment lines in 7 modules deleted. Stopping point: moving the DTO test, deleting the duplicate groups, removing the request_hash write, comments in test_collaboration_dtos.py",
-          "changed": "round4_2026-12-27"
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. The bid date test is now tests/integration/cover_sheet/test_bid_date_text.py; six duplicate groups merged into the stronger test with every case kept; the second request_hash write removed; comments in test_collaboration_dtos.py deleted.",
+          "changed": "round5_2026-12-28",
+          "note_before_round5_2026-12-28": "F_pins 2026-12-27: 22 explanatory comment lines in 7 modules deleted. Stopping point: moving the DTO test, deleting the duplicate groups, removing the request_hash write, comments in test_collaboration_dtos.py"
         },
         "114": {
           "state": "built and checked",
@@ -102369,7 +102474,7 @@
           "state": "built and checked",
           "belongs_to": "queue_next_2026-12-26",
           "answer_at": "owner_answers_2026-12-24.by_number.207",
-          "note": "coordinator 2026-12-27 on the live state (not the author): change read, hand faults in memory (agents/me/hand/layers.txt): 9 of 9 red; after an uncertain commit nothing is shown; the message still says to reopen the database (queued)",
+          "note": "coordinator 2026-12-27 on the live state (not the author): change read, hand faults in memory (agents/me/hand/layers.txt): 9 of 9 red; after an uncertain commit nothing is shown; the message still says to reopen the database (queued) | 2026-12-28: the message now says that the new layer, default layer or condition type is shown in the list; renames and deletes of condition types still ask to reopen the database; this wording is checked only by its author",
           "changed": "round4_2026-12-27"
         },
         "208": {
@@ -102422,11 +102527,12 @@
           "answer_at": "owner_answers_2026-12-24.by_number.215"
         },
         "216": {
-          "state": "partly built",
+          "state": "built, not checked",
           "belongs_to": "queue_next_2026-12-26",
           "answer_at": "owner_answers_2026-12-24.by_number.216",
-          "note": "F_undo 2026-12-27: undo of a deleted line, dimension or arrow keeps its links to takeoffs that still exist; undo of a deleted named view brings back its Origin; Access and shared (stand-ins). Stopping point: linked lines, dimensions and arrows deleted together with their takeoff, percent-complete entries, links between takeoffs and links to a takeoff with a new number are finished and tested only as a patch outside the repository (keep/undo_216.patch in the working folder; needs project_write_service.py and plan_view_action_handler.py; no mutation sweep, no independent check). Tests: tests/integration/history or persistence test_deleted_plan_items_return, 19, red against the committed code; questions 302 and 303 | the built part checked by the coordinator 2026-12-27 (undo216.txt): 7 of 9 faults red, 2 equivalent today",
-          "changed": "round4_2026-12-27"
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. Undo of a delete brings back percent entries, links between takeoffs and the lines, dimensions and arrows linked to a deleted takeoff, on Access and shared (stand-ins); a linked takeoff with a new number is followed inside one history. 302 (another window) and 303 are not built.",
+          "changed": "round5_2026-12-28",
+          "note_before_round5_2026-12-28": "F_undo 2026-12-27: undo of a deleted line, dimension or arrow keeps its links to takeoffs that still exist; undo of a deleted named view brings back its Origin; Access and shared (stand-ins). Stopping point: linked lines, dimensions and arrows deleted together with their takeoff, percent-complete entries, links between takeoffs and links to a takeoff with a new number are finished and tested only as a patch outside the repository (keep/undo_216.patch in the working folder; needs project_write_service.py and plan_view_action_handler.py; no mutation sweep, no independent check). Tests: tests/integration/history or persistence test_deleted_plan_items_return, 19, red against the committed code; questions 302 and 303 | the built part checked by the coordinator 2026-12-27 (undo216.txt): 7 of 9 faults red, 2 equivalent today"
         },
         "217": {
           "state": "built and checked",
@@ -102502,11 +102608,12 @@
           "changed": "round2_2026-12-26"
         },
         "228": {
-          "state": "partly built",
+          "state": "built, not checked",
           "belongs_to": "queue_next_2026-12-26",
           "answer_at": "owner_answers_2026-12-24.by_number.228",
-          "note": "F_shared 2026-12-27, by reading only: direct page and layer changes give the reason; stopping point: delayed settings (show mode, area, invert, layer visibility) only say that a page or layer change could not be saved; fix in _on_delayed_save_failed, one pinned test case and one AGENTS.md sentence change with it",
-          "changed": "round4_2026-12-27"
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. A delayed page or layer setting refused by a shared database shows the reason of the result; the general sentence stays for a refusal without a reason.",
+          "changed": "round5_2026-12-28",
+          "note_before_round5_2026-12-28": "F_shared 2026-12-27, by reading only: direct page and layer changes give the reason; stopping point: delayed settings (show mode, area, invert, layer visibility) only say that a page or layer change could not be saved; fix in _on_delayed_save_failed, one pinned test case and one AGENTS.md sentence change with it"
         },
         "229": {
           "state": "built and checked",
@@ -102690,11 +102797,11 @@
         },
         "251": {
           "answer_at": "owner_answers_2026-12-24.by_number.251",
-          "state": "partly built",
+          "state": "built, not checked",
           "belongs_to": "queue_245_to_253_2026-12-26",
-          "note": "K_251 2026-12-27 on c35: most save paths right. Stopping point, four places not built: (1) layers windows (condition window, Default Layers) say Failed to create/rename/move after an uncertain save: layers_dialog.py uses user_failure_message; (2) .ost import says try again, no reload, driver text in the log, a second try stores it twice; (3) accepting an AI takeoff says nothing was accepted although stored, its undo likewise; (4) first save after opening a database: the reload uses the old read connection, a new project is missing. Ready tests, red: ready_251.py (5), ready_251_ai.py (1); 1 and 4 have a tried fix in memory. Small: close anyway logs that a setting could not be saved",
-          "changed": "round4_2026-12-27",
-          "partly_built": true
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. The Layers windows, .ost and .osp import from the menu and given at the start, accepting and undoing an AI takeoff; the failed commit closes the connections of the database, so the reload shows what the file holds. Small, not built: Close Anyway with only an uncertain save still logs that a setting could not be saved.",
+          "changed": "round5_2026-12-28",
+          "note_before_round5_2026-12-28": "K_251 2026-12-27 on c35: most save paths right. Stopping point, four places not built: (1) layers windows (condition window, Default Layers) say Failed to create/rename/move after an uncertain save: layers_dialog.py uses user_failure_message; (2) .ost import says try again, no reload, driver text in the log, a second try stores it twice; (3) accepting an AI takeoff says nothing was accepted although stored, its undo likewise; (4) first save after opening a database: the reload uses the old read connection, a new project is missing. Ready tests, red: ready_251.py (5), ready_251_ai.py (1); 1 and 4 have a tried fix in memory. Small: close anyway logs that a setting could not be saved"
         },
         "252": {
           "answer_at": "owner_answers_2026-12-24.by_number.252",
@@ -102769,10 +102876,11 @@
           "answer_at": "owner_answers_2026-12-24.by_number.263"
         },
         "264": {
-          "state": "partly built",
-          "note": "F_side 2026-12-27: condition and folder names keep field, text and cursor; if the row is gone the message 'The name you were typing was not saved.'; with a bid lock the message comes at Enter. Stopping point: layer names, layers_sidebar.py untouched | Conditions part checked by the coordinator 2026-12-27 (side.txt): 9 of 9 faults red",
-          "changed": "round4_2026-12-27",
-          "answer_at": "owner_answers_2026-12-24.by_number.264"
+          "state": "built, not checked",
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. The Layers panel keeps the field, the text and the cursor over a refresh, for a rename and for a new layer (presentation/utils/typed_name.py, shared with the Conditions panel).",
+          "changed": "round5_2026-12-28",
+          "answer_at": "owner_answers_2026-12-24.by_number.264",
+          "note_before_round5_2026-12-28": "F_side 2026-12-27: condition and folder names keep field, text and cursor; if the row is gone the message 'The name you were typing was not saved.'; with a bid lock the message comes at Enter. Stopping point: layer names, layers_sidebar.py untouched | Conditions part checked by the coordinator 2026-12-27 (side.txt): 9 of 9 faults red"
         },
         "265": {
           "state": "built and checked",
@@ -102847,10 +102955,11 @@
           "answer_at": "owner_answers_2026-12-24.by_number.276"
         },
         "277": {
-          "state": "partly built",
-          "note": "F_side 2026-12-27: Conditions panel tells it once when emptied. Stopping point: BidLayersSidebar.clear() still drops the name silently | Conditions part checked by the coordinator 2026-12-27 (side.txt): 3 of 3 faults red",
-          "changed": "round4_2026-12-27",
-          "answer_at": "owner_answers_2026-12-24.by_number.277"
+          "state": "built, not checked",
+          "note": "built by the coordinator on 2026-12-28 on the owner's order, tests seen red first, faults in memory all red; checked only by its author, so a separate check is owed. The Layers panel tells once that the typed name was not saved when it is emptied, unread, shows another bid or the row can no longer be edited.",
+          "changed": "round5_2026-12-28",
+          "answer_at": "owner_answers_2026-12-24.by_number.277",
+          "note_before_round5_2026-12-28": "F_side 2026-12-27: Conditions panel tells it once when emptied. Stopping point: BidLayersSidebar.clear() still drops the name silently | Conditions part checked by the coordinator 2026-12-27 (side.txt): 3 of 3 faults red"
         },
         "278": {
           "state": "queued",
@@ -102992,7 +103101,7 @@
           "changed": "round4_2026-12-27"
         }
       },
-      "updated": "round4_2026-12-27"
+      "updated": "round5_2026-12-28"
     },
     "verbatim_245_to_253_2026-12-26": "Owner answers, 2026-12-26, to questions 245 to 253: all as recommended: 245 (a), 246 (a) (never create a folder at a drive root; if even the normal temp folder is too long, refuse with a message), 247 (a), 248 (a), 249 (a) with a line in the log, 250 (b), 251 (a), 252 (a), 253 (a). Record all word for word in the ledger and queue them after the items already at the top.",
     "queue_245_to_253_2026-12-26": {
@@ -103265,7 +103374,14 @@
       }
     },
     "verbatim_276_to_286_2026-12-27": "Owner answers, 2026-12-27, to questions 276 to 286 and the confirmation: 276 (a): replace the characters AutoCAD refuses in layer names (at least < > / \\ \" : ; ? * | , = and the backquote) with _, shorten names over 255 characters while keeping them different from each other; no AutoCAD test needed. 277 (a): short status message that the name was not saved; check the Conditions panel for the same gap first. 278 (a): Duplicate Bid duplicates the bid and stores the folders that contain each other at the top level in the copy; the original stays as it is. 279 (a): the same warning as in 271, naming the page and the reason. 280 (a): turn and flip the drawing in the HTML file's 3D view and 2D plan; if it does not fit the 175,200 byte template limit, use (b) (leave the drawing out on such pages and say so). 281 (a), only if the memory cost of a 4800 x 4800 point scan at full size is acceptable (measure it first and tell me); otherwise (b). 282 (a). 283 (b). 284 (a): close those windows after the uncertain-save message too. 285 (a). 286 (a). Failing tests first; record all of it word for word in the ledger with numbers and date (284 to 286 as answered), and queue it after the items already in the queue. The app starts at 11:53, 11:56, 11:57 and 11:59 and On-Screen Takeoff at 12:00:57 were mine: take a new baseline of the real files once both programs are closed, in the working folder only, and tell me the result. Do not commit.",
-    "verbatim_287_to_303_2026-12-27": "Owner answers, 2026-12-27, to questions 287 to 303: all as recommended except 302 (b): in the second window, lines always come back without links (never a wrong link; do not change the Undo histories). Recommended options as stated in your message: 287 (a), 288 (a) with a CHANGELOG line that conditions stored with feet only change from height 0 to their real height, 289 (a), 290 (a), 291 (a), 292 (b), 293 (a), 294 (a), 295 (a), 296 (a), 297 (a), 298 (a), 299 (a), 300 (b), 301 (a), 303 (a). Record every answer word for word in the ledger with its number and date and queue it after the items already queued; do not build any of it before this commit. Continue the stop order now: finish the short independent checks (under an hour), update both ledgers, AGENTS.md, the CHANGELOG (only what is really built) and the handoff notes, run the cheap guards and the hash check against the 12:46 baseline, run the full suite forward and reversed plus the native-window tests, and, if everything passes, make ONE commit and push it to main. If a failure is not simple or not caused by this work, do not commit and report it. Report short: commit hash, push, suite counts forward and reversed, official figure, built and checked, awaiting verification, still queued, items waiting for my files and tests, working folder size, and what I must do myself."
+    "verbatim_287_to_303_2026-12-27": "Owner answers, 2026-12-27, to questions 287 to 303: all as recommended except 302 (b): in the second window, lines always come back without links (never a wrong link; do not change the Undo histories). Recommended options as stated in your message: 287 (a), 288 (a) with a CHANGELOG line that conditions stored with feet only change from height 0 to their real height, 289 (a), 290 (a), 291 (a), 292 (b), 293 (a), 294 (a), 295 (a), 296 (a), 297 (a), 298 (a), 299 (a), 300 (b), 301 (a), 303 (a). Record every answer word for word in the ledger with its number and date and queue it after the items already queued; do not build any of it before this commit. Continue the stop order now: finish the short independent checks (under an hour), update both ledgers, AGENTS.md, the CHANGELOG (only what is really built) and the handoff notes, run the cheap guards and the hash check against the 12:46 baseline, run the full suite forward and reversed plus the native-window tests, and, if everything passes, make ONE commit and push it to main. If a failure is not simple or not caused by this work, do not commit and report it. Report short: commit hash, push, suite counts forward and reversed, official figure, built and checked, awaiting verification, still queued, items waiting for my files and tests, working folder size, and what I must do myself.",
+    "verbatim_real_window_and_native_closed_2026-12-28": "I tested the Set Scale and Adjust Images, both get locked when ost is open so you can close that one along with Native modules:",
+    "real_window_and_native_closed_2026-12-28": {
+      "set_scale_and_adjust_images": "closed by owner result: in the real window both are locked while On-Screen Takeoff is open",
+      "native_modules": "closed by the owner; do not ask about the rebuild again",
+      "still_waiting": "175, 257, and the Linux test server for 100 and 241"
+    },
+    "verbatim_order_finish_partly_built_2026-12-28": "I want you to finish the partly build and the known leftover, run the affected tests commit and push"
   },
   "owner_questions_2026-12-24_status": "54 to 162 answered on 2026-12-24, see owner_answers_2026-12-24 (also november_notes C1 to C6), except 79 and 80, which wait for a test by the owner in On-Screen Takeoff",
   "pause_2026-12-24": {
@@ -103285,7 +103401,7 @@
     "changed_by_others_meanwhile": "cpp_extensions/src/pdf/bluebeam_annotation.cpp re-indented at 10:18, whitespace only; seven other native files touched without a change"
   },
   "resume_2026-12-24": {
-    "resume_here": "committed on 2026-12-27 (second commit of the day) on the owner's order; next work: queue_next_2026-12-27 together with the state table; partly built first",
+    "resume_here": "committed on 2026-12-28 on the owner's order; no answer is partly built; next work: separate checks of the answers that are built and not checked, then the queue in queue_next_2026-12-27 and the state table",
     "order": [
       "separate checks: B2 (snap_b2), D1 (report14.json), D3 (report3.json), the fixes after verify5 and verify_a55, D1 of B1/C4 (snap_d1), E1 and E2 (answers 150 and 151, built on 2026-12-24)",
       "D2 (143, 137, 142, 141)",

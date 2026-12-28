@@ -32,11 +32,15 @@ from ...application.dtos.collaboration_resource_catalog import (
 )
 from ...application.dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ...application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
-from ...application.dtos.paste_ref_remap_dto import PasteRefRemap
+from ...application.dtos.paste_ref_remap_dto import (
+    TAKEOFF_LINK_PROPERTIES,
+    PasteRefRemap,
+)
 from ...application.dtos.plan_items_paste import prepare_plan_items_paste_payload
 from ...application.dtos.queue_submission_failure import (
     queue_submission_failure_result,
 )
+from ...application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ...application.events.app_events import AppEvents
 from ...domain.entities.annotation import (
     ANNOTATION_TYPE_HOTLINK,
@@ -83,6 +87,14 @@ from ..services.annotation_history import (
 )
 from ..services.annotation_write_coordinator import AnnotationWriteCoordinator
 from ..services.selection_clipboard_service import SelectionClipboardService
+from ..services.takeoff_links import (
+    current_takeoff_links,
+    items_with_links,
+    linked_takeoff_uids,
+    payload_linked_takeoff_uids,
+    payload_with_current_links,
+    takeoff_link_targets,
+)
 from ..services.undo_redo_service import (
     AnnotationHistoryTarget,
     HistoryStepRefusedError,
@@ -208,6 +220,10 @@ _BID_SCOPED_TAKEOFF_EXTRA_COLUMNS = frozenset(
         "TypGroupUID",
         "TypGroupMarkerUID",
     }
+)
+
+_TAKEOFF_REFERENCE_EXTRAS = frozenset(
+    {"TypGroupTakeoffUID", "TypPageTakeoffUID", "TypGroupMarkerUID"}
 )
 
 
@@ -799,6 +815,7 @@ class PlanViewActionHandler:
         takeoff_targets: tuple[TakeoffHistoryTarget, ...] = (),
         annotation_targets: tuple[AnnotationHistoryTarget, ...] = (),
         dependencies: tuple[tuple[str, str], ...] = (),
+        linked_takeoffs: tuple[TakeoffHistoryTarget, ...] = (),
     ) -> None:
         targets = (*takeoff_targets, *annotation_targets)
         page_uids = {target.page_uid for target in targets if stores_positions}
@@ -818,6 +835,7 @@ class PlanViewActionHandler:
             takeoff_targets=takeoff_targets,
             annotation_targets=annotation_targets,
             dependencies=dependencies,
+            linked_takeoffs=linked_takeoffs,
         )
 
     def _report_lock_refusal(
@@ -2999,19 +3017,6 @@ class PlanViewActionHandler:
             "NameFontUnderline": style.underline,
         }
 
-    def _takeoffs_allow_fast_delete(
-        self, takeoffs: list[Takeoff], saved_takeoff_extras: dict
-    ) -> bool:
-        deleting_uids = {str(takeoff.uid) for takeoff in takeoffs}
-        for takeoff in takeoffs:
-            parent_uid = str(takeoff.parent_uid or "0")
-            if parent_uid not in ("0", "") and parent_uid in deleting_uids:
-                return False
-            extras = saved_takeoff_extras.get(takeoff.uid, {})
-            if not self._same_bid_takeoff_extras_allow_fast_refresh(extras):
-                return False
-        return True
-
     @_reloads_after_a_failed_commit()
     def on_assign_to_area(self, uids: list) -> None:
         if not self._is_allowed(Feature.ASSIGN_AREA):
@@ -5117,6 +5122,13 @@ class PlanViewActionHandler:
             if item.uid in descendant_uids and item.uid not in takeoff_uids
         )
         takeoff_uids = descendant_uids
+        chosen = {(a.uid, a.annotation_type) for a in saved_annotations}
+        saved_annotations.extend(
+            item
+            for item in self._data_svc.get_all_annotations()
+            if (item.uid, item.annotation_type) not in chosen
+            and not linked_takeoff_uids(item).isdisjoint(takeoff_uids)
+        )
         page_scales = self._capture_item_page_scales(
             [*saved_takeoffs, *saved_annotations]
         )
@@ -5146,7 +5158,6 @@ class PlanViewActionHandler:
             self._select_skipped_named_views(skipped_selection_keys)
             return
         takeoff_uids = list(takeoff_uids)
-        simple_takeoff_delete = bool(saved_takeoffs) and not saved_annotations
         saved_takeoff_extras = {
             t.uid: self._extras_with_label_style(
                 t, self._data_svc.get_takeoff_extras(t.uid)
@@ -5167,20 +5178,6 @@ class PlanViewActionHandler:
                 page_scales=page_scales,
             )
             return
-        if simple_takeoff_delete:
-            simple_takeoff_delete = self._takeoffs_allow_fast_delete(
-                saved_takeoffs, saved_takeoff_extras
-            )
-        if simple_takeoff_delete:
-            self._delete_takeoffs_fast_with_history(
-                bid_ref,
-                uids,
-                saved_takeoffs,
-                saved_takeoff_extras,
-                takeoff_uids,
-                skipped_selection_keys,
-            )
-            return
         if saved_annotations and not takeoff_uids:
             self._delete_annotations_fast_with_history(
                 bid_ref, uids, saved_annotations, skipped_selection_keys
@@ -5195,86 +5192,6 @@ class PlanViewActionHandler:
             takeoff_uids,
             skipped_selection_keys,
         )
-
-    def _delete_takeoffs_fast_with_history(
-        self,
-        bid_ref,
-        uids: list,
-        saved_takeoffs: list,
-        saved_takeoff_extras: dict,
-        takeoff_uids: list,
-        skipped_selection_keys,
-    ) -> None:
-        db_path = bid_ref.file_path
-        specs = [
-            InsertTakeoffSpec(
-                condition_uid=t.condition_uid,
-                page_uid=t.page_uid,
-                area_uid=t.area_uid,
-                position=list(t.position),
-                parent_uid=t.parent_uid,
-                curve=t.curve,
-                rotation=t.rotation,
-                is_negative=t.is_negative,
-                raw_extras=dict(saved_takeoff_extras.get(t.uid, {})),
-            )
-            for t in saved_takeoffs
-        ]
-        specs_scales = self._capture_takeoff_spec_scales(specs)
-        if not self._delete_takeoffs_fast(db_path, takeoff_uids):
-            self._plan_view.set_selected_uids(set(uids))
-            self._tell_refused_local_delete(bid_ref, uids)
-            return
-        targets = tuple(
-            TakeoffHistoryTarget(bid_ref, str(item.page_uid), str(item.uid))
-            for item in saved_takeoffs
-        )
-        parents = self._history_parent_targets(bid_ref, takeoff_uids, specs)
-        suspended_targets = self._undo_svc.suspend_deleted_takeoffs(bid_ref, targets)
-        selection_owner_is_current = self._history_selection_owner(
-            bid_ref,
-            tuple(spec.page_uid for spec in specs),
-        )
-
-        def _undo_delete():
-            restore_specs = self._takeoff_specs_for_current_scales(specs, specs_scales)
-            restore_specs = self._specs_with_history_parents(restore_specs, parents)
-            new_uids = self._insert_takeoffs_fast(bid_ref, restore_specs)
-            if len(new_uids) != len(specs):
-                return False
-            self._undo_svc.rebind_restored_takeoffs(
-                bid_ref,
-                {
-                    (target.page_uid, target.uid): uid
-                    for target, uid in zip(targets, new_uids, strict=False)
-                },
-                suspended_targets,
-            )
-            if new_uids and selection_owner_is_current():
-                self._plan_view.set_selected_uids(set(new_uids))
-            return True
-
-        def _redo_delete():
-            nonlocal suspended_targets
-            success = self._delete_takeoffs_fast(
-                db_path, [target.uid for target in targets]
-            )
-            if success:
-                suspended_targets = self._undo_svc.suspend_deleted_takeoffs(
-                    bid_ref, targets
-                )
-            if success and selection_owner_is_current():
-                self._plan_view.clear_selection()
-            return success
-
-        self._push_local_history(
-            bid_ref,
-            _undo_delete,
-            _redo_delete,
-            takeoff_targets=(*targets, *parents.values()),
-            dependencies=self._condition_history_dependencies(specs),
-        )
-        self._select_skipped_named_views(skipped_selection_keys)
 
     def _delete_annotations_fast_with_history(
         self, bid_ref, uids: list, saved_annotations: list, skipped_selection_keys
@@ -5295,6 +5212,11 @@ class PlanViewActionHandler:
             self._tell_refused_local_delete(bid_ref, uids)
             return
         suspended = self._undo_svc.suspend_deleted_annotations(bid_ref, targets)
+        links = takeoff_link_targets(
+            self._data_svc,
+            bid_ref,
+            {uid for item in saved_annotations for uid in linked_takeoff_uids(item)},
+        )
         hotlink_views = self._hotlink_view_dependencies(
             bid_ref,
             current_annotations,
@@ -5310,6 +5232,17 @@ class PlanViewActionHandler:
             restore_annotations = self._saved_annotations_for_current_scales(
                 current_annotations, current_annotation_scales
             )
+            current = current_takeoff_links(self._data_svc, links)
+            restore_annotations = [
+                replace(
+                    item, properties={**item.properties, **self._takeoff_links(linked)}
+                )
+                for item, linked in zip(
+                    restore_annotations,
+                    items_with_links(saved_annotations, current.get),
+                    strict=True,
+                )
+            ]
             restore_annotations = self._items_with_hotlink_views(
                 restore_annotations, hotlink_views
             )
@@ -5354,8 +5287,13 @@ class PlanViewActionHandler:
                 *targets,
                 *retained_hotlink_view_targets(hotlink_views),
             ),
+            linked_takeoffs=tuple(links.values()),
         )
         self._select_skipped_named_views(skipped_selection_keys)
+
+    @staticmethod
+    def _takeoff_links(item) -> dict[str, object]:
+        return {name: item.properties.get(name) for name in TAKEOFF_LINK_PROPERTIES}
 
     def _delete_plan_items_local(
         self,
@@ -5426,6 +5364,7 @@ class PlanViewActionHandler:
             takeoff_uids,
             deleted_annotations,
             dependencies,
+            removed_rows=self._removed_takeoff_rows(result),
         )
         self._select_skipped_named_views(skipped_selection_keys)
 
@@ -5575,6 +5514,7 @@ class PlanViewActionHandler:
                     },
                     takeoff_uids,
                     annotations,
+                    removed_rows=handler._removed_takeoff_rows(result),
                     takeoff_scales=takeoff_scales,
                     annotation_scales=annotation_scales,
                 )
@@ -5617,12 +5557,25 @@ class PlanViewActionHandler:
     def _layer_resource(bid_ref, layer_uid):
         return ResourceRef("layer", str(layer_uid), int(bid_ref.bid_uid))
 
+    @staticmethod
+    def _removed_takeoff_rows(result) -> RemovedTakeoffRows | None:
+        authoritative = result.authoritative_result
+        return authoritative.removed_takeoff_rows if authoritative else None
+
+    @staticmethod
+    def _extras_without_takeoff_references(extras: dict) -> dict:
+        return {
+            column: None if column in _TAKEOFF_REFERENCE_EXTRAS and value else value
+            for column, value in extras.items()
+        }
+
     def _delete_restore_payload(
         self,
         bid_ref,
         saved_takeoffs: list,
         saved_annotations: list,
         saved_takeoff_extras: dict,
+        removed_rows: RemovedTakeoffRows | None = None,
     ) -> PlanItemsPastePayload:
         return PlanItemsPastePayload(
             source_bid_uid=str(bid_ref.bid_uid),
@@ -5638,7 +5591,9 @@ class PlanViewActionHandler:
                     curve=item.curve,
                     rotation=item.rotation,
                     is_negative=item.is_negative,
-                    raw_extras=dict(saved_takeoff_extras.get(item.uid, {})),
+                    raw_extras=self._extras_without_takeoff_references(
+                        saved_takeoff_extras.get(item.uid, {})
+                    ),
                 )
                 for item in saved_takeoffs
             ),
@@ -5649,6 +5604,7 @@ class PlanViewActionHandler:
             annotation_specs=tuple(
                 self._annotation_writes.annotation_specs_from_saved(saved_annotations)
             ),
+            removed_takeoff_rows=removed_rows,
         )
 
     def _push_mdb_delete_history(
@@ -5660,12 +5616,18 @@ class PlanViewActionHandler:
         deleted_takeoff_uids: list[str],
         deleted_annotations: list[tuple[str, str]],
         dependency_resources: tuple[ResourceRef, ...],
+        *,
+        removed_rows: RemovedTakeoffRows | None = None,
     ) -> None:
         payload = self._delete_restore_payload(
             bid_ref,
             saved_takeoffs,
             saved_annotations,
             saved_takeoff_extras,
+            removed_rows,
+        )
+        links = takeoff_link_targets(
+            self._data_svc, bid_ref, payload_linked_takeoff_uids(payload)
         )
         page_uids = tuple(
             dict.fromkeys(
@@ -5719,6 +5681,9 @@ class PlanViewActionHandler:
             )
             restore_payload = self._payload_with_hotlink_views(
                 restore_payload, hotlink_views
+            )
+            restore_payload = payload_with_current_links(
+                self._data_svc, restore_payload, links
             )
             result = self._write_svc.execute_plan_items_paste_local(
                 bid_ref.file_path,
@@ -5797,6 +5762,7 @@ class PlanViewActionHandler:
                 *retained_hotlink_view_targets(hotlink_views),
             ),
             dependencies=self._condition_history_dependencies(payload.takeoff_specs),
+            linked_takeoffs=tuple(links.values()),
         )
 
     @staticmethod
@@ -5831,6 +5797,7 @@ class PlanViewActionHandler:
         deleted_takeoff_uids: list[str],
         deleted_annotations: list[tuple[str, str]],
         *,
+        removed_rows: RemovedTakeoffRows | None = None,
         takeoff_scales=None,
         annotation_scales=None,
     ) -> None:
@@ -5839,6 +5806,10 @@ class PlanViewActionHandler:
             saved_takeoffs,
             saved_annotations,
             saved_takeoff_extras,
+            removed_rows,
+        )
+        links = takeoff_link_targets(
+            self._data_svc, bid_ref, payload_linked_takeoff_uids(paste_payload)
         )
         if takeoff_scales is None:
             takeoff_scales = self._capture_item_page_scales(saved_takeoffs)
@@ -5887,14 +5858,18 @@ class PlanViewActionHandler:
 
             self._write_svc.queue_plan_items_paste(
                 bid_ref.file_path,
-                self._payload_with_hotlink_views(
-                    self._paste_payload_with_history_parents(
-                        self._paste_payload_for_current_scales(
-                            paste_payload, takeoff_scales, annotation_scales
+                payload_with_current_links(
+                    self._data_svc,
+                    self._payload_with_hotlink_views(
+                        self._paste_payload_with_history_parents(
+                            self._paste_payload_for_current_scales(
+                                paste_payload, takeoff_scales, annotation_scales
+                            ),
+                            parents,
                         ),
-                        parents,
+                        hotlink_views,
                     ),
-                    hotlink_views,
+                    links,
                 ),
                 completed,
             )
@@ -5944,6 +5919,7 @@ class PlanViewActionHandler:
             dependencies=self._condition_history_dependencies(
                 paste_payload.takeoff_specs
             ),
+            linked_takeoffs=tuple(links.values()),
         )
 
     @staticmethod
@@ -6334,7 +6310,7 @@ class PlanViewActionHandler:
                 for source_uid in payload.annotation_source_uids
             ]
             ref_remap = PasteRefRemap(
-                takeoff_uids=dict(takeoff_map),
+                takeoff_uids={**dict(payload.moved_takeoff_uids), **takeoff_map},
                 namedview_uids={
                     parse_annotation_resource_id(source_uid)[1]: annotation_map[
                         source_uid

@@ -99,6 +99,7 @@ if TYPE_CHECKING:
     from ...domain.entities.layer import BidLayer
     from .insert_annotation_spec_dto import InsertAnnotationSpec
     from .insert_takeoff_spec_dto import InsertTakeoffSpec
+    from .removed_takeoff_rows_dto import RemovedTakeoffRows
 
 _MAX_RESOURCE_TYPE_LENGTH = 64
 _MAX_RESOURCE_ID_LENGTH = 128
@@ -532,6 +533,7 @@ class AuthoritativeMutationResult:
     affected_condition_uids: tuple[str, ...] = ()
     affected_families: tuple[str, ...] = ()
     left_out_resources: tuple[ResourceRef, ...] = ()
+    removed_takeoff_rows: RemovedTakeoffRows | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -565,6 +567,8 @@ class PlanItemsPastePayload:
     annotation_source_uids: tuple[str, ...] = ()
     annotation_specs: tuple[InsertAnnotationSpec, ...] = ()
     takeoff_external_parent_sources: tuple[str, ...] = ()
+    removed_takeoff_rows: RemovedTakeoffRows | None = None
+    moved_takeoff_uids: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.takeoff_source_uids) != len(self.takeoff_specs):
@@ -1149,7 +1153,6 @@ class DatabaseMutationRequest:
             raise only_mutation_result_format_version_1()
         object.__setattr__(self, "operation_id", operation_id)
         object.__setattr__(self, "mutation_type", mutation_type)
-        object.__setattr__(self, "request_hash", request_hash)
 
 
 T = TypeVar("T")

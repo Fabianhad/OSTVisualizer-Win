@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Mapping
 from typing import ClassVar
 
 from ....application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ....application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ....domain.entities.area import is_unassigned_area_uid
 from ....shared.texts import (
     TAKEOFF_OPERATIONS_LOG_ACCESS_RESOURCE_LIMIT_WHILE_DELETING_TAKEOFFS,
@@ -13,6 +15,8 @@ from ...database.bid_owned_identity import (
     require_single_bid_scope_for_uids,
     require_takeoff_parent_pages,
 )
+from ...database.sql_text import bracketed
+from ..raw_bid_integrity import BID_RELATIONSHIPS
 from .bulk_write_helpers import ACCESS_BULK_CHUNK_SIZE
 from .constants import (
     TAKEOFF_ANNOTATION_REFERENCE_COLUMNS,
@@ -21,6 +25,13 @@ from .constants import (
 )
 from .identity_allocation import AccessIdentityAllocationMixin
 from .serialization import encode_position
+
+_ROWS_BY_UID_SQL = "SELECT {columns} FROM {table} WHERE {where_sql}"
+_RESTORE_REFERENCE_SQL = "UPDATE [BidTakeoffs] SET {column}=? WHERE [UID]=?"
+_RELINK_CLEARED_REFERENCE_SQL = (
+    "UPDATE [BidTakeoffs] SET {column}=? WHERE [UID]=? AND [BidUID]=? "
+    "AND {column} IS NULL"
+)
 
 
 class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
@@ -424,6 +435,152 @@ class TakeoffOperationsMixin(AccessIdentityAllocationMixin):
                 "UID",
                 uids,
                 chunk_size,
+            )
+
+    def _rows_by_uid(
+        self, cursor, table: str, columns, uid_column: str, uids: list[int]
+    ) -> list[tuple]:
+        rows: list[tuple] = []
+        for chunk in self._iter_access_chunks(uids):
+            where_sql, where_params = self._uid_where_clause(uid_column, chunk)
+            cursor.execute(
+                _ROWS_BY_UID_SQL.format(
+                    columns=", ".join(bracketed(column) for column in columns),
+                    table=bracketed(table),
+                    where_sql=where_sql,
+                ),
+                *where_params,
+            )
+            rows.extend(tuple(row) for row in cursor.fetchall())
+        return rows
+
+    def removed_takeoff_rows(
+        self, db_path: str, takeoff_uids: list[str]
+    ) -> RemovedTakeoffRows:
+        uids = self._normalize_int_uids(takeoff_uids, "takeoff")
+        deleted = set(uids)
+        percents: list[dict[str, object]] = []
+        references: set[tuple[int, str, int]] = set()
+        with self._connection(db_path) as conn:
+            schema = self._schema(conn)
+            cursor = conn.cursor()
+            if not schema.optional_table_missing(
+                "BidPercents"
+            ) and schema.column_exists("BidPercents", "BidTakeoffUID"):
+                columns = sorted(schema.get_columns("BidPercents"))
+                percents = [
+                    dict(zip(columns, row, strict=True))
+                    for row in self._rows_by_uid(
+                        cursor, "BidPercents", columns, "BidTakeoffUID", uids
+                    )
+                ]
+            for column in TAKEOFF_SELF_REFERENCE_COLUMNS:
+                if not schema.column_exists("BidTakeoffs", column):
+                    continue
+                for uid_column in ("UID", column):
+                    references.update(
+                        (int(owner), column, int(target))
+                        for owner, target in self._rows_by_uid(
+                            cursor, "BidTakeoffs", ("UID", column), uid_column, uids
+                        )
+                        if target and not (column == "ParentUID" and owner in deleted)
+                    )
+        return RemovedTakeoffRows(
+            tuple(percents),
+            tuple(
+                (str(owner), column, str(target))
+                for owner, column, target in sorted(references)
+            ),
+        )
+
+    def restore_removed_takeoff_rows(
+        self,
+        db_path: str,
+        bid_uid: str,
+        removed: RemovedTakeoffRows,
+        restored_uids: Mapping[str, str],
+        moved_uids: Mapping[str, str],
+    ) -> None:
+        with self._connection(db_path) as conn:
+            schema = self._schema(conn)
+            cursor = conn.cursor()
+            self._restore_takeoff_references(
+                cursor, bid_uid, removed, restored_uids, moved_uids
+            )
+            self._restore_takeoff_percents(cursor, schema, removed, restored_uids)
+
+    def _restore_takeoff_references(
+        self,
+        cursor,
+        bid_uid,
+        removed: RemovedTakeoffRows,
+        restored_uids: Mapping[str, str],
+        moved_uids: Mapping[str, str],
+    ) -> None:
+        current = {
+            uid: int(restored_uids.get(uid) or moved_uids.get(uid, uid))
+            for owner, _column, target in removed.references
+            for uid in (owner, target)
+        }
+        existing = self._existing_takeoff_uids(cursor, bid_uid, current.values())
+        for owner, column, target in removed.references:
+            if current[target] not in existing:
+                continue
+            if owner in restored_uids:
+                cursor.execute(
+                    _RESTORE_REFERENCE_SQL.format(column=bracketed(column)),
+                    current[target],
+                    current[owner],
+                )
+            else:
+                cursor.execute(
+                    _RELINK_CLEARED_REFERENCE_SQL.format(column=bracketed(column)),
+                    current[target],
+                    current[owner],
+                    int(bid_uid),
+                )
+
+    def _restore_takeoff_percents(
+        self, cursor, schema, removed: RemovedTakeoffRows, restored_uids
+    ) -> None:
+        rows = [
+            row
+            for row in removed.percents
+            if str(row["BidTakeoffUID"]) in restored_uids
+        ]
+        for relationship in BID_RELATIONSHIPS:
+            column = relationship.child_column
+            if relationship.child_table != "BidPercents" or column == "BidTakeoffUID":
+                continue
+            wanted = sorted({int(row[column]) for row in rows if row.get(column)})
+            if not wanted:
+                continue
+            existing = {
+                int(uid)
+                for (uid,) in self._rows_by_uid(
+                    cursor, relationship.parent_table, ("UID",), "UID", wanted
+                )
+            }
+            rows = [
+                row
+                for row in rows
+                if not row.get(column) or int(row[column]) in existing
+            ]
+        new_uids = self._next_uids_preserving_references(
+            cursor, schema, "BidPercents", len(rows)
+        )
+        for row, new_uid in zip(rows, new_uids, strict=True):
+            self._execute_insert_values(
+                cursor,
+                schema,
+                "BidPercents",
+                {
+                    **row,
+                    "UID": new_uid,
+                    "BidTakeoffUID": int(restored_uids[str(row["BidTakeoffUID"])]),
+                },
+                ("BidTakeoffUID",),
+                "restore_takeoff_percents",
             )
 
     def insert_takeoffs(

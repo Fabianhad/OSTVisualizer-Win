@@ -4,6 +4,9 @@ from PySide6 import QtWidgets
 from shiboken6 import isValid
 
 from ...application.dtos.collaboration_dtos import MutationOutcomeStatus
+from ...application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ...domain.entities.file_state import normalize_path
 from ..components.progress_dialog import ProgressDialog
 from ..managers.ui_access_manager import Feature
@@ -29,6 +32,7 @@ from ..texts import (
 )
 from ..utils.messagebox import show_error, show_info, show_warning
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.uncertain_save import save_or_reload
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +53,10 @@ class ImportHandler:
         self._import_service = import_service
         self._deferred_persistence = deferred_persistence_manager
         self._ui_access_manager = ui_access_manager
+        self._ui_event_coordinator = None
+
+    def set_ui_event_coordinator(self, coordinator) -> None:
+        self._ui_event_coordinator = coordinator
 
     def import_ost(self) -> None:
         self._import_current_target(
@@ -196,28 +204,24 @@ class ImportHandler:
                     context=f"Error queueing {format_name} import",
                 )
             return
-        worker_result = None
+        finished = []
         try:
-            dialog = ProgressDialog(
-                filename,
-                lambda: import_fn(
+            outcome = save_or_reload(
+                lambda: self._run_import_worker(
                     filename,
-                    target_db,
-                    target_project_uid,
-                    refresh=False,
+                    lambda: import_fn(
+                        filename,
+                        target_db,
+                        target_project_uid,
+                        refresh=False,
+                    ),
+                    finished,
                 ),
-                parent=self.window,
-                label_text=PROGRESS_DIALOG_LABEL_IMPORTING,
+                lambda: self._ui_event_coordinator.recover_uncertain_save(target_db),
             )
-            try:
-                dialog.exec()
-                worker_result = dialog.result
-                worker_error = dialog.error
-            finally:
-                dialog.cleanup()
-                delete_later_if_valid(dialog)
-            if not isValid(self.window):
+            if outcome is None or not isValid(self.window):
                 return
+            worker_result, worker_error = outcome
             if worker_result:
                 if self._import_service.reload_and_notify(target_db):
                     show_info(
@@ -253,7 +257,7 @@ class ImportHandler:
                         context=f"{format_name} import worker raised: {worker_error}",
                     )
         except Exception as exc:
-            if worker_result:
+            if any(finished):
                 show_warning(
                     self.window,
                     IMPORT_HANDLER_TITLE_REFRESH_ERROR,
@@ -273,6 +277,27 @@ class ImportHandler:
                 exc,
                 context=f"Error importing {format_name} file",
             )
+
+    def _run_import_worker(self, filename: str, import_file, finished: list) -> tuple:
+        dialog = ProgressDialog(
+            filename,
+            import_file,
+            parent=self.window,
+            label_text=PROGRESS_DIALOG_LABEL_IMPORTING,
+        )
+        try:
+            dialog.exec()
+            finished.append(dialog.result)
+        finally:
+            try:
+                dialog.cleanup()
+                delete_later_if_valid(dialog)
+            finally:
+                if isinstance(dialog.error, DatabaseCommitError) and isValid(
+                    self.window
+                ):
+                    raise dialog.error
+        return dialog.result, dialog.error
 
     def _on_sql_import_complete(self, format_name, filename, result) -> None:
         if not isValid(self.window):

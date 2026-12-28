@@ -8,8 +8,6 @@ from dataclasses import replace
 from decimal import Decimal
 from functools import partial
 
-from PySide6.QtCore import QDate
-
 from ost_visualizer.application.dtos import collaboration_dtos
 from ost_visualizer.application.dtos.collaboration_dtos import (
     ChangeOperation,
@@ -60,11 +58,6 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.events.app_events import AppEvents
-from ost_visualizer.infrastructure.mdb.components.import_operations import (
-    ImportOperationsMixin,
-)
-from ost_visualizer.infrastructure.parsers.ost_serializer import serialize_value
-from ost_visualizer.presentation.dialogs.cover_sheet.dialog import CoverSheetDialog
 from ost_visualizer.shared.texts import (
     COLLABORATION_DTOS_MESSAGE_THE_ACTIVE_BID_IS_LOCKED,
 )
@@ -180,13 +173,19 @@ class CollaborationDtosCollaborationTests(unittest.TestCase):
             owning_surface="test",
             resources=(resource,),
         )
-        with self.assertRaisesRegex(ValueError, "handle"):
-            EditLeaseResult(True)
-        with self.assertRaisesRegex(ValueError, "handle"):
-            EditLeaseResult(False, handle=handle)
+        for granted, held in ((True, None), (False, handle)):
+            with (
+                self.subTest(granted=granted),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "^A granted edit lease requires its handle, and a denial cannot "
+                    "carry a handle\\.$",
+                ),
+            ):
+                EditLeaseResult(granted, handle=held)
         self.assertIs(EditLeaseResult(True, handle=handle).handle, handle)
         denied = EditLeaseResult(False, message="Locked")
-        self.assertFalse(denied.granted)
+        self.assertIs(denied.granted, False)
         self.assertEqual(denied.message, "Locked")
 
     def test_resource_reference_order_handles_optional_bid_context(self):
@@ -197,19 +196,6 @@ class CollaborationDtosCollaborationTests(unittest.TestCase):
             [context_free, bid_scoped],
         )
         self.assertLess(context_free, bid_scoped)
-
-    def test_session_identity_comparison_normalizes_uuid_text(self):
-        self.assertTrue(
-            session_identities_equal(
-                "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
-                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            )
-        )
-        self.assertFalse(session_identities_equal("session-a", "session-b"))
-        self.assertFalse(session_identities_equal("session-a", "SESSION-A"))
-        self.assertFalse(session_identities_equal(None, None))
-        self.assertFalse(session_identities_equal("session-a", "session-a"))
-        self.assertFalse(session_identities_equal(OPERATION_ID, OTHER_OPERATION_ID))
 
     def test_queued_mutation_result_requires_current_keyword_shape(self):
         with self.assertRaises(TypeError):
@@ -384,23 +370,24 @@ class PlanPropertyOwnershipTests(unittest.TestCase):
 class ResourceRefContractTests(unittest.TestCase):
     def test_type_and_id_length_boundaries_and_unknown_types(self):
         ResourceRef("condition", "x" * 128)
-        for resource_type, resource_id in (
-            ("", "1"),
-            ("condition", ""),
-            ("condition", "x" * 129),
-            ("c" * 65, "1"),
+        type_length = "Resource type must contain 1 to 64 characters"
+        id_length = "Resource ID must contain 1 to 128 characters"
+        unknown = "Unknown collaboration resource type"
+        for resource_type, resource_id, message in (
+            ("", "1", f"^{type_length}$"),
+            ("c" * 65, "1", f"^{type_length}$"),
+            ("condition", "", f"^{id_length}$"),
+            ("condition", "x" * 129, f"^{id_length}$"),
+            ("folder", "1", unknown),
+            ("c" * 64, "1", unknown),
         ):
             with (
                 self.subTest(
-                    resource_type=resource_type[:8], id_length=len(resource_id)
+                    type_length=len(resource_type), id_length=len(resource_id)
                 ),
-                self.assertRaises(ValueError),
+                self.assertRaisesRegex(ValueError, message),
             ):
                 ResourceRef(resource_type, resource_id)
-        with self.assertRaisesRegex(ValueError, "1 to 64 characters"):
-            ResourceRef("c" * 65, "1")
-        with self.assertRaisesRegex(ValueError, "1 to 128 characters"):
-            ResourceRef("condition", "x" * 129)
 
     def test_ordering_identity_and_equality_distinguish_bid_context(self):
         bare = ResourceRef("condition", "42")
@@ -457,8 +444,6 @@ class ApplicationLockOrderContractTests(unittest.TestCase):
         for shuffled in (expected, tuple(reversed(expected))):
             with self.subTest(first=shuffled[0]):
                 self.assertEqual(ordered_lock_resources(shuffled), expected)
-        # plain ResourceRef ordering puts annotation/area before the Bid: the
-        # shared order is intentionally different (the bug behind D1).
         self.assertNotEqual(tuple(sorted(expected)), expected)
         self.assertLess(annotation, bid_eight)
 
@@ -516,21 +501,32 @@ class SessionIdentityContractTests(unittest.TestCase):
     def test_uuid_forms_normalize_and_missing_values_never_match(self):
         canonical = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         for variant in (
+            canonical,
             canonical.upper(),
             canonical.replace("-", ""),
             "{" + canonical + "}",
             "urn:uuid:" + canonical,
         ):
             with self.subTest(variant=variant):
-                self.assertTrue(session_identities_equal(canonical, variant))
-                self.assertTrue(session_identities_equal(variant, canonical))
+                self.assertIs(session_identities_equal(canonical, variant), True)
+                self.assertIs(session_identities_equal(variant, canonical), True)
         for left, right in (
             (canonical, ""),
             ("", canonical),
             (None, canonical),
             (canonical, None),
             ("", ""),
+            (None, None),
             (canonical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee0"),
+            (canonical, OTHER_OPERATION_ID),
+            ("not-a-uuid", canonical),
+            (canonical, "not-a-uuid"),
+            ("session-a", "session-a"),
+            ("session-a", "SESSION-A"),
+            ("session-a", "session-b"),
+            ("1" * 10, "1" * 10),
+            ("0", "0"),
+            (0, 0),
         ):
             with self.subTest(left=left, right=right):
                 self.assertIs(session_identities_equal(left, right), False)
@@ -735,43 +731,48 @@ class PastePayloadContractTests(unittest.TestCase):
             annotation_source_uids=("rect/1",), annotation_specs=(self._annotation(),)
         )
         for options, text in (
-            ({}, "at least one item"),
-            ({"takeoff_source_uids": ("1",)}, "takeoff sources and specifications"),
+            ({}, "A plan-item paste requires at least one item"),
+            (
+                {"takeoff_source_uids": ("1",)},
+                "Paste takeoff sources and specifications must align",
+            ),
             (
                 {"takeoff_specs": (self._takeoff(),)},
-                "takeoff sources and specifications",
+                "Paste takeoff sources and specifications must align",
             ),
             (
                 {"annotation_source_uids": ("rect/1",)},
-                "annotation sources and specifications",
+                "Paste annotation sources and specifications must align",
             ),
             (
                 {"annotation_specs": (self._annotation(),)},
-                "annotation sources and specifications",
+                "Paste annotation sources and specifications must align",
             ),
             (
                 {
                     "takeoff_source_uids": ("1", "1"),
                     "takeoff_specs": (self._takeoff(), self._takeoff()),
                 },
-                "takeoff source identities must be unique",
+                "Paste takeoff source identities must be unique",
             ),
             (
                 {
                     "annotation_source_uids": ("rect/1", "rect/1"),
                     "annotation_specs": (self._annotation(), self._annotation()),
                 },
-                "annotation source identities must be unique",
+                "Paste annotation source identities must be unique",
             ),
         ):
             with (
                 self.subTest(options=sorted(options)),
-                self.assertRaisesRegex(ValueError, text),
+                self.assertRaisesRegex(ValueError, f"^{text}$"),
             ):
                 self._paste(**options)
 
     def test_annotation_sources_must_be_type_qualified_and_match_their_spec(self):
-        with self.assertRaisesRegex(ValueError, "type-qualified identities"):
+        with self.assertRaisesRegex(
+            ValueError, "^Paste annotation sources must use type-qualified identities$"
+        ):
             self._paste(
                 annotation_source_uids=("oval/1",),
                 annotation_specs=(self._annotation(),),
@@ -785,12 +786,27 @@ class PastePayloadContractTests(unittest.TestCase):
         for parent in (None, "", "0", "None"):
             with (
                 self.subTest(parent=parent),
-                self.assertRaisesRegex(ValueError, "requires a parent UID"),
+                self.assertRaisesRegex(
+                    ValueError, "^An existing-parent binding requires a parent UID$"
+                ),
             ):
                 self._paste(
                     takeoff_source_uids=("1",),
                     takeoff_specs=(self._takeoff(parent),),
                     takeoff_external_parent_sources=("1",),
+                )
+        for external in (("zz",), ("1", "1")):
+            with (
+                self.subTest(external=external),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "^Existing-parent bindings must name unique paste Takeoff sources$",
+                ),
+            ):
+                self._paste(
+                    takeoff_source_uids=("1", "2"),
+                    takeoff_specs=(self._takeoff("9"), self._takeoff("9")),
+                    takeoff_external_parent_sources=external,
                 )
         bound = self._paste(
             takeoff_source_uids=("1", "2"),
@@ -1030,8 +1046,6 @@ class OutcomeContractTests(unittest.TestCase):
                 )
 
     def test_database_result_value_exists_only_for_a_committed_outcome(self):
-        # Decision D4: the commands rely on "a value only when COMMITTED", so the
-        # DTO enforces it instead of trusting every executor and fake.
         for status in MutationOutcomeStatus:
             for value in (False, True, 0, "", [], ["501"], {"a": 1}):
                 with self.subTest(status=status, value=value):
@@ -1140,7 +1154,6 @@ class OutcomeContractTests(unittest.TestCase):
                 DatabaseMutationRequest(**{**valid, **override})
 
     def test_database_request_stores_the_canonical_plain_string_mutation_type(self):
-        # A str subclass carrying a canonical value is normalized to a plain str.
         class _Text(str):
             __slots__ = ()
 
@@ -1357,12 +1370,12 @@ class CanonicalHashContractTests(unittest.TestCase):
 
     def test_equivalent_containers_hash_alike_and_types_stay_distinct(self):
         self.assertEqual(
-            canonical_mutation_request_hash({"a": (1, 2)}),
-            canonical_mutation_request_hash({"a": [1, 2]}),
+            canonical_mutation_request_hash({"b": 1, "a": (1, 2)}),
+            canonical_mutation_request_hash({"a": [1, 2], "b": 1}),
         )
         self.assertEqual(
-            canonical_mutation_request_hash({"a": frozenset({3, 1, 2})}),
-            canonical_mutation_request_hash({"a": {1, 2, 3}}),
+            canonical_mutation_request_hash({"a": frozenset({3, 10, 2})}),
+            canonical_mutation_request_hash({"a": {10, 2, 3}}),
         )
         self.assertNotEqual(
             canonical_mutation_request_hash({"a": [1, 2]}),
@@ -1371,6 +1384,9 @@ class CanonicalHashContractTests(unittest.TestCase):
         self.assertNotEqual(
             canonical_mutation_request_hash({"a": 1}),
             canonical_mutation_request_hash({"a": "1"}),
+        )
+        self.assertNotEqual(
+            canonical_mutation_request_hash(1), canonical_mutation_request_hash("1")
         )
         self.assertNotEqual(
             canonical_mutation_request_hash({"a": True}),
@@ -1564,17 +1580,6 @@ class DtoShapeContractTests(unittest.TestCase):
 
 
 class IdentityAndHashEdgeTests(unittest.TestCase):
-    def test_unknown_resource_types_and_length_boundary_messages(self):
-        with self.assertRaisesRegex(ValueError, "Unknown collaboration resource type"):
-            ResourceRef("folder", "1")
-        with self.assertRaisesRegex(ValueError, "Unknown collaboration resource type"):
-            ResourceRef("c" * 64, "1")
-        with self.assertRaisesRegex(ValueError, "1 to 64 characters"):
-            ResourceRef("c" * 65, "1")
-        with self.assertRaisesRegex(ValueError, "1 to 64 characters"):
-            ResourceRef("", "1")
-        ResourceRef("condition", "x" * 128)
-
     def test_ordering_distinguishes_adjacent_bid_numbers(self):
         zero = ResourceRef("condition", "42", 0)
         one = ResourceRef("condition", "42", 1)
@@ -1588,16 +1593,6 @@ class IdentityAndHashEdgeTests(unittest.TestCase):
         )
         self.assertEqual(sorted((eight, one, zero)), [zero, one, eight])
         self.assertLess(ResourceRef("condition", "42", -1), zero)
-
-    def test_non_uuid_session_identities_are_strictly_false(self):
-        for left, right in (
-            ("session-a", "session-b"),
-            ("session-a", "session-a"),
-            ("0", "0"),
-            (0, 0),
-        ):
-            with self.subTest(left=left, right=right):
-                self.assertIs(session_identities_equal(left, right), False)
 
     def test_plain_enums_encode_by_value_and_set_order_follows_the_escaped_text(self):
         self.assertEqual(
@@ -1779,8 +1774,6 @@ class MutationRejectionReasonContractTests(unittest.TestCase):
         exempt = DatabaseMutationRequest(**valid, bid_lock_exempt=True)
         self.assertIs(plain.bid_lock_exempt, False)
         self.assertIs(exempt.bid_lock_exempt, True)
-        # the hash is supplied by the caller from the queued payload only: the flag
-        # neither feeds nor changes it
         self.assertEqual(plain.request_hash, exempt.request_hash)
         queued = _request()
         self.assertNotIn("bid_lock_exempt", dataclasses.asdict(queued))
@@ -1795,7 +1788,6 @@ class MutationRejectionReasonContractTests(unittest.TestCase):
                 }
             ),
         )
-        # no queued DTO or payload class can carry the exemption
         for cls in (
             QueuedMutationRequest,
             ProjectWritePayload,
@@ -1914,28 +1906,6 @@ class CanonicalMutationHashTests(unittest.TestCase):
         self.assertEqual(canonical_mutation_request_hash({}), self.digest("{}"))
         self.assertEqual(canonical_mutation_request_hash(None), self.digest("null"))
 
-    def test_logically_equal_payloads_hash_equally_regardless_of_container_kind_or_order(
-        self,
-    ):
-        self.assertEqual(
-            canonical_mutation_request_hash({"b": 1, "a": (1, 2)}),
-            canonical_mutation_request_hash({"a": [1, 2], "b": 1}),
-        )
-        self.assertEqual(
-            canonical_mutation_request_hash({"s": {3, 10, 2}}),
-            canonical_mutation_request_hash({"s": frozenset({2, 3, 10})}),
-        )
-        self.assertNotEqual(
-            canonical_mutation_request_hash({"a": [1, 2]}),
-            canonical_mutation_request_hash({"a": [2, 1]}),
-        )
-        self.assertNotEqual(
-            canonical_mutation_request_hash(1), canonical_mutation_request_hash("1")
-        )
-        self.assertNotEqual(
-            canonical_mutation_request_hash(b"a"), canonical_mutation_request_hash("a")
-        )
-
     def test_normalization_of_each_supported_value_kind(self):
         for value, wire in (
             (
@@ -1965,41 +1935,6 @@ class CanonicalMutationHashTests(unittest.TestCase):
             TypeError, "Unsupported collaboration mutation payload value: complex"
         ):
             canonical_mutation_request_hash({"a": 1j})
-
-    def test_non_finite_numbers_cannot_be_hashed(self):
-        for value in (float("nan"), float("inf"), float("-inf")):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                canonical_mutation_request_hash({"a": value})
-
-
-class SessionIdentityComparisonTests(unittest.TestCase):
-    def test_session_ids_compare_as_uuids_and_anything_unusable_never_matches(self):
-
-        text = "12345678-1234-5678-1234-567812345678"
-        self.assertIs(session_identities_equal(text, text), True)
-        self.assertIs(session_identities_equal(text, text.upper()), True)
-        self.assertIs(session_identities_equal(text, "{" + text + "}"), True)
-        self.assertIs(session_identities_equal(text, text.replace("-", "")), True)
-        self.assertIs(
-            session_identities_equal(text, "12345678-1234-5678-1234-567812345679"),
-            False,
-        )
-        for left, right in (
-            (None, text),
-            (text, None),
-            ("", text),
-            (text, ""),
-            (None, None),
-            ("", ""),
-        ):
-            self.assertIs(session_identities_equal(left, right), False)
-        for left, right in (
-            ("not-a-uuid", text),
-            (text, "not-a-uuid"),
-            ("x", "x"),
-            ("1" * 10, "1" * 10),
-        ):
-            self.assertIs(session_identities_equal(left, right), False)
 
 
 class PayloadValidationMessageTests(unittest.TestCase):
@@ -2122,106 +2057,7 @@ class PayloadValidationMessageTests(unittest.TestCase):
                         message,
                     )
 
-    def test_plan_item_paste_payload_states_each_alignment_and_identity_rule(self):
-
-        def takeoff(parent=None):
-            return InsertTakeoffSpec("c", "p", "0", [1.0, 2.0], parent_uid=parent)
-
-        def annotation(kind="rect"):
-            return InsertAnnotationSpec("p", kind, [1.0], "#000000", 1.0)
-
-        def build(**kwargs):
-            return lambda: PlanItemsPastePayload(
-                source_bid_uid="s", destination_bid_uid="d", **kwargs
-            )
-
-        self.assertEqual(
-            self.failure(build(takeoff_source_uids=("a",), takeoff_specs=())),
-            "Paste takeoff sources and specifications must align",
-        )
-        self.assertEqual(
-            self.failure(
-                build(annotation_source_uids=("rect/1",), annotation_specs=())
-            ),
-            "Paste annotation sources and specifications must align",
-        )
-        self.assertEqual(
-            self.failure(build()), "A plan-item paste requires at least one item"
-        )
-        self.assertEqual(
-            self.failure(
-                build(
-                    takeoff_source_uids=("a", "a"), takeoff_specs=(takeoff(), takeoff())
-                )
-            ),
-            "Paste takeoff source identities must be unique",
-        )
-        for external in (("zz",), ("a", "a")):
-            self.assertEqual(
-                self.failure(
-                    build(
-                        takeoff_source_uids=("a", "b"),
-                        takeoff_specs=(takeoff(), takeoff()),
-                        takeoff_external_parent_sources=external,
-                    )
-                ),
-                "Existing-parent bindings must name unique paste Takeoff sources",
-            )
-        for parent in (None, "", "0", "None"):
-            self.assertEqual(
-                self.failure(
-                    build(
-                        takeoff_source_uids=("a",),
-                        takeoff_specs=(takeoff(parent),),
-                        takeoff_external_parent_sources=("a",),
-                    )
-                ),
-                "An existing-parent binding requires a parent UID",
-            )
-        PlanItemsPastePayload(
-            source_bid_uid="s",
-            destination_bid_uid="d",
-            takeoff_source_uids=("a", "b"),
-            takeoff_specs=(takeoff("7"), takeoff(None)),
-            takeoff_external_parent_sources=("a",),
-        )
-        self.assertEqual(
-            self.failure(
-                build(
-                    annotation_source_uids=("rect/1", "rect/1"),
-                    annotation_specs=(annotation(), annotation()),
-                )
-            ),
-            "Paste annotation source identities must be unique",
-        )
-        self.assertEqual(
-            self.failure(
-                build(
-                    annotation_source_uids=("oval/1",),
-                    annotation_specs=(annotation("rect"),),
-                )
-            ),
-            "Paste annotation sources must use type-qualified identities",
-        )
-
-    def test_resource_ref_and_concurrency_token_state_their_limits(self):
-        self.assertEqual(
-            self.failure(lambda: ResourceRef("", "1")),
-            "Resource type must contain 1 to 64 characters",
-        )
-        self.assertEqual(
-            self.failure(lambda: ResourceRef("t" * 65, "1")),
-            "Resource type must contain 1 to 64 characters",
-        )
-        self.assertEqual(
-            self.failure(lambda: ResourceRef("page", "")),
-            "Resource ID must contain 1 to 128 characters",
-        )
-        self.assertEqual(
-            self.failure(lambda: ResourceRef("page", "i" * 129)),
-            "Resource ID must contain 1 to 128 characters",
-        )
-        ResourceRef("page", "i" * 128)
+    def test_concurrency_tokens_state_their_limits(self):
         self.assertEqual(
             self.failure(lambda: ConcurrencyToken.from_database(b"1234567")),
             "SQL Server rowversion tokens must contain 8 bytes",
@@ -2231,19 +2067,9 @@ class PayloadValidationMessageTests(unittest.TestCase):
             "SQL Server returned an invalid rowversion token",
         )
 
-    def test_edit_lease_results_require_a_handle_exactly_when_granted(self):
-        expected = "A granted edit lease requires its handle, and a denial cannot carry a handle."
-        self.assertEqual(self.failure(lambda: EditLeaseResult(granted=True)), expected)
-        self.assertEqual(
-            self.failure(lambda: EditLeaseResult(granted=False, handle=object())),
-            expected,
-        )
-        self.assertIs(EditLeaseResult(granted=False).granted, False)
-
 
 class CanonicalSetOrderingTests(unittest.TestCase):
     def test_set_members_are_ordered_by_their_ascii_escaped_json_text(self):
-        # "\u00e9" sorts before "z" only because ordering uses the escaped (ASCII) form.
         self.assertEqual(
             canonical_mutation_request_hash({"z", "\u00e9"}),
             hashlib.sha256(rb'["\u00e9","z"]').hexdigest(),
@@ -2252,7 +2078,6 @@ class CanonicalSetOrderingTests(unittest.TestCase):
 
 class CanonicalSetSeparatorOrderingTests(unittest.TestCase):
     def test_set_members_compare_using_compact_json_text(self):
-        # "[1,2]" < "[1.5]" because "," sorts before "." in the compact form.
         self.assertEqual(
             canonical_mutation_request_hash({(1, 2), (1.5,)}),
             hashlib.sha256(b"[[1,2],[1.5]]").hexdigest(),
@@ -2263,39 +2088,6 @@ class NonJsonNativePayloadValueTests(unittest.TestCase):
     """Dates and decimals use the OST text form that every reader parses back."""
 
     BID_DATE = dt.datetime(2026, 11, 20, 8, 30, 0)
-
-    def test_cover_sheet_values_round_trip_through_the_readers_other_clients_use(self):
-
-        values = {
-            "bid_date": self.BID_DATE,
-            "job_name": "Captured",
-            "bid_no": 7,
-            "pages": [{"uid": "42", "width": 42.0}],
-        }
-        payload = ProjectWritePayload.from_values("save_cover_sheet", values)
-        decoded = json.loads(payload.values_json)
-        self.assertEqual(decoded["bid_date"], "2026 11 20 8 30 0")
-        # SQL and Access reads deliver BidDate through serialize_value.
-        self.assertEqual(decoded["bid_date"], serialize_value(self.BID_DATE))
-        # OST/OSP import and the Cover Sheet editor parse that text back.
-        import_reader = object.__new__(ImportOperationsMixin)
-        self.assertEqual(
-            import_reader._convert_access_value(decoded["bid_date"], "datetime"),
-            self.BID_DATE,
-        )
-        self.assertEqual(
-            CoverSheetDialog._parse_bid_date(decoded["bid_date"]),
-            (QDate(2026, 11, 20), (8, 30, 0)),
-        )
-        self.assertEqual(
-            {key: value for key, value in decoded.items() if key != "bid_date"},
-            {
-                "bid_no": 7,
-                "job_name": "Captured",
-                "pages": [{"uid": "42", "width": 42.0}],
-            },
-        )
-        self.assertIs(values["bid_date"], self.BID_DATE)
 
     def test_missing_bid_date_stays_json_null(self):
         payload = ProjectWritePayload.from_values(

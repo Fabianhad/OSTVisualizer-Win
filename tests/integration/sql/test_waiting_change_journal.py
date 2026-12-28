@@ -46,6 +46,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     SynchronizationState,
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ost_visualizer.application.dtos.waiting_sql_change_dtos import (
     WAITING_SQL_CHANGES_MAX_COUNT,
     WAITING_SQL_CHANGES_MAX_SECONDS,
@@ -1068,7 +1069,9 @@ class _PlacingEditorsBase(_TwoEditorsBase):
                 writer.steps.extend(("delete", (kind, uid), None) for uid in uids)
                 return True
 
-            return types.SimpleNamespace(execute=delete)
+            return types.SimpleNamespace(
+                execute=delete, removed_rows=lambda *_arguments: RemovedTakeoffRows()
+            )
 
         data = editor.service._project_data
         editor.service._insert_takeoffs = types.SimpleNamespace(execute=insert)

@@ -21,6 +21,7 @@ from ost_visualizer.application.dtos.create_condition_spec_dto import (
 from ost_visualizer.application.dtos.detached_view_navigation import (
     DetachedViewNavigationSource,
 )
+from ost_visualizer.application.dtos.file_import_args import parse_project_file_args
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.interfaces.i_database_mutation_executor import (
     DatabaseCommitError,
@@ -31,6 +32,7 @@ from ost_visualizer.application.services import (
     project_write_service,
 )
 from ost_visualizer.domain.entities.area import BidArea, BidAreaChangeset
+from ost_visualizer.domain.entities.file_state import FileEntry
 from ost_visualizer.domain.entities.identity_refs import BidRef
 from ost_visualizer.infrastructure.database.connection_wrapper import ConnectionWrapper
 from ost_visualizer.infrastructure.database.descriptor_registry import (
@@ -45,6 +47,10 @@ from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.controllers import menu_controller
 from ost_visualizer.presentation.dialogs.adjust_images_dialog import (
     ImageAdjustmentSettings,
+)
+from ost_visualizer.presentation.dialogs.layers_dialog import (
+    LayersDialog,
+    LayersDialogCallbacks,
 )
 from ost_visualizer.presentation.dialogs.set_scale_dialog import ScaleSettings
 from ost_visualizer.presentation.handlers import (
@@ -68,6 +74,11 @@ _UNCERTAIN = (
     "continue."
 )
 _UNCERTAIN_WITHOUT_HISTORY = _UNCERTAIN.replace(" The Undo history was cleared.", "")
+_IMPORTED_BID = (
+    '<XML_ROOT><Bid UID="757" JobName="Imported"><BidPages>'
+    '<BidPage UID="138791" BidUID="757" Name="Sheet" Sequence="1"/>'
+    "</BidPages></Bid></XML_ROOT>"
+)
 _BID_TAKEOFFS, _BID_ANNOTATIONS = 1, 6
 _OLD = [0.0, 0.0, 10.0, 0.0]
 _NEW = [5.0, 5.0, 15.0, 5.0]
@@ -1108,6 +1119,158 @@ class NewEditTests(unittest.TestCase):
         self.assertEqual(raising, set(_TOLD_BY_THE_CALLER.split()))
 
 
+class UncertainSaveOfImportsAndTheLayersWindowTests(unittest.TestCase):
+    """An import, the Layers window and the first save after opening a file answer a
+    failed commit as every other change does."""
+
+    base = UncertainSaveOfOtherChangesTests
+    window, setUp, pump = base.window, base.setUp, base.pump
+    open_two_bids, start, select = base.open_two_bids, base.start, base.select
+    seed, told_in, failing_commit = base.seed, base.told_in, base.failing_commit
+    values = staticmethod(base.values)
+    in_the_file, in_the_window = base.in_the_file, base.in_the_window
+
+    @contextlib.contextmanager
+    def opened(self, *, seeded=True):
+        self.open_two_bids()
+        self.path = str(self.db_path)
+        self.told = []
+        self.kept = _KeptLog()
+        root = logging.getLogger()
+        root.addHandler(self.kept)
+        self.addCleanup(root.removeHandler, self.kept)
+        with self.window(self.a_uid) as (win, _controller):
+            ui = self.start(win)
+            self.select(ui, "A")
+            if seeded:
+                self.seed(ui)
+            with self.told_in(self.told):
+                yield win, ui
+
+    @contextlib.contextmanager
+    def told_as_uncertain(self, ui, *, stored=True):
+        before = self.in_the_file(ui)
+        self.told.clear()
+        self.kept.lines.clear()
+        self.commits = 0
+        with self.failing_commit(stored=stored):
+            yield
+            self.pump(5)
+        self.assertGreater(self.commits, 0, (self.told, self.kept.lines))
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("It is not certain that your change was saved", self.told[0])
+        log = "\n".join(self.kept.lines)
+        self.assertNotIn(_DRIVER_TEXT, log)
+        held = self.in_the_file(ui)
+        self.assertEqual(held != before, stored)
+        self.assertEqual(self.in_the_window(ui), held)
+
+    def layers_window(self, act):
+        if self.skip_body:
+            return
+        with self.opened() as (win, ui):
+            for name in ("One", "Two"):
+                ui._on_layer_added(name, 1)
+            self.pump(5)
+            write, read = ui._project_write_service, ui._project_read_service
+            callbacks = ui._condition_handler._layer_dialog_callbacks(
+                self.refs["A"], write
+            )
+
+            def layers():
+                return read.read_bid_layers(self.path, self.a_uid)
+
+            dialog = LayersDialog(
+                win.icon_provider,
+                win._workspace_state_model,
+                layers=layers(),
+                callbacks=LayersDialogCallbacks(
+                    reload_fn=layers,
+                    insert_fn=callbacks["layer_insert_fn"],
+                    update_name_fn=callbacks["layer_update_name_fn"],
+                    move_fn=callbacks["layer_move_fn"],
+                ),
+            )
+            self.addCleanup(dialog.deleteLater)
+            with self.told_as_uncertain(ui):
+                act(dialog, [layer.name for layer in dialog._layers])
+
+    def test_the_layers_window_says_a_new_layer_is_uncertain(self):
+        def add(dialog, _names):
+            dialog._on_new()
+            dialog._pending_new_item.setText(2, "New")
+
+        self.layers_window(add)
+
+    def test_the_layers_window_says_a_new_name_is_uncertain(self):
+        self.layers_window(
+            lambda dialog, names: dialog.tree.topLevelItem(names.index("Two")).setText(
+                2, "Other"
+            )
+        )
+
+    def test_the_layers_window_says_a_move_is_uncertain(self):
+        def move(dialog, names):
+            dialog.tree.setCurrentItem(dialog.tree.topLevelItem(names.index("One")))
+            dialog._move_selected(1)
+
+        self.layers_window(move)
+
+    def run_import(self, act):
+        if self.skip_body:
+            return
+
+        def run_worker(dialog):
+            dialog._start()
+            self.assertIs(dialog._thread.wait(60_000), True)
+            self.pump(5)
+            return QtWidgets.QDialog.DialogCode.Accepted
+
+        with (
+            self.opened() as (win, ui),
+            mock.patch.object(ProgressDialog, "exec", run_worker),
+        ):
+            source = self.home / "in.ost"
+            source.write_text(_IMPORTED_BID, encoding="utf-8")
+            for stored in (False, True):
+                with (
+                    self.subTest(stored=stored),
+                    self.told_as_uncertain(ui, stored=stored),
+                ):
+                    act(win, str(source))
+
+    def test_an_import_whose_commit_failed_is_uncertain(self):
+        def from_the_menu(win, source):
+            handler = win.handlers.import_
+            handler._run_project_import(
+                "OST",
+                "ost",
+                handler._import_service.import_ost,
+                self.path,
+                None,
+                source,
+            )
+
+        self.run_import(from_the_menu)
+
+    def test_a_file_given_at_the_start_whose_commit_failed_is_uncertain(self):
+        def at_the_start(win, source):
+            use_case = win._import_project_files_from_args
+            use_case._file_state_model = SimpleNamespace(
+                file_entries=[FileEntry(self.path, is_checked=True)]
+            )
+            win._pending_project_file_args.append(parse_project_file_args([source]))
+            win._run_pending_project_file_imports()
+
+        self.run_import(at_the_start)
+
+    def test_the_first_save_after_opening_a_database_is_shown_when_stored(self):
+        if self.skip_body:
+            return
+        with self.opened(seeded=False) as (win, ui), self.told_as_uncertain(ui):
+            win.menu_controller.new_folder_in(self.path)
+
+
 class FailedCommitTests(unittest.TestCase):
     """Only a write that ended before its commit is known not to be stored."""
 
@@ -1126,6 +1289,10 @@ class FailedCommitTests(unittest.TestCase):
             self.writer.execute(request, operation)
         connection.rollback.assert_called_once_with()
         self.assertEqual(connection.commit.call_count, int(commit_fails))
+        self.assertEqual(
+            manager.discard_database.call_args_list,
+            [mock.call("made.mdb")] if commit_fails else [],
+        )
         error = raised.exception
         self.assertEqual(isinstance(error.__cause__, pyodbc.Error), not commit_fails)
         if commit_fails:
@@ -1154,6 +1321,19 @@ class FailedCommitTests(unittest.TestCase):
                     self.raised(commit_fails=commit_fails, operation=operation),
                     expected,
                 )
+
+    def test_a_connection_that_cannot_be_closed_does_not_hide_the_failed_commit(self):
+        for close_error in (_refusal(), ExceptionGroup("closing", [_refusal()])):
+            with (
+                self.subTest(close_error=type(close_error).__name__),
+                mock.patch.object(
+                    MdbConnectionManager, "close_database", side_effect=close_error
+                ) as close,
+                self.assertLogs(level="WARNING") as logs,
+            ):
+                MdbConnectionManager().discard_database("made.mdb")
+                close.assert_called_once_with("made.mdb")
+                self.assertNotIn(_DRIVER_TEXT, "\n".join(logs.output))
 
 
 if __name__ == "__main__":

@@ -68,6 +68,7 @@ from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeof
 from ost_visualizer.application.dtos.page_write_errors import (
     PAGE_DELETE_WOULD_LEAVE_NO_PAGE,
 )
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ost_visualizer.application.dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
@@ -221,6 +222,10 @@ class _SequenceUseCase:
 
     def execute_default(self, *args):
         return self.execute(*args)
+
+    @staticmethod
+    def removed_rows(_database_id, _takeoff_uids):
+        return RemovedTakeoffRows()
 
 
 class _Recorder:
@@ -2658,6 +2663,9 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 return True
 
         class DeleteTakeoffAndCompanions:
+            def removed_rows(self, _database_id, _takeoff_uids):
+                return RemovedTakeoffRows()
+
             def execute(self, _database_id, takeoff_uids):
                 call_order.append(("takeoffs", list(takeoff_uids)))
                 endpoint_line_exists[0] = False
@@ -3333,6 +3341,9 @@ class MdbSqlBehaviorParityTests(unittest.TestCase):
                 return True
 
         class DeleteTakeoffs:
+            def removed_rows(self, _database_id, _takeoff_uids):
+                return RemovedTakeoffRows()
+
             def execute(self, _database_id, takeoff_uids):
                 call_order.append(("takeoffs", list(takeoff_uids)))
                 return True
@@ -4083,6 +4094,10 @@ class _Seq:
 class _UseCaseProbe:
     def __init__(self, name, calls, results):
         self._name, self._calls, self._results = name, calls, results
+
+    @staticmethod
+    def removed_rows(_database_id, _takeoff_uids):
+        return RemovedTakeoffRows()
 
     def __getattr__(self, method):
         if method.startswith("__"):
@@ -7922,7 +7937,7 @@ _PLAN_LOCAL_EXPECTED = {
         "request annotation:line/a2@7,annotation:rect/a1@7,annotations_collecti"
         "on:7@7,takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7 child=False e"
         "ditors=False type=plan_items_delete\n"
-        "value True\n"
+        "value {'percents': [], 'references': []}\n"
         "record annotation:line/a2@7 delete\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
@@ -7940,7 +7955,7 @@ _PLAN_LOCAL_EXPECTED = {
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
         "request annotations_collection:7@7,takeoff:30@7,takeoffs_collection:7@"
         "7 child=False editors=False type=plan_items_delete\n"
-        "value True\n"
+        "value {'percents': [], 'references': []}\n"
         "record annotations_collection:7@7 update\n"
         "record takeoff:30@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
@@ -7953,7 +7968,7 @@ _PLAN_LOCAL_EXPECTED = {
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
         "request annotation:rect/a1@7 child=False editors=False type=plan_items"
         "_delete\n"
-        "value True\n"
+        "value {'percents': [], 'references': []}\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
         "reload C:/jobs/test.mdb\n"
@@ -8246,7 +8261,7 @@ _PLAN_QUEUE_EXPECTED = {
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect'), ("
         "'a2', 'line')])\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30', '31'])\n"
-        "value True\n"
+        "value {'percents': [], 'references': []}\n"
         "record annotation:line/a2@7 delete\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
@@ -8271,7 +8286,7 @@ _PLAN_QUEUE_EXPECTED = {
         "=True\n"
         "verify ('C:/jobs/test.mdb', '7', ('30',), (), ())\n"
         "call delete_takeoffs.execute('C:/jobs/test.mdb', ['30'])\n"
-        "value True\n"
+        "value {'percents': [], 'references': []}\n"
         "record annotations_collection:7@7 update\n"
         "record takeoff:30@7 delete\n"
         "record takeoffs_collection:7@7 update\n"
@@ -8291,7 +8306,7 @@ _PLAN_QUEUE_EXPECTED = {
         "s_delete id_ok=True hash_ok=True\n"
         "verify ('C:/jobs/test.mdb', '7', (), (('a1', 'rect'),), ())\n"
         "call delete_annotations.execute('C:/jobs/test.mdb', [('a1', 'rect')])\n"
-        "value True\n"
+        "value {'percents': [], 'references': []}\n"
         "record annotation:rect/a1@7 delete\n"
         "record annotations_collection:7@7 update\n"
         "created=() maps=()\n"
@@ -8548,7 +8563,8 @@ _PLAN_QUEUE_EXPECTED = {
         "lor='#000000', width=1.0, properties={}, layer_uid='', is_restored=Fal"
         "se), InsertAnnotationSpec(page_uid='p1', annotation_type='rect', posit"
         "ion=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, l"
-        "ayer_uid='', is_restored=False)), takeoff_external_parent_sources=())\n"
+        "ayer_uid='', is_restored=False)), takeoff_external_parent_sources=(), "
+        "removed_takeoff_rows=None, moved_takeoff_uids=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotations_collection:7@7,condition:c1@7,takeoffs_collection"
@@ -8606,7 +8622,8 @@ _PLAN_QUEUE_EXPECTED = {
         "lor='#000000', width=1.0, properties={}, layer_uid='', is_restored=Fal"
         "se), InsertAnnotationSpec(page_uid='p1', annotation_type='rect', posit"
         "ion=[1.0, 1.0, 2.0, 2.0], color='#000000', width=1.0, properties={}, l"
-        "ayer_uid='', is_restored=False)), takeoff_external_parent_sources=())\n"
+        "ayer_uid='', is_restored=False)), takeoff_external_parent_sources=(), "
+        "removed_takeoff_rows=None, moved_takeoff_uids=())\n"
         "lease=False\n"
         "outcome committed\n"
         "executed annotations_collection:7@7,condition:10@7,conditions_collecti"
@@ -13278,21 +13295,21 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "tokens=() conflict=no authoritative=yes created=() | calls=2 requests="
         "['annotation:line/a2@7,annotation:rect/a1@7,annotations_collection:7@7"
         ",takeoff:30@7,takeoff:31@7,takeoffs_collection:7@7'] records=6 values="
-        "[True] verify=0 reloads=1 events=[]"
+        "[{'percents': [], 'references': []}] verify=0 reloads=1 events=[]"
     ),
     "delete_local mixed|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=2 requests=['annotation:line/a2@7,annota"
         "tion:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31@7,ta"
-        "keoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 eve"
-        "nts=['DatabaseRefreshedEvent']"
+        "keoffs_collection:7@7'] records=6 values=[{'percents': [], 'references"
+        "': []}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_local mixed|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=2 requests=['annotation:line/a2@7,annota"
         "tion:rect/a1@7,annotations_collection:7@7,takeoff:30@7,takeoff:31@7,ta"
-        "keoffs_collection:7@7'] records=6 values=[True] verify=0 reloads=1 eve"
-        "nts=['DatabaseRefreshedEvent']"
+        "keoffs_collection:7@7'] records=6 values=[{'percents': [], 'references"
+        "': []}] verify=0 reloads=1 events=['DatabaseRefreshedEvent']"
     ),
     "delete_local takeoffs only without refresh|failure": (
         "outcome=failed_before_commit message='The takeoff deletion was incompl"
@@ -13321,20 +13338,20 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
     "delete_local takeoffs only without refresh|reload_failed": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
-        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[True] verify="
-        "0 reloads=0 events=[]"
+        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[{'percents': "
+        "[], 'references': []}] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
-        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[True] verify="
-        "0 reloads=0 events=[]"
+        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[{'percents': "
+        "[], 'references': []}] verify=0 reloads=0 events=[]"
     ),
     "delete_local takeoffs only without refresh|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotations_collection:7@7,"
-        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[True] verify="
-        "0 reloads=0 events=[]"
+        "takeoff:30@7,takeoffs_collection:7@7'] records=3 values=[{'percents': "
+        "[], 'references': []}] verify=0 reloads=0 events=[]"
     ),
     "delete_local annotations only|failure": (
         "outcome=failed_before_commit message='The annotation deletion was inco"
@@ -13362,20 +13379,20 @@ _PLAN_LOCAL_SCENARIO_EXPECTED = {
         "outcome=committed_projection_failed message='The deletion committed, b"
         "ut the local database projection could not be refreshed.' commit=True "
         "tokens=() conflict=no authoritative=yes created=() | calls=1 requests="
-        "['annotation:rect/a1@7'] records=2 values=[True] verify=0 reloads=1 ev"
-        "ents=[]"
+        "['annotation:rect/a1@7'] records=2 values=[{'percents': [], 'reference"
+        "s': []}] verify=0 reloads=1 events=[]"
     ),
     "delete_local annotations only|other_database": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotation:rect/a1@7'] reco"
-        "rds=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent"
-        "']"
+        "rds=2 values=[{'percents': [], 'references': []}] verify=0 reloads=1 e"
+        "vents=['DatabaseRefreshedEvent']"
     ),
     "delete_local annotations only|equivalent_path": (
         "outcome=committed message='' commit=True tokens=() conflict=no authori"
         "tative=yes created=() | calls=1 requests=['annotation:rect/a1@7'] reco"
-        "rds=2 values=[True] verify=0 reloads=1 events=['DatabaseRefreshedEvent"
-        "']"
+        "rds=2 values=[{'percents': [], 'references': []}] verify=0 reloads=1 e"
+        "vents=['DatabaseRefreshedEvent']"
     ),
     "geometry_local mixed|failure": (
         "outcome=failed_before_commit message='The takeoff position update was "
@@ -20034,6 +20051,7 @@ class ProjectWritePlanInputSweepTests(unittest.TestCase):
             destination_bid_uid="7",
             takeoff_source_uids=tuple(sources),
             takeoff_external_parent_sources=tuple(external),
+            removed_takeoff_rows=None,
         )
         specs = tuple(self._spec(parent) for parent in parents)
         mapping = harness.service._insert_pasted_takeoff_hierarchy(

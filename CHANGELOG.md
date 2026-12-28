@@ -217,7 +217,8 @@
   saved.
 - **Refused page and layer changes.** Rotating or flipping a page, changing its
   scale or overlay image, and adding, moving or renaming a layer now say why
-  when the change was not saved.
+  when the change was not saved. On a shared database this also covers settings
+  that are saved a moment later.
 - **Undo and Redo.** A plan edit that fails while it is being prepared no longer
   leaves items marked as saving or blocks Undo and Redo. Undo and Redo of an
   overlay alignment now say when the bid is locked.
@@ -299,8 +300,9 @@
 - **When Access fails at the last step of saving.** For page, layer, condition,
   bid and project changes, the app now says that it is not certain whether the
   change was saved, and reads the file again. This also covers new bids, new
-  projects, the Cover Sheet, added pages and delayed layer and image settings. The message also says when the
-  Undo history was cleared.
+  projects, the Cover Sheet, the Layers windows, imported .ost and .osp files, an
+  accepted or undone AI takeoff, added pages and delayed layer and image settings.
+  The message also says when the Undo history was cleared.
 - **Text of notes.** Characters such as the euro sign, curly quotes and long
   dashes in notes and callouts are stored and shown as in On-Screen Takeoff. A
   character that cannot be stored is refused at once and named, also on shared
@@ -357,18 +359,20 @@
   note or comment is not imported.
 - **Dimensions in meters.** In a metric bid, a condition dimension such as "3 m"
   is read as 3000 mm instead of 3 mm.
-- **Undo of a deleted annotation.** A dimension, line or arrow gets its links to
-  takeoffs back, and a named view gets its stored origin back.
+- **Undo of a delete.** A dimension, line or arrow gets its links to takeoffs back,
+  and a named view gets its stored origin back. A deleted takeoff also gets its
+  percent entries and its links to other takeoffs back, and the items linked to it
+  return with it.
 - **Undo while a label is edited.** The open text toolbar shows the label as it
   is after Undo, so the next change no longer brings the undone one back.
-- **Names typed in the Conditions panel.** A condition or folder name you are
-  typing stays in its field while the list is refreshed, for example by another
+- **Names typed in the Conditions and Layers panels.** A name you are typing
+  stays in its field while the list is refreshed, for example by another
   user's change. If it cannot be saved because the item was deleted or the panel
   was emptied, a short message says so.
 - **Group by Type.** The Conditions panel remembers which type groups were open.
 - **Saved entries stay listed.** A new layer or condition type that was saved is
   shown even when the list cannot be read again, so the same name is not added
-  twice.
+  twice. The message says so and no longer asks you to reopen the database.
 - **Layers shown as one.** Two layers whose names differ only in capitals or
   outer spaces both follow the one checkbox in the plan, the 3D view and the
   exports.

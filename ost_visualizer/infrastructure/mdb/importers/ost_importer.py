@@ -8,6 +8,9 @@ from ....application.dtos.import_result import (
     ImportResult,
     ImportStatus,
 )
+from ....application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ....domain.dtos.raw_bid_data_dto import RawBidData
 from ....domain.services.annotation_text_storage import (
     first_unstorable_annotation_character,
@@ -186,6 +189,8 @@ class OstImporter:
             imported = self._mdb_writer.import_ost_data(
                 target_db_path, raw_data, self._transform, target_project_uid
             )
+        except DatabaseCommitError:
+            raise
         except OstImportRefusedError as exc:
             logger.exception("Failed to import OST file %s", ost_file_path)
             return ImportResult(exc.status, str(exc))

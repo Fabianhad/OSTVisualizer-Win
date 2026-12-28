@@ -27,6 +27,9 @@ from ost_visualizer.application.dtos.create_condition_spec_dto import (
     CreateConditionSpec,
 )
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.services.ai_changeset_store import (
     AiChangesetProposals,
     AiChangesetStore,
@@ -94,6 +97,7 @@ from ost_visualizer.presentation.texts import (
 )
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_BID_IS_LOCKED,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.application.services.test_project_write_service import _Harness, _Seq
 
@@ -263,6 +267,7 @@ class FakeWriteService:
     def execute_ai_changeset_undo_local(self, database_id, bid_uid, plan):
         self.calls.append(("undo", plan))
         self.targets.append(("undo", database_id, bid_uid))
+        self._fail_or_raise()
         if self.next_undo_commit is not None:
             return self.next_undo_commit
         return self._undo_plan(plan)
@@ -307,6 +312,7 @@ class FakeWriteService:
     def save_page_scale(self, database_id, page_uid, sf1, sf2):
         self.calls.append(("scale", page_uid, sf1, sf2))
         self.targets.append(("scale", database_id))
+        self._fail_or_raise()
         if not self.scale_ok:
             return False
         page = self.project.pages[page_uid]
@@ -322,6 +328,7 @@ class FakeWriteService:
     def execute_ai_scale_undo_local(self, database_id, bid_uid, plan):
         self.calls.append(("scale_undo", plan))
         self.targets.append(("scale_undo", database_id, bid_uid))
+        self._fail_or_raise()
         page = self.project.pages[plan.page_uid]
         self.project.pages[plan.page_uid] = replace(
             page, scale_factor1=plan.scale_factor1, scale_factor2=plan.scale_factor2
@@ -378,6 +385,7 @@ class ApplierTestCase(unittest.TestCase):
         self.recorded = []
         self.refuse_sidecar = None
         self.refusals = []
+        self.recovered = []
         self.applier = AiChangesetApplier(
             write_service=self.write,
             project_data=self.project,
@@ -393,7 +401,14 @@ class ApplierTestCase(unittest.TestCase):
             undo_refused=lambda label, message, discard: self.refusals.append(
                 (label, message, discard)
             ),
+            recover_uncertain_save=self._recover,
         )
+
+    def _recover(self, database_id, show):
+        self.recovered.append((database_id, show is not None))
+        self.undo_service.clear()
+        if show is not None:
+            show("not certain")
 
     def _record(self, assumptions):
         if self.refuse_sidecar is not None:
@@ -1109,6 +1124,53 @@ class UndoTests(ApplierTestCase):
         self.applier.apply(approved, outcomes.append)
         self.assertTrue(outcomes[0].success)
         self.assertEqual(self.undo_service._undo_stack, [])
+
+
+class UncertainSaveTests(ApplierTestCase):
+    """A failed commit may be stored: the file is read again, nothing is called refused."""
+
+    def scale(self):
+        return ScaleTests._scale(self)
+
+    def test_an_accepted_change_is_told_once_in_the_review_window(self):
+        for name, changeset in (("elements", _elements()), ("scale", self.scale())):
+            with self.subTest(kind=name):
+                self.recovered.clear()
+                self.write.error = DatabaseCommitError("HY000")
+                uid, outcome = self.approve_and_apply(changeset)
+                self.assertEqual(
+                    (outcome.success, outcome.message, outcome.code),
+                    (False, "not certain", "uncertain_save"),
+                )
+                self.assertEqual(self.recovered, [(DB, True)])
+                self.assertIsNone(self.store.applied_record(uid))
+                self.assertNotIn("applied", [event for event, _details in self.audit])
+
+    def test_an_undo_is_told_in_the_status_bar_and_not_as_refused(self):
+        for name, changeset in (("elements", _elements()), ("scale", self.scale())):
+            for from_the_menu in (True, False):
+                with self.subTest(kind=name, from_the_menu=from_the_menu):
+                    self.recovered.clear()
+                    self.write.error = None
+                    uid, _outcome = self.approve_and_apply(changeset)
+                    self.write.error = DatabaseCommitError("HY000")
+                    if from_the_menu:
+                        self.undo_service.undo()
+                    else:
+                        result = self.undo(uid)
+                        self.assertEqual(
+                            (result.success, result.message, result.code),
+                            (
+                                False,
+                                UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                                "uncertain_save",
+                            ),
+                        )
+                    self.assertEqual(self.recovered, [(DB, False)])
+                    self.assertEqual(self.refusals, [])
+                    self.assertIs(self.undo_service.can_undo(), False)
+                    self.assertIs(self.applier.discard_undo_entry(uid), False)
+                    self.assertNotIn(uid, self.applier._undo_entries)
 
 
 class ScaleTests(ApplierTestCase):

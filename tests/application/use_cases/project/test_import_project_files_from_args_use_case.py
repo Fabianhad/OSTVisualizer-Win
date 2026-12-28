@@ -23,6 +23,9 @@ from ost_visualizer.application.dtos.import_result import (
     ImportResult,
     ImportStatus,
 )
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.services.import_service import (
     ImportService as _SecondPassImportService,
 )
@@ -58,6 +61,7 @@ from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.helpers.startup_import import (
     FakeImportService as _startup_import_FakeImportService,
@@ -694,6 +698,55 @@ class ImportProjectFilesFromArgsTests(unittest.TestCase):
             )
             self.assertEqual(import_service.reloads, [])
             self.assertFalse(result.refresh_pending)
+
+    def test_a_file_whose_commit_failed_is_uncertain_and_the_database_is_read_again(
+        self,
+    ):
+        class FailedCommitService(_startup_import_FakeImportService):
+            def import_ost(self, source, target_db, project_uid, refresh=True):
+                super().import_ost(source, target_db, project_uid, refresh)
+                raise DatabaseCommitError
+
+        for sources, succeeded in ((["a.ost"], 0), (["a.ost", "b.osp"], 1)):
+            with (
+                self.subTest(sources=sources),
+                tempfile.TemporaryDirectory() as tmp,
+                self.assertLogs(level="WARNING") as logs,
+            ):
+                target_db = Path(tmp) / "target.mdb"
+                target_db.write_text("db")
+                paths = [Path(tmp) / name for name in sources]
+                for path in paths:
+                    path.write_text("data")
+                service = FailedCommitService()
+                use_case = import_args_use_case.ImportProjectFilesFromArgsUseCase(
+                    service,
+                    _startup_import_FakeProjectData(str(target_db)),
+                    SimpleNamespace(
+                        file_entries=[FileEntry(str(target_db), is_checked=True)]
+                    ),
+                    SimpleNamespace(state=WorkspaceState()),
+                )
+                result = use_case.execute(
+                    parse_project_file_args([str(path) for path in paths]),
+                    lambda _path: True,
+                )
+                self.assertEqual(result.succeeded, succeeded)
+                self.assertEqual(result.failed, 1)
+                self.assertEqual(
+                    result.results[0].outcome_status,
+                    MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                )
+                self.assertEqual(
+                    result.results[0].message,
+                    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                )
+                self.assertEqual(service.reloads, [str(target_db)])
+                self.assertIs(result.refresh_pending, False)
+                self.assertEqual(
+                    [record.levelname for record in logs.records], ["WARNING"]
+                )
+                self.assertIsNone(logs.records[0].exc_info)
 
     def test_import_use_case_can_defer_refresh_until_requested(self):
         with tempfile.TemporaryDirectory() as tmp:

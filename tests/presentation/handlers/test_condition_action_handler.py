@@ -3338,9 +3338,7 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertEqual(uid, "layer-new")
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0][:2], (None, "Refresh Error"))
-        self.assertIn(
-            "created, but the layer list could not be refreshed", warnings[0][2]
-        )
+        self.assertIn("The layer was created and is shown", warnings[0][2])
 
     def test_condition_dialog_condition_type_save_warns_when_refresh_fails(self):
         warnings = []
@@ -3383,7 +3381,7 @@ class BidLockPermissionTests(unittest.TestCase):
         self.assertEqual(result, {"new_condition_type": "type-new"})
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0][:2], (None, "Refresh Error"))
-        self.assertIn("condition type changes were saved", warnings[0][2])
+        self.assertIn("The condition type was created and is shown", warnings[0][2])
         self.assertIn("could not be refreshed", warnings[0][2])
 
 
@@ -5077,8 +5075,8 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
                     harness.warning.assert_called_once_with(
                         "window",
                         "Refresh Error",
-                        "The layer was created, but the layer list could not be "
-                        "refreshed. Reopen the database to see the new layer.",
+                        "The layer was created and is shown in the list, but the rest "
+                        "of the list could not be refreshed.",
                     )
         self.assertEqual(
             harness.call("insert_layer_result")[0],
@@ -5254,6 +5252,17 @@ class ConditionActionHandlerSecondPassLayerAndTypeCallbackTests(unittest.TestCas
             "The condition type changes were saved, but the condition type list "
             "could not be refreshed. Reopen the database to see the latest "
             "condition types.",
+        )
+        harness.warning.reset_mock()
+        with harness.patched():
+            harness.handler._save_condition_types_from_dialog(
+                harness.selected, harness.write, {"new": [{"uid": "t1", "name": "A"}]}
+            )
+        harness.warning.assert_called_once_with(
+            "window",
+            "Refresh Error",
+            "The condition type was created and is shown in the list, but the rest of "
+            "the list could not be refreshed.",
         )
 
     def test_the_condition_type_warning_has_no_parent_without_a_sidebar(self):

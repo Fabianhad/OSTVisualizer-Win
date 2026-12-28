@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 from ...domain.dtos.raw_bid_data_dto import RawBidData
@@ -7,6 +7,7 @@ from ..dtos.create_condition_spec_dto import CreateConditionSpec
 from ..dtos.insert_annotation_spec_dto import InsertAnnotationSpec
 from ..dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ..dtos.paste_ref_remap_dto import PasteRefRemap
+from ..dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ..dtos.update_condition_dto import UpdateConditionDto
 
 
@@ -107,6 +108,17 @@ class IMdbWriter(Protocol):
         self, db_path: str, updates: list[tuple[str, dict[str, Any]]]
     ) -> bool: ...
     def delete_takeoffs(self, db_path: str, takeoff_uids: list[str]) -> bool: ...
+    def removed_takeoff_rows(
+        self, db_path: str, takeoff_uids: list[str]
+    ) -> RemovedTakeoffRows: ...
+    def restore_removed_takeoff_rows(
+        self,
+        db_path: str,
+        bid_uid: str,
+        removed: RemovedTakeoffRows,
+        restored_uids: Mapping[str, str],
+        moved_uids: Mapping[str, str],
+    ) -> None: ...
     def save_annotation_positions(
         self, db_path: str, positions: list[tuple[str, str, list[float]]]
     ) -> bool: ...

@@ -747,6 +747,7 @@ class MainWindow(QtWidgets.QMainWindow):
             record_assumptions=self._ai_sidecars.record_assumptions,
             apply_blocked=app_controller.get_service("ai_takeoff_apply_gate"),
             undo_refused=self._ai_undo_notice.show,
+            recover_uncertain_save=self.handlers.ui_event.recover_uncertain_save,
         )
         self._ai_drawing_check = DrawingCheck(
             self._ai_store.get, ai_token_reader.plan_drawings, parent=self
@@ -1020,6 +1021,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         handlers.delete.set_ui_event_coordinator(handlers.ui_event)
         handlers.cover_sheet.set_ui_event_coordinator(handlers.ui_event)
+        handlers.import_.set_ui_event_coordinator(handlers.ui_event)
         return handlers
 
     def _load_files_from_config(self) -> None:

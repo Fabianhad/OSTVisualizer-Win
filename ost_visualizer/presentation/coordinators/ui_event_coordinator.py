@@ -170,8 +170,9 @@ from ..texts import (
     UI_EVENT_COORDINATOR_MESSAGE_THE_BID_AREA_CHANGES_WERE_SAVED,
     UI_EVENT_COORDINATOR_MESSAGE_THE_COMMITTED_UPDATE_REQUIRES_AUTHORITATIVE_SQL,
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ,
-    UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_SAVED_BUT,
+    UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_CREATED_BUT,
     UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_LEASE_COULD_NOT_BE,
     UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_BECAUSE_ITS,
     UI_EVENT_COORDINATOR_MESSAGE_THE_EDIT_WAS_CANCELLED_WHILE_THE,
@@ -921,6 +922,7 @@ class UIEventCoordinator:
             sidebar.layer_moved.connect(self._on_layer_moved)
             sidebar.layer_renamed.connect(self._on_layer_renamed)
             sidebar.typed_name_lost.connect(self._tell_change_stopped_by_bid_lock)
+            sidebar.typed_name_dropped.connect(self._tell_typed_name_dropped)
             sidebar.read_again_requested.connect(self._read_layers_panel_again)
 
     def _refresh_layer_usage_for_delete(self, sidebar) -> None:
@@ -1467,6 +1469,9 @@ class UIEventCoordinator:
                 self._show_unsaved_change(
                     holder_message or unsaved_change_message(result)
                 )
+                return
+            if result.message:
+                self._show_unsaved_change(unsaved_change_message(result))
                 return
         self._show_unsaved_change(
             UI_EVENT_COORDINATOR_MESSAGE_A_PAGE_OR_LAYER_CHANGE_COULD_NOT_BE
@@ -3607,7 +3612,9 @@ class UIEventCoordinator:
             show_warning(
                 self.main_window,
                 UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
+                UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE
+                if changes.get("new")
+                else UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED,
             )
         return result.value
 
@@ -3703,7 +3710,7 @@ class UIEventCoordinator:
             show_warning(
                 self.main_window,
                 UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
-                UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_SAVED_BUT,
+                UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_CREATED_BUT,
             )
         return str(result.value)
 

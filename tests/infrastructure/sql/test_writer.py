@@ -9547,7 +9547,7 @@ class WriterA1eGapTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "context bug")
 
     def test_any_baseexception_in_the_operation_rolls_back_and_is_reraised(self):
-        for exception_type in (_SqlAbort, asyncio.CancelledError):
+        for exception_type in (_SqlAbort, asyncio.CancelledError, GeneratorExit):
             with self.subTest(exception=exception_type.__name__):
                 writer, descriptor, server = _strict_writer()
                 server.fail("rollback", ValueError("rollback bug"))

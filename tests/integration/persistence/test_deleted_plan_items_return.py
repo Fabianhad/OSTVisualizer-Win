@@ -1,5 +1,5 @@
-"""A plan item brought back after a delete keeps its links to takeoffs and its stored
-origin, on Access and shared databases."""
+"""What deleting plan items removes or clears in other rows can be written back,
+on Access and shared databases."""
 
 import tempfile
 import unittest
@@ -16,6 +16,13 @@ from ost_visualizer.application.dtos.insert_annotation_spec_dto import (
 )
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.dtos.paste_ref_remap_dto import PasteRefRemap
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
+from ost_visualizer.application.use_cases.project.delete_takeoffs_use_case import (
+    DeleteTakeoffsUseCase,
+)
+from ost_visualizer.application.use_cases.project.insert_takeoffs_use_case import (
+    InsertTakeoffsUseCase,
+)
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.presentation.services.annotation_write_coordinator import (
     AnnotationWriteCoordinator,
@@ -33,7 +40,23 @@ _LINKED = (
     ("arrow", "BidArrows"),
 )
 _PLACE = [96.0, 96.0, 192.0, 192.0]
+_SET_REFERENCE_SQL = "UPDATE [BidTakeoffs] SET {column}=? WHERE [UID]=?"
+_REFERENCES_SQL = (
+    "SELECT [TypGroupTakeoffUID], [TypPageTakeoffUID], [TypGroupMarkerUID], "
+    "[ParentUID] FROM [BidTakeoffs] WHERE [UID]=?"
+)
 _LINKS_SQL = "SELECT [BidTakeoffFromUID], [BidTakeoffToUID] FROM {table} ORDER BY [UID]"
+_PERCENT_SQL = (
+    "INSERT INTO [BidPercents] ([UID], [BidTakeoffUID], [Percent], "
+    "[BidLaborActivityUID], [BidPageUID], [GUID]) VALUES (?, ?, ?, ?, ?, ?)"
+)
+_PERCENTS_SQL = (
+    "SELECT [UID], [BidTakeoffUID], [Percent], [BidLaborActivityUID], "
+    "[BidPageUID], [GUID] FROM [BidPercents] ORDER BY [Percent]"
+)
+_ACTIVITY_SQL = (
+    "INSERT INTO [BidLaborActivity] ([UID], [BidConditionUID]) VALUES (?, ?)"
+)
 _HOTLINK_SQL = "SELECT [BidPageViewUID] FROM [BidHotLinks]"
 _ORIGIN_SQL = "SELECT [Origin] FROM [BidNamedViews] ORDER BY [UID]"
 
@@ -84,6 +107,29 @@ class _PlanItems:
             PasteRefRemap(takeoff_uids=dict(restored_uids or {})),
         )
         self.assertEqual(len(uids), len(saved))
+
+    def refer(self, owner, column, target):
+        self.execute(
+            _SET_REFERENCE_SQL.format(column=bracketed(column)), target, int(owner)
+        )
+
+    def references(self, uid):
+        (row,) = self.execute(_REFERENCES_SQL, int(uid))
+        return tuple(row)
+
+    def delete(self, *uids):
+        removed = DeleteTakeoffsUseCase(self.writer).removed_rows(
+            self.database, list(uids)
+        )
+        self.assertTrue(self.writer.delete_takeoffs(self.database, list(uids)))
+        return RemovedTakeoffRows.from_value(removed.as_value())
+
+    def restore(self, removed, *uids, moved=None):
+        restored = dict(zip(uids, self.place(len(uids)), strict=True))
+        InsertTakeoffsUseCase(self.writer).restore_removed_rows(
+            self.database, self.bid, removed, restored, moved or {}
+        )
+        return restored
 
 
 class _DeletedPlanItems(_PlanItems):
@@ -221,6 +267,88 @@ class _DeletedPlanItems(_PlanItems):
                 self.restore_annotations(saved)
                 self.assertEqual([r[0] for r in self.execute(_ORIGIN_SQL)], [origin])
                 self.execute("DELETE FROM [BidNamedViews]")
+
+    def test_takeoffs_that_stayed_are_linked_to_the_restored_takeoff_again(self):
+        for column in ("TypGroupTakeoffUID", "TypPageTakeoffUID", "TypGroupMarkerUID"):
+            self.refer(self.third, column, int(self.first))
+        self.refer(self.third, "ParentUID", int(self.first))
+        removed = self.delete(self.first)
+        self.assertEqual(self.references(self.third), (None,) * 4)
+        new = int(self.restore(removed, self.first)[self.first])
+        self.assertNotEqual(new, int(self.first))
+        self.assertEqual(self.references(self.third), (new,) * 4)
+
+    def test_a_link_changed_since_the_delete_is_not_overwritten(self):
+        self.refer(self.third, "TypGroupTakeoffUID", int(self.first))
+        self.refer(self.third, "TypPageTakeoffUID", int(self.first))
+        removed = self.delete(self.first)
+        self.refer(self.third, "TypGroupTakeoffUID", int(self.second))
+        new = int(self.restore(removed, self.first)[self.first])
+        self.assertEqual(self.references(self.third)[:2], (int(self.second), new))
+
+    def test_a_linked_takeoff_deleted_since_then_is_left_out(self):
+        self.refer(self.third, "TypGroupTakeoffUID", int(self.first))
+        self.refer(self.first, "TypGroupTakeoffUID", int(self.second))
+        removed = self.delete(self.first)
+        self.writer.delete_takeoffs(self.database, [self.second, self.third])
+        new = self.restore(removed, self.first)[self.first]
+        self.assertEqual(self.references(new)[0], None)
+        self.assertEqual(len(self.execute("SELECT [UID] FROM [BidTakeoffs]")), 1)
+
+    def test_a_linked_takeoff_with_a_new_number_is_followed(self):
+        self.refer(self.third, "TypGroupTakeoffUID", int(self.first))
+        self.refer(self.first, "TypGroupTakeoffUID", int(self.third))
+        removed = self.delete(self.first)
+        moved = self.place(1)[0]
+        new = self.restore(removed, self.first, moved={self.third: moved})[self.first]
+        self.assertEqual(self.references(new)[0], int(moved))
+        self.assertEqual(self.references(moved)[0], int(new))
+        self.assertEqual(self.references(self.third)[0], None)
+
+    def test_takeoffs_deleted_together_are_linked_to_each_other_again(self):
+        self.refer(self.first, "TypGroupTakeoffUID", int(self.second))
+        self.refer(self.second, "TypPageTakeoffUID", int(self.first))
+        self.refer(self.second, "TypGroupMarkerUID", int(self.third))
+        self.refer(self.second, "ParentUID", int(self.first))
+        removed = self.delete(self.first, self.second)
+        self.assertNotIn("ParentUID", {column for _o, column, _t in removed.references})
+        new = self.restore(removed, self.first, self.second)
+        first, second = int(new[self.first]), int(new[self.second])
+        self.assertEqual(self.references(first)[:3], (second, None, None))
+        self.assertEqual(self.references(second)[:3], (None, first, int(self.third)))
+
+    def test_percent_entries_return_for_the_restored_takeoff_only(self):
+        self.execute(_ACTIVITY_SQL, 31, int(self.condition))
+        self.execute(_PERCENT_SQL, 5, int(self.first), 40.5, 31, int(self.page), "{A}")
+        self.execute(_PERCENT_SQL, 6, int(self.first), 60.0, None, None, None)
+        self.execute(_PERCENT_SQL, 7, int(self.second), 80.0, None, None, None)
+        removed = self.delete(self.first)
+        self.assertEqual([r[2] for r in self.execute(_PERCENTS_SQL)], [80.0])
+        new = int(self.restore(removed, self.first)[self.first])
+        rows = [tuple(row) for row in self.execute(_PERCENTS_SQL)]
+        self.assertEqual(
+            [row[1:] for row in rows],
+            [
+                (new, 40.5, 31, int(self.page), "{A}"),
+                (new, 60.0, None, None, None),
+                (int(self.second), 80.0, None, None, None),
+            ],
+        )
+        self.assertEqual(len({row[0] for row in rows}), 3)
+
+    def test_a_percent_entry_of_a_deleted_activity_is_left_out(self):
+        self.execute(_ACTIVITY_SQL, 31, int(self.condition))
+        self.execute(_PERCENT_SQL, 5, int(self.first), 40.0, 31, None, None)
+        self.execute(_PERCENT_SQL, 6, int(self.first), 60.0, None, None, None)
+        removed = self.delete(self.first)
+        self.execute("DELETE FROM [BidLaborActivity]")
+        self.restore(removed, self.first)
+        self.assertEqual([r[2] for r in self.execute(_PERCENTS_SQL)], [60.0])
+
+    def test_a_takeoff_without_other_rows_has_nothing_to_restore(self):
+        self.refer(self.second, "TypGroupTakeoffUID", int(self.third))
+        self.assertFalse(self.delete(self.first))
+        self.assertEqual(self.references(self.second)[0], int(self.third))
 
 
 @skips.requires_access

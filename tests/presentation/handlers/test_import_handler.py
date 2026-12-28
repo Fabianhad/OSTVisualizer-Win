@@ -2,7 +2,7 @@ import importlib
 import unittest
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6 import QtCore, QtWidgets
 from shiboken6 import delete, isValid
@@ -13,6 +13,9 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
 )
 from ost_visualizer.application.dtos.import_result import ImportResult, ImportStatus
 from ost_visualizer.application.events.app_events import AppEvents
+from ost_visualizer.application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ost_visualizer.application.services.base_write_service import BaseWriteService
 from ost_visualizer.domain.entities.hierarchy_data import (
     HierarchyData,
@@ -1323,6 +1326,23 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
         service = _import_workflow_FakeImportService()
         outcome = self._import(self._handler(service), BrokenCleanupDialog)
         self._assert_saved_but_not_refreshed(outcome, error)
+
+    def test_a_failing_dialog_cleanup_does_not_hide_an_uncertain_save(self):
+        uncertain = DatabaseCommitError("the commit failed")
+
+        class BrokenCleanupDialog(self._fixed_code_dialog(self.REJECTED, uncertain)):
+            def cleanup(self):
+                raise _view_is_broken()
+
+        service = _import_workflow_FakeImportService()
+        handler = self._handler(service)
+        coordinator = Mock(spec_set=["recover_uncertain_save"])
+        handler.set_ui_event_coordinator(coordinator)
+        info, warning, critical = self._import(handler, BrokenCleanupDialog)
+        coordinator.recover_uncertain_save.assert_called_once_with("target.mdb")
+        info.assert_not_called()
+        warning.assert_not_called()
+        critical.assert_not_called()
 
     def test_a_failing_dialog_cleanup_after_a_refused_import_reports_no_success(self):
         error = _view_is_broken()

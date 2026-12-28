@@ -179,6 +179,7 @@ from ..dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ..dtos.page_write_errors import PAGE_DELETE_WOULD_LEAVE_NO_PAGE
 from ..dtos.paste_ref_remap_dto import PasteRefRemap
 from ..dtos.plan_items_paste import prepare_plan_items_paste_payload
+from ..dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ..dtos.update_condition_dto import (
     ConditionNumberOverflowError,
     UpdateConditionDto,
@@ -2932,6 +2933,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                     payload.takeoff_uids,
                     payload.annotations,
                 )
+                removed = self._delete_takeoffs.removed_rows(
+                    database_id, list(payload.takeoff_uids)
+                )
                 if payload.annotations and not self._delete_annotations.execute(
                     database_id,
                     list(payload.annotations),
@@ -2951,7 +2955,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 for dependency in dependencies:
                     if dependency.resource_type.endswith("_collection"):
                         recorder.record(dependency, ChangeOperation.UPDATE)
-                return True
+                return removed.as_value()
 
             mutation = self._execute_database_mutation(
                 database_id,
@@ -2972,6 +2976,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 authoritative_result=(
                     AuthoritativeMutationResult(
                         deleted_resources=resources,
+                        removed_takeoff_rows=RemovedTakeoffRows.from_value(
+                            mutation.value
+                        ),
                         affected_page_uids=tuple(page_uids),
                         affected_families=tuple(
                             family
@@ -3078,6 +3085,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
         )
 
         def delete(recorder):
+            removed = self._delete_takeoffs.removed_rows(
+                database_id, list(payload.takeoff_uids)
+            )
             if payload.annotations and not self._delete_annotations.execute(
                 database_id,
                 list(payload.annotations),
@@ -3097,7 +3107,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
             for dependency in dependencies:
                 if dependency.resource_type.endswith("_collection"):
                     recorder.record(dependency, ChangeOperation.UPDATE)
-            return True
+            return removed.as_value()
 
         try:
             mutation = self._execute_edit_mutation(
@@ -3116,6 +3126,7 @@ class ProjectWriteService(DatabaseMutationWriteService):
         authoritative = (
             AuthoritativeMutationResult(
                 deleted_resources=resources,
+                removed_takeoff_rows=RemovedTakeoffRows.from_value(mutation.value),
                 affected_page_uids=tuple(page_uids),
                 affected_families=tuple(
                     family
@@ -4201,6 +4212,14 @@ class ProjectWriteService(DatabaseMutationWriteService):
             takeoff_map.update(
                 (source_uids[i], str(uid)) for i, uid in zip(batch, uids, strict=False)
             )
+        if payload.removed_takeoff_rows:
+            self._insert_takeoffs.restore_removed_rows(
+                database_id,
+                payload.destination_bid_uid,
+                payload.removed_takeoff_rows,
+                takeoff_map,
+                dict(payload.moved_takeoff_uids),
+            )
         return takeoff_map
 
     def queue_plan_items_paste(
@@ -4334,7 +4353,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
                 )
                 annotation_map = {}
                 if payload.annotation_specs:
-                    ref_remap = PasteRefRemap(takeoff_uids=dict(takeoff_map))
+                    ref_remap = PasteRefRemap(
+                        takeoff_uids={**dict(payload.moved_takeoff_uids), **takeoff_map}
+                    )
                     named_indexes = tuple(
                         index
                         for index, spec in enumerate(payload.annotation_specs)
@@ -4615,7 +4636,9 @@ class ProjectWriteService(DatabaseMutationWriteService):
             )
             annotation_map = {}
             if payload.annotation_specs:
-                ref_remap = PasteRefRemap(takeoff_uids=dict(takeoff_map))
+                ref_remap = PasteRefRemap(
+                    takeoff_uids={**dict(payload.moved_takeoff_uids), **takeoff_map}
+                )
                 named_indexes = tuple(
                     index
                     for index, spec in enumerate(payload.annotation_specs)

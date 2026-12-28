@@ -877,8 +877,12 @@ UPDATE_DIALOG_LABEL_VIEW_FULL_RELEASE_NOTES = (
 # Handlers, module handlers.condition_action_handler
 CONDITION_ACTION_HANDLER_TITLE_REFRESH_ERROR = "Refresh Error"
 CONDITION_ACTION_HANDLER_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE = (
-    "The layer was created, but the layer list could not be refreshed. Reopen the "
-    "database to see the new layer."
+    "The layer was created and is shown in the list, but the rest of the list could "
+    "not be refreshed."
+)
+CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE = (
+    "The condition type was created and is shown in the list, but the rest of the "
+    "list could not be refreshed."
 )
 CONDITION_ACTION_HANDLER_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED = (
     "The condition type changes were saved, but the condition type list could not "
@@ -1614,13 +1618,17 @@ UI_EVENT_COORDINATOR_MESSAGE_THE_PAYROLL_CLASS_CHANGES_WERE_SAVED = (
 UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPES_COULD_NOT_BE_READ = (
     "The condition types could not be read."
 )
+UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_WAS_CREATED_BUT_THE = (
+    "The condition type was created and is shown in the list, but the rest of the "
+    "list could not be refreshed."
+)
 UI_EVENT_COORDINATOR_MESSAGE_THE_CONDITION_TYPE_CHANGES_WERE_SAVED = (
     "The condition type changes were saved, but the condition type list could not "
     "be refreshed. Reopen the database to see the latest condition types."
 )
-UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_SAVED_BUT = (
-    "The default layer was saved, but the default layer list could not be "
-    "refreshed. Reopen the database to see the latest default layers."
+UI_EVENT_COORDINATOR_MESSAGE_THE_DEFAULT_LAYER_WAS_CREATED_BUT = (
+    "The default layer was created and is shown in the list, but the rest of the "
+    "list could not be refreshed."
 )
 UI_EVENT_COORDINATOR_TITLE_DELETE_PAGE = "Delete Page"
 UI_EVENT_COORDINATOR_MESSAGE_FAILED_TO_VERIFY_PAGE_CONTENTS = (
@@ -1706,8 +1714,8 @@ UI_EVENT_COORDINATOR_TITLE_CONDITION_TYPES = "Condition Types"
 UI_EVENT_COORDINATOR_TITLE_OPEN_SQL_BID = "Open SQL Bid"
 UI_EVENT_COORDINATOR_TITLE_RENAME_PAGE = "Rename Page"
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE = (
-    "The layer was created, but the layer list could not be refreshed. Reopen the "
-    "database to see the new layer."
+    "The layer was created and is shown in the list, but the rest of the list could "
+    "not be refreshed."
 )
 UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_RENAMED_BUT_THE = (
     "The layer was renamed, but the layer list could not be refreshed. Reopen the "
@@ -1987,10 +1995,6 @@ ANNOTATION_TEXT_REFUSAL_MESSAGE_THE_ANNOTATION_TEXT_WAS_NOT_SAVED = (
     "The annotation text was not saved because this database cannot store the "
     'character "{character}" ({code_point}). Remove or replace that character, '
     "then try again."
-)
-# Utils, module utils.uncertain_save
-UNCERTAIN_SAVE_LOG_THE_COMMIT_OF_A_CHANGE_FAILED = (
-    "The commit of a change failed ({error}), so it may be stored"
 )
 # Services, module services.modal_edit_lease_session
 

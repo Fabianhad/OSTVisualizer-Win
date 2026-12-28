@@ -9,6 +9,9 @@ from ...application.dtos.collaboration_dtos import PlanTakeoffOwnership
 from ...application.dtos.condition_takeoff_reassignment import (
     ConditionTakeoffReassignment,
 )
+from ...application.interfaces.i_database_mutation_executor import (
+    DatabaseCommitError,
+)
 from ...shared.texts import (
     MDB_WRITER_LOG_THE_MDB_TRANSACTION_COULD_NOT_BE,
     MDB_WRITER_LOG_THIS_OST_DATABASE_HAS_NO_WRITABLE,
@@ -144,6 +147,10 @@ class MdbWriter(
                 self._access_transaction_error.reset(error_token)
         if committed:
             self._conn_manager.use_committed_writer_for_reads(db_path)
+
+    def _failed_commit(self, db_path: str, exc: pyodbc.Error) -> DatabaseCommitError:
+        self._conn_manager.discard_database(db_path)
+        return DatabaseCommitError(exc.args[0] if exc.args else "")
 
     def _rollback_after_interrupt(
         self, conn: ConnectionWrapper, interrupt: BaseException
