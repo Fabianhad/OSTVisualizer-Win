@@ -507,7 +507,6 @@ class LicenseAggregateValidationOrderTests(_LicenseClockFixture):
             self.validate(_valid_license(expiry_date=NOW - timedelta(seconds=1)))[0],
             LicenseValidationResult.EXPIRED,
         )
-        # Expired outranks a bad signature; a bad signature outranks a foreign machine.
         both = _valid_license(expiry_date=NOW - timedelta(days=1), signature="bad")
         self.assertEqual(self.validate(both)[0], LicenseValidationResult.EXPIRED)
         self.assertEqual(

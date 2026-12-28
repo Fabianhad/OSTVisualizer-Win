@@ -217,6 +217,7 @@ class SidebarCoordinatorConditionBehaviorTests(unittest.TestCase):
             setattr(coordinator, name, panel)
         coordinator.clear_sidebars()
         self.assertCountEqual(cleared, names)
+        self.assertEqual(cleared[0], "bid_layers_sidebar")
 
     def test_nothing_is_read_without_a_layers_panel(self):
         coordinator = SidebarCoordinator(

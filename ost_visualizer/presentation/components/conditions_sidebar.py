@@ -1643,7 +1643,8 @@ class ConditionsSidebar(ReadablePanel):
 
     def set_pending_folder_edit(self, folder_uid: str) -> None:
         if folder_uid and folder_uid in self._folder_items:
-            self.start_folder_edit(folder_uid)
+            if self._name_editor() is None:
+                self.start_folder_edit(folder_uid)
             return
         self._pending_folder_edit_uid = folder_uid
 

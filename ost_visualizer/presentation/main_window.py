@@ -198,6 +198,7 @@ from .utils.plan_tool_registry import PLAN_ANNOTATION_TOOL_SPECS, PLAN_TOOL_ACTI
 from .utils.qt_lifecycle import delete_later_if_valid
 from .utils.qt_window_icon_provider import QtWindowIconProvider
 from .utils.themed_icon import rebuild_all_icons
+from .utils.uncertain_save import clear_history_after_uncertain_save
 from .utils.window_title import format_main_window_title
 
 logger = logging.getLogger(__name__)
@@ -1154,15 +1155,16 @@ class MainWindow(QtWidgets.QMainWindow):
             label_text=PROGRESS_DIALOG_LABEL_IMPORTING,
         )
         try:
-            rc = progress.exec()
+            progress.exec()
             result = progress.result
             worker_error = progress.error
         finally:
-            progress.cleanup()
+            try:
+                progress.cleanup()
+            except Exception:
+                logger.exception("Failed to clean up the import progress window")
             delete_later_if_valid(progress)
-        if rc != QtWidgets.QDialog.DialogCode.Accepted or not isinstance(
-            result, ProjectFileImportBatchResult
-        ):
+        if not isinstance(result, ProjectFileImportBatchResult):
             if worker_error is not None:
                 logger.error(
                     "Startup project file import worker raised: %s",
@@ -1200,6 +1202,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _refreshed_project_file_import_result(
         self, result: ProjectFileImportBatchResult
     ) -> ProjectFileImportBatchResult:
+        result = self._with_the_history_cleared_after_an_uncertain_import(result)
         try:
             return self._import_project_files_from_args.refresh_import_result(result)
         except Exception:
@@ -1219,6 +1222,27 @@ class MainWindow(QtWidgets.QMainWindow):
                 for item in result.results
             ],
             refresh_pending=False,
+        )
+
+    def _with_the_history_cleared_after_an_uncertain_import(
+        self, result: ProjectFileImportBatchResult
+    ) -> ProjectFileImportBatchResult:
+        unknown = MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+        if all(item.outcome_status != unknown for item in result.results):
+            return result
+        message = clear_history_after_uncertain_save(
+            result.target_db_path,
+            data_service=self._project_data_service,
+            undo_service=self._undo_service,
+        )
+        return replace(
+            result,
+            results=[
+                replace(item, message=message)
+                if item.outcome_status == unknown
+                else item
+                for item in result.results
+            ],
         )
 
     @staticmethod
@@ -2783,8 +2807,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._resume_shutdown_deferred_callbacks()
 
     def _drop_refused_settings(self) -> None:
-        _log_closing_without_settings()
-        self._deferred_persistence_manager.drop_waiting_saves()
+        manager = self._deferred_persistence_manager
+        if manager.refused_while_closing() or manager.waiting_settings():
+            _log_closing_without_settings()
+        manager.drop_waiting_saves()
 
     def _ask_about_waiting_changes(self) -> bool:
         guard = self._close_guard

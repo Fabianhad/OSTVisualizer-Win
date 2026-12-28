@@ -182,6 +182,7 @@ from ..utils.messagebox import (
     show_warning,
 )
 from ..utils.qt_lifecycle import delete_later_if_valid
+from ..utils.uncertain_save import is_uncertain_save
 from ..utils.windows import remove_minimize_maximize
 from ..visualization.assets.tower_crane_models import tower_crane_catalog
 from .condition_types_dialog import ConditionTypesDialog, ConditionTypesDialogCallbacks
@@ -1350,6 +1351,8 @@ class EditConditionDialog(QtWidgets.QDialog):
                 ),
                 exc,
             )
+            if is_uncertain_save(exc):
+                self._reload_condition_types()
             return None
         created_uid = result.get(temp_uid) if result else None
         self._reload_condition_types()

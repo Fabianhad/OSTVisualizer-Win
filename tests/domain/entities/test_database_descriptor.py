@@ -99,7 +99,6 @@ class DatabaseDescriptorCreationPermissionAndNameTests(unittest.TestCase):
         for name in ("a" * 76, "漢" * 76, "😀" * 38, "", "master"):
             with self.assertRaises(ValueError):
                 validate_sql_database_creation_name(name)
-        # Existing connections keep the SQL identifier contract.
         validate_sql_database_name("a" * 128)
 
 
@@ -151,7 +150,6 @@ class DatabaseDescriptorEnumsAndDefaultsTests(unittest.TestCase):
 
     def test_location_has_no_credential_field_and_repr_names_every_field_value(self):
 
-        # The descriptor is persisted and logged: it must never gain a secret field.
         field_names = [f.name for f in dataclasses.fields(SqlServerDatabaseLocation)]
         for name in field_names:
             for secret in ("password", "pwd", "secret", "token", "credential"):

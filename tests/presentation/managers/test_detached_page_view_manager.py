@@ -18,6 +18,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     MutationOutcomeStatus,
     QueuedMutationResult,
     ResourceRef,
+    SynchronizationConflict,
 )
 from ost_visualizer.application.dtos.collaboration_resource_catalog import (
     CollaborationResourceFamily,
@@ -130,6 +131,9 @@ from ost_visualizer.presentation.texts import (
 )
 from ost_visualizer.shared.texts import (
     PROJECT_WRITE_SERVICE_MESSAGE_THE_DATABASE_REJECTED_THE_PLACEMENT,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN,
 )
 from tests.helpers.raised import Raised, fail_with
 
@@ -3345,7 +3349,9 @@ class DetachedPageViewManagerLifecycleTests(unittest.TestCase):
             PlanSurfaceAccessState(can_edit_page_settings=True)
         )
         page_data = PageViewDto(page=Page(uid="page-1", name="Page 1"), bid_ref=bid_ref)
-        manager._window = SimpleNamespace(page_data=page_data)
+        manager._window = SimpleNamespace(
+            page_data=page_data, tell_lost_change=lambda *_args: None
+        )
         manager.repository = SimpleNamespace(get_active_view=lambda: view)
         manager.project_data = SimpleNamespace(get_current_bid_ref=lambda: bid_ref)
         manager._refresh_window = lambda: calls.append(("refresh",))
@@ -4339,6 +4345,10 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
     dialog. A COMMITTED outcome does not refresh. Real manager method, fake write
     service, access manager and window."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
     def test_a_bid_locked_rejection_refreshes_the_window_without_a_dialog(self):
         calls = []
         callbacks = []
@@ -4512,19 +4522,91 @@ class DetachedPageViewManagerBidLockedRejectionTests(unittest.TestCase):
                 self.assertEqual(refreshes, ["refresh"])
                 self.assertEqual(published, [])
 
-    def test_a_scale_refused_for_another_reason_is_reverted_without_a_message(self):
-        _manager, window, complete, refreshes, published = self._scale_change()
-        complete(
-            QueuedMutationResult(
-                database_id="sql-database",
-                runtime_generation=1,
-                operation_id=str(uuid.uuid4()),
-                outcome_status=MutationOutcomeStatus.REJECTED,
-            )
+    def test_a_scale_refused_for_another_reason_is_reverted_and_told_with_it(self):
+        stale = SynchronizationConflict(
+            database_id="sql-database",
+            resource=ResourceRef("page", "page-1", 1),
+            reason="changed",
         )
-        self.assertIsNone(self._told(window))
-        self.assertEqual(refreshes, ["refresh"])
-        self.assertEqual(published, [])
+        for status, options, told in (
+            (
+                MutationOutcomeStatus.FAILED_BEFORE_COMMIT,
+                {"message": "The queue is full."},
+                "Your change was not saved. The queue is full.",
+            ),
+            (
+                MutationOutcomeStatus.REJECTED,
+                {},
+                "Your change was not saved. The operation could not be completed.",
+            ),
+            (MutationOutcomeStatus.CONFLICT, {"conflict": stale}, None),
+        ):
+            with self.subTest(status):
+                _manager, window, complete, refreshes, published = self._scale_change()
+                complete(
+                    QueuedMutationResult(
+                        database_id="sql-database",
+                        runtime_generation=1,
+                        operation_id=str(uuid.uuid4()),
+                        outcome_status=status,
+                        **options,
+                    )
+                )
+                self.assertEqual(self._told(window), told)
+                self.assertEqual(refreshes, ["refresh"])
+                self.assertEqual(published, [])
+
+    def test_a_cancelled_scale_is_told_without_the_internal_reason(self):
+        cancelled = MutationOutcomeStatus.CANCELLED_BEFORE_START
+        general = "Your change was not saved. The operation could not be completed."
+        for status, options, told in (
+            (
+                cancelled,
+                {
+                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED
+                },
+                general,
+            ),
+            (
+                MutationOutcomeStatus.REJECTED,
+                {
+                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION
+                },
+                general,
+            ),
+            (
+                cancelled,
+                {
+                    "message": SQL_COLLABORATION_COORDINATOR_MESSAGE_THE_DATABASE_COULD_NOT_BE_RELOADED_WITHIN
+                },
+                (
+                    "Your change was not saved. The database could not be reloaded within "
+                    "10 minutes. Reload it and make the change again."
+                ),
+            ),
+            (
+                cancelled,
+                {"message": "too long", "connection_lost": True},
+                (
+                    "Your change was not saved because the connection to the database "
+                    "was interrupted."
+                ),
+            ),
+        ):
+            with self.subTest(status, **options):
+                _manager, window, complete, refreshes, published = self._scale_change()
+                complete(
+                    QueuedMutationResult(
+                        database_id="sql-database",
+                        runtime_generation=1,
+                        operation_id=str(uuid.uuid4()),
+                        outcome_status=status,
+                        **options,
+                    )
+                )
+                self.assertEqual(self._told(window), told)
+                self.assertEqual(refreshes, ["refresh"])
+                self.assertEqual(published, [])
 
     def test_a_scale_refused_by_a_bid_lock_after_its_window_closed_is_told(self):
         manager, window, complete, refreshes, published = self._scale_change()
@@ -7216,7 +7298,8 @@ class DetachedLifecycleBranchTests(unittest.TestCase):
                 PlanSurfaceAccessState(can_edit_page_settings=True)
             ),
             _window=SimpleNamespace(
-                page_data=PageViewDto(page=Page(uid="5", name="P"), bid_ref=bid_ref)
+                page_data=PageViewDto(page=Page(uid="5", name="P"), bid_ref=bid_ref),
+                tell_lost_change=lambda *_args: None,
             ),
             repository=SimpleNamespace(get_active_view=lambda: state["view"]),
             project_data=SimpleNamespace(get_current_bid_ref=lambda: bid_ref),
@@ -7534,7 +7617,10 @@ class DetachedSecondPassResidualTests(unittest.TestCase):
             _ui_access_manager=_detached_support_FakePlanSurfaceAccessManager(
                 PlanSurfaceAccessState(can_edit_page_settings=True)
             ),
-            _window=SimpleNamespace(page_data=PageViewDto(page=None, bid_ref=bid_ref)),
+            _window=SimpleNamespace(
+                page_data=PageViewDto(page=None, bid_ref=bid_ref),
+                tell_lost_change=lambda *_args: None,
+            ),
             repository=SimpleNamespace(get_active_view=lambda: views["view"]),
             project_data=SimpleNamespace(get_current_bid_ref=lambda: bid_ref),
             _refresh_window=lambda: refreshes.append("refresh"),

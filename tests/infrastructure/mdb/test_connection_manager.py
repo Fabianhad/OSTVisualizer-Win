@@ -2375,6 +2375,30 @@ class MdbConnectionManagerEvictionCloseFailureTests(unittest.TestCase):
                 manager.close()
         self.assert_all_resources_released()
 
+    def test_discarding_a_database_never_raises_a_close_failure(self):
+        for error in _eviction_close_errors():
+            with self.subTest(close=type(error).__name__):
+                manager = MdbConnectionManager()
+                with manager.connection("discard.mdb") as connection:
+                    self._fail_closes(connection._conn, error, times=1)
+                with self.assertLogs(_MANAGER_MODULE, level="WARNING") as logged:
+                    manager.discard_database("discard.mdb")
+                self._assert_close_failure_logged_once(logged, error)
+                manager.close()
+        self.assert_all_resources_released()
+
+    def test_discarding_a_database_leaves_the_other_databases_open(self):
+        manager = MdbConnectionManager()
+        handles = []
+        for path in ("discard.mdb", "other.mdb"):
+            with manager.connection(path) as connection:
+                handles.append(connection._conn)
+        manager.discard_database("discard.mdb")
+        self.assertEqual([handle.closed for handle in handles], [True, False])
+        with manager.connection("other.mdb") as connection:
+            self.assertIs(connection._conn, handles[1])
+        manager.close()
+
     def test_an_interrupt_raised_by_the_eviction_close_itself_propagates(self):
         for kind in ("condemned", "deferred"):
             with self.subTest(eviction=kind):
@@ -4168,6 +4192,15 @@ class MdbConnectionManagerCrossThreadWaitTests(unittest.TestCase):
     def test_close_database_waits_for_the_lease_held_by_another_thread(self):
         manager, _key, handle, waiting, finished = self._run_while_a_lease_is_held(
             lambda manager, path: manager.close_database(path)
+        )
+        self.assertEqual(waiting, (False, False))
+        self.assertTrue(finished.is_set())
+        self.assertTrue(handle.closed)
+        self.assertEqual(manager._read_conns, {})
+
+    def test_discard_database_waits_for_the_lease_held_by_another_thread(self):
+        manager, _key, handle, waiting, finished = self._run_while_a_lease_is_held(
+            lambda manager, path: manager.discard_database(path)
         )
         self.assertEqual(waiting, (False, False))
         self.assertTrue(finished.is_set())

@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypedDict, Unpack
 
 from PySide6 import QtWidgets
@@ -46,6 +46,10 @@ from ...domain.repositories.i_annotation_view_repository import (
     IAnnotationViewRepository,
 )
 from ...domain.services.project_data_service import ProjectDataService
+from ...shared.texts import (
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
+    SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+)
 from ..coordinators.remote_plan_update_pipeline import (
     PlanProjectionHooks,
     RemotePlanUpdatePipeline,
@@ -62,7 +66,7 @@ from ..texts import (
     DETACHED_PAGE_VIEW_MANAGER_TITLE_SET_SCALE,
 )
 from ..utils.keyword_options import reject_unknown_options
-from ..utils.lock_refusal import is_bid_locked_refusal, local_refusal_result
+from ..utils.lock_refusal import local_refusal_result
 from ..utils.messagebox import (
     show_warning,
 )
@@ -73,6 +77,13 @@ from .ui_access_manager import (
     Feature,
     PlanSurfaceAccessContext,
     PlanSurfaceAccessState,
+)
+
+_INTERNAL_REFUSALS = frozenset(
+    {
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_MUTATION,
+        SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+    }
 )
 
 
@@ -1146,8 +1157,9 @@ class DetachedPageViewManager(IShutdownAware):
                 MutationOutcomeStatus.COMMITTED_PROJECTION_FAILED,
             }:
                 return
-            if is_bid_locked_refusal(result):
-                window.tell_lost_change(result, resources)
+            if result.message in _INTERNAL_REFUSALS:
+                result = replace(result, message="")
+            window.tell_lost_change(result, resources)
             current_view = self.repository.get_active_view()
             if (
                 self._window is not None

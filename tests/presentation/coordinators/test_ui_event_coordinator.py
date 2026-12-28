@@ -11,7 +11,7 @@ from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
@@ -17041,6 +17041,138 @@ class NameTypedWhileTheBidLockArrivesTests(unittest.TestCase):
                     self.coordinator._reset_takeoff_workspace_state()
                     self.assertEqual(self._told(), told)
 
+    def _open_workspace(self, history):
+        self._open()
+        coordinator = self.coordinator
+        coordinator._init_runtime_state()
+        coordinator._status_panel = self.panel
+        for name in (
+            "main_window",
+            "project_operations",
+            "visualization_service",
+            "_sql_collaboration",
+            "_project_read_service",
+            "_viewer",
+            "_placement",
+            "_nav",
+            "_deferred_persistence",
+        ):
+            setattr(coordinator, name, MagicMock())
+        for name in (
+            "_prepare_plan_for_authoritative_refresh",
+            "_clear_mesh_views_for_scene_update",
+            "_discard_mesh_camera_states",
+            "_set_takeoff_tab_visible",
+            "_update_export_menu_state",
+            "_refresh_project_tree_after_file_unload",
+            "_sync_page_info_status",
+            "_save_current_page_view_state",
+            "_begin_mesh_views_for_bid_load",
+            "ensure_select_mode",
+            "_resolve_bid_lock_state",
+        ):
+            setattr(coordinator, name, Mock())
+        coordinator._sql_collaboration.status.return_value = SimpleNamespace(
+            state=SynchronizationState.HEALTHY, message=""
+        )
+        coordinator._native_3d_views = lambda: ()
+        coordinator._flush_deferred_for_file = lambda _file_path: True
+        coordinator._bid_clipboard = None
+        coordinator.plan_view = None
+        data = MagicMock()
+        data.is_current_bid_locked.return_value = False
+        data.get_current_bid_ref.return_value = self.BID
+        data.get_bid_conditions.return_value = {}
+        data.get_current_file_path.return_value = "db"
+        state = UIStateManager(MagicMock())
+        state.set_bid_selection(self.BID)
+        state.set_file_path("db")
+        state.active_page_uid = "p"
+        access = UIAccessManager(
+            _EventBus(),
+            _License(),
+            _TransactionMonitor(),
+            data,
+            state,
+            _DatabaseCapability(),
+        )
+        coordinator.project_data = data
+        coordinator.ui_state_manager = state
+        coordinator.ui_access_manager = access
+        coordinator._sidebar = SidebarCoordinator(None, state, data)
+        coordinator._sidebar.bid_layers_sidebar = self.layers
+        coordinator._sidebar.conditions_sidebar = self.conditions
+        coordinator._toolbar = ToolbarStateCoordinator(state, access, data)
+        coordinator._toolbar.set_bid_layers_sidebar(self.layers)
+        coordinator._toolbar.set_conditions_sidebar(self.conditions)
+        summary = ConditionSummaryTab(None, uom_label_fn=lambda _code: "")
+        self.addCleanup(delete, summary)
+        coordinator.set_condition_summary_tab(summary)
+        if history:
+            coordinator._undo_service = SimpleNamespace(
+                set_active_bid=lambda _bid_ref: coordinator._toolbar.refresh()
+            )
+        access.refresh()
+        self.assertTrue(self.layers._interactive)
+        self.conditions.tree.setCurrentItem(self.conditions._condition_items["c1"])
+        self.conditions.condition_selected.connect(
+            lambda uid: type(coordinator)._on_condition_selected(coordinator, uid)
+        )
+        return coordinator
+
+    def test_a_name_typed_when_the_workspace_is_emptied_is_told_once(self):
+        def unload_shared_file(coordinator):
+            coordinator._on_database_capabilities_changed("db")
+            coordinator._on_file_unloaded("db")
+
+        ends = {
+            "file unloaded": lambda c: c._on_file_unloaded("db"),
+            "shared file unloaded": unload_shared_file,
+            "file selected": lambda c: c._on_file_selected("db", is_database_root=True),
+            "no bid selected": lambda c: c.handle_bid_selection(None),
+            "another file opened": lambda c: c._on_file_opened("db2"),
+            "another bid opened": lambda c: c._complete_bid_navigation_load(
+                BidRef("db", "9"), self.BID, "db", True, ""
+            ),
+        }
+        names = (
+            ("new layer", "New", True),
+            ("new layer", " ", False),
+            ("layer", "New", True),
+            ("layer", "Old", False),
+            ("condition", "New", True),
+            ("folder", "New", True),
+        )
+        for (end, leave), (kind, text, lost), history in product(
+            ends.items(), names, (False, True)
+        ):
+            with self.subTest(end, kind=kind, text=text, history=history):
+                coordinator = self._open_workspace(history)
+                self._type(kind, text)
+                coordinator.project_data.get_current_bid_ref.return_value = None
+                coordinator._prepare_plan_for_authoritative_refresh = (
+                    coordinator._toolbar.refresh
+                )
+                with patch.object(
+                    self.panel,
+                    "show_unsaved_change_notice",
+                    wraps=self.panel.show_unsaved_change_notice,
+                ) as notice:
+                    leave(coordinator)
+                self.assertEqual(self.layers.table.topLevelItemCount(), 0)
+                message = UI_EVENT_COORDINATOR_MESSAGE_THE_NAME_YOU_WERE_TYPING
+                self.assertEqual(self._told(), message if lost else "")
+                self.assertEqual(notice.call_count, int(lost))
+
+    def test_a_new_layer_removed_while_its_bid_stays_open_is_not_told(self):
+        coordinator = self._open_workspace(False)
+        self._type("new layer", "New")
+        coordinator.ui_state_manager.active_page_uid = None
+        coordinator._toolbar.refresh()
+        self.assertFalse(self.layers._interactive)
+        self.assertEqual(self.layers.table.topLevelItemCount(), 1)
+        self.assertEqual(self._told(), "")
+
 
 class Sp3a5aSurfaceRegistrationTests(unittest.TestCase):
     def test_settings_bar_is_kept_forwarded_and_its_signals_are_wired(self):
@@ -19259,6 +19391,41 @@ class Sp3a5bWiringTests(unittest.TestCase):
                 self.assertEqual(notices, expected)
                 warning.assert_not_called()
                 error.assert_not_called()
+
+    def test_a_delayed_save_stopped_behind_a_conflict_names_the_earlier_change(self):
+        for outcome, message in (
+            (
+                MutationOutcomeStatus.CANCELLED_BEFORE_START,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_STOPPED_BEFORE_THE_QUEUED,
+            ),
+            (
+                MutationOutcomeStatus.REJECTED,
+                SQL_COLLABORATION_COORDINATOR_MESSAGE_SQL_COLLABORATION_IS_NOT_READY_FOR,
+            ),
+        ):
+            with self.subTest(outcome):
+                notices = []
+                coordinator = _sp3a5b_bare()
+                coordinator._is_cleaning_up = False
+                coordinator._stale_write_recoveries = frozenset({"db"})
+                coordinator._status_panel = SimpleNamespace(
+                    show_unsaved_change_notice=notices.append
+                )
+                coordinator._on_delayed_save_failed(
+                    QueuedMutationResult(
+                        database_id="db",
+                        runtime_generation=1,
+                        operation_id=str(uuid.uuid4()),
+                        outcome_status=outcome,
+                        message=message,
+                    )
+                )
+                self.assertEqual(
+                    notices,
+                    [
+                        UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER
+                    ],
+                )
 
     def test_a_failed_delayed_save_logs_no_layer_name(self):
         coordinator = _sp3a5b_bare()
@@ -25129,6 +25296,7 @@ class Sp3a5eFileOpenedTests(unittest.TestCase):
         for name in (
             "_prepare_plan_for_authoritative_refresh",
             "_save_current_page_view_state",
+            "_reset_takeoff_workspace_state",
             "_sync_undo_bid",
             "_clear_mesh_views_for_scene_update",
             "_set_takeoff_tab_visible",
@@ -25144,6 +25312,7 @@ class Sp3a5eFileOpenedTests(unittest.TestCase):
                 ("_save_current_page_view_state", (), {}),
                 ("placement.force_exit", (), {}),
                 ("ui_state.reset_selections", (), {}),
+                ("_reset_takeoff_workspace_state", (), {}),
                 ("_sync_undo_bid", (), {}),
                 ("project_view.set_selected_node_state", (None,), {}),
                 ("nav.transition_to", (NavState.FILE_LOADED_NO_BID,), {}),
@@ -30396,10 +30565,10 @@ class Sp3a5FFileUnloadedTests(unittest.TestCase):
                 ("placement.force_exit", (), {}),
                 ("ui.reset_selections", (), {}),
                 ("ui.set_database_selected", (False,), {}),
+                ("_reset_takeoff_workspace_state", (), {}),
                 ("_sync_undo_bid", (), {}),
                 ("access.refresh", (), {}),
                 ("data.clear_page_selection", (), {}),
-                ("_reset_takeoff_workspace_state", (), {}),
                 ("viewer.clear_plan_view", (), {}),
                 ("_clear_mesh_views_for_scene_update", (), {}),
                 ("_project_pending_3d_mutations", (self.view, None), {}),
@@ -30622,11 +30791,11 @@ class Sp3a5FFileSelectedTests(unittest.TestCase):
                 ("ui.set_project_uid", ("proj-1",), {}),
                 ("window.refresh_window_title", (), {}),
                 ("data.clear_bid", (), {}),
+                ("_reset_takeoff_workspace_state", (), {}),
                 ("_sync_undo_bid", (), {}),
                 ("nav.transition_to", (NavState.FILE_LOADED_NO_BID,), {}),
                 ("access.refresh", (), {}),
                 ("data.deselect_pages", (), {}),
-                ("_reset_takeoff_workspace_state", (), {}),
                 ("_set_takeoff_tab_visible", (False,), {}),
                 ("viewer.clear_plan_view", (), {}),
                 ("_clear_mesh_views_for_scene_update", (), {}),
@@ -31081,6 +31250,7 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
                 ("ui.set_database_selected", (False,), {}),
                 ("ui.set_file_path", (None,), {}),
                 ("data.clear_bid", (), {}),
+                ("_reset_takeoff_workspace_state", (), {}),
                 ("_sync_undo_bid", (), {}),
                 (
                     "nav.compute_state_for",
@@ -31090,7 +31260,6 @@ class Sp3a5FHandleBidSelectionTests(unittest.TestCase):
                 ("nav.transition_to", ("computed-state",), {}),
                 ("access.refresh", (), {}),
                 ("data.deselect_pages", (), {}),
-                ("_reset_takeoff_workspace_state", (), {}),
                 ("viewer.clear_plan_view", (), {}),
                 ("_clear_mesh_views_for_scene_update", (), {}),
                 ("_set_takeoff_tab_visible", (False,), {}),
@@ -31367,6 +31536,7 @@ class Sp3a5FCompleteBidNavigationLoadTests(unittest.TestCase):
                 ("placement.force_exit", (), {}),
                 ("ensure_select_mode", (), {}),
                 ("ui.set_bid_selection", (self.BID,), {}),
+                ("_reset_takeoff_workspace_state", (), {}),
                 (
                     "_sync_collaboration_status",
                     ("C:/jobs/a.mdb",),
@@ -31379,7 +31549,6 @@ class Sp3a5FCompleteBidNavigationLoadTests(unittest.TestCase):
                 ("viewer.clear_plan_view", (), {}),
                 ("_begin_mesh_views_for_bid_load", (self.BID,), {}),
                 ("_resolve_bid_lock_state", (self.BID,), {}),
-                ("_reset_takeoff_workspace_state", (), {}),
                 ("nav.transition_to", (NavState.BID_ACTIVE_NO_PAGES,), {}),
                 ("access.refresh", (), {}),
                 ("_update_export_menu_state", (), {}),
@@ -31882,7 +32051,7 @@ class Sp3a5FStartupAndFileLoadSyncTests(unittest.TestCase):
             ],
         )
 
-    def test_rebuild_after_file_load_resets_the_workspace_before_the_tree(self):
+    def test_rebuild_after_file_load_shows_the_loaded_files(self):
         log = []
         coordinator = self._coordinator(log)
         with self._build(log):
@@ -31893,7 +32062,6 @@ class Sp3a5FStartupAndFileLoadSyncTests(unittest.TestCase):
                 ("data.get_hierarchy", (), {}),
                 ("build_loaded_files", ("hierarchy",), {}),
                 ("_cache_bid_data", (["loaded"],), {}),
-                ("_reset_takeoff_workspace_state", (), {}),
                 ("tree.build_complete_structure", (["loaded"],), {}),
             ],
         )

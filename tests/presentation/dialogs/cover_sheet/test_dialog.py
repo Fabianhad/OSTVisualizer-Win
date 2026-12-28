@@ -38,7 +38,10 @@ from ost_visualizer.domain.entities.workspace_state import (
 from ost_visualizer.infrastructure.events.event_bus import EventBus
 from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
 from ost_visualizer.presentation.dialogs.areas_dialog import BidAreasDialog
-from ost_visualizer.presentation.dialogs.cover_sheet.components import PREF_PAGE_SIZES
+from ost_visualizer.presentation.dialogs.cover_sheet.components import (
+    PREF_PAGE_SIZES,
+    TIME_OPTIONS,
+)
 from ost_visualizer.presentation.dialogs.cover_sheet.context import CoverSheetContext
 from ost_visualizer.presentation.dialogs.cover_sheet.dialog import (
     CoverSheetDialog,
@@ -6757,6 +6760,42 @@ class CoverSheetDialogPageIndexTests(_DialogCoverSheetPathFixture):
                 self.assertEqual((page["width"], page["height"]), size)
                 self.assertEqual(item.text(6), str(index))
 
+    def test_picking_the_shown_index_again_keeps_the_stored_page_size(self):
+        dialog = self._dialog(
+            lambda _path: [(24.0, 36.0, "Cover")], image_path=str(self.pdf)
+        )
+        item = dialog.plan_tree.topLevelItem(0)
+        before = _path_support__first_page_update(dialog)
+        combo = _path_support__combo_editor(dialog, item, 6)
+        combo.activated.emit(0)
+        after = _path_support__first_page_update(dialog)
+        self.assertEqual(
+            (after["index"], after["width"], after["height"]),
+            (1, before["width"], before["height"]),
+        )
+
+    def test_a_listed_bid_time_is_not_listed_twice(self):
+        for bid_date, count in (("2026 3 4 8 0 0", 0), ("2026 3 4 8 7 0", 1)):
+            with self.subTest(bid_date=bid_date):
+                data = _path_support__cover_sheet_data()
+                data.bid_date = bid_date
+                dialog = _path_support_CoverSheetDialog(
+                    _path_support__FakeIconProvider(), None, data
+                )
+                self.addCleanup(dialog.deleteLater)
+                self.addCleanup(dialog.close)
+                labels = [
+                    dialog.combo_time.itemText(index)
+                    for index in range(dialog.combo_time.count())
+                ]
+                self.assertEqual(len(labels), len(set(labels)))
+                self.assertEqual(len(labels), len(TIME_OPTIONS) + count)
+
+    def test_a_stored_page_index_of_zero_is_shown_as_the_first_page(self):
+        dialog = self._dialog(lambda _path: [], page_index=0)
+        self.assertEqual(dialog.plan_tree.topLevelItem(0).text(6), "1")
+        self.assertEqual(dialog.get_changes(), {})
+
 
 class CoverSheetDialogPageRowsTests(_DialogCoverSheetPathFixture):
     """Every way to add, copy or remove a page gives it its own complete row."""
@@ -8145,6 +8184,82 @@ class CoverSheetDialogPickerTests(_DialogCoverSheetPathFixture):
                         ]
                         * told,
                     )
+
+    def test_a_deleted_choice_is_told_when_the_list_then_becomes_unreadable(self):
+        for (button, combo, window), _family, chosen, stored, message in self.GONE:
+            for draft, shown, told in ((None, stored, 1), ("Typed", "Typed", 0)):
+                with self.subTest(combo, draft=draft):
+                    dialog, field, _bus, remove = self._open_and_choose(combo, chosen)
+                    if draft is not None:
+                        field.setEditText(draft)
+                    remove()
+
+                    def execute(picker, dialog=dialog):
+                        dialog._reload_job_statuses_fn = lambda: None
+                        dialog._reload_employees_fn = lambda: None
+                        picker.reject()
+                        return picker.result()
+
+                    with (
+                        patch.object(window, "exec", execute),
+                        patch(self.MODULE + "show_warning") as warning,
+                    ):
+                        getattr(dialog, button).click()
+                    self.assertEqual(field.currentText(), shown)
+                    if draft is None:
+                        self.assertEqual(dialog.get_changes(), {})
+                    self.assertEqual(
+                        warning.call_args_list,
+                        [
+                            mock.call(
+                                dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                            )
+                        ]
+                        * told,
+                    )
+
+    def _open_with_a_third_entry(self):
+        data = _editable_stored_bid()
+        data.job_statuses.append(JobStatus(uid="77", name="Third", sequence=7))
+        data.employees.append(Employee(uid="77", first_name="Third"))
+        lists = {
+            "job_statuses": list(data.job_statuses),
+            "employees": list(data.employees),
+        }
+        bus = EventBus()
+        dialog = self._open(
+            data,
+            event_bus=bus,
+            database_id="db",
+            reload_job_statuses_fn=lambda: list(lists["job_statuses"]),
+            reload_employees_fn=lambda: (list(lists["employees"]), []),
+        )
+        return dialog, lists, bus
+
+    def test_a_deleted_pick_keeps_the_entry_the_field_showed_before(self):
+        for (button, combo, window), _family, picked, _stored, message in self.GONE:
+            with self.subTest(combo):
+                dialog, lists, _bus = self._open_with_a_third_entry()
+                field = getattr(dialog, combo)
+                field.setCurrentIndex(field.findText("Third"))
+
+                def execute(picker, lists=lists):
+                    picker.tree.setCurrentItem(picker.tree.topLevelItem(0))
+                    for rows in lists.values():
+                        rows.pop(0)
+                    picker.btn_select.click()
+                    return picker.result()
+
+                with (
+                    patch.object(window, "exec", execute),
+                    patch(self.MODULE + "show_warning") as warning,
+                ):
+                    getattr(dialog, button).click()
+                self.assertEqual(field.findText(picked), -1)
+                self.assertEqual(field.currentText(), "Third")
+                warning.assert_called_once_with(
+                    dialog, COVER_SHEET_DIALOG_TITLE_COVER_SHEET, message
+                )
 
     def test_a_deleted_choice_is_not_told_over_a_draft_or_a_closed_sheet(self):
         for (_button, combo, _window), family, chosen, _stored, _message in self.GONE:

@@ -172,6 +172,7 @@ from ..dtos.remote_projection_dtos import (
     ProjectionFailureCause,
     RemoteProjectionBarrier,
 )
+from ..dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ..dtos.waiting_sql_change_dtos import (
     WaitingSqlChange,
     WaitingSqlChangeReplay,
@@ -652,7 +653,6 @@ PLACER_LOCK_GRACE_SECONDS = 10.0
 _NON_CREATING_MUTATION_TYPES = frozenset(
     {
         CollaborationMutationType.PLAN_GEOMETRY,
-        CollaborationMutationType.PLAN_ITEMS_DELETE,
         CollaborationMutationType.TAKEOFF_PROPERTIES,
         CollaborationMutationType.ANNOTATION_UPDATE,
         CollaborationMutationType.PAGE_SETTINGS,
@@ -695,6 +695,15 @@ def _recovered_created_identities(value: list) -> tuple[str, ...] | None:
     ) != len(created_resource_ids):
         return None
     return created_resource_ids
+
+
+def _recovered_removed_rows(value: object) -> RemovedTakeoffRows | None:
+    if not isinstance(value, dict) or set(value) != {"percents", "references"}:
+        return None
+    try:
+        return RemovedTakeoffRows.from_value(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _recovered_uid_map(
@@ -5216,7 +5225,13 @@ class SqlCollaborationCoordinator:
         created_uid_maps: list = []
         affected_condition_uids = ()
         affected_page_uids = ()
-        if isinstance(value, list):
+        deletes = request.mutation_type == CollaborationMutationType.PLAN_ITEMS_DELETE
+        removed_rows = _recovered_removed_rows(value) if deletes else None
+        if deletes:
+            if removed_rows is None:
+                return None
+            created_resource_ids = ()
+        elif isinstance(value, list):
             created_resource_ids = _recovered_created_identities(value)
             if created_resource_ids is None:
                 return None
@@ -5252,14 +5267,12 @@ class SqlCollaborationCoordinator:
                 "cover_sheet",
                 "master_data",
             )
-        deletes = request.mutation_type == CollaborationMutationType.PLAN_ITEMS_DELETE
         return AuthoritativeMutationResult(
             created_resource_ids=created_resource_ids,
             created_uid_maps=tuple(created_uid_maps),
-            updated_resources=(
-                request.resources if value is True and not deletes else ()
-            ),
-            deleted_resources=request.resources if value is True and deletes else (),
+            updated_resources=request.resources if value is True else (),
+            deleted_resources=request.resources if deletes else (),
+            removed_takeoff_rows=removed_rows,
             affected_page_uids=(
                 affected_page_uids or ((request.page_uid,) if request.page_uid else ())
             ),

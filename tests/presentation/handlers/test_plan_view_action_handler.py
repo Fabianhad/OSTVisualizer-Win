@@ -24644,6 +24644,198 @@ class PlanViewActionHandlerDeleteOutcomeTests(_PlanItemsFixture):
                 self.assertEqual(session.undo.forward_mutations, [])
 
 
+class PlanViewActionHandlerLinkedUndoTests(_PlanItemsFixture):
+    """Undo of several deletes follows linked takeoffs to their new numbers."""
+
+    REMOVED = RemovedTakeoffRows(
+        references=(("t1", "TypGroupTakeoffUID", "t2"), ("t2", "ParentUID", "t1"))
+    )
+
+    def _linked_session(self, *, sql, page_uid="p1"):
+        history = UndoRedoService()
+        history.set_active_bid(self.BID)
+        session = self._session(sql=sql, undo=history)
+        session.data.takeoffs = {
+            "t1": self._takeoff("t1"),
+            "t2": self._takeoff("t2", page_uid=page_uid),
+        }
+        session.data.pages["p2"] = session.data.pages["p1"]
+        line = BidAnnotation(
+            uid="a9",
+            annotation_type="line",
+            page_uid="p1",
+            position=[0.0, 0.0, 5.0, 5.0],
+            properties={"BidTakeoffFromUID": "t1", "BidTakeoffToUID": "t2"},
+        )
+        session.data.annotations = [line]
+        session.plan_view.annotations["a9_line"] = line
+        session.annotation_write.next_uids = ["a10"]
+        return session
+
+    def _delete(self, session, uid, removed=None, chosen=()):
+        write = session.write
+        session.handler.on_elements_deleted([uid, *chosen])
+        if write.sql_collaboration_mutations:
+            _database, _bid, takeoffs, annotations, *_rest, done = write.queued_deletes[
+                -1
+            ]
+            session.data.remove_takeoffs(takeoffs)
+            session.data.remove_annotations_by_keys(annotations)
+            done(
+                replace(
+                    _committed(),
+                    authoritative_result=AuthoritativeMutationResult(
+                        removed_takeoff_rows=removed
+                    ),
+                )
+            )
+
+    @staticmethod
+    def _answer_deletes_with(write, removed):
+        real_delete = write.execute_plan_items_delete_local
+
+        def delete(*args, **options):
+            result = real_delete(*args, **options)
+            return replace(
+                result,
+                authoritative_result=replace(
+                    result.authoritative_result, removed_takeoff_rows=removed
+                ),
+            )
+
+        write.execute_plan_items_delete_local = delete
+
+    def _undo(self, session, takeoffs=(), annotations=()):
+        write = session.write
+        write.uid_batches = []
+        write.next_uids = [new for _old, new in takeoffs]
+        write._next_uid_index = 0
+        self.assertTrue(session.undo.undo())
+        if not write.sql_collaboration_mutations:
+            return write.local_pastes[-1][1]
+        _database, payload, _options, done = write.queued_pastes[-1]
+        for _old, new in takeoffs:
+            session.data.takeoffs[new] = self._takeoff(new)
+        done(
+            replace(
+                _committed(),
+                authoritative_result=AuthoritativeMutationResult(
+                    created_uid_maps=(
+                        ("takeoffs", tuple(takeoffs)),
+                        ("annotations", tuple(annotations)),
+                    )
+                ),
+            )
+        )
+        return payload
+
+    @staticmethod
+    def _links(item):
+        return tuple(
+            item.properties.get(name) or None
+            for name in ("BidTakeoffFromUID", "BidTakeoffToUID")
+        )
+
+    def test_a_line_deleted_first_follows_a_takeoff_restored_with_a_new_number(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._linked_session(sql=sql)
+                self._delete(session, "a9_line")
+                self._delete(session, "t1")
+                self._undo(session, [("t1", "t7")])
+                payload = self._undo(session, annotations=[("line/a9", "a10")])
+                (spec,) = payload.annotation_specs
+                moved = dict(payload.moved_takeoff_uids)
+                self.assertEqual(
+                    tuple(moved.get(uid, uid) for uid in self._links(spec)),
+                    ("t7", "t2"),
+                )
+
+    def test_a_line_deleted_with_its_takeoff_follows_the_other_takeoff(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._linked_session(sql=sql)
+                self._delete(session, "t1")
+                self._delete(session, "t2")
+                self._undo(session, [("t2", "t8")])
+                payload = self._undo(
+                    session, [("t1", "t9")], annotations=[("line/a9", "a10")]
+                )
+                self.assertEqual(payload.moved_takeoff_uids, (("t2", "t8"),))
+                if not sql:
+                    (line,) = session.data.annotations
+                    self.assertEqual(self._links(line), ("t9", "t8"))
+
+    def test_a_line_chosen_together_with_its_takeoff_comes_back_once(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._linked_session(sql=sql)
+                self._delete(session, "t1", chosen=("a9_line",))
+                payload = self._undo(
+                    session, [("t1", "t9")], annotations=[("line/a9", "a10")]
+                )
+                self.assertEqual(len(payload.annotation_specs), 1)
+
+    def test_takeoffs_linked_to_each_other_follow_new_numbers_without_a_line(self):
+        for sql in (False, True):
+            with self.subTest(sql=sql):
+                session = self._linked_session(sql=sql)
+                session.data.annotations = []
+                if not sql:
+                    self._answer_deletes_with(session.write, self.REMOVED)
+                self._delete(session, "t1", self.REMOVED)
+                self._delete(session, "t2")
+                self._undo(session, [("t2", "t8")])
+                payload = self._undo(session, [("t1", "t9")])
+                self.assertEqual(payload.moved_takeoff_uids, (("t2", "t8"),))
+                self.assertEqual(payload.removed_takeoff_rows, self.REMOVED)
+
+    def test_an_empty_link_stays_empty_and_the_other_one_is_followed(self):
+        for empty in ("", "0", 0, None):
+            for sql in (False, True):
+                with self.subTest(empty=empty, sql=sql):
+                    session = self._linked_session(sql=sql)
+                    (line,) = session.data.annotations
+                    line.properties = {
+                        "BidTakeoffFromUID": empty,
+                        "BidTakeoffToUID": "t2",
+                    }
+                    self._delete(session, "a9_line")
+                    self._delete(session, "t2")
+                    self._undo(session, [("t2", "t8")])
+                    payload = self._undo(session, annotations=[("line/a9", "a10")])
+                    moved = dict(payload.moved_takeoff_uids)
+                    (spec,) = payload.annotation_specs
+                    self.assertIn(
+                        spec.properties.get("BidTakeoffFromUID"), ("", "0", 0, None)
+                    )
+                    uid = spec.properties["BidTakeoffToUID"]
+                    self.assertEqual(moved.get(uid, uid), "t8")
+
+    def test_links_to_a_takeoff_that_is_gone_or_only_has_its_number_are_left_out(self):
+        for name, now in (
+            ("gone", None),
+            ("another takeoff with its number", self._takeoff("t2", page_uid="p1")),
+        ):
+            for deleted in ("t1", "a9_line"):
+                with self.subTest(name, deleted=deleted):
+                    session = self._linked_session(sql=True, page_uid="p2")
+                    self._delete(session, deleted, self.REMOVED)
+                    session.data.takeoffs.pop("t2")
+                    if now is not None:
+                        session.data.takeoffs["t2"] = now
+                    payload = self._undo(
+                        session,
+                        [("t1", "t9")] if deleted == "t1" else (),
+                        [("line/a9", "a10")],
+                    )
+                    self.assertNotIn("t2", dict(payload.moved_takeoff_uids))
+                    if deleted == "t1":
+                        self.assertEqual(payload.removed_takeoff_rows.references, ())
+                    (spec,) = payload.annotation_specs
+                    self.assertEqual(self._links(spec), ("t1", None))
+
+
 class PlanViewActionHandlerPasteOutcomeTests(_PlanItemsFixture):
     """What a paste selects, drags, publishes and records."""
 

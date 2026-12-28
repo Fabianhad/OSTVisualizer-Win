@@ -41,15 +41,41 @@ def save_or_reload(
     return uncertain
 
 
+def is_uncertain_save(error: BaseException | None) -> bool:
+    return str(error) in _UNCERTAIN_SAVE_MESSAGES
+
+
 def save_failure_message(error: BaseException, fallback: str) -> str:
-    message = str(error)
-    if message in _UNCERTAIN_SAVE_MESSAGES:
-        return message
+    if is_uncertain_save(error):
+        return str(error)
     return user_failure_message(error, fallback)
 
 
 def raise_uncertain_save(message: str) -> NoReturn:
     raise uncertain_save(message)
+
+
+def clear_history_after_uncertain_save(
+    database_id: str, *, data_service, undo_service
+) -> str:
+    bid_ref = data_service.get_current_bid_ref()
+    if (
+        bid_ref is None
+        or undo_service is None
+        or normalize_path(bid_ref.file_path) != normalize_path(database_id)
+    ):
+        return UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+    had_history = (
+        undo_service.can_undo()
+        or undo_service.can_redo()
+        or undo_service.undo_waits_for_save()
+    )
+    undo_service.clear()
+    return (
+        UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED
+        if had_history
+        else UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+    )
 
 
 def recover_uncertain_save(
@@ -65,19 +91,18 @@ def recover_uncertain_save(
     shows_the_database = bid_ref is not None and normalize_path(
         bid_ref.file_path
     ) == normalize_path(database_id)
-    message = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
-    known = set()
-    if shows_the_database:
-        known = _annotation_identities(data_service)
-        if undo_service is not None:
-            if (
-                undo_service.can_undo()
-                or undo_service.can_redo()
-                or undo_service.undo_waits_for_save()
-            ):
-                message = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED
-            undo_service.clear()
-    reloaded = write_service.reload_and_notify(database_id)
+    known = _annotation_identities(data_service) if shows_the_database else set()
+    message = clear_history_after_uncertain_save(
+        database_id, data_service=data_service, undo_service=undo_service
+    )
+    try:
+        reloaded = write_service.reload_and_notify(database_id)
+    except Exception as error:
+        logger.warning(
+            "A view failed after the reload of an uncertain save (%s)",
+            type(error).__name__,
+        )
+        reloaded = True
     if (
         reloaded
         and undo_service is not None

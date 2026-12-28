@@ -305,6 +305,14 @@ class _DeletedPlanItems(_PlanItems):
         self.assertEqual(self.references(moved)[0], int(new))
         self.assertEqual(self.references(self.third)[0], None)
 
+    def test_links_after_a_missing_one_return(self):
+        self.refer(self.first, "TypGroupMarkerUID", int(self.second))
+        self.refer(self.first, "TypPageTakeoffUID", int(self.third))
+        removed = self.delete(self.first)
+        self.writer.delete_takeoffs(self.database, [self.second])
+        new = self.restore(removed, self.first)[self.first]
+        self.assertEqual(self.references(new)[:3], (None, int(self.third), None))
+
     def test_takeoffs_deleted_together_are_linked_to_each_other_again(self):
         self.refer(self.first, "TypGroupTakeoffUID", int(self.second))
         self.refer(self.second, "TypPageTakeoffUID", int(self.first))
@@ -335,6 +343,16 @@ class _DeletedPlanItems(_PlanItems):
             ],
         )
         self.assertEqual(len({row[0] for row in rows}), 3)
+
+    def test_a_percent_entry_whose_number_was_used_again_returns(self):
+        self.execute(_PERCENT_SQL, 5, int(self.first), 40.0, None, None, None)
+        removed = self.delete(self.first)
+        self.execute(_PERCENT_SQL, 5, int(self.second), 80.0, None, None, None)
+        new = int(self.restore(removed, self.first)[self.first])
+        self.assertEqual(
+            [tuple(row)[1:3] for row in self.execute(_PERCENTS_SQL)],
+            [(new, 40.0), (int(self.second), 80.0)],
+        )
 
     def test_a_percent_entry_of_a_deleted_activity_is_left_out(self):
         self.execute(_ACTIVITY_SQL, 31, int(self.condition))

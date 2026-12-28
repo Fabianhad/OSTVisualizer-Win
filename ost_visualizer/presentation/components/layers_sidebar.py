@@ -473,6 +473,13 @@ class BidLayersSidebar(ReadablePanel):
             return
         self._remove_pending_new_layer()
 
+    def drop_new_layer(self) -> None:
+        if self._pending_new_item is None:
+            return
+        typed = self._typed_name()
+        self._remove_pending_new_layer()
+        self._tell_typed_name_dropped(typed)
+
     def _remove_pending_new_layer(self) -> None:
         _item, prev_uid = self._clear_pending_new_layer_state(remove_item=True)
         if prev_uid:
@@ -619,8 +626,9 @@ class BidLayersSidebar(ReadablePanel):
     def set_pending_selection(self, layer_uid: str) -> None:
         for row, layer in enumerate(self._layers):
             if layer.uid == layer_uid:
-                self._restore_row_selection(row)
-                self._selected_uid = layer.uid
+                if open_name_editor(self._table, 1) is None:
+                    self._restore_row_selection(row)
+                    self._selected_uid = layer.uid
                 return
         self._pending_select_uid = layer_uid
 

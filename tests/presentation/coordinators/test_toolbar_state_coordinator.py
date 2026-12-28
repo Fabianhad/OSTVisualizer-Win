@@ -1339,14 +1339,19 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
             def set_interactive(self, enabled):
                 self.calls.append(("interactive", enabled))
 
+            def drop_new_layer(self):
+                self.calls.append(("drop", True))
+
+        bid_ref = BidRef("db.mdb", "1")
+        project_data = _ProjectData()
+        project_data.get_current_bid_ref = lambda: bid_ref
         access = _SelectiveAccess({Feature.SELECT_PLAN_ITEMS})
         viewer = Recorder()
         layers_sidebar = Recorder()
         cover_sheet_button = QtWidgets.QToolButton()
         self.addCleanup(cover_sheet_button.deleteLater)
-        coordinator = ToolbarStateCoordinator(
-            _UiState(active_page_uid="p1"), access, _ProjectData()
-        )
+        ui_state = _UiState(active_page_uid="p1", selected_bid_ref=bid_ref)
+        coordinator = ToolbarStateCoordinator(ui_state, access, project_data)
         coordinator.opengl_viewer = viewer
         coordinator.set_bid_layers_sidebar(layers_sidebar)
         coordinator.set_cover_sheet_button(cover_sheet_button)
@@ -1365,6 +1370,15 @@ class ToolbarStateCoordinatorTests(unittest.TestCase):
         self.assertEqual(viewer.calls, [("pick", True), ("edit", True)])
         self.assertEqual(layers_sidebar.calls, [("interactive", True)])
         self.assertTrue(cover_sheet_button.isEnabled())
+        project_data.get_current_bid_ref = lambda: None
+        for selected in (bid_ref, None):
+            with self.subTest(selected=selected):
+                layers_sidebar.calls.clear()
+                ui_state._selected_bid_ref = selected
+                coordinator.refresh()
+                self.assertEqual(
+                    layers_sidebar.calls, [("drop", True), ("interactive", True)]
+                )
 
     def test_conditions_sidebar_permissions_follow_matching_access_features(self):
         _app()
@@ -2290,3 +2304,241 @@ class ToolbarBackoutActiveModeTests(unittest.TestCase):
         self.assertTrue(action.isEnabled())
         self.assertFalse(action.isChecked())
         self.assertEqual(action.toolTip(), self.ENABLED_TOOLTIP)
+
+
+class ToolbarStateRuleTests(unittest.TestCase):
+    def setUp(self):
+        _app()
+
+    def _paste_allowed(self, ui_state, clipboard=None, access=None, project_uid="2"):
+        project_data = _ProjectData()
+        project_data.find_project_uid_for_bid = lambda _bid_ref: project_uid
+        coordinator = ToolbarStateCoordinator(
+            ui_state, access or _Access(), project_data
+        )
+        action = QtGui.QAction()
+        coordinator.set_paste_action(action)
+        coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_PROJECTS))
+        coordinator.set_bid_clipboard(clipboard or _BidClipboard([BidRef("db", "1")]))
+        coordinator.refresh()
+        return action.isEnabled()
+
+    def test_bids_can_be_pasted_only_into_one_clear_target(self):
+        ref, other = BidRef("db", "1"), BidRef("db", "2")
+
+        def state(projects=(), bids=(), bid=None, path="db"):
+            ui_state = _UiState(
+                selected_bid_refs=list(bids),
+                selected_bid_ref=bid,
+                selected_file_path=path,
+            )
+            ui_state.selected_project_uids = list(projects)
+            ui_state.selected_project_file_path = path if projects else None
+            return ui_state
+
+        cases = (
+            ("one project", state(["2"]), "2", True),
+            ("two projects", state(["2", "3"]), "2", False),
+            ("project and bid", state(["2"], [ref]), "2", False),
+            ("deleted bids", state(["1"]), "2", False),
+            ("bid", state((), [ref], ref), "2", True),
+            ("bid in deleted bids", state((), [ref], ref), "1", False),
+            ("open bid not selected", state((), [other], ref), "2", False),
+            ("file", state(), "1", True),
+            ("nothing", state(path=None), "2", False),
+        )
+        for label, ui_state, project_uid, allowed in cases:
+            with self.subTest(label):
+                self.assertIs(
+                    self._paste_allowed(ui_state, project_uid=project_uid), allowed
+                )
+
+    def test_bid_paste_follows_the_clipboard_and_its_kind(self):
+        ui_state = _UiState(selected_file_path="db")
+        foreign = _BidClipboard([BidRef("other", "1")])
+        foreign.source_matches_file = lambda _path: False
+        self.assertFalse(self._paste_allowed(ui_state, foreign))
+        gone = _BidClipboard([BidRef("db", "1")])
+        content = [True]
+        gone.has_content = lambda: content[0]
+        gone.reconcile = lambda _hierarchy: content.__setitem__(0, False)
+        self.assertFalse(self._paste_allowed(ui_state, gone))
+        cut = _BidClipboard([BidRef("db", "1")])
+        cut.is_cut = True
+        copied = _BidClipboard([BidRef("db", "1")])
+        for feature, clipboard, allowed in (
+            (Feature.DELETE_BID, cut, True),
+            (Feature.DUPLICATE_BID, cut, False),
+            (Feature.DUPLICATE_BID, copied, True),
+            (Feature.DELETE_BID, copied, False),
+        ):
+            with self.subTest(feature, cut=clipboard.is_cut):
+                access = _SelectiveAccess({feature})
+                self.assertIs(self._paste_allowed(ui_state, clipboard, access), allowed)
+
+    def test_select_all_and_delete_are_off_without_something_to_act_on(self):
+        select_all, delete = QtGui.QAction(), QtGui.QAction()
+        tab = _IndexWidget(TAB_INDEX_TAKEOFF)
+        plan_view = _PlanView()
+        plan_view.has_selection = True
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid="p1", selected_file_path="db"),
+            _Access(),
+            _ProjectData(),
+        )
+        coordinator.set_select_all_action(select_all)
+        coordinator.set_delete_action(delete)
+        coordinator.set_tab_widget(tab)
+        coordinator.set_plan_view(plan_view)
+        for index in (TAB_INDEX_SUMMARY, TAB_INDEX_PROJECTS):
+            with self.subTest(index):
+                tab.setCurrentIndex(TAB_INDEX_TAKEOFF)
+                coordinator.refresh()
+                self.assertTrue(select_all.isEnabled() and delete.isEnabled())
+                tab.setCurrentIndex(index)
+                coordinator.refresh()
+                self.assertFalse(select_all.isEnabled() or delete.isEnabled())
+
+    def test_an_annotation_tool_ends_when_its_page_or_view_is_gone(self):
+        for label in ("projects tab", "3d view", "other page", "no right"):
+            with self.subTest(label):
+                group = QtGui.QActionGroup(None)
+                select, tool = QtGui.QAction(group), QtGui.QAction(group)
+                for action in (select, tool):
+                    action.setCheckable(True)
+                tab, stack = _IndexWidget(TAB_INDEX_TAKEOFF), _IndexWidget(1)
+                access = _SelectiveAccess({Feature.PLACE_ANNOTATIONS})
+                ui_state = _UiState(active_page_uid="p1")
+                coordinator = ToolbarStateCoordinator(ui_state, access, _ProjectData())
+                coordinator.set_select_action(select)
+                coordinator.set_annotation_tool_actions([tool])
+                coordinator.set_tab_widget(tab)
+                coordinator.set_view_stack(stack)
+                coordinator.set_plan_view(_PlanView())
+                tool.setChecked(True)
+                coordinator.refresh()
+                self.assertTrue(tool.isChecked())
+                if label == "projects tab":
+                    tab.setCurrentIndex(TAB_INDEX_PROJECTS)
+                elif label == "3d view":
+                    stack.setCurrentIndex(0)
+                elif label == "other page":
+                    ui_state.active_page_uid = "p2"
+                else:
+                    access.allowed.clear()
+                coordinator.refresh()
+                self.assertTrue(select.isChecked())
+                self.assertFalse(tool.isEnabled())
+
+    def test_a_refresh_asked_during_a_refresh_runs_after_it(self):
+        ui_state = _UiState(active_page_uid="p1")
+        coordinator = ToolbarStateCoordinator(ui_state, _Access(), _ProjectData())
+        running, seen = [], []
+
+        class PlanView(_PlanView):
+            def set_selection_enabled(self, enabled):
+                seen.append((enabled, len(running)))
+                if len(seen) == 1:
+                    running.append(True)
+                    ui_state.active_page_uid = "p2"
+                    coordinator.refresh()
+                    running.pop()
+
+        coordinator.set_plan_view(PlanView())
+        coordinator.refresh()
+        self.assertEqual(seen, [(True, 0), (False, 0)])
+
+    def test_a_refresh_updates_the_backout_button(self):
+        action = QtGui.QAction()
+        action.setCheckable(True)
+        action.setEnabled(False)
+        plan_view = ToolbarBackoutActiveModeTests._BackoutPlanView(
+            active=True, context_valid=True
+        )
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid="p1"), _Access(), _ProjectData()
+        )
+        coordinator.set_backout_action(action)
+        coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+        coordinator.set_view_stack(_IndexWidget(1))
+        coordinator.set_plan_view(plan_view)
+        coordinator.refresh()
+        self.assertTrue(action.isEnabled() and action.isChecked())
+        plan_view.backout_mode_active = False
+        coordinator.refresh()
+        self.assertFalse(action.isEnabled() or action.isChecked())
+
+    def test_text_editing_waits_for_the_plan_to_show_the_active_page(self):
+        ui_state = _UiState(active_page_uid="p1")
+        plan_view = _PlanView()
+        coordinator = ToolbarStateCoordinator(ui_state, _Access(), _ProjectData())
+        coordinator.set_plan_view(plan_view)
+        coordinator.refresh()
+        self.assertTrue(plan_view.inline_edit_enabled)
+        ui_state.active_page_uid = "p2"
+        coordinator.refresh()
+        self.assertFalse(plan_view.inline_edit_enabled)
+
+    def test_cut_is_off_on_the_takeoff_tab_with_a_bid_selected(self):
+        ref = BidRef("db", "1")
+        action, tab = QtGui.QAction(), _IndexWidget(TAB_INDEX_PROJECTS)
+        coordinator = ToolbarStateCoordinator(
+            _UiState(
+                selected_bid_refs=[ref], selected_bid_ref=ref, selected_file_path="db"
+            ),
+            _Access(),
+            _ProjectData(),
+        )
+        coordinator.set_cut_action(action)
+        coordinator.set_tab_widget(tab)
+        for index, allowed in ((TAB_INDEX_PROJECTS, True), (TAB_INDEX_TAKEOFF, False)):
+            tab.setCurrentIndex(index)
+            coordinator.refresh()
+            self.assertIs(action.isEnabled(), allowed)
+
+    def test_bids_cannot_be_pasted_from_an_empty_clipboard(self):
+        empty = _BidClipboard([])
+        empty.has_content = lambda: False
+        self.assertFalse(self._paste_allowed(_UiState(selected_file_path="db"), empty))
+
+    def test_placing_ends_when_its_condition_is_hidden_or_gone(self):
+        hidden = {"c1": Condition(uid="c1", layer_visible=False)}
+        for label, changed in (("hidden", hidden), ("gone", {})):
+            with self.subTest(label):
+                project_data = _ProjectData()
+                group = QtGui.QActionGroup(None)
+                select, place = QtGui.QAction(group), QtGui.QAction(group)
+                for action in (select, place):
+                    action.setCheckable(True)
+                coordinator = ToolbarStateCoordinator(
+                    _UiState(active_page_uid="p1"), _Access(), project_data
+                )
+                coordinator.set_select_action(select)
+                coordinator.set_place_action(place)
+                coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+                coordinator.set_view_stack(_IndexWidget(1))
+                coordinator.set_plan_view(_PlanView())
+                place.setChecked(True)
+                coordinator.refresh()
+                self.assertTrue(place.isChecked())
+                project_data.get_bid_conditions = lambda changed=changed: changed
+                coordinator.refresh()
+                self.assertTrue(select.isChecked())
+                self.assertFalse(place.isEnabled())
+
+    def test_removing_an_overlay_is_off_when_the_page_is_gone(self):
+        page = SimpleNamespace(overlay_image_path="overlay.png")
+        project_data = _PagesProjectData({"p1": page})
+        add, remove = QtGui.QAction(), QtGui.QAction()
+        coordinator = ToolbarStateCoordinator(
+            _UiState(active_page_uid="p1"), _Access(), project_data
+        )
+        coordinator.set_overlay_image_file_actions(add, remove)
+        coordinator.set_tab_widget(_IndexWidget(TAB_INDEX_TAKEOFF))
+        coordinator.set_view_stack(_IndexWidget(1))
+        coordinator.set_plan_view(_PlanView())
+        coordinator.refresh()
+        self.assertTrue(remove.isEnabled())
+        project_data.pages = {}
+        coordinator.refresh()
+        self.assertFalse(remove.isEnabled())

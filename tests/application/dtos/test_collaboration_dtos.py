@@ -805,7 +805,7 @@ class PastePayloadContractTests(unittest.TestCase):
             ):
                 self._paste(
                     takeoff_source_uids=("1", "2"),
-                    takeoff_specs=(self._takeoff("9"), self._takeoff("9")),
+                    takeoff_specs=(self._takeoff(), self._takeoff()),
                     takeoff_external_parent_sources=external,
                 )
         bound = self._paste(

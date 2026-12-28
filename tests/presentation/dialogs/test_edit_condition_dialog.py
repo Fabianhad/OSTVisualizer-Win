@@ -48,6 +48,9 @@ from ost_visualizer.presentation.texts import (
     EDIT_CONDITION_DIALOG_TITLE_SAVE_FAILED,
     NOTES_TAG_WARNING_TITLE,
 )
+from ost_visualizer.shared.texts import (
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+)
 from tests.helpers.call_recorder import SingleCallRecorder
 from tests.helpers.workspace_state import (
     make_workspace_state_model,
@@ -2169,6 +2172,66 @@ class EditConditionUnsavedChangesTests(unittest.TestCase):
                     self.assertEqual(edited.saved, saved)
                     self.assertEqual(edited.dialog._name_edit.text(), "Typed")
 
+    def test_a_changed_new_condition_asks_on_every_way_out(self):
+        for leave in self.WAYS:
+            for answer, visible, saved in (
+                (None, True, []),
+                (False, False, []),
+                (True, False, ["Typed"]),
+            ):
+                with self.subTest(leave=leave.__name__, answer=answer):
+                    edited = self._edited(answer=answer, flags={"new_condition": True})
+                    leave(edited.dialog)
+                    edited.question.assert_called_once()
+                    self.assertEqual(edited.dialog.isVisible(), visible)
+                    self.assertEqual([dto["name"] for _uid, dto in edited.saved], saved)
+
+    def test_a_stored_elevation_is_shown_and_kept_when_the_name_changes(self):
+        stored = [
+            _stored_condition("c1", name="Footing @B 10' 6\""),
+            _stored_condition("c2", name="Wall @T 12' 6\""),
+        ]
+        edited = self._edited(conditions=stored, name=None)
+        dialog = edited.dialog
+
+        def shown():
+            return (
+                dialog._name_edit.text(),
+                dialog._elev_value_edit.text(),
+                dialog._elev_bottom_btn.isChecked(),
+                dialog._elev_top_btn.isChecked(),
+            )
+
+        self.assertEqual(shown(), ("Footing", "10' 6\"", True, False))
+        dialog._next_btn.click()
+        self.assertEqual(shown(), ("Wall", "12' 6\"", False, True))
+        dialog._prev_btn.click()
+        dialog._name_edit.setText("Typed")
+        dialog._ok_btn.click()
+        ((uid, changes),) = edited.saved
+        self.assertEqual((uid, changes["name"]), ("c1", "Typed @B 10' 6\""))
+
+    def test_a_locked_window_offers_no_save_no_type_and_no_other_condition(self):
+        stored = [_stored_condition("c1"), _stored_condition("c2")]
+        edited = self._edited(conditions=stored)
+        dialog = edited.dialog
+        dialog._condition_uids = ["c0", "c1", "c2"]
+        controls = (
+            dialog._apply_btn,
+            dialog._style_combo,
+            dialog._prev_btn,
+            dialog._next_btn,
+        )
+        for enabled in (True, False, True):
+            dialog.set_interactive(enabled)
+            self.assertEqual([c.isEnabled() for c in controls], [enabled] * 4)
+
+    def test_a_read_only_window_still_walks_the_conditions(self):
+        stored = [_stored_condition("c1"), _stored_condition("c2")]
+        edited = self._edited(conditions=stored, name=None, flags={"read_only": True})
+        edited.dialog.set_interactive(False)
+        self.assertTrue(edited.dialog._next_btn.isEnabled())
+
     def test_another_key_does_not_close_the_window(self):
         edited = self._edited()
         QTest.keyClick(edited.dialog, QtCore.Qt.Key.Key_F2)
@@ -2374,6 +2437,22 @@ class EditConditionUnsavedChangesTests(unittest.TestCase):
                 with patch.object(child_type, "exec", interact):
                     getattr(dialog, opener).click()
                 self.assertEqual(states, [True, False, True])
+
+    def test_ok_with_a_queued_save_closes_only_when_it_is_stored(self):
+        for success in (True, False):
+            with self.subTest(success=success):
+                edited = self._edited(queued=True)
+                edited.dialog._ok_btn.click()
+                self.assertTrue(edited.dialog.isVisible())
+                edited.answers.pop()(
+                    UpdateConditionResultDto(success=success, error="disk full")
+                )
+                self.assertEqual(edited.dialog.isVisible(), not success)
+                self.assertEqual(
+                    edited.dialog.result() == QtWidgets.QDialog.DialogCode.Accepted,
+                    success,
+                )
+                edited.question.assert_not_called()
 
 
 class EditConditionStoredReferencesTests(unittest.TestCase):
@@ -2584,6 +2663,35 @@ class EditConditionStoredReferencesTests(unittest.TestCase):
         self.assertIs(edited.warning.call_args.args[3], refused.side_effect)
         self.assertEqual(edited.saved, [])
         self.assertEqual(edited.dialog._type_edit.text(), "Steel")
+
+    def test_a_type_stored_by_an_uncertain_save_is_not_created_again(self):
+        types = []
+
+        def store_uncertainly(changes):
+            types.append(
+                CdnType(uid=str(9 + len(types)), name=changes["new"][0]["name"])
+            )
+            raise RuntimeError(
+                UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+            )
+
+        edited = self._edited(
+            _stored_condition(),
+            condition_type_save_fn=store_uncertainly,
+            condition_type_reload_fn=lambda: list(types),
+        )
+        edited.dialog._type_edit.setText("Steel")
+        with patch(f"{_EDIT_CONDITION}.confirm_not_found", return_value=True):
+            edited.dialog._apply_btn.click()
+            edited.warning.assert_called_once()
+            self.assertEqual(
+                edited.warning.call_args.args[2],
+                UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+            )
+            self.assertEqual(edited.saved, [])
+            edited.dialog._apply_btn.click()
+        self.assertEqual([value.name for value in types], ["Steel"])
+        self.assertEqual(edited.saved, [("c1", {"cdn_type_uid": "9"})])
 
     def test_a_layer_name_nobody_has_is_told_and_nothing_is_saved(self):
         edited = self._edited(_stored_condition(), layer_reload_fn=list)

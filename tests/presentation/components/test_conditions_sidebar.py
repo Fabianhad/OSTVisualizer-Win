@@ -3630,6 +3630,35 @@ class ConditionsSidebarTypedNameTests(unittest.TestCase):
         items = sidebar._folder_items if uid == "f1" else sidebar._condition_items
         return items[uid].text(0 if uid == "f1" else 1)
 
+    def test_a_new_folder_that_is_saved_meanwhile_does_not_end_the_typing(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, told = self.typing(uid, "Half typed")
+                sidebar.set_pending_folder_edit("f2")
+                self.app.processEvents()
+                self.assertEqual(told, [])
+                self.assertEqual(self.editor(sidebar).text(), "Half typed")
+                self.load(sidebar)
+                QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(told, [(uid, "Half typed")])
+
+    def test_each_kind_of_name_is_kept_by_its_own_right(self):
+        for uid, revoke in (
+            ("c1", "set_edit_enabled"),
+            ("f1", "set_create_folder_enabled"),
+        ):
+            for lost in (revoke, None):
+                with self.subTest(uid, lost=lost):
+                    sidebar, told = self.typing(uid, "New name")
+                    for name in ("set_edit_enabled", "set_create_folder_enabled"):
+                        getattr(sidebar, name)(
+                            name != revoke if lost else name == revoke
+                        )
+                    self.load(sidebar)
+                    self.assertEqual(told, ["lost"] if lost else [])
+                    self.assertEqual(self.editor(sidebar) is None, bool(lost))
+
     def test_a_refresh_keeps_the_field_the_text_and_the_cursor(self):
         for uid in ("c1", "f1"):
             for text, anchor, cursor in (
@@ -3793,6 +3822,89 @@ class ConditionsSidebarTypedNameTests(unittest.TestCase):
                     self.assertEqual(told, lost)
                     self.assertIsNone(self.editor(sidebar))
 
+    def test_a_name_already_taken_is_told_as_a_check_of_the_typed_value(self):
+        for uid, taken in (("c1", "door"), ("f1", "other")):
+            with (
+                self.subTest(uid),
+                patch(
+                    "ost_visualizer.presentation.components.conditions_sidebar.show_warning"
+                ) as warning,
+            ):
+                sidebar, told = self.typing(uid, taken)
+                QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Return)
+                self.app.processEvents()
+                self.assertEqual(warning.call_count, 1)
+                self.assertIs(warning.call_args.kwargs["validation"], True)
+                self.assertEqual(told, [])
+
+    def test_drawing_a_stored_name_with_outer_blanks_never_renames_it(self):
+        sidebar, told = self.typing("c2")
+        self.load(sidebar, {"c1": " Wall "})
+        hidden = Condition(uid="c1", name=" Wall ", ref_no=1, layer_visible=False)
+        shown = Condition(uid="c1", name=" Wall ", ref_no=1)
+        for conditions in (hidden, shown, hidden):
+            sidebar.apply_layer_visibility_state({"c1": conditions})
+        with patch(
+            "ost_visualizer.presentation.components.conditions_sidebar.get_app_disabled_text_color",
+            return_value=QtGui.QColor("#123456"),
+        ):
+            sidebar.changeEvent(QtCore.QEvent(QtCore.QEvent.Type.PaletteChange))
+        self.assertEqual(told, [])
+        self.assertEqual(self.row_name(sidebar, "c1"), " Wall ")
+
+    def test_a_folder_opened_for_its_name_is_the_selected_row_in_view(self):
+        sidebar, _told = self.typing("c2")
+        folders = {
+            f"f{n}": BidConditionFolder(uid=f"f{n}", name=f"Folder {n:02}")
+            for n in range(60)
+        }
+        sidebar.load_conditions(
+            {"c1": Condition(uid="c1", name="Wall", ref_no=1)}, folders, "Project"
+        )
+        sidebar.highlight_conditions({"c1"})
+        self.app.processEvents()
+        sidebar.start_folder_edit("f50")
+        self.assertEqual(sidebar._selected_folder_uids, ["f50"])
+        self.assertEqual(sidebar.get_selected_condition_uids(), [])
+        self.assertIsNotNone(self.editor(sidebar))
+        QTest.keyClick(self.editor(sidebar), Qt.Key.Key_Escape)
+        self.app.processEvents()
+        sidebar.tree.verticalScrollBar().setValue(0)
+        self.app.processEvents()
+        sidebar.start_folder_edit("f50")
+        field = self.editor(sidebar)
+        self.assertTrue(
+            sidebar.tree.viewport().rect().contains(field.geometry().center())
+        )
+
+    def test_a_cleared_panel_has_no_selection_and_forgets_its_folders(self):
+        for uid in ("c1", "f1"):
+            with self.subTest(uid):
+                sidebar, _told = self.typing("c2")
+                sidebar.set_delete_enabled(True)
+                sidebar.set_duplicate_enabled(True)
+                items = (
+                    sidebar._folder_items if uid == "f1" else sidebar._condition_items
+                )
+                sidebar.tree.setCurrentItem(items[uid])
+                sidebar.clear()
+                self.assertEqual(sidebar.get_selected_condition_uids(), [])
+                self.assertEqual(sidebar._selected_folder_uids, [])
+                buttons = sidebar.findChildren(QtWidgets.QPushButton)
+                self.assertFalse(any(b.isEnabled() for b in buttons))
+                sidebar.set_group_by_type(not sidebar.is_group_by_type_enabled())
+                self.assertEqual(sidebar._folder_items, {})
+
+    def test_the_project_folder_and_type_names_use_the_whole_row(self):
+        sidebar, _told = self.typing("c2")
+        sidebar.set_group_by_type(True)
+        root = sidebar.tree.topLevelItem(0)
+        folder = sidebar._folder_items["f1"]
+        group = sidebar._condition_items["c1"].parent()
+        for item in (root, folder, group):
+            self.assertTrue(item.isFirstColumnSpanned(), item.text(0))
+        self.assertFalse(sidebar._condition_items["c1"].isFirstColumnSpanned())
+
 
 class ConditionsSidebarOpenTypeGroupTests(unittest.TestCase):
     @classmethod
@@ -3867,6 +3979,24 @@ class ConditionsSidebarOpenTypeGroupTests(unittest.TestCase):
         self.load(sidebar, "Other")
         sidebar.set_group_by_type(True)
         self.assertEqual(self.open_groups(sidebar), set())
+
+    def test_another_bid_of_the_same_name_does_not_get_the_open_groups(self):
+        sidebar = self.sidebar()
+        sidebar.set_group_by_type(False)
+        sidebar.clear()
+        self.load(sidebar)
+        sidebar.set_group_by_type(True)
+        self.assertEqual(self.open_groups(sidebar), set())
+
+    def test_a_folder_closed_without_groups_stays_closed(self):
+        sidebar = self.sidebar()
+        sidebar.set_group_by_type(False)
+        sidebar.collapse_all_folders()
+        self.load(sidebar)
+        self.assertFalse(sidebar._folder_items["f1"].isExpanded())
+        sidebar.set_group_by_type(True)
+        self.assertFalse(sidebar._folder_items["f1"].isExpanded())
+        self.assertEqual(self.open_groups(sidebar), {"c1", "c2", "c3", "c4"})
 
 
 class ConditionFolderContinuationTests(unittest.TestCase):

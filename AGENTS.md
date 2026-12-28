@@ -2739,8 +2739,10 @@ infrastructure ----------|
   numbers of another bid.
   Access placements, moves and curve changes are converted from the drawn to the
   project scale like SQL ones, before the save, because the save can redraw the
-  plan. A page scale of a detached window refused by a bid lock is told once in
-  that window (`tell_lost_change`), or in the main window when it has closed.
+  plan. A refused page scale of a detached window is told once in that window
+  (`tell_lost_change`), or in the main window when it has closed; a conflict has
+  its own notice. The two internal sentences about a stopped collaboration
+  (`_INTERNAL_REFUSALS`) are replaced by the general one.
 - Active multi-Condition placement captures the authoritative Condition
   instances selected on entry. A remote delete, retype, visibility change, or
   same-UID authoritative replacement of any captured Condition exits placement.
@@ -2974,6 +2976,12 @@ says something else, these win.
   row can no longer be edited, and is always told. `NameDelegate` fills an open
   field once and marks it when its value is entered, so the save's own rebuild does
   not open it again.
+  Empty the side panels (`_reset_takeoff_workspace_state`) before `_sync_undo_bid`
+  and the access refresh; `clear_sidebars` empties the Layers panel first. The
+  toolbar refresh that switches this panel off first tells a new layer name when
+  the selected bid is no longer the open one (`drop_new_layer`).
+  `set_pending_selection` and `set_pending_folder_edit` leave an open name field
+  alone.
 - Waiting changes file in use: `WaitingSqlChangeKeeper` treats an `OSError` from
   the journal as in use and only a `ValueError` as damaged (kept aside as
   `.unreadable-`). A file in use is never moved, written or deleted; changes stay
@@ -3082,6 +3090,11 @@ check (state in `tests/quality_review.json`).
   An uncertain AI takeoff is told in the review window, an uncertain Undo of it in
   the status bar (`AiChangesetApplierHooks.recover_uncertain_save`), never as a
   refused Undo.
+  A view that raises while `recover_uncertain_save` reads again is logged by its
+  type and never replaces the message. Files given at the start clear the Undo
+  history through `clear_history_after_uncertain_save`, as the menu import does.
+  `discard_database` only logs a failed close. The Layers window of a bid and the
+  type list of Edit Condition read their list again after `is_uncertain_save`.
   Page writes catch `DatabaseWriteError` in
   `ProjectWriteService` and answer False.
 - Undo of a deleted takeoff brings back what the delete removed or cleared:
@@ -3092,6 +3105,10 @@ check (state in `tests/quality_review.json`).
   arrows linked to the takeoff are deleted and restored with it.
   `MutationHistoryEntry.linked_takeoffs` follows a linked takeoff that has a new
   number, inside one history only; nothing is shared between two windows.
+  The followed takeoff must match in number and page (`current_takeoff_links`).
+  On a shared database the delete stores `{percents, references}` as its operation
+  result; `_recovered_authoritative_result` rebuilds `removed_takeoff_rows` from it
+  after a lost commit answer and trusts no other value.
 - Refused page changes and refused Access layer changes are told through
   `UIEventCoordinator._tell_if_not_queued_by_bid_lock` and
   `_tell_refused_access_save`, in a detached window through `tell_lost_change`; an

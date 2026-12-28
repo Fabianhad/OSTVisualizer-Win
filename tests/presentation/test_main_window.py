@@ -216,6 +216,8 @@ from ost_visualizer.presentation.utils.plan_tool_registry import (
 from ost_visualizer.presentation.windows.components.window import DetachedPageViewWindow
 from ost_visualizer.shared.texts import (
     LOAD_FILE_USE_CASE_MESSAGE_FAILED_TO_LOAD_FILE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED,
 )
 from tests.application.services import (
     test_sql_collaboration_coordinator as sql_coordinator,
@@ -2788,6 +2790,27 @@ class MainWindowAbandonedCloseTests(sql_coordinator._SecondPassBase):
         self.assertFalse(
             self.deferred.schedule("setting", ("setting", "x"), "late", lambda: True)
         )
+
+    def test_close_anyway_with_only_an_uncertain_save_logs_no_refused_setting(self):
+        self.save(self.first, "waiting")
+        self.coordinator._keep_queued_writes(self.first)
+        self.save_a_setting_uncertainly()
+        self.window.close = lambda: MainWindow.closeEvent(self.window, FakeCloseEvent())
+        self.window.close()
+        [anyway] = [
+            button
+            for button in self.guard.prompt.buttons()
+            if button.text() == WAITING_CHANGES_CLOSE_GUARD_BUTTON_CLOSE_ANYWAY
+        ]
+        anyway.click()
+        with self.assertLogs("ost_visualizer", "WARNING") as logged:
+            self.run_timers()
+        text = "\n".join(logged.output)
+        self.assertIn("so it may be stored", text)
+        self.assertNotIn(
+            MAIN_WINDOW_MESSAGE_A_CRITICAL_DATABASE_SETTING_COULD_NOT, text
+        )
+        self.assertEqual(self.steps(), ["hide", "stop"])
 
     def test_the_status_bar_says_a_save_is_running_until_it_ends(self):
         self.panel.set_collaboration_state("healthy", "")
@@ -6081,13 +6104,14 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
                 paths.append(path)
             return _startup_import__project_file_args(*paths)
 
-    def _run(self, window, args):
-        with patch.object(
-            main_window_module,
-            "ProgressDialog",
-            _startup_import_FakeStartupProgressDialog,
-        ):
+    def _run(self, window, args, dialog=_startup_import_FakeStartupProgressDialog):
+        with patch.object(main_window_module, "ProgressDialog", dialog):
             return MainWindow._import_project_files_with_progress(window, args)
+
+    class RejectedWithoutABatch(_startup_import_FakeStartupProgressDialog):
+        def exec(self):
+            self.result = None
+            return QtWidgets.QDialog.DialogCode.Rejected
 
     def test_the_dialog_is_owned_by_the_window_and_released(self):
         executed = []
@@ -6107,11 +6131,8 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
     def test_a_rejected_dialog_reports_every_file_as_failed_and_is_still_released(self):
         executed = []
         window = self._window(executed)
-        _startup_import_FakeStartupProgressDialog.result_code = (
-            QtWidgets.QDialog.DialogCode.Rejected
-        )
         args = self._args("one.ost", "two.osp")
-        result = self._run(window, args)
+        result = self._run(window, args, self.RejectedWithoutABatch)
         (dialog,) = _startup_import_FakeStartupProgressDialog.instances
         self.assertEqual(dialog.cleanup_calls, 1)
         self.assertEqual(dialog.delete_later_calls, 1)
@@ -6147,14 +6168,122 @@ class MainWindowA3ImportProgressDialogTests(unittest.TestCase):
             result = MainWindow._import_project_files_with_progress(window, args)
         self.assertIn("worker boom", captured.output[0])
         self.assertEqual([item.success for item in result.results], [False])
-        _startup_import_FakeStartupProgressDialog.result_code = (
-            QtWidgets.QDialog.DialogCode.Rejected
-        )
         with self.assertNoLogs(
             "ost_visualizer.presentation.main_window", level="ERROR"
         ):
-            quiet = self._run(self._window(executed), args)
+            quiet = self._run(self._window(executed), args, self.RejectedWithoutABatch)
         self.assertEqual([item.success for item in quiet.results], [False])
+
+    def test_a_result_that_arrived_is_kept_however_the_dialog_ends(self):
+        class Rejected(_startup_import_FakeStartupProgressDialog):
+            result_code = QtWidgets.QDialog.DialogCode.Rejected
+
+        class BrokenCleanup(_startup_import_FakeStartupProgressDialog):
+            def cleanup(self):
+                msg = "cleanup failed"
+                raise RuntimeError(msg)
+
+        for dialog_class in (Rejected, BrokenCleanup):
+            with self.subTest(dialog=dialog_class.__name__):
+                result = self._run(
+                    self._window([]), self._args("one.ost"), dialog_class
+                )
+                dialog = dialog_class.instances[-1]
+                self.assertIs(result, dialog.result)
+                self.assertEqual(dialog.delete_later_calls, 1)
+
+    def test_an_uncertain_import_clears_the_undo_history_and_says_so(self):
+        cleared = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED
+        plain = UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE
+        unknown = MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN
+        refused = MutationOutcomeStatus.REJECTED
+        for status, history, shown_file, message, clears in (
+            (unknown, True, "target.mdb", cleared, 1),
+            (unknown, False, "target.mdb", plain, 1),
+            (unknown, True, "other.mdb", plain, 0),
+            (refused, True, "target.mdb", "damaged", 0),
+        ):
+            with self.subTest(status=status, history=history, shown_file=shown_file):
+                batch = import_args_use_case.ProjectFileImportBatchResult(
+                    results=[
+                        import_args_use_case.ProjectFileImportResult(
+                            source_path="one.ost",
+                            success=False,
+                            message=plain if status == unknown else "damaged",
+                            outcome_status=status,
+                        ),
+                        import_args_use_case.ProjectFileImportResult(
+                            source_path="two.ost", success=True, message="imported"
+                        ),
+                    ],
+                    target_db_path="target.mdb",
+                    refresh_pending=True,
+                )
+                window = self._window([], result=batch)
+                window._startup_load_complete = window._main_window_ready = True
+                reload = Mock(side_effect=lambda result: result)
+                window._import_project_files_from_args.refresh_import_result = reload
+                window._project_data_service = SimpleNamespace(
+                    get_current_bid_ref=lambda path=shown_file: BidRef(path, "1")
+                )
+                undo = window._undo_service = Mock(
+                    can_undo=Mock(return_value=history),
+                    can_redo=Mock(return_value=False),
+                    undo_waits_for_save=Mock(return_value=False),
+                )
+                window._select_project_file_import_result = lambda _result: None
+                shown = []
+                window._show_project_file_import_result = shown.append
+                window._pending_project_file_args.append(self._args("one.ost"))
+                with patch.object(
+                    main_window_module,
+                    "ProgressDialog",
+                    _startup_import_FakeStartupProgressDialog,
+                ):
+                    MainWindow._run_pending_project_file_imports(window)
+                reload.assert_called_once()
+                self.assertEqual(
+                    [item.message for item in shown[0].results], [message, "imported"]
+                )
+                self.assertEqual(undo.clear.call_count, clears)
+
+    def test_an_uncertain_import_clears_the_history_also_when_a_view_raises(self):
+        batch = import_args_use_case.ProjectFileImportBatchResult(
+            results=[
+                import_args_use_case.ProjectFileImportResult(
+                    source_path="one.ost",
+                    success=False,
+                    message=UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
+                    outcome_status=MutationOutcomeStatus.COMMIT_STATUS_UNKNOWN,
+                )
+            ],
+            target_db_path="target.mdb",
+            refresh_pending=True,
+        )
+        window = self._window([])
+        window._import_project_files_from_args.refresh_import_result = Mock(
+            side_effect=RuntimeError("a view")
+        )
+        window._project_data_service = SimpleNamespace(
+            get_current_bid_ref=lambda: BidRef("target.mdb", "1")
+        )
+        window._undo_service = Mock()
+        with self.assertLogs(main_window_module.logger, "ERROR"):
+            result = MainWindow._refreshed_project_file_import_result(window, batch)
+        window._undo_service.clear.assert_called_once_with()
+        self.assertEqual(
+            [item.message for item in result.results],
+            [UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THE_UNDO_HISTORY_WAS_CLEARED],
+        )
+
+    def test_a_failing_cleanup_of_the_progress_window_is_logged(self):
+        class BrokenCleanup(_startup_import_FakeStartupProgressDialog):
+            def cleanup(self):
+                msg = "cleanup failed"
+                raise RuntimeError(msg)
+
+        with self.assertLogs(main_window_module.logger, "ERROR"):
+            self._run(self._window([]), self._args("one.ost"), BrokenCleanup)
 
     def test_a_dialog_that_raises_while_running_is_still_released(self):
         window = self._window([])

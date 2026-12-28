@@ -542,6 +542,10 @@ class ToolbarStateCoordinator:
         page = self._project_data.get_page(self._ui_state.active_page_uid)
         return bool(page and page.overlay_image_path)
 
+    def _selected_bid_is_not_open(self) -> bool:
+        selected = self._ui_state.get_selected_bid_ref()
+        return selected is None or selected != self._project_data.get_current_bid_ref()
+
     def _refresh_interaction_access(self, ctx: _ToolbarRefreshContext) -> None:
         plan_access = ctx.plan_access
         active_placement_valid = ctx.active_placement_valid
@@ -565,6 +569,8 @@ class ToolbarStateCoordinator:
             self.opengl_viewer.set_pick_enabled(select_allowed)
             self.opengl_viewer.set_editing_enabled(edit_allowed)
         if self._bid_layers_sidebar:
+            if self._selected_bid_is_not_open():
+                self._bid_layers_sidebar.drop_new_layer()
             self._bid_layers_sidebar.set_interactive(plan_access.can_edit_page_settings)
         if self.conditions_sidebar:
             self.conditions_sidebar.set_create_enabled(

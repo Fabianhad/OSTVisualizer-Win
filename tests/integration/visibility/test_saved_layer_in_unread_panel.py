@@ -160,6 +160,12 @@ class SavedLayerInUnreadPanelTests(unittest.TestCase):
         self.saved.assert_called_once_with("a.mdb", "7", "Later", 2)
         self.assertEqual(self.listed(), [SHARED, WALLS, LATER])
 
+    def test_the_message_comes_when_the_layer_is_in_the_list(self):
+        seen = []
+        self.warning.side_effect = lambda *_args: seen.append(self.listed())
+        self.add("Later")
+        self.assertEqual(seen, [[SHARED, WALLS, LATER]])
+
     def test_the_layers_after_it_move_down_like_the_stored_ones(self):
         self.stored = self.layers(DOORS)
         self.sidebars.load_bid_layers_sidebar()
@@ -181,10 +187,12 @@ class SavedLayerInUnreadPanelTests(unittest.TestCase):
 
     def test_a_layer_that_is_not_certain_to_be_saved_is_not_listed(self):
         self.saved.side_effect = DatabaseCommitError
-        self.add("Later")
+        with patch.object(self.coordinator, "_tell_refused_access_save") as refused:
+            self.add("Later")
         self.assertEqual(self.listed(), [SHARED, WALLS])
         self.assertEqual(self.recovery.reloads, ["a.mdb"])
         self.warning.assert_not_called()
+        refused.assert_not_called()
 
     def test_a_layer_that_was_read_again_is_not_listed_twice(self):
         def saved_and_read(*_args):

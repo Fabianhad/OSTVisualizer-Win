@@ -62,6 +62,7 @@ from ost_visualizer.application.dtos.local_draft_dtos import (
 from ost_visualizer.application.dtos.remote_projection_dtos import (
     ProjectionFailureCause,
 )
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ost_visualizer.application.dtos.waiting_sql_change_dtos import WaitingSqlChange
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
@@ -15974,16 +15975,14 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
     def test_a_non_creating_operation_recovers_its_true_result(self):
         """The writer stores {"value": true} for every queued type whose save
         creates nothing (ProjectWriteService's save returns True): plan
-        geometry, plan item deletion, takeoff and annotation properties and
-        page settings. Recovery rebuilds the live completion's result; a
+        geometry, takeoff and annotation properties and page settings. Recovery rebuilds the live completion's result; a
         creating type still needs its new UIDs."""
         resources = (ResourceRef("takeoff", "989", 8),)
         expected = {
-            CollaborationMutationType.PLAN_GEOMETRY: "updated",
-            CollaborationMutationType.TAKEOFF_PROPERTIES: "updated",
-            CollaborationMutationType.ANNOTATION_UPDATE: "updated",
-            CollaborationMutationType.PAGE_SETTINGS: "updated",
-            CollaborationMutationType.PLAN_ITEMS_DELETE: "deleted",
+            CollaborationMutationType.PLAN_GEOMETRY,
+            CollaborationMutationType.TAKEOFF_PROPERTIES,
+            CollaborationMutationType.ANNOTATION_UPDATE,
+            CollaborationMutationType.PAGE_SETTINGS,
         }
         for mutation_type in CollaborationMutationType:
             request = _placement_request(
@@ -16000,14 +15999,13 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
                 recovered = SqlCollaborationCoordinator._recovered_authoritative_result(
                     request, durable
                 )
-                kind = expected.get(mutation_type)
-                if kind is None:
+                if mutation_type not in expected:
                     self.assertIsNone(recovered)
                     continue
                 self.assertEqual(recovered.created_resource_ids, ())
                 self.assertEqual(
                     (recovered.updated_resources, recovered.deleted_resources),
-                    (resources, ()) if kind == "updated" else ((), resources),
+                    (resources, ()),
                 )
                 self.assertEqual(recovered.affected_families, ("takeoffs",))
                 for other in (False, None, 1, "true"):
@@ -16023,6 +16021,93 @@ class SqlCollaborationSessionStartProjectionTests(_SecondPassBase):
                         ),
                         other,
                     )
+
+    def test_a_recovered_delete_reports_what_its_undo_brings_back(self):
+        resources = (ResourceRef("takeoff", "989", 8),)
+        for number, removed in enumerate(
+            (
+                RemovedTakeoffRows(),
+                RemovedTakeoffRows(
+                    ({"UID": 5, "BidTakeoffUID": 989, "Percent": 40.0},),
+                    (("990", "TypGroupTakeoffUID", "989"),),
+                ),
+            )
+        ):
+            with self.subTest(removed=removed):
+                store = _RecoverableProjectionStore()
+                coordinator, runtime = self.ready_coordinator(store=store)
+                request = _placement_request(
+                    runtime.database_id,
+                    f"recovered-delete-{number}",
+                    mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
+                    resources=resources,
+                )
+                coordinator._pending_mutations.begin(
+                    request, runtime_generation=runtime.generation
+                )
+                coordinator._pending_mutations.transition(
+                    request.operation_id, PendingMutationState.RECOVERING
+                )
+                coordinator._operation_journal.save(
+                    PendingSqlOperationRecord.from_request(
+                        request, PendingMutationState.RECOVERING
+                    )
+                )
+                answers = []
+                coordinator._uncertain_callbacks[request.operation_id] = (
+                    request,
+                    answers.append,
+                )
+                store.durable_results[request.operation_id] = replace(
+                    _durable_result(request),
+                    result_payload=json.dumps(
+                        {"value": removed.as_value(), "value_available": True}
+                    ),
+                )
+                coordinator._recover_journaled_operations(runtime)
+                coordinator._on_session_started(self.started_payload(runtime))
+                (answer,) = answers
+                self.assertEqual(
+                    (answer.outcome_status, answer.message),
+                    (MutationOutcomeStatus.COMMITTED, ""),
+                )
+                self.assertEqual(
+                    answer.authoritative_result,
+                    AuthoritativeMutationResult(
+                        deleted_resources=resources,
+                        removed_takeoff_rows=removed,
+                        affected_families=("takeoffs",),
+                    ),
+                )
+                self.assertEqual(coordinator.status(runtime.database_id).message, "")
+
+    def test_a_recovered_delete_with_an_unreadable_result_is_not_trusted(self):
+        request = _placement_request(
+            "database",
+            "unreadable-delete",
+            mutation_type=CollaborationMutationType.PLAN_ITEMS_DELETE,
+            resources=(ResourceRef("takeoff", "989", 8),),
+        )
+        for value in (
+            {},
+            {"percents": []},
+            {"percents": [], "references": [["990", "ParentUID"]]},
+            {"percents": [1], "references": []},
+            {"percents": None, "references": []},
+            {"percents": [], "references": [], "other": []},
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(
+                    SqlCollaborationCoordinator._recovered_authoritative_result(
+                        request,
+                        replace(
+                            _durable_result(request),
+                            result_payload=json.dumps(
+                                {"value": value, "value_available": True}
+                            ),
+                        ),
+                    )
+                )
 
     def test_a_failure_repeated_while_a_reload_is_pending_is_logged_once(self):
         coordinator, runtime = self.ready_coordinator()

@@ -42,6 +42,7 @@ from ost_visualizer.infrastructure.database.writer_router import DatabaseProject
 from ost_visualizer.infrastructure.mdb.connection_manager import MdbConnectionManager
 from ost_visualizer.infrastructure.mdb.mdb_reader import MdbReader
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
+from ost_visualizer.presentation.components import settings_bar
 from ost_visualizer.presentation.components.progress_dialog import ProgressDialog
 from ost_visualizer.presentation.components.status_panel import StatusPanel
 from ost_visualizer.presentation.controllers import menu_controller
@@ -1216,6 +1217,32 @@ class UncertainSaveOfImportsAndTheLayersWindowTests(unittest.TestCase):
 
         self.layers_window(move)
 
+    def areas_window_of_the_settings_bar(self, *, stored):
+        if self.skip_body:
+            return
+        driven = []
+
+        def add_an_area(dialog, _event_bus):
+            dialog._on_new()
+            dialog.tree.currentItem().setText(0, "East")
+            dialog._save_controller.cancel()
+            driven.append(dialog._live_save())
+            return QtWidgets.QDialog.DialogCode.Rejected
+
+        with (
+            self.opened() as (_win, ui),
+            self.told_as_uncertain(ui, stored=stored),
+            mock.patch.object(settings_bar, "exec_with_ost_blocking", add_an_area),
+        ):
+            ui._settings_bar._on_area_browse()
+        self.assertEqual(driven, [False])
+
+    def test_the_areas_window_of_the_settings_bar_says_a_stored_area_is_uncertain(self):
+        self.areas_window_of_the_settings_bar(stored=True)
+
+    def test_the_areas_window_of_the_settings_bar_says_a_lost_area_is_uncertain(self):
+        self.areas_window_of_the_settings_bar(stored=False)
+
     def run_import(self, act):
         if self.skip_body:
             return
@@ -1323,7 +1350,11 @@ class FailedCommitTests(unittest.TestCase):
                 )
 
     def test_a_connection_that_cannot_be_closed_does_not_hide_the_failed_commit(self):
-        for close_error in (_refusal(), ExceptionGroup("closing", [_refusal()])):
+        for close_error in (
+            _refusal(),
+            ExceptionGroup("closing", [_refusal()]),
+            RuntimeError(_DRIVER_TEXT),
+        ):
             with (
                 self.subTest(close_error=type(close_error).__name__),
                 mock.patch.object(

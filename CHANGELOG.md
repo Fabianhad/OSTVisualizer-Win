@@ -61,8 +61,8 @@
   while a page scale change is being saved are stored where they were drawn.
 - On Access, items placed or moved right after a page scale change are saved at
   the right place.
-- A page scale refused in a detached plan window because the bid was locked is now
-  explained there.
+- A page scale refused in a detached plan window is now explained there, with the
+  reason when it is known.
 - **Refused changes and Undo.** When a change cannot be saved, the item goes back
   to its stored value, and Undo no longer brings back a value that was never
   saved.
@@ -261,8 +261,8 @@
   the list could not be refreshed is no longer called unsaved or stored twice.
 - **Cover Sheet entries.** A typed job status or estimator that is not added
   brings the previous entry back, also when another user deleted the one you had
-  chosen. OK refuses a bid number or takeoff increment that cannot be used,
-  names the field and keeps the typed text.
+  chosen; a message then says so. OK refuses a bid number or takeoff increment
+  that cannot be used, names the field and keeps the typed text.
 - **Drawing.** The plan flashes red when the closing side of an area or backout,
   or any side of a polygon or cloud, is refused. A side that runs through an
   earlier corner is refused, too. Snap to right angle lands exactly on the
@@ -300,9 +300,11 @@
 - **When Access fails at the last step of saving.** For page, layer, condition,
   bid and project changes, the app now says that it is not certain whether the
   change was saved, and reads the file again. This also covers new bids, new
-  projects, the Cover Sheet, the Layers windows, imported .ost and .osp files, an
-  accepted or undone AI takeoff, added pages and delayed layer and image settings.
-  The message also says when the Undo history was cleared.
+  projects, the Cover Sheet, the Layers windows, the Areas window of the page
+  toolbar, .ost and .osp files imported from the menu or opened from Windows
+  Explorer, an accepted or undone AI takeoff, added pages and delayed layer and
+  image settings. The message also says when the Undo history was cleared, and the
+  Layers window of a bid shows the list as it is stored.
 - **Text of notes.** Characters such as the euro sign, curly quotes and long
   dashes in notes and callouts are stored and shown as in On-Screen Takeoff. A
   character that cannot be stored is refused at once and named, also on shared
@@ -362,13 +364,15 @@
 - **Undo of a delete.** A dimension, line or arrow gets its links to takeoffs back,
   and a named view gets its stored origin back. A deleted takeoff also gets its
   percent entries and its links to other takeoffs back, and the items linked to it
-  return with it.
+  return with it. On a shared database this also holds when the connection is lost
+  during the delete.
 - **Undo while a label is edited.** The open text toolbar shows the label as it
   is after Undo, so the next change no longer brings the undone one back.
 - **Names typed in the Conditions and Layers panels.** A name you are typing
   stays in its field while the list is refreshed, for example by another
-  user's change. If it cannot be saved because the item was deleted or the panel
-  was emptied, a short message says so.
+  user's change or because a new layer or folder of your own was saved. If it
+  cannot be saved because the item was deleted, or because you unload the file or
+  open another file or bid, a short message says so.
 - **Group by Type.** The Conditions panel remembers which type groups were open.
 - **Saved entries stay listed.** A new layer or condition type that was saved is
   shown even when the list cannot be read again, so the same name is not added

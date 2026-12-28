@@ -34,10 +34,12 @@ from ost_visualizer.presentation.texts import (
     IMPORT_HANDLER_TITLE_REFRESH_ERROR,
 )
 from ost_visualizer.presentation.utils.messagebox import show_error, show_warning
+from ost_visualizer.presentation.utils.uncertain_save import recover_uncertain_save
 from ost_visualizer.shared.texts import (
     OST_IMPORTER_MESSAGE_SOME_TAKEOFFS_IN_THE_OST_FILE_ARE_INVALID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_CONTAINS_NO_BID,
     OST_IMPORTER_MESSAGE_THE_OST_FILE_IS_DAMAGED,
+    UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE,
 )
 from tests.helpers.import_workflow import (
     FakeAccess as _import_workflow_FakeAccess,
@@ -1343,6 +1345,48 @@ class ImportHandlerOutcomeFromResultTests(unittest.TestCase):
         info.assert_not_called()
         warning.assert_not_called()
         critical.assert_not_called()
+
+    def test_a_view_that_breaks_after_an_uncertain_import_does_not_ask_to_try_again(
+        self,
+    ):
+        shown = []
+        writer = SimpleNamespace(reload_and_notify=Mock(side_effect=_view_is_broken()))
+        handler = self._handler(_import_workflow_FakeImportService())
+        handler.set_ui_event_coordinator(
+            SimpleNamespace(
+                recover_uncertain_save=lambda target_db: recover_uncertain_save(
+                    target_db,
+                    data_service=SimpleNamespace(get_current_bid_ref=lambda: None),
+                    undo_service=None,
+                    write_service=writer,
+                    show=shown.append,
+                )
+            )
+        )
+        uncertain = DatabaseCommitError("the commit failed")
+        boxes = self._import(handler, self._fixed_code_dialog(self.REJECTED, uncertain))
+        for box in boxes:
+            box.assert_not_called()
+        self.assertEqual(
+            shown, [UNCERTAIN_SAVE_MESSAGE_IT_IS_NOT_CERTAIN_THAT_YOUR_CHANGE]
+        )
+
+    def test_an_uncertain_import_whose_window_is_gone_does_nothing_more(self):
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        window = QtWidgets.QWidget()
+        handler = self._handler(_import_workflow_FakeImportService(), window)
+        coordinator = Mock(spec_set=["recover_uncertain_save"])
+        handler.set_ui_event_coordinator(coordinator)
+        uncertain = DatabaseCommitError("the commit failed")
+
+        class ClosingDialog(self._fixed_code_dialog(self.REJECTED, uncertain)):
+            def exec(self):
+                delete(window)
+                return super().exec()
+
+        for box in self._import(handler, ClosingDialog):
+            box.assert_not_called()
+        coordinator.recover_uncertain_save.assert_not_called()
 
     def test_a_failing_dialog_cleanup_after_a_refused_import_reports_no_success(self):
         error = _view_is_broken()

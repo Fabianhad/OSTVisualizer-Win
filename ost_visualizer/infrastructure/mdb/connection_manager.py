@@ -332,7 +332,7 @@ class MdbConnectionManager:
     def discard_database(self, db_path: str) -> None:
         try:
             self.close_database(db_path)
-        except (pyodbc.Error, ExceptionGroup) as exc:
+        except Exception as exc:
             _log_eviction_close_failure(exc)
 
     def close(self) -> None:

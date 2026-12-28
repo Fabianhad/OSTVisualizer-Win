@@ -1464,6 +1464,11 @@ class UIEventCoordinator:
                 return
             if _is_stale_write(result) or result.outlasted_a_close:
                 return
+            if self._queued_behind_stale_write(result.database_id, result):
+                self._show_unsaved_change(
+                    UI_EVENT_COORDINATOR_MESSAGE_YOUR_CHANGE_WAS_NOT_SAVED_BECAUSE_AN_EARLIER
+                )
+                return
             holder_message = lock_holder_refusal_message(result)
             if holder_message or _lost_to_the_connection(result):
                 self._show_unsaved_change(
@@ -4059,6 +4064,7 @@ class UIEventCoordinator:
         self._save_current_page_view_state()
         self._placement.force_exit()
         self.ui_state_manager.reset_selections()
+        self._reset_takeoff_workspace_state()
         self._sync_undo_bid()
         self.main_window.project_view.set_selected_node_state(None)
         self._nav.transition_to(NavState.FILE_LOADED_NO_BID)
@@ -5467,10 +5473,10 @@ class UIEventCoordinator:
         self._placement.force_exit()
         self.ui_state_manager.reset_selections()
         self.ui_state_manager.set_database_selected(False)
+        self._reset_takeoff_workspace_state()
         self._sync_undo_bid()
         self.ui_access_manager.refresh()
         self.project_data.clear_page_selection()
-        self._reset_takeoff_workspace_state()
         self._viewer.clear_plan_view()
         self._clear_mesh_views_for_scene_update()
         for view in self._native_3d_views():
@@ -5518,11 +5524,11 @@ class UIEventCoordinator:
         self.ui_state_manager.set_project_uid(project_uid)
         self.main_window.refresh_window_title()
         self.project_data.clear_bid()
+        self._reset_takeoff_workspace_state()
         self._sync_undo_bid()
         self._nav.transition_to(NavState.FILE_LOADED_NO_BID)
         self.ui_access_manager.refresh()
         self.project_data.deselect_pages()
-        self._reset_takeoff_workspace_state()
         self._set_takeoff_tab_visible(False)
         self._viewer.clear_plan_view()
         self._clear_mesh_views_for_scene_update()
@@ -5716,6 +5722,7 @@ class UIEventCoordinator:
             self.ui_state_manager.set_database_selected(False)
             self.ui_state_manager.set_file_path(None)
             self.project_data.clear_bid()
+            self._reset_takeoff_workspace_state()
             self._sync_undo_bid()
             self._nav.transition_to(
                 self._nav.compute_state_for(
@@ -5726,7 +5733,6 @@ class UIEventCoordinator:
             )
             self.ui_access_manager.refresh()
             self.project_data.deselect_pages()
-            self._reset_takeoff_workspace_state()
             self._viewer.clear_plan_view()
             self._clear_mesh_views_for_scene_update()
             self._set_takeoff_tab_visible(False)
@@ -5811,6 +5817,7 @@ class UIEventCoordinator:
         self._placement.force_exit()
         self.ensure_select_mode()
         self.ui_state_manager.set_bid_selection(bid_ref)
+        self._reset_takeoff_workspace_state()
         self._sync_collaboration_status(
             bid_ref.file_path,
             reset_mutation=bool(
@@ -5826,7 +5833,6 @@ class UIEventCoordinator:
         self._viewer.clear_plan_view()
         self._begin_mesh_views_for_bid_load(bid_ref)
         self._resolve_bid_lock_state(bid_ref)
-        self._reset_takeoff_workspace_state()
         self._nav.transition_to(NavState.BID_ACTIVE_NO_PAGES)
         self.ui_access_manager.refresh()
         self._update_export_menu_state()
@@ -5943,7 +5949,6 @@ class UIEventCoordinator:
         hierarchy = self.project_data.get_hierarchy()
         loaded_files = build_loaded_files(hierarchy)
         self._cache_bid_data(loaded_files)
-        self._reset_takeoff_workspace_state()
         self.main_window.project_view.build_complete_structure(loaded_files)
 
     def _update_settings_bar(self, page_uid: str) -> None:
@@ -7915,12 +7920,12 @@ class UIEventCoordinator:
                     )
                 return
             if result.refresh_failed:
+                self.show_saved_layer(bid_ref, str(result.value), name, after_sequence)
                 show_warning(
                     self.main_window,
                     UI_EVENT_COORDINATOR_TITLE_REFRESH_ERROR,
                     UI_EVENT_COORDINATOR_MESSAGE_THE_LAYER_WAS_CREATED_BUT_THE,
                 )
-                self.show_saved_layer(bid_ref, str(result.value), name, after_sequence)
             sidebar.set_pending_selection(str(result.value))
         except Exception:
             logger.warning("Failed to insert layer", exc_info=True)

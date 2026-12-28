@@ -3080,6 +3080,7 @@ class _ClosingWindow:
             lost_settings=lambda: 0,
             databases_with_held_settings=tuple,
             drop_waiting_saves=lambda: None,
+            refused_while_closing=lambda: True,
         )
         self.guard = WaitingChangesCloseGuard(collaboration, deferred)
         test.addCleanup(self._discard_guard)

@@ -7,6 +7,7 @@ from typing import ClassVar
 import pyodbc
 
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ost_visualizer.infrastructure.database.sql_text import bracketed
 from ost_visualizer.infrastructure.mdb.mdb_writer import MdbWriter
 from ost_visualizer.infrastructure.mdb.raw_bid_integrity import BID_RELATIONSHIPS
@@ -2190,6 +2191,24 @@ class TakeoffDeleteSchemaVariantTests(unittest.TestCase):
         self.assertEqual(
             legacy.execute("SELECT UID FROM BidPercents").fetchall(), [(10,)]
         )
+
+    def test_what_a_delete_removes_is_read_from_a_database_without_optional_parts(self):
+        for statements in (
+            (),
+            ("CREATE TABLE BidPercents (UID INTEGER, Other INTEGER)",),
+        ):
+            with self.subTest(statements=statements):
+                conn = self.database(
+                    *statements,
+                    "ALTER TABLE BidTakeoffs ADD COLUMN TypGroupMarkerUID INTEGER",
+                    "UPDATE BidTakeoffs SET TypGroupMarkerUID=1 WHERE UID=2",
+                )
+                self.assertEqual(
+                    RealContractOps(conn).removed_takeoff_rows("x.mdb", ["1"]),
+                    RemovedTakeoffRows(
+                        (), (("2", "TypGroupMarkerUID", "1"), ("3", "ParentUID", "1"))
+                    ),
+                )
 
     def test_delete_requires_a_takeoff_uid_column(self):
         conn = contract_db(

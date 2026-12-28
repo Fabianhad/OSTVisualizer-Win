@@ -38,10 +38,13 @@ def payload_linked_takeoff_uids(payload: PlanItemsPastePayload) -> set[str]:
 def current_takeoff_links(
     data, targets: Mapping[str, TakeoffHistoryTarget]
 ) -> dict[str, str]:
+    takeoffs = {uid: data.get_takeoff(target.uid) for uid, target in targets.items()}
     return {
         uid: target.uid
         for uid, target in targets.items()
-        if target.available and data.get_takeoff(target.uid) is not None
+        if target.available
+        and takeoffs[uid] is not None
+        and str(takeoffs[uid].page_uid) == target.page_uid
     }
 
 

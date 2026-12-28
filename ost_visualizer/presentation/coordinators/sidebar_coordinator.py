@@ -233,14 +233,14 @@ class SidebarCoordinator:
         )
 
     def clear_sidebars(self) -> None:
+        if self.bid_layers_sidebar:
+            self.bid_layers_sidebar.clear()
         if self.takeoff_sidebar:
             self.takeoff_sidebar.clear()
         if self.conditions_sidebar:
             self.conditions_sidebar.clear()
         if self.condition_summary_tab:
             self.condition_summary_tab.clear()
-        if self.bid_layers_sidebar:
-            self.bid_layers_sidebar.clear()
 
     def refresh_conditions_ui(self) -> None:
         self.load_conditions_sidebar()

@@ -917,6 +917,14 @@ class ComponentBuilder:
                 return None
             return areas
 
+        def save_bid_areas(file_path, bid_uid, changes, **options):
+            return parts.ui_event_handler.save_for_dialog(
+                file_path,
+                lambda: parts.project_write_service.save_bid_areas_result(
+                    file_path, bid_uid, changes, **options
+                ),
+            )
+
         parts.settings_bar = SettingsBar(
             get_page_fn=parts.project_data_service.get_page,
             icon_provider=self.window.icon_provider,
@@ -925,7 +933,7 @@ class ComponentBuilder:
                 load_areas_fn=load_bid_areas,
                 load_areas_to_edit_fn=load_bid_areas_to_edit,
                 used_area_uids_fn=parts.project_data_service.get_area_uids_with_takeoff,
-                save_areas_fn=parts.project_write_service.save_bid_areas_result,
+                save_areas_fn=save_bid_areas,
                 save_areas_async_fn=parts.ui_event_handler.save_bid_areas_async,
                 uses_async_areas_fn=parts.project_write_service.uses_sql_collaboration_mutations,
             ),

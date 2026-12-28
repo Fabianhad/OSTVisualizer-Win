@@ -288,6 +288,29 @@ class UnreadableListTestCase(unittest.TestCase):
         if window._pending_new_item is not None:
             window._remove_pending_new_item()
 
+    def layers_after_adding(self, save, refused, open_window):
+        """Name, tick and place of each row once the list cannot be read again."""
+        self.answer_saves(self.writes)
+        if refused:
+            save.side_effect = lambda *_args: WriteReloadResult(
+                None, write_success=False, reload_success=False
+            )
+        seen = []
+
+        def during(window):
+            with patch.object(self.file, "in_use", not refused):
+                self.type_entry(window, "Later")
+            with self.failing(""):
+                window._reload_items()
+            seen.extend(
+                (layer.name, box.isChecked(), layer.sequence)
+                for layer, box in zip(window._layers, window._checkboxes, strict=True)
+            )
+
+        with self.warnings():
+            open_window(during)
+        return seen
+
     def saved_entries(self, table):
         """A Qt slot swallows a failed assertion, so it is raised after the window."""
         failures = []
@@ -516,6 +539,19 @@ class UnreadableListsFromTheMenuTests(UnreadableListTestCase):
                 lambda window: self.use_saved_entries(window, "BidLayers"),
             )
         self.assertEqual(self.shown, [(LayersDialog, 1)])
+
+    def test_only_a_stored_default_layer_joins_an_unreadable_list_ticked(self):
+        self.database.execute(
+            "UPDATE BidLayers SET BidUID = NULL, IsTemplate = -1, IsLocked = -1"
+        )
+        for refused, added in ((True, []), (False, [("Later", True, 2)])):
+            with self.subTest(refused=refused):
+                seen = self.layers_after_adding(
+                    self.writes.insert_default_layer_result,
+                    refused,
+                    lambda during: self.open("open_default_layers_dialog", during),
+                )
+                self.assertEqual(seen, [("Stored", False, 1), *added])
 
     def test_the_default_layers_window_does_not_open_when_they_cannot_be_read(self):
         for case, options in {
@@ -848,6 +884,18 @@ class UnreadableListsFromTheConditionEditorTests(UnreadableListTestCase):
             [(BID, "4", "Later", 1), (BID, "6", "Last", 2)],
         )
 
+    def test_only_a_stored_layer_joins_an_unreadable_list_ticked(self):
+        for refused, added in ((True, []), (False, [("Later", True, 2)])):
+            with self.subTest(refused=refused):
+                seen = self.layers_after_adding(
+                    self.writes.insert_layer_result,
+                    refused,
+                    lambda during: self.edit(
+                        lambda editor: self.open_layers(editor, during)
+                    ),
+                )
+                self.assertEqual(seen, [("Stored", False, 1), *added])
+
     def test_a_layer_saved_and_read_again_is_not_told_to_the_panel(self):
         with self.warnings() as warnings:
             self.edit(
@@ -1043,14 +1091,12 @@ class UnreadableAreasOfTheSettingsBarTests(UnreadableListTestCase):
         self.assertEqual(self.messages, [])
 
     def test_the_bar_shows_no_areas_when_a_bid_is_loaded_without_them(self):
+        self.assertIn("1", self.bar.area_combo._area_items)
         self.file.in_use = True
         self.bar.load_bid_areas(BID)
         self.assertEqual(self.messages, [AREAS_UNREAD])
-        areas = {
-            self.bar.area_combo.itemText(index)
-            for index in range(self.bar.area_combo.count())
-        }
-        self.assertNotIn("Stored", areas)
+        self.assertEqual(self.bar.area_combo._area_items, {})
+        self.assertFalse(self.bar.area_combo.isEnabled())
 
 
 class ListsThatAreOnlyShownTests(UnreadableListTestCase):

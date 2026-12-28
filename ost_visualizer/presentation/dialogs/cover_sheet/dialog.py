@@ -1673,13 +1673,16 @@ class CoverSheetDialog(QtWidgets.QDialog):
             keeps_draft = draft_text is not None and (
                 not accepted or (list_unread and not matched)
             )
-            if not matched:
-                self._select_combo_uid(
+            choice_gone = (
+                not matched
+                and self._fall_back_to_previous(
                     self.combo_job_status,
-                    str(current_uid if list_unread else self.data.job_status_uid),
+                    str(current_uid),
+                    str(self.data.job_status_uid),
+                    list_unread=list_unread,
                 )
-            choice_gone = bool(selected_uid) and not (
-                matched or list_unread or keeps_draft
+                and bool(selected_uid)
+                and not keeps_draft
             )
             if keeps_draft:
                 self.combo_job_status.setEditText(draft_text)
@@ -1764,13 +1767,16 @@ class CoverSheetDialog(QtWidgets.QDialog):
             keeps_draft = draft_text is not None and (
                 not accepted or (list_unread and not matched)
             )
-            if not matched:
-                self._select_combo_uid(
+            choice_gone = (
+                not matched
+                and self._fall_back_to_previous(
                     self.combo_estimator,
-                    str(current_uid if list_unread else self.data.estimator_uid),
+                    str(current_uid),
+                    str(self.data.estimator_uid),
+                    list_unread=list_unread,
                 )
-            choice_gone = bool(selected_uid) and not (
-                matched or list_unread or keeps_draft
+                and bool(selected_uid)
+                and not keeps_draft
             )
             if keeps_draft:
                 self.combo_estimator.setEditText(draft_text)
@@ -1823,6 +1829,21 @@ class CoverSheetDialog(QtWidgets.QDialog):
         if index == -1:
             combo.lineEdit().clear()
         return index != -1
+
+    def _fall_back_to_previous(
+        self,
+        combo: QtWidgets.QComboBox,
+        previous_uid: str,
+        stored_uid: str,
+        *,
+        list_unread: bool,
+    ) -> bool:
+        if self._select_combo_uid(combo, previous_uid) or (
+            list_unread and not previous_uid
+        ):
+            return not list_unread
+        self._select_combo_uid(combo, stored_uid)
+        return True
 
     @staticmethod
     def _combo_draft_text(combo: QtWidgets.QComboBox) -> str | None:

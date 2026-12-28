@@ -949,6 +949,95 @@ class LayersSidebarRowActionTests(unittest.TestCase):
         sidebar.clear()
         self.assertFalse(sidebar.is_unread)
 
+    def test_the_buttons_stand_in_order_under_the_list_and_start_off(self):
+        sidebar = BidLayersSidebar(None)
+        self.addCleanup(delete, sidebar)
+        buttons = [getattr(sidebar, f"_{name}_btn") for name in self.BUTTONS]
+        self.assertEqual(self._enabled(sidebar), [])
+        self.assertFalse(any(button.icon().isNull() for button in buttons))
+        header = sidebar.table.headerItem()
+        self.assertEqual([header.text(0), header.text(1)], ["Show", "Layer"])
+        self.assertEqual(sidebar.table.columnCount(), 2)
+        sidebar.resize(400, 300)
+        sidebar.show()
+        self.app.processEvents()
+        places = [b.mapTo(sidebar, QtCore.QPoint(0, 0)) for b in buttons]
+        lefts = [place.x() for place in places]
+        self.assertEqual(lefts, sorted(set(lefts)))
+        table = sidebar.table
+        bottom = table.mapTo(sidebar, QtCore.QPoint(0, table.height())).y()
+        self.assertTrue(all(place.y() >= bottom for place in places))
+
+    def test_a_stored_name_with_outer_blanks_is_never_renamed_by_the_panel(self):
+        sidebar = self._sidebar(extra=[BidLayer("5", "7", " Stairs ", True, 5)])
+        renamed, lost = [], []
+        sidebar.layer_renamed.connect(lambda *args: renamed.append(args))
+        sidebar.typed_name_lost.connect(lambda: lost.append(True))
+        item = sidebar.table.topLevelItem(4)
+        with patch(
+            "ost_visualizer.presentation.components.layers_sidebar.show_warning"
+        ) as warning:
+            for typed in ("", "doors"):
+                item.setText(1, typed)
+                self.assertEqual(item.text(1), " Stairs ")
+        self.assertEqual(warning.call_count, 1)
+        self.assertIs(warning.call_args.kwargs["validation"], True)
+        self.assertEqual((renamed, lost), ([], []))
+        sidebar.set_interactive(False)
+        item.setText(1, "New")
+        self.assertEqual(item.text(1), " Stairs ")
+        self.assertEqual((renamed, lost), ([], [True]))
+
+    def test_a_cleared_list_allows_nothing_and_loses_no_name_later(self):
+        for adding in (False, True):
+            with self.subTest(adding=adding):
+                sidebar = self._sidebar()
+                self._click(sidebar, 1)
+                if adding:
+                    sidebar._on_add_clicked()
+                lost = []
+                sidebar.typed_name_lost.connect(lambda r=lost: r.append(True))
+                sidebar.clear()
+                self.assertEqual(self._enabled(sidebar), [])
+                self.app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+                sidebar.set_interactive(False)
+                self.assertEqual(lost, [])
+
+    def test_the_list_keeps_its_place_when_the_top_layer_is_deleted(self):
+        sidebar = self._sidebar()
+        layers = [BidLayer(str(uid), "7", str(uid), True, uid) for uid in range(80)]
+        sidebar.load_layers(layers)
+        self.app.processEvents()
+        sidebar.table.verticalScrollBar().setValue(30)
+        table = sidebar.table
+        top = table.indexOfTopLevelItem(table.itemAt(1, 1))
+        sidebar.load_layers([*layers[:top], *layers[top + 1 :]])
+        self.app.processEvents()
+        self.assertEqual(table.verticalScrollBar().value(), 30)
+
+    def test_a_dropped_new_layer_is_told_only_when_it_has_a_name(self):
+        for typed, told in (("Walls", [True]), (" ", []), (None, [])):
+            with self.subTest(typed=typed):
+                sidebar = self._sidebar()
+                dropped = []
+                sidebar.typed_name_dropped.connect(lambda d=dropped: d.append(True))
+                sidebar.typed_name_lost.connect(lambda d=dropped: d.append("lost"))
+                if typed is not None:
+                    sidebar._on_add_clicked()
+                    self._editor(sidebar).setText(typed)
+                sidebar.drop_new_layer()
+                sidebar.set_interactive(False)
+                self.assertEqual(sidebar.table.topLevelItemCount(), 4)
+                self.assertEqual(dropped, told)
+
+    def test_add_pressed_again_keeps_one_new_row_and_its_field(self):
+        sidebar = self._sidebar()
+        sidebar._on_add_clicked()
+        self._editor(sidebar).setText("Typed")
+        sidebar._on_add_clicked()
+        self.assertEqual(sidebar.table.topLevelItemCount(), 5)
+        self.assertEqual(self._editor(sidebar).text(), "Typed")
+
 
 class TypedLayerNameTests(unittest.TestCase):
     """A name being typed survives a refresh, or the user is told that it is lost."""
@@ -1006,6 +1095,77 @@ class TypedLayerNameTests(unittest.TestCase):
         return [
             table.topLevelItem(row).text(1) for row in range(table.topLevelItemCount())
         ]
+
+    def test_an_earlier_layer_that_is_saved_meanwhile_does_not_end_the_typing(self):
+        for kind, saved in (
+            ("new", ("Half typed", 2)),
+            ("rename", ("1", "Half typed")),
+        ):
+            for column in (0, 1):
+                with self.subTest(kind, column=column):
+                    sidebar, told = self.typing(kind, "Half typed")
+                    sidebar.table.setCurrentItem(sidebar.table.currentItem(), column)
+                    sidebar.set_pending_selection("3")
+                    self.load(sidebar)
+                    self.app.processEvents()
+                    self.assertEqual(told, [])
+                    self.assertEqual(self.editor(sidebar).text(), "Half typed")
+                    QTest.keyClick(self.editor(sidebar), QtCore.Qt.Key.Key_Return)
+                    self.app.processEvents()
+                    self.assertEqual(told, [saved])
+
+    def test_a_kept_name_follows_its_layer_to_another_row(self):
+        for key, requested in (
+            (QtCore.Qt.Key.Key_Return, [("1", "New name")]),
+            (QtCore.Qt.Key.Key_Escape, []),
+        ):
+            with self.subTest(key=key):
+                sidebar, told = self.typing("rename", "New name")
+                rows = (("9", "By Bob"), ("3", "Roof"), ("1", "Walls"))
+                sidebar.load_layers(
+                    [
+                        BidLayer(uid, "7", name, True, rank)
+                        for rank, (uid, name) in enumerate(rows, 1)
+                    ]
+                )
+                self.assertIs(
+                    sidebar.table.currentItem(), sidebar.table.topLevelItem(2)
+                )
+                QTest.keyClick(self.editor(sidebar), key)
+                self.app.processEvents()
+                self.assertEqual(told, requested)
+
+    def test_a_new_layer_is_kept_when_the_bid_gets_its_first_or_loses_its_last_layer(
+        self,
+    ):
+        layer = BidLayer("9", "7", "By Bob", True, 1)
+        for name, before, after in (("first", [], [layer]), ("last", [layer], [])):
+            with self.subTest(name):
+                sidebar, told = self.typing("new", "New name")
+                sidebar._on_editor_closed()
+                sidebar.load_layers(before)
+                sidebar._on_add_clicked()
+                self.editor(sidebar).setText("New name")
+                sidebar.load_layers(after)
+                self.assertEqual(self.editor(sidebar).text(), "New name")
+                self.assertEqual(told, [])
+
+    def test_a_shared_template_does_not_carry_a_new_layer_to_another_bid(self):
+        sidebar, told = self.typing("new", "New name")
+        sidebar._on_editor_closed()
+
+        def layers(bid):
+            return [
+                BidLayer("1", bid, "Walls", True, 1),
+                BidLayer("90", "0", "Shared", True, 2, is_template=True),
+            ]
+
+        sidebar.load_layers(layers("7"))
+        sidebar._on_add_clicked()
+        self.editor(sidebar).setText("New name")
+        sidebar.load_layers(layers("8"))
+        self.assertEqual(told, ["dropped"])
+        self.assertIsNone(self.editor(sidebar))
 
     def test_a_refresh_keeps_the_field_the_text_and_the_cursor(self):
         for kind in ("new", "rename"):

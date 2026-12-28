@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import tests.helpers.mdb.schema_support as access
 from ost_visualizer.application.dtos.collaboration_dtos import (
     DatabaseMutationResult,
+    DurableOperationResult,
     MutationOutcomeStatus,
     PlanItemsPastePayload,
 )
@@ -20,6 +21,9 @@ from ost_visualizer.application.dtos.collaboration_resource_catalog import (
 from ost_visualizer.application.dtos.insert_takeoff_spec_dto import InsertTakeoffSpec
 from ost_visualizer.application.services.project_write_service import (
     ProjectWriteService,
+)
+from ost_visualizer.application.services.sql_collaboration_coordinator import (
+    SqlCollaborationCoordinator,
 )
 from ost_visualizer.application.use_cases.project.delete_annotations_use_case import (
     DeleteAnnotationsUseCase,
@@ -33,6 +37,7 @@ from ost_visualizer.application.use_cases.project.insert_annotations_use_case im
 from ost_visualizer.application.use_cases.project.insert_takeoffs_use_case import (
     InsertTakeoffsUseCase,
 )
+from ost_visualizer.infrastructure.sql.writer import SqlProjectWriter
 from ost_visualizer.presentation.services.annotation_write_coordinator import (
     AnnotationWriteCoordinator,
 )
@@ -76,6 +81,7 @@ class _UndoOfDelete:
     def mutate(self, _database, _resources, operation, **_options):
         with self.transaction():
             value = operation(Mock())
+        self.stored_result = SqlProjectWriter._serialize_operation_result(value)
         return DatabaseMutationResult(
             str(uuid.uuid4()), MutationOutcomeStatus.COMMITTED, value=value
         )
@@ -181,6 +187,24 @@ class _UndoOfDelete:
         stored = self.execute(rows._LINKS_SQL.format(table="[BidALines]"))
         self.assertEqual([tuple(row) for row in stored], [(int(current), None)])
 
+    def test_a_takeoff_follows_a_linked_takeoff_that_has_a_new_number(self):
+        self.refer(self.third, "TypGroupTakeoffUID", int(self.first))
+        self.refer(self.first, "TypPageTakeoffUID", int(self.third))
+        removed = self.delete_items([self.first])
+        (moved,) = self.place(1)
+        result = self.undo(removed, [self.first], moved=((self.third, moved),))
+        new = self.restored_uid(result)
+        self.assertEqual(self.references(moved)[0], int(new))
+        self.assertEqual(self.references(new)[1], int(moved))
+
+    def test_the_undo_restores_the_percent_entries_of_a_takeoff_without_links(self):
+        self.execute(rows._PERCENT_SQL, 5, int(self.first), 40.0, None, None, None)
+        removed = self.delete_items([self.first])
+        self.assertEqual(self.execute(rows._PERCENTS_SQL), [])
+        new = self.restored_uid(self.undo(removed, [self.first]))
+        ((_uid, owner, percent, *_rest),) = self.execute(rows._PERCENTS_SQL)
+        self.assertEqual((owner, percent), (int(new), 40.0))
+
     def test_an_undo_that_fails_at_its_last_step_leaves_nothing_behind(self):
         saved = self.linked_items()
         removed = self.delete_items([self.first], saved)
@@ -246,3 +270,29 @@ class SharedDatabaseUndoOfDeleteTests(
 
     def transaction(self):
         return self.writer._connection(self.database)
+
+    def test_the_undo_of_a_delete_whose_save_answer_was_lost_restores_every_link(self):
+        saved = self.linked_items()
+        before = self.counts()
+        self.delete_items([self.first], saved)
+        request = self.provider.requests[-1][0]
+        recovered = SqlCollaborationCoordinator._recovered_authoritative_result(
+            request,
+            DurableOperationResult(
+                database_id=request.database_id,
+                operation_id=request.operation_id,
+                found=True,
+                mutation_type=request.mutation_type.value,
+                request_hash=request.request_hash,
+                result_format_version=1,
+                result_payload=self.stored_result,
+            ),
+        )
+        self.assertIsNotNone(recovered)
+        result = self.undo(recovered.removed_takeoff_rows, [self.first], saved)
+        new = self.restored_uid(result)
+        self.assertEqual(self.counts(), before)
+        self.assertEqual(self.references(self.second)[0], int(new))
+        self.assertEqual(self.references(new)[1], int(self.third))
+        ((_uid, owner, percent, *_rest),) = self.execute(rows._PERCENTS_SQL)
+        self.assertEqual((owner, percent), (int(new), 40.0))

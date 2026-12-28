@@ -62,6 +62,7 @@ from ost_visualizer.application.dtos.collaboration_dtos import (
     SynchronizationState,
     requests_placer_locks,
 )
+from ost_visualizer.application.dtos.removed_takeoff_rows_dto import RemovedTakeoffRows
 from ost_visualizer.application.events.app_events import AppEvents
 from ost_visualizer.application.interfaces.i_database_catalog import (
     DatabaseCatalogError,
@@ -155,7 +156,6 @@ _CREATED_IDS = object()
 WRITER_TRUE_RESULT_TYPES = frozenset(
     {
         CollaborationMutationType.PLAN_GEOMETRY,
-        CollaborationMutationType.PLAN_ITEMS_DELETE,
         CollaborationMutationType.TAKEOFF_PROPERTIES,
         CollaborationMutationType.ANNOTATION_UPDATE,
         CollaborationMutationType.PAGE_SETTINGS,
@@ -1366,6 +1366,8 @@ class Client:
             stored_value = MALFORMED_STORED_VALUE
         elif mutation_type in WRITER_TRUE_RESULT_TYPES:
             stored_value = True
+        elif mutation_type == CollaborationMutationType.PLAN_ITEMS_DELETE:
+            stored_value = RemovedTakeoffRows().as_value()
         else:
             stored_value = _CREATED_IDS
         operation_id = operation_id or str(uuid.uuid4())

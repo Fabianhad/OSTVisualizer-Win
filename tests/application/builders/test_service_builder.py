@@ -328,7 +328,6 @@ class ServiceBuilderRegistrationTests(unittest.TestCase):
                 return self.icon
 
         container = self.build(Provider())
-        # The contract is the set of registered names, not their order.
         self.assertCountEqual(
             container.instances,
             [

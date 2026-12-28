@@ -1,36 +1,34 @@
 # Second-pass test audit: handoff (written 2026-11-06, refreshed 2026-11-08 after waves 7 and 8)
 
-The audit is **not finished**. This file says where it stands and where the next round starts. The numbers below were checked against `tests/quality_review.json` and `tests/quality_inventory.json` on 2026-11-08 (HEAD `50c0d98` plus the uncommitted wave-7 and wave-8 work: 14 production files, one new tool, one test helper and 65 test modules, 3 of them new); if the ledger and this file disagree, the ledger wins.
+The audit is **not finished**. The section "resume here" says where it stands and what comes next; every other section is history and keeps the numbers of its day. Those of waves 7 and 8 were checked against `tests/quality_review.json` and `tests/quality_inventory.json` on 2026-11-08 (HEAD `50c0d98` plus the uncommitted wave-7 and wave-8 work: 14 production files, one new tool, one test helper and 65 test modules, 3 of them new); if the ledger and this file disagree, the ledger wins.
 
-Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` and matches the files on disk (600 modules, 18,923 defined tests, every sha256 current; `reconciliation_wave8_2026-11-08` lists what moved).
+Source of truth: `tests/quality_review.json` -> `audit_2026-11-05_checkpoint` (per-module status in `modules`, `module_counts`, `owner_decisions_needed`, `production_changes`, and the sections `resolution_2026-11-06`, `wave3_2026-11-07` to `wave6_2026-11-07` and `wave8_2026-11-08`). `tests/quality_inventory.json` is regenerated with `tools/inventory_test_quality.py --discover` (on 2026-11-08: 600 modules, 18,923 defined tests; `reconciliation_wave8_2026-11-08` lists what moved).
 
-## Commit of 2026-12-28: resume here
+## Independent checks of 2026-12-28: resume here
 
-The partly built answers were finished and committed on the owner's order of 2026-12-28, together with all work since `f3f32a8e`. This section replaces the order in the sections below.
+On the owner's order, agents that wrote neither the code nor the tests checked every answer that was built and not checked. Small faults inside an answer were fixed, with a failing test first, and checked again by another agent. The work was committed on 2026-12-28 on the owner's order, on top of `5491fc5d`; the rest of the queue is not built. Do not commit or push again without the owner's order. This is the only section with the current state; everything below it is history.
 
-- **Source of truth.** `tests/quality_review.json`: `owner_answers_2026-12-24.state_table_2026-12-26` (state and exact stopping point of every answer), `resume_2026-12-24.queue_next_2026-12-27` (order), `resume_2026-12-24.round2_defects` (defects), `owner_answers_2026-12-24.by_number` (answers word for word) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
-- **Official figure.** 401 of 793 modules with 11,822 of 26,976 tests are `Verified` with matching hashes; 127 modules are Awaiting Verification, 13 are In Progress. Nothing without a check of its own counts.
-- **Built, not checked.** 66, 106, 109, 112, 113, 173, 175, 202, 209, 210, 216, 228, 234, 242, 245, 251, 264, 277. Nobody else than the author has checked them completely; 175 is inferred, not proven, on turned pages.
-- **Partly built.** None. The notes of 112, 113, 216, 228, 251, 264 and 277 in the state table say what was built on 2026-12-28 and what is left out on purpose.
-- **Queued, in order.** First the separate checks of the answers above; then 68, 69, 83, 84, 99, 100, 108, 204, 218, 253; then 276, 278, 279, 280, 283, 284, 285, 286; then 134; last the answers of 2026-12-27 to 287 to 303 (287, 288, 289, 292, 293, 294, 296, 299, 300, 301, 302, 303). 288 gets its CHANGELOG line when it is built. 302: do not change the Undo histories.
-- **Open questions.** None. 290, 291, 295, 297 and 298 keep today's behavior.
+- **Source of truth.** `tests/quality_review.json`: `owner_answers_2026-12-24.state_table_2026-12-26` (state, evidence and what is open for every answer), `resume_2026-12-24.round6_2026-12-28` (this round: fixes and agents), `resume_2026-12-24.queue_next_2026-12-27` (order), `resume_2026-12-24.round2_defects` (defects and open points), `owner_answers_2026-12-24.by_number` (answers word for word) and a "resume here" text in every unfinished entry of `audit_2026-11-05_checkpoint.modules`.
+- **Official figure.** 447 of 795 modules with 15,062 of 27,081 tests are `Verified` with matching hashes; 87 modules are Awaiting Verification, 13 are In Progress. Nothing without a check of its own counts.
+- **Awaiting Verification.** 66 (with 108 and 308), 106 (with 304), 216 (with 305 and 316), 228 (with 313) and 251 (with 284, 293, 300, 309 and 314): answered, waits for building. 175: turned pages are inferred, not proven, until the owner's test.
+- **Queued, in order.** 108, 68, 69, 83, 84, 99, 100, 204, 218, 253, 276, 278, 279, 280, 283, 284, 285, 286, 287, 288, 289, 292, 293, 294, 296, 299, 300, 301, 302, 303, 304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 318, 319, 320, 321, 322, 324, 325, 326, 317, 134. Failing tests first. 288 gets its CHANGELOG line when it is built. 302: do not change the Undo histories. 304: also refuse an import in which a takeoff belongs to a condition without a bid number, and name the problem. 325: the path stays in the log, the error text becomes its type.
+- **Open questions.** None; 304 to 326 were answered on 2026-12-28, word for word in `owner_answers_2026-12-24.verbatim_304_to_326_2026-12-28` and `by_number`. 290, 291, 295, 297, 298 and 306 keep today's behavior.
 - **Waiting for the owner.** 175: turned pages against On-Screen Takeoff (180, 270; resized or angled overlays; vertical flip; flipped and turned). 257: eight text fields that are empty in `test257.mdb`. 241 and 100: a Linux test server for the SQL scripts.
 - **Closed by the owner on 2026-12-28; do not ask again.** Set Scale and Adjust Images: tested in the real window, both are locked while On-Screen Takeoff is open. Native modules: the reminder to rebuild. Word for word in `owner_answers_2026-12-24.verbatim_real_window_and_native_closed_2026-12-28`.
 - **Zoom is closed; do not ask the owner about it again.** Owner result of 2026-12-27, word for word in `owner_answers_2026-12-24.verbatim_zoom_closed_2026-12-27`. It covers the zoom part of 79 and 189, the page turned 270 degrees and the mirrored pages. Note: closed by owner result; proven only for the cases listed; not compared with On-Screen Takeoff: 90 or 270 degrees combined with one flip, other zoom levels. The 0.333 factor and all view code stay unchanged. The rewritten 97% test and the tests for the 16 turn and flip combinations are in `test_zoom_handler.py` and stay. The turned-page overlay is still open: inferred, not proven.
-- **Last validation.** Full suite reversed 26,993 tests (59 skipped), OK. Forward 26,992 (59 skipped) had one failure, caused by the work on 251; it was fixed and its part of the suite run again, OK; native window modules not run again (no view code changed); no live SQL Server. Details: `latest_validation.commit_2026-12-28`.
-- **Working folder.** `OSTV-quality-review` in the session scratch folder keeps only `keep/` (ready tests), the small reports under `agents/` and the runner in `run/`. The copies and the baselines of the real files are deleted. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder; `run/full.py f|r <n>` runs the whole suite in parts.
+- **Last validation.** Full suite forward and reversed, 27,095 tests each (59 skipped), no failure. Seven tests of the Layers window and the toolbar were added after both runs, so the suite did not include them; their two modules were run again alone, forward and reversed, 140 tests, OK. Native window modules, 179 tests (1 skipped): one test that uses the real mouse pointer failed once and passed in eight repeats, cause not proven; all others OK. No live SQL Server. Details: `latest_validation.round6_2026-12-28`.
+- **Working folder.** `OSTV-quality-review` in the session scratch folder holds the reports under `agents/`, the ready tests under `keep/` and the runner in `run/`. `run/guard/sitecustomize.py` refuses every folder or file at a drive root and every open of the machine's identity folder; `run/full.py f|r <n>` runs the whole suite in parts.
 
-### Answers 54 to 303 and C1 to C6
+### Answers 54 to 326 and C1 to C6
 
 A partly finished answer has the state of its least finished part.
 
 | State | Count | Answers |
 | --- | --- | --- |
-| built and checked | 186 | 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 67, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 101, 102, 103, 104, 105, 107, 110, 111, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 203, 205, 206, 207, 208, 213, 214, 215, 217, 219, 220, 221, 222, 223, 224, 225, 226, 227, 229, 230, 231, 232, 233, 235, 236, 237, 241, 246, 247, 248, 249, 250, 252, 255, 256, 257, 258, 259, 260, 261, 262, 263, 265, 266, 268, 270, 271, 272, 273, 274, 281, 282, C5 |
-| built, not checked | 18 | 66, 106, 109, 112, 113, 173, 175, 202, 209, 210, 216, 228, 234, 242, 245, 251, 264, 277 |
-| partly built | 0 |  |
-| queued | 31 | 68, 69, 83, 84, 99, 100, 108, 134, 204, 218, 253, 276, 278, 279, 280, 283, 284, 285, 286, 287, 288, 289, 292, 293, 294, 296, 299, 300, 301, 302, 303 |
-| decision only, nothing to build | 21 | 211, 212, 238, 239, 240, 243, 244, 254, 267, 269, 275, 290, 291, 295, 297, 298, C1, C2, C3, C4, C6 |
+| built and checked | 198 | 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 67, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 101, 102, 103, 104, 105, 107, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 205, 206, 207, 208, 209, 210, 213, 214, 215, 217, 219, 220, 221, 222, 223, 224, 225, 226, 227, 229, 230, 231, 232, 233, 234, 235, 236, 237, 241, 242, 245, 246, 247, 248, 249, 250, 252, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 268, 270, 271, 272, 273, 274, 277, 281, 282, C5 |
+| Awaiting Verification | 6 | 66, 106, 175, 216, 228, 251 |
+| queued | 52 | 68, 69, 83, 84, 99, 100, 108, 134, 204, 218, 253, 276, 278, 279, 280, 283, 284, 285, 286, 287, 288, 289, 292, 293, 294, 296, 299, 300, 301, 302, 303, 304, 305, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 324, 325, 326 |
+| decision only, nothing to build | 23 | 211, 212, 238, 239, 240, 243, 244, 254, 267, 269, 275, 290, 291, 295, 297, 298, 306, 323, C1, C2, C3, C4, C6 |
 
 ## Continuation of 2026-12-24 and 2026-12-25 (older)
 
@@ -46,7 +44,7 @@ The round ended in the night of 2026-12-25 to 2026-12-26 with one commit that ho
   3. Independent checks of everything marked Awaiting Verification. Undo and Redo: include delete, undo, delete, undo, redo on an Access file.
   4. Ready tests: `saved_files_missing_tests`, `zoom_handler_missing_tests` and `zoom_97_percent_test` of the queue; the guard gaps; the export defects.
   5. The remaining groups B2 to B12, the KEEP pins and the second passes. Answer 134 last; the owner will decide it.
-- **Waiting for the owner.** 80 and 175 (tests in On-Screen Takeoff). The zoom part of 79 and 189 is closed: see `owner_answers_2026-12-24.zoom_closed_2026-12-27`.
+- **Waiting for the owner (then).** 80, answered since, and 175. The zoom part of 79 and 189 is closed: see `owner_answers_2026-12-24.zoom_closed_2026-12-27`.
 - **Seen in the real window (owner, 2026-12-28).** Set Scale and Adjust Images stay locked while On-Screen Takeoff runs.
 - **Native modules (closed by the owner, 2026-12-28).** The C++ sources of `ost_geometry`, `ost_dxf` and `ost_pdf` changed; rebuild after pulling.
 - **Working folder and runner.** One folder for everything outside the repository, `OSTV-quality-review` in the session scratch folder, at most 3 GB, used by its real path; no drive mapping (Q: is gone, do not recreate it). Use the runner in its `run` folder, not an older copy: `SystemDrive` points into the sandbox and every write outside it is refused. Fixed there: leftovers whose names end in a dot or a space are deleted, and a refused temp file is no longer retried almost without end. Limit: native code and child programs are not covered by the block. Details: `working_folder_rules`.
@@ -76,7 +74,7 @@ The owner stopped the round on 2026-12-24 for one commit. Nothing runs. The sect
 - **Waiting for the owner.** 79 and 80 (a test in On-Screen Takeoff).
 - **Rules that stay.** Author and verifier are separate; a production defect gets a failing test first; every wait for a file in use stays a fraction of a second in total; no payload in a log; no database schema change.
 
-## Wave 13 (2026-12-15): read this first
+## Wave 13 (2026-12-15, older)
 
 The ledger section `audit_2026-11-05_checkpoint.wave13_2026-12-15` supersedes the counts in the wave-12 section and below.
 
@@ -85,7 +83,7 @@ The ledger section `audit_2026-11-05_checkpoint.wave13_2026-12-15` supersedes th
 - **First-pass notes.** 4,520 defined tests still have no first-pass note in `modules.<path>.reviewed_tests` (tests added by feature commits without a ledger note); this predates waves 12-13.
 - **Next.** The 12 In Progress modules (the integration modules, the corpus tools, `plan_view/test_view.py`, the MDB operations), then the Awaiting Verification and Partial ones, then the list under "Where the next round starts".
 
-## Wave 12 (2026-12-15): read this first
+## Wave 12 (2026-12-15, older)
 
 The ledger section `audit_2026-11-05_checkpoint.wave12_2026-12-15` and `drift_2026-12-15` supersede the counts below.
 
@@ -100,7 +98,7 @@ The ledger section `audit_2026-11-05_checkpoint.wave12_2026-12-15` and `drift_20
 
 A module counts as second-passed **only** if its status is `Verified`: a verifier agent separate from the auditor re-inspected the diff, re-ran the tests, reproduced the mutation results and re-argued every survivor, and the module has not changed since. `Awaiting Verification`, `In Progress`, `Blocked`, `Partial` and `Verification Failed` are not second-passed. Never let an auditor approve its own work. The percentages below count every method of a Verified module (as the earlier waves did), including first-pass tests the second pass did not touch; per-test notes were not recorded for waves 7 and 8, so the inventory's per-method `second_pass_status` (6,501 reviewed) did not move and the module status is the authority.
 
-## Where things stand (ledger `module_counts`, 167 tracked modules)
+## Where things stood on 2026-11-08 (ledger `module_counts`, 167 tracked modules)
 
 | Status | Modules | Before waves 7/8 |
 | --- | --- | --- |
@@ -130,7 +128,7 @@ Verified: **115 of 600 inventory modules (19.2 percent) and 6,542 of 18,923 test
 
 Other statuses are as in the earlier handoff: **Blocked (18)** (`bid_operations`, `condition_operations`, `settings_operations`, 11 native PDF integration modules, 3 PDF renderer modules, `ai_takeoff_pdf_source`), **In Progress (24)** (including `plan_view/test_view.py` with 1,085 tests, `page_operations`, `takeoff_operations`, `ost_exporter`, the corpus tool modules), and about 430 inventory modules with only the 2026-10-01 first-pass review (and some of the 2026-10 targeted second passes).
 
-## Open owner questions (18, full text in `wave8_2026-11-08.owner_questions_open`)
+## Owner questions of wave 8 (18, state of 2026-11-08, full text in `wave8_2026-11-08.owner_questions_open`)
 
 1. Bridge worker-thread `SystemExit` (`_run_worker_job`): no `_job_finished`, no reply, the slot stays unreleased.
 2. Bridge test-teardown deadlock hygiene (`handle.Close()` while a helper blocks in `ReadFile`; an additive `CancelIoEx` fix exists).
@@ -172,7 +170,7 @@ All three folders that appeared under `C:\` (`T`, `outside`, `OSTVTemp`) were si
 
 ## Test quality review, continuous round (2026-12-22, stopped by the owner)
 
-Start here. The ledger section is `audit_2026-11-05_checkpoint.continuous_2026-12-22`; it supersedes the counts above.
+Older. The ledger section is `audit_2026-11-05_checkpoint.continuous_2026-12-22`.
 
 - Official figure: 135 Verified modules, all with test and production file unchanged since their verdict (133 before the round).
 - Closed: `test_raw_bid_integrity`, `test_pdf_elevation_callout`, `test_pdf_physical_geometry`, `test_pdf_annotation_captions`.
@@ -183,7 +181,7 @@ Start here. The ledger section is `audit_2026-11-05_checkpoint.continuous_2026-1
 - Still to decide: `owner_questions` of the section (39 questions). Suspected defects nobody confirmed: `stopped.suspected_defects_not_confirmed`.
 - Next: write the tests for the modules sent back, then verify every Awaiting Verification module with a new agent, then audit `test_input_handler`, `test_drag_handler`, `test_annotation_renderer`, the first half of `test_main_window` and the four small integration modules.
 
-## Where the next round starts
+## Where the next round started (2026-11-08, older)
 
 1. **Decide the owner questions** above; questions 9 (manager `close()` guards) and 17/18 unblock modules directly.
 2. **Close the seven open modules**: have a verifier confirm the two planar killers (`SmallScaleGapClosingTests`, `VertexIndexTieTests`); pin or fix the manager eviction guards, then re-verify `test_connection_manager`; finish V2h for `test_ai_takeoff_proposal_service` (operator sweep of 277, constants 36, defaults 14, the probes, the four gaps); write the L408 test for `test_raw_bid_integrity` and verify; classify the 237 survivors of `test_plan_view_action_handler` and the 40 of `test_deferred_persistence_manager`, then verify both; verify `test_main_window`.

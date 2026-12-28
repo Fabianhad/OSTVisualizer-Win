@@ -16,7 +16,6 @@ class CanonicalCoordinateValidationTests(unittest.TestCase):
             "flip_x": False,
             "flip_y": False,
         }
-        # Ratio 72 maps OST units to points 1:1; PDF Y starts at the lower edge.
         self.assertEqual(
             OSTCoordinateSystem.ost_to_pdf_coordinates([100.0, 200.0], valid),
             [[100.0, 600.0]],
@@ -330,13 +329,10 @@ class OSTCoordinateSystemParsingTests(unittest.TestCase):
         convert = OSTCoordinateSystem.ost_to_pdf_coordinates
         self.assertEqual(convert([], {}), [])
         self.assertEqual(convert([5.0], {}), [])
-        # Without a full point there is nothing to convert, so even an invalid page
-        # contract is not reported (no point reaches the native transform).
         self.assertEqual(convert([], {"width": 0.0}), [])
         self.assertEqual(convert([5.0], {"width": 0.0}), [])
         with self.assertRaises(ValueError):
             convert([5.0, 6.0], {"width": 0.0})
-        # No keys: letter page, ratio 1, rotation 0, no flips.
         _close(self, convert([1.0, 2.0], {}), [(72.0, 792.0 - 144.0)])
         _close(self, convert([1.0, 2.0, 0.5, 1.0], {}), [(72.0, 648.0), (36.0, 720.0)])
 
